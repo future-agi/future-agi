@@ -1,0 +1,1239 @@
+"""Readings in the sandbox: find the agents in a source, or read one version's agent
+into its document and raw contract, with agent-learning-kit's hosted authoring entry
+point and no build. The sandbox writes files and exits; the platform reads them."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import structlog
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from simulate.models import (
+    AgentDefinition,
+    AgentScan,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+)
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.serializers.harness_job import HarnessJobCreateSerializer
+from simulate.services.agent_contracts import store_version_contract
+from simulate.services.agent_reading import (
+    READING_DIR,
+    ReadingResultInvalid,
+    collect_reading,
+    collect_scan,
+)
+from simulate.services.agent_setup import (
+    AgentStoreError,
+    store_agent,
+    store_setup_failure,
+)
+from simulate.services.harness_credentials import agent_version_secret_ref
+from simulate.services.harness_usage import (
+    record_agent_reading_usage,
+    require_harness_authoring,
+)
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import (
+    persist_ephemeral_diagnostics,
+    redaction_values,
+)
+from simulate.services.hosted_harness_gateway import (
+    _CHAT_RUNTIME_PATH,
+    _alk_source_overlay,
+    _authoring_egress_domains,
+    _platform_simulator_material,
+    _validate_resolved_egress_domains,
+    acquire_source_archive,
+    stored_upload_name,
+)
+from simulate.services.hosted_sandbox import (
+    E2BSandboxRuntimeProvider,
+    SandboxLaunchSpec,
+    SandboxRuntimeProvider,
+    get_sandbox_provider,
+)
+from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
+
+logger = structlog.get_logger(__name__)
+
+Status = HarnessAgentVersionRuntime.PreflightStatus
+Trigger = HarnessAgentVersionRuntime.Trigger
+SourceKind = HarnessAgentVersionRuntime.SourceKind
+
+ENTRYPOINT = (
+    "python -m fi.alk.harness.hosted_authoring_entrypoint /work/job.json "
+    f"--source /work/source --output {READING_DIR}"
+)
+READ_ARGS = "--read-agent-only"
+# The "find the agents" command is settled on the agent-learning-kit side after the
+# reading; this is the one place it changes.
+SCAN_ARGS = "--find-agents"
+PROFILE_PATH = "/work/provider-import-profile.json"
+PROFILE_ARGS = f"--provider-profile-cache {PROFILE_PATH}"
+PROFILE_KINDS = (SourceKind.PROVIDER, SourceKind.PHONE, SourceKind.LIVEKIT)
+SECRETS_PATH = "/run/futureagi/secrets.json"
+SIMULATOR_SECRETS_PATH = "/run/futureagi/simulator-secrets.json"
+COST_FILE = f"{READING_DIR}/cost.json"
+COST_MAX_BYTES = 1_048_576
+_OUTPUT_TAIL = 2000
+_PREPARE_TIMEOUT = 120
+_SANDBOX_OVERHEAD_SECONDS = 600
+_ALK_READING_MARGIN_SECONDS = 300
+_COLLECT_SECONDS = 120
+# A crashed reading that left no failure file; the next attempt may succeed.
+CRASHED = "agent_reading_crashed"
+# The reading finished but not with the files agreed on; retried as well.
+INVALID = "agent_reading_invalid"
+_READING_MATERIAL = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "ALK_HARNESS_WORKERS_AT_ONCE",
+        "CLAUDE_CODE_USE_VERTEX",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ReadOutcome:
+    """What one reading left on the version: its document stored, or why not."""
+
+    status: str
+    code: str = ""
+    message: str = ""
+    retryable: bool = False
+    spend: dict[str, Any] | None = None
+    commit_sha: str = ""
+
+
+@dataclass(frozen=True)
+class SandboxRun:
+    exit_code: int
+    output: str
+    sandbox_id: str
+    sandbox: Any = field(repr=False)
+    full_output: str = ""
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    secret_values: tuple[str, ...] = ()
+
+
+def _provider() -> SandboxRuntimeProvider:
+    return get_sandbox_provider()
+
+
+def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
+    simulator_env = _platform_simulator_material()
+    domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+    if provider.name == "e2b":
+        cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
+    else:
+        cpu_units, memory_mb, disk_gb = 2, 4096, 10
+    timeout = min(
+        int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
+        READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
+    )
+    spec = SandboxLaunchSpec(
+        cpu_units=cpu_units,
+        memory_mb=memory_mb,
+        disk_gb=disk_gb,
+        ttl_seconds=max(600, timeout + 300),
+        os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
+        labels=labels,
+        allowed_domains=tuple(sorted(domains)),
+    )
+    material = {
+        **{
+            name: value
+            for name, value in simulator_env.items()
+            if name in _READING_MATERIAL
+        },
+        "HARNESS_OBSERVABILITY": "off",
+    }
+    env = {
+        **material,
+        "PATH": _CHAT_RUNTIME_PATH,
+        "ALK_READING_MAX_DURATION_SECONDS": str(
+            max(60, timeout - _ALK_READING_MARGIN_SECONDS - _COLLECT_SECONDS)
+        ),
+        "ALK_READING_MAX_MODEL_CALLS": str(
+            int(getattr(settings, "ALK_HOSTED_READING_MAX_MODEL_CALLS", 60))
+        ),
+    }
+    return spec, env, material, timeout
+
+
+@contextmanager
+def _sandbox(
+    source_archive: bytes,
+    job_document: Mapping[str, Any],
+    labels,
+    files: Mapping[str, bytes] | None = None,
+):
+    """A sandbox with the source and job document in place, deleted on the way out."""
+    provider = _provider()
+    spec, env, material, timeout = _launch_spec(provider, labels)
+    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    try:
+        sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
+        sandbox.fs.upload_file(
+            json.dumps(job_document, sort_keys=True, separators=(",", ":")).encode(),
+            "/work/job.json",
+        )
+        sandbox.fs.upload_file(b"{}", SECRETS_PATH)
+        sandbox.fs.upload_file(
+            json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+            SIMULATOR_SECRETS_PATH,
+        )
+        for path, body in (files or {}).items():
+            sandbox.fs.upload_file(body, path)
+        overlay = _alk_source_overlay()
+        if overlay is not None:
+            sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
+            env = {**env, "PYTHONPATH": "/work/alk-src"}
+        prepared = sandbox.process.exec(
+            (
+                "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src"
+                " && rm /work/alk-src.tar.gz && "
+                if overlay is not None
+                else ""
+            )
+            + "tar -xzf /work/source.tar.gz -C /work && rm /work/source.tar.gz && "
+            "chown -R svc-control:svc-control /work/source && "
+            "chmod -R a-w /work/source && "
+            f"chmod 0600 /work/job.json {SECRETS_PATH} {SIMULATOR_SECRETS_PATH}",
+            timeout=_PREPARE_TIMEOUT,
+        )
+        if prepared.exit_code:
+            logger.warning(
+                "reading_source_prepare_failed",
+                exit_code=prepared.exit_code,
+                output_tail=str(prepared.result or "")[-500:],
+            )
+            raise HostedHarnessError(
+                "reading_source_prepare_failed",
+                "The source couldn't be prepared for reading. Try again.",
+                status_code=502,
+                retryable=True,
+            )
+        yield sandbox, env, timeout
+    finally:
+        try:
+            provider.delete(sandbox, timeout=120, wait=True)
+        except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
+            logger.warning(
+                "reading_sandbox_not_deleted", sandbox=str(sandbox.id), exc_info=True
+            )
+
+
+def run_reading(
+    source_archive: bytes,
+    job_document: Mapping[str, Any],
+    *,
+    args: str,
+    labels: dict[str, str],
+    collect: Callable[[SandboxRun], Any],
+    files: Mapping[str, bytes] | None = None,
+) -> Any:
+    """Run one reading command in a fresh sandbox and hand its files to ``collect``
+    before the sandbox goes away."""
+    with _sandbox(source_archive, job_document, labels, files) as (
+        sandbox,
+        env,
+        timeout,
+    ):
+        started_at = timezone.now()
+        run = sandbox.process.exec(
+            f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}", env=env, timeout=timeout
+        )
+        finished_at = timezone.now()
+        raw_output = str(run.result or "")
+        return collect(
+            SandboxRun(
+                exit_code=int(run.exit_code or 0),
+                output=raw_output[-_OUTPUT_TAIL:],
+                sandbox_id=str(sandbox.id),
+                sandbox=sandbox,
+                full_output=raw_output,
+                started_at=started_at,
+                finished_at=finished_at,
+                secret_values=redaction_values(env),
+            )
+        )
+
+
+def _persist_reading_diagnostics(
+    run: SandboxRun,
+    *,
+    scope: str,
+    organization_id: Any,
+    resource_id: Any,
+) -> dict[str, Any] | None:
+    """Best-effort redacted S3 capture of an ephemeral reading/scan sandbox run."""
+    try:
+        return persist_ephemeral_diagnostics(
+            scope=scope,
+            organization_id=organization_id,
+            resource_id=resource_id,
+            sandbox_id=run.sandbox_id,
+            entrypoint_log=run.full_output or run.output or "",
+            exit_code=run.exit_code,
+            command_status="finished" if run.exit_code == 0 else "failed",
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            cleaned_at=None,
+            secret_values=run.secret_values,
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_diagnostics_not_persisted",
+            scope=scope,
+            resource_id=str(resource_id),
+            exc_info=True,
+        )
+        return None
+
+
+def _save_runtime_diagnostics(
+    runtime_id: UUID, diagnostics_meta: dict[str, Any] | None
+) -> None:
+    if not diagnostics_meta:
+        return
+    try:
+        with transaction.atomic():
+            locked = (
+                HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+                .only("id", "preflight_report")
+                .filter(id=runtime_id)
+                .first()
+            )
+            if locked is None:
+                return
+            report = dict(locked.preflight_report or {})
+            report["_diagnostics"] = diagnostics_meta
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
+                preflight_report=report, updated_at=timezone.now()
+            )
+    except Exception:  # noqa: BLE001 - diagnostics metadata save is fail-open
+        logger.warning(
+            "runtime_diagnostics_metadata_not_saved",
+            runtime_id=str(runtime_id),
+            exc_info=True,
+        )
+
+
+def _spend(sandbox) -> dict[str, Any] | None:
+    from simulate.services.agent_reading import _json_object
+
+    try:
+        return _json_object(sandbox, COST_FILE, COST_MAX_BYTES)
+    except ReadingResultInvalid as exc:
+        if exc.code != "reading_file_missing":
+            logger.warning(
+                "agent_reading_spend_unreadable",
+                sandbox_id=str(sandbox.id),
+                code=exc.code,
+                exc_info=True,
+            )
+        return None
+
+
+def _crashed(run: SandboxRun) -> dict[str, Any]:
+    logger.warning(
+        "agent_reading_crashed",
+        exit_code=run.exit_code,
+        output_chars=len(run.output or ""),
+    )
+    return {
+        "domain": "agent",
+        "stage": "understanding_agent",
+        "code": CRASHED,
+        "message": "Reading the agent stopped before it finished. Try again.",
+        "retryable": True,
+        "details": {"exit_code": run.exit_code},
+    }
+
+
+def _invalid(error: ReadingResultInvalid) -> dict[str, Any]:
+    return {
+        "domain": "agent",
+        "stage": "understanding_agent",
+        "code": INVALID,
+        "message": f"{error.code}: {error.path}",
+        "retryable": True,
+        "details": {"file": error.path, "reason": error.code},
+    }
+
+
+def _job_defaults() -> dict[str, Any]:
+    fields = HarnessJobCreateSerializer().fields
+    return {
+        name: fields[name].run_validation({})
+        for name in ("runtime", "security", "retry")
+    }
+
+
+def _source_document(kind: str, source: Mapping[str, Any], access: Mapping[str, Any]):
+    if kind in PROFILE_KINDS:
+        return {"kind": "provider", "visibility": "public"}
+    if kind == SourceKind.ARCHIVE:
+        return {
+            "kind": "archive",
+            "archive_artifact_id": source.get("archive_artifact_id"),
+        }
+    document = {
+        "kind": "github",
+        "repository": source.get("repository"),
+        "visibility": access.get("visibility") or "public",
+    }
+    for name in ("ref", "commit_sha", "subfolder"):
+        if source.get(name):
+            document[name] = source[name]
+    if access.get("installation_id"):
+        document["installation_id"] = str(access["installation_id"])
+    return document
+
+
+def reading_job_document(
+    definition: AgentDefinition, runtime: HarnessAgentVersionRuntime
+) -> dict[str, Any]:
+    """The job a reading runs on: the version's source and settings, credential
+    names only, the same shape a build's job carries."""
+    from simulate.services.harness_agent_versions import version_credential_names
+
+    payload = runtime.agent_payload or {}
+    names = version_credential_names(runtime)
+    agent = {
+        "connector": str(payload.get("connector") or "auto"),
+        "config": dict(payload.get("config") or {}),
+        "secret_refs": {name: agent_version_secret_ref(name) for name in names},
+    }
+    for name in ("mode", "call_direction"):
+        if payload.get(name):
+            agent[name] = payload[name]
+    agent = hosted_reading_agent(runtime, agent)
+    metadata = {
+        "name": definition.agent_name,
+        "agent_name": definition.agent_name,
+        "authoring_key": definition.agent_name,
+        "generic_harness_v1": True,
+        "environment_value_names": sorted(name.upper() for name in names),
+        "agent_definition_id": str(definition.id),
+        "agent_version_id": str(runtime.agent_version_id),
+        "reading": "agent",
+    }
+    offered = _offered_evals(runtime)
+    if offered:
+        metadata["available_evals"] = offered
+    return {
+        "schema_version": "futureagi.harness-job.v1",
+        "job_id": str(runtime.agent_version_id),
+        "run_id": str(uuid4()),
+        "execution": "hosted",
+        "source": _source_document(
+            runtime.source_kind,
+            runtime.source or {},
+            payload.get("source_access") or {},
+        ),
+        "agent": agent,
+        "scenario_count": 1,
+        **_job_defaults(),
+        "metadata": metadata,
+    }
+
+
+def _offered_evals(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:
+    """The evals a fresh build of this version is offered, so the reading it seeds
+    from was made from the same list."""
+    from simulate.services.harness_evals import briefing_evals
+
+    try:
+        return briefing_evals(runtime.organization, runtime.workspace)
+    except Exception:  # noqa: BLE001 - a catalogue never fails a reading
+        logger.exception(
+            "agent_reading_eval_catalogue_failed",
+            agent_version_id=str(runtime.agent_version_id),
+        )
+        return []
+
+
+def scan_job_document(scan: AgentScan) -> dict[str, Any]:
+    source = scan.source or {}
+    kind = SourceKind.ARCHIVE if source.get("kind") == "archive" else SourceKind.GITHUB
+    folder = (
+        stored_upload_name(scan.organization_id, source.get("archive_artifact_id"))
+        if kind == SourceKind.ARCHIVE
+        else None
+    )
+    name = str(source.get("repository") or folder or "upload")
+    return {
+        "schema_version": "futureagi.harness-job.v1",
+        "job_id": str(scan.id),
+        "run_id": str(uuid4()),
+        "execution": "hosted",
+        "source": _source_document(kind, source, source),
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "scenario_count": 1,
+        **_job_defaults(),
+        "metadata": {
+            "name": name,
+            **({"agent_name": folder} if folder else {}),
+            "generic_harness_v1": True,
+            "environment_value_names": [],
+            "reading": "scan",
+        },
+    }
+
+
+def version_source(runtime: HarnessAgentVersionRuntime) -> dict[str, Any]:
+    """The source as the acquirer reads it: identity plus how it is reached."""
+    access = (runtime.agent_payload or {}).get("source_access") or {}
+    return {
+        "kind": str(runtime.source_kind),
+        **{name: value for name, value in (runtime.source or {}).items() if value},
+        **{
+            name: access[name]
+            for name in ("visibility", "installation_id")
+            if access.get(name)
+        },
+    }
+
+
+def _channel(document: Mapping[str, Any]) -> str:
+    Types = AgentDefinition.AgentTypeChoices
+    return Types.VOICE if document.get("type") == "voice" else Types.TEXT
+
+
+def _first_reading(runtime: HarnessAgentVersionRuntime) -> bool:
+    return runtime.trigger == Trigger.CONNECT or runtime.parent_id is None
+
+
+def read_version(
+    version_id: UUID | str,
+    *,
+    document_only: bool = False,
+    check_id: str | None = None,
+) -> ReadOutcome:
+    """Read one version's agent in the sandbox and store what it found. A refusal
+    or a channel change fails the version for good; anything the next attempt may
+    outlive is raised for the caller to retry. With ``document_only`` the reading
+    only stores the document of a version that has none, whatever its check says,
+    and decides nothing about the version; it gives a connected agent its type unless
+    a document of another type is stored for it or it has run calls. ``check_id`` names the
+    check the reading is part of, the same on every attempt of it; the charge is
+    keyed by it. A call without one is a check of its own, under a new id, so a
+    reading is never charged by its version alone."""
+    check_id = check_id or str(uuid4())
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.select_related(
+            "agent_definition", "organization", "workspace"
+        )
+        .defer("credential_blob")
+        .filter(agent_version__id=version_id)
+        .first()
+    )
+    if runtime is None:
+        return ReadOutcome("skipped", code="not_pending")
+    if document_only:
+        if _has_document(runtime.agent_version_id):
+            return ReadOutcome("skipped", code="already_stored")
+    elif runtime.preflight_status != Status.PENDING:
+        return ReadOutcome("skipped", code="not_pending")
+    definition = runtime.agent_definition
+    try:
+        require_harness_authoring(str(runtime.organization_id))
+    except HostedHarnessError as exc:
+        return ReadOutcome("failed", code=exc.code, message=exc.message)
+    source_archive, _commit = acquire_source_archive(
+        runtime.organization_id,
+        runtime.workspace_id,
+        version_source(runtime),
+        label=str(version_id),
+    )
+    labels = {
+        "futureagi.agent_version": str(version_id),
+        "futureagi.reading": "agent",
+    }
+
+    job_document = reading_job_document(definition, runtime)
+
+    def _collect_with_diagnostics(run: SandboxRun):
+        meta = _persist_reading_diagnostics(
+            run,
+            scope="connect",
+            organization_id=runtime.organization_id,
+            resource_id=runtime.agent_version_id,
+        )
+        _save_runtime_diagnostics(runtime.id, meta)
+        return _collected(run)
+
+    failure, agent, contract, spend = run_reading(
+        source_archive,
+        job_document,
+        args=READ_ARGS,
+        labels=labels,
+        collect=_collect_with_diagnostics,
+    )
+    _bill(runtime, job_document["run_id"], spend, check_id=check_id)
+    if failure is not None:
+        return ReadOutcome(
+            "failed",
+            code=str(failure["code"]),
+            message=str(failure["message"])[:2000],
+            retryable=bool(failure["retryable"]),
+            spend=spend,
+        )
+    return _store_reading(
+        runtime, definition, agent, contract, spend, document_only=document_only
+    )
+
+
+def _collected(
+    run: SandboxRun,
+) -> tuple[dict | None, dict | None, dict | None, dict | None]:
+    try:
+        reading = collect_reading(run.sandbox)
+    except ReadingResultInvalid as error:
+        failure = _crashed(run) if run.exit_code else _invalid(error)
+        return failure, None, None, _spend(run.sandbox)
+    if reading.failure is not None:
+        return reading.failure, None, None, _spend(run.sandbox)
+    if run.exit_code:
+        return _crashed(run), None, None, _spend(run.sandbox)
+    return None, reading.agent, reading.contract, _spend(run.sandbox)
+
+
+def hosted_reading_agent(
+    runtime: HarnessAgentVersionRuntime, agent: dict[str, Any]
+) -> dict[str, Any]:
+    if runtime.source_kind not in PROFILE_KINDS:
+        return agent
+    config = dict(agent.get("config") or {})
+    source = runtime.source or {}
+    connector = str(agent.get("connector") or "")
+    if connector in ("", "auto"):
+        connector = str(source.get("provider") or runtime.source_kind)
+    if runtime.source_kind == SourceKind.PROVIDER:
+        key = "assistant_id" if connector == "vapi" else "agent_id"
+        config[key] = str(
+            config.get(key)
+            or config.get("assistant_id")
+            or source.get("assistant_id")
+            or ""
+        )
+    elif not str(config.get("target_system_prompt") or "").strip():
+        config["target_system_prompt"] = str(
+            runtime.agent_version.description or ""
+        ).strip()
+    return {
+        **agent,
+        "connector": connector,
+        "mode": agent.get("mode") or "connect_only",
+        "config": config,
+    }
+
+
+def _pinned_profile(runtime: HarnessAgentVersionRuntime) -> bytes | None:
+    from simulate.services.configured_agent import (
+        CONFIGURED_KINDS,
+        ensure_configured_document,
+    )
+    from simulate.services.provider_profile import (
+        PLATFORM_SDK_VERSION,
+        profile_bytes_for_version,
+        profile_document,
+        profile_for_version,
+    )
+
+    version = runtime.agent_version
+    if runtime.source_kind in CONFIGURED_KINDS:
+        ensure_configured_document(version.id)
+        return None
+    if not _has_document(version.id):
+        profile = profile_for_version(version)
+        if profile is None:
+            return None
+        try:
+            store_agent(
+                agent_version_id=version.id,
+                agent=profile_document(
+                    str(profile.get("provider") or ""),
+                    str(profile.get("source_target_id") or ""),
+                    profile,
+                    modality=str(profile.get("modality") or "voice"),
+                ),
+                sdk_version=PLATFORM_SDK_VERSION,
+                origin=AgentVersionSetup.Origin.READING,
+            )
+        except AgentStoreError as exc:
+            logger.warning(
+                "provider_profile_not_pinned",
+                agent_version_id=str(version.id),
+                code=exc.code,
+            )
+    return profile_bytes_for_version(version)
+
+
+def _of_environment(environment_id: UUID | str, version_id: UUID | str) -> bool:
+    from simulate.services.harness_versioning.read import version_in_scope
+
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=environment_id)
+        .only("organization", "workspace")
+        .first()
+    )
+    return job is not None and version_in_scope(job, version_id)
+
+
+def read_version_contract(
+    version_id: UUID | str,
+    *,
+    check_id: str | None = None,
+    environment_id: UUID | str | None = None,
+) -> ReadOutcome:
+    """Read a version's agent into its stored contract. With ``environment_id``, only
+    a version of that environment's organization and workspace is read."""
+    from simulate.services.agent_contracts import (
+        has_reading_record,
+        read_contract,
+        version_contract_key,
+    )
+
+    if environment_id is not None and not _of_environment(environment_id, version_id):
+        return ReadOutcome("skipped", code="not_found")
+    check_id = check_id or str(uuid4())
+    stored_key = version_contract_key(UUID(str(version_id)))
+    if stored_key and has_reading_record(read_contract(stored_key)):
+        return ReadOutcome("skipped", code="already_stored")
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.select_related(
+            "agent_definition", "agent_version", "organization", "workspace"
+        )
+        .defer("credential_blob")
+        .filter(agent_version__id=version_id)
+        .first()
+    )
+    if runtime is None:
+        return ReadOutcome("skipped", code="not_found")
+    try:
+        require_harness_authoring(str(runtime.organization_id))
+    except HostedHarnessError as exc:
+        return ReadOutcome("failed", code=exc.code, message=exc.message)
+    hosted = runtime.source_kind in PROFILE_KINDS
+    files: dict[str, bytes] = {}
+    args = READ_ARGS
+    if hosted:
+        profile = _pinned_profile(runtime)
+        if runtime.source_kind == SourceKind.PROVIDER:
+            if profile is None:
+                return ReadOutcome(
+                    "failed",
+                    code="provider_profile_unavailable",
+                    message="The provider's definition of this agent couldn't be read. Try again.",
+                    retryable=True,
+                )
+            files[PROFILE_PATH] = profile
+            args = f"{READ_ARGS} {PROFILE_ARGS}"
+    source_archive, commit_sha = acquire_source_archive(
+        runtime.organization_id,
+        runtime.workspace_id,
+        {"kind": "provider"} if hosted else version_source(runtime),
+        label=str(version_id),
+    )
+    job_document = reading_job_document(runtime.agent_definition, runtime)
+    source = job_document["source"]
+    if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
+        job_document["source"] = {**source, "commit_sha": commit_sha}
+
+    def _collect_contract_with_diagnostics(run: SandboxRun):
+        meta = _persist_reading_diagnostics(
+            run,
+            scope="connect",
+            organization_id=runtime.organization_id,
+            resource_id=runtime.agent_version_id,
+        )
+        _save_runtime_diagnostics(runtime.id, meta)
+        return _collected(run)
+
+    failure, agent, contract, spend = run_reading(
+        source_archive,
+        job_document,
+        args=args,
+        labels={
+            "futureagi.agent_version": str(version_id),
+            "futureagi.reading": "design",
+        },
+        collect=_collect_contract_with_diagnostics,
+        files=files,
+    )
+    _bill(runtime, job_document["run_id"], spend, check_id=check_id)
+    if failure is not None:
+        return ReadOutcome(
+            "failed",
+            code=str(failure["code"]),
+            message=str(failure["message"])[:2000],
+            retryable=bool(failure["retryable"]),
+            spend=spend,
+        )
+    outcome = _store_contract_reading(
+        runtime, runtime.agent_definition, agent, contract, spend
+    )
+    return replace(outcome, commit_sha=commit_sha or "")
+
+
+def _store_contract_reading(
+    runtime: HarnessAgentVersionRuntime,
+    definition: AgentDefinition,
+    agent: dict[str, Any],
+    contract: dict[str, Any],
+    spend: dict[str, Any] | None,
+) -> ReadOutcome:
+    if runtime.source_kind not in PROFILE_KINDS and not _has_document(
+        runtime.agent_version_id
+    ):
+        return _store_reading(
+            runtime, definition, agent, contract, spend, document_only=True
+        )
+    from simulate.services.agent_contracts import stored_read_contract
+
+    with transaction.atomic():
+        list(
+            HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+            .filter(id=runtime.id)
+            .values_list("id", flat=True)
+        )
+        if stored_read_contract(runtime.agent_version_id) is not None:
+            logger.info(
+                "agent_contract_kept",
+                agent_version_id=str(runtime.agent_version_id),
+                source_kind=str(runtime.source_kind),
+            )
+            return ReadOutcome("stored", spend=spend)
+        if not store_version_contract(
+            organization_id=runtime.organization_id,
+            agent_version_id=runtime.agent_version_id,
+            contract=contract,
+            replace=True,
+        ):
+            return _contract_not_stored(spend)
+    logger.info(
+        "agent_contract_read",
+        agent_version_id=str(runtime.agent_version_id),
+        source_kind=str(runtime.source_kind),
+    )
+    return ReadOutcome("stored", spend=spend)
+
+
+def _contract_not_stored(spend: dict[str, Any] | None) -> ReadOutcome:
+    return ReadOutcome(
+        "failed",
+        code="agent_contract_not_stored",
+        message="The agent's design couldn't be kept. Try again.",
+        retryable=True,
+        spend=spend,
+    )
+
+
+def _bill(
+    runtime: HarnessAgentVersionRuntime,
+    run_id: str,
+    spend: dict[str, Any] | None,
+    *,
+    check_id: str | None = None,
+) -> None:
+    if not spend:
+        return
+    try:
+        record_agent_reading_usage(
+            organization_id=runtime.organization_id,
+            workspace_id=runtime.workspace_id,
+            subject_id=runtime.agent_version_id,
+            run_id=run_id,
+            purpose="agent",
+            spend=spend,
+            check_id=check_id,
+        )
+    except Exception:  # noqa: BLE001 - a pricing gap never loses the reading
+        logger.exception(
+            "agent_reading_not_billed", agent_version_id=str(runtime.agent_version_id)
+        )
+
+
+def _unwrap(agent: Mapping[str, Any]) -> tuple[dict[str, Any], str] | None:
+    """The document and SDK version from ``agent.json``, in the callback's shape."""
+    document, sdk_version = agent.get("agent"), agent.get("sdk_version")
+    if isinstance(document, dict) and isinstance(sdk_version, str) and sdk_version:
+        return document, sdk_version
+    return None
+
+
+def _store_reading(
+    runtime: HarnessAgentVersionRuntime,
+    definition: AgentDefinition,
+    agent: dict[str, Any],
+    contract: dict[str, Any],
+    spend: dict[str, Any] | None,
+    *,
+    document_only: bool = False,
+) -> ReadOutcome:
+    from simulate.services.harness_agent_versions import (
+        agent_type_fixed,
+        set_agent_type,
+    )
+
+    unwrapped = _unwrap(agent)
+    if unwrapped is None:
+        return ReadOutcome(
+            "failed",
+            code=INVALID,
+            message="agent.json is not {sdk_version, agent}",
+            retryable=True,
+            spend=spend,
+        )
+    document, sdk_version = unwrapped
+    expected = str((runtime.source or {}).get("subfolder") or "")
+    echoed = ((document.get("extension") or {}).get("source") or {}).get(
+        "subfolder"
+    ) or ""
+    if echoed != expected:
+        return ReadOutcome(
+            "failed",
+            code="subfolder_ignored",
+            message=(
+                f"the reading was asked for folder {expected!r} but read "
+                + (repr(echoed) if echoed else "the repository root")
+            ),
+            spend=spend,
+        )
+    channel = _channel(document)
+    with transaction.atomic():
+        locked = (
+            HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+            .defer("credential_blob")
+            .get(id=runtime.id)
+        )
+        if not document_only and locked.preflight_status != Status.PENDING:
+            return ReadOutcome("skipped", code="not_pending", spend=spend)
+        current = AgentDefinition.no_workspace_objects.get(id=definition.id)
+        if document_only:
+            if _connected(locked) and not agent_type_fixed(definition.id, channel):
+                set_agent_type(definition.id, channel, [locked.agent_version_id])
+        elif _first_reading(locked) or not _agent_read_before(definition.id):
+            set_agent_type(definition.id, channel, [locked.agent_version_id])
+        elif current.agent_type != channel:
+            message = (
+                "This version is a "
+                f"{'voice' if channel == AgentDefinition.AgentTypeChoices.VOICE else 'chat'}"
+                " agent; the agent was connected as "
+                f"{'voice' if current.agent_type == AgentDefinition.AgentTypeChoices.VOICE else 'chat'}"
+            )
+            store_setup_failure(
+                agent_version_id=locked.agent_version_id,
+                code="channel_changed",
+                message=message,
+            )
+            return ReadOutcome(
+                "failed", code="channel_changed", message=message, spend=spend
+            )
+        try:
+            store_agent(
+                agent_version_id=locked.agent_version_id,
+                agent=document,
+                sdk_version=sdk_version,
+                origin=AgentVersionSetup.Origin.READING,
+            )
+        except AgentStoreError as exc:
+            return ReadOutcome(
+                "failed",
+                code=exc.code,
+                message="the reading's document could not be stored",
+                retryable=exc.code not in ("agent_invalid", "agent_too_large"),
+                spend=spend,
+            )
+        _store_required_names(locked, contract)
+    if not _keep_contract(runtime, contract) and document_only:
+        return _contract_not_stored(spend)
+    logger.info(
+        "agent_reading_stored",
+        agent_version_id=str(runtime.agent_version_id),
+        agent_definition_id=str(definition.id),
+        channel=channel,
+        tools=len(document.get("tools") or []),
+    )
+    return ReadOutcome("stored", spend=spend)
+
+
+def _keep_contract(
+    runtime: HarnessAgentVersionRuntime, contract: dict[str, Any]
+) -> bool:
+    from simulate.services.agent_contracts import version_contract_key
+
+    if store_version_contract(
+        organization_id=runtime.organization_id,
+        agent_version_id=runtime.agent_version_id,
+        contract=contract,
+    ) or version_contract_key(runtime.agent_version_id):
+        return True
+    logger.warning(
+        "agent_reading_contract_not_stored",
+        agent_version_id=str(runtime.agent_version_id),
+    )
+    return False
+
+
+def _store_required_names(
+    locked: HarnessAgentVersionRuntime, contract: dict[str, Any]
+) -> None:
+    """Write the names the reading says the agent needs onto its version, on the row the
+    store step holds locked, so a run warns of each one that has no value."""
+    from simulate.services.harness_agent_versions import (
+        NoAnswer,
+        merge_required_names,
+        reading_required_names,
+    )
+
+    # Storing the document may have saved the payload (the prompt's own mark comes off),
+    # so it is read again under the lock already held.
+    locked.refresh_from_db(
+        fields=["agent_payload", "required_variable_names", "preflight_status"]
+    )
+    names = reading_required_names(contract, locked.agent_payload or {})
+    if isinstance(names, NoAnswer):
+        # No answer writes nothing: null stays null, a parent's copy stays marked as one.
+        log = logger.warning if names is NoAnswer.UNREADABLE else logger.info
+        log(
+            f"required_names_{names.value}",
+            agent_version_id=str(locked.agent_version_id),
+        )
+        return
+    required, own_payload = merge_required_names(
+        locked.required_variable_names,
+        locked.agent_payload,
+        names,
+        pending=locked.preflight_status == Status.PENDING,
+    )
+    changes: dict[str, Any] = {
+        "required_variable_names": required,
+        "updated_at": timezone.now(),
+    }
+    if own_payload is not None:
+        changes["agent_payload"] = own_payload
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
+        **changes
+    )
+
+
+def _has_document(agent_version_id: UUID) -> bool:
+    return AgentVersionSetup.no_workspace_objects.filter(
+        agent_version_id=agent_version_id,
+        status=AgentVersionSetup.Status.STORED,
+    ).exists()
+
+
+def _connected(runtime: HarnessAgentVersionRuntime) -> bool:
+    from simulate.services.harness_agent_versions import CONNECTED_OWNER
+
+    return (runtime.agent_payload or {}).get("definition_owner") == CONNECTED_OWNER
+
+
+def _agent_read_before(definition_id: UUID) -> bool:
+    return AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition_id,
+        status=AgentVersionSetup.Status.STORED,
+    ).exists()
+
+
+def scan_source(scan_id: UUID | str) -> None:
+    """Find the agents in a scan's source and keep the list on the scan. Anything the
+    next attempt may outlive is raised for the caller to retry."""
+    scan = AgentScan.no_workspace_objects.select_related("organization").get(id=scan_id)
+    if scan.status not in (AgentScan.Status.PENDING, AgentScan.Status.RUNNING):
+        return
+    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+        status=AgentScan.Status.RUNNING, started_at=timezone.now()
+    )
+    try:
+        require_harness_authoring(str(scan.organization_id))
+        source = dict(scan.source or {})
+        if source.get("kind") == "github" and not source.get("commit_sha"):
+            from simulate.services.agent_versions import branch_head_of
+
+            source["commit_sha"] = branch_head_of(
+                scan.organization_id, scan.workspace_id, source
+            )
+        source_archive, commit = acquire_source_archive(
+            scan.organization_id, scan.workspace_id, source, label=f"scan-{scan.id}"
+        )
+    except HostedHarnessError as exc:
+        if exc.retryable:
+            raise
+        _finish_scan(scan, AgentScan.Status.FAILED, failure=_platform_failure(exc))
+        return
+    if commit:
+        source["commit_sha"] = commit
+        AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
+    scan.source = source
+
+    captured_diagnostics: list[dict[str, Any] | None] = [None]
+
+    def collect(run: SandboxRun):
+        captured_diagnostics[0] = _persist_reading_diagnostics(
+            run,
+            scope="scan",
+            organization_id=scan.organization_id,
+            resource_id=scan.id,
+        )
+        try:
+            found = collect_scan(run.sandbox)
+        except ReadingResultInvalid as error:
+            return (
+                (_crashed(run) if run.exit_code else _invalid(error)),
+                None,
+                _spend(run.sandbox),
+            )
+        if found.failure is not None:
+            return found.failure, None, _spend(run.sandbox)
+        if run.exit_code:
+            return _crashed(run), None, _spend(run.sandbox)
+        return None, found.scan, _spend(run.sandbox)
+
+    job_document = scan_job_document(scan)
+    failure, report, spend = run_reading(
+        source_archive,
+        job_document,
+        args=SCAN_ARGS,
+        labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
+        collect=collect,
+    )
+    diagnostics_meta = captured_diagnostics[0]
+    if spend:
+        try:
+            record_agent_reading_usage(
+                organization_id=scan.organization_id,
+                workspace_id=scan.workspace_id,
+                subject_id=scan.id,
+                run_id=job_document["run_id"],
+                purpose="scan",
+                spend=spend,
+            )
+        except Exception:  # noqa: BLE001 - a pricing gap never loses the scan
+            logger.exception("agent_scan_not_billed", scan_id=str(scan.id))
+    if failure is not None:
+        failed_report = (
+            {"_diagnostics": diagnostics_meta} if diagnostics_meta is not None else None
+        )
+        _finish_scan(
+            scan, AgentScan.Status.FAILED, report=failed_report, failure=failure
+        )
+        return
+    status = {
+        "found": AgentScan.Status.FOUND,
+        "none": AgentScan.Status.NONE,
+        "error": AgentScan.Status.ERROR,
+    }[str(report["status"])]
+    stored_report = (
+        {**report, "_diagnostics": diagnostics_meta}
+        if diagnostics_meta is not None
+        else report
+    )
+    _finish_scan(scan, status, report=stored_report)
+
+
+SCAN_UNAVAILABLE = "scan_unavailable"
+SCAN_TIMED_OUT = "scan_timed_out"
+
+
+def fail_scan(
+    scan_id: UUID | str,
+    *,
+    code: str = SCAN_UNAVAILABLE,
+    error: HostedHarnessError | None = None,
+) -> bool:
+    """Mark a scan that can no longer finish as failed, saying why when the last
+    attempt's ``error`` does. A finished scan is left alone. Returns whether this
+    call failed it."""
+    now = timezone.now()
+    failure = (
+        _platform_failure(error)
+        if error is not None
+        else {
+            "domain": "environment",
+            "stage": "acquiring_source",
+            "code": code,
+            "message": "We couldn't read this source. Try again.",
+            "retryable": True,
+            "details": {},
+        }
+    )
+    failed = AgentScan.no_workspace_objects.filter(
+        id=scan_id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure=failure,
+        finished_at=now,
+        updated_at=now,
+    )
+    if failed:
+        logger.warning(
+            "agent_scan_abandoned", scan_id=str(scan_id), code=failure["code"]
+        )
+    return bool(failed)
+
+
+def expire_stale_scan(scan: AgentScan) -> AgentScan:
+    """The scan as it stands, failed when it has run past every attempt it has, as
+    a worker that died never finishes it."""
+    from simulate.tasks.agent_scans import SCAN_DEADLINE_SECONDS
+
+    if scan.status not in (
+        AgentScan.Status.PENDING,
+        AgentScan.Status.RUNNING,
+    ) or scan.created_at > timezone.now() - timedelta(seconds=SCAN_DEADLINE_SECONDS):
+        return scan
+    if fail_scan(scan.id, code=SCAN_TIMED_OUT):
+        scan.refresh_from_db()
+    return scan
+
+
+def _platform_failure(exc: HostedHarnessError) -> dict[str, Any]:
+    return {
+        "domain": "environment",
+        "stage": "acquiring_source",
+        "code": exc.code,
+        "message": exc.message,
+        "retryable": exc.retryable,
+        "details": dict(exc.details or {}),
+    }
+
+
+def _finish_scan(scan: AgentScan, status: str, *, report=None, failure=None) -> None:
+    AgentScan.no_workspace_objects.filter(id=scan.id).update(
+        status=status,
+        report=report,
+        failure=failure,
+        finished_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
+    logger.info(
+        "agent_scan_finished",
+        scan_id=str(scan.id),
+        status=status,
+        agents=len((report or {}).get("agents") or []),
+        code=(failure or {}).get("code"),
+    )

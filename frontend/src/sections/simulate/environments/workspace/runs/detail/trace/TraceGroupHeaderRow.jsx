@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
-import { alpha } from "@mui/material/styles";
 import {
   Box,
+  Checkbox,
   Stack,
   Typography,
   TableCell,
@@ -10,26 +10,143 @@ import {
 
 import Iconify from "src/components/iconify";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
-import { BUILD_TONES } from "../../../../buildEnvironment/buildTones";
-import { HEAD_ROW_PX, isBad } from "./traceTable.constants";
+import {
+  GROUP_METRIC_COLUMNS,
+  HEAD_ROW_PX,
+  evalGrading,
+  isBad,
+  neutralCheckboxSx,
+  pinnedLeftSx,
+} from "./traceTable.constants";
+import { CellSkeleton } from "./traceCells";
 
 const DESC_KEYS = [
   "callDetails",
-  "status",
   "persona",
   "scenario",
+  "situation",
+  "subGoals",
   "idealOutcome",
   "conversationBranch",
 ];
-const rowHover = (t) => {
-  const tint = alpha(
-    t.palette.text.primary,
-    t.palette.mode === "dark" ? 0.04 : 0.025,
+const rowHover = (t) =>
+  `linear-gradient(${t.palette.action.hover}, ${t.palette.action.hover})`;
+
+// A group's figure for one column: the value, red with a warning when bad,
+// over how it was aggregated. A dash when there is none.
+export function GroupMetricValue({
+  value,
+  suffix = "",
+  metric,
+  aggregation = "Avg",
+}) {
+  if (value == null) {
+    return (
+      <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+        -
+      </Typography>
+    );
+  }
+  const bad = metric
+    ? isBad(metric, typeof value === "number" ? value : Number(value))
+    : false;
+  return (
+    <Stack alignItems="flex-start" spacing={0.25}>
+      <Stack direction="row" alignItems="center" spacing={0.5}>
+        {bad && (
+          <Iconify
+            icon="solar:danger-triangle-bold"
+            width={13}
+            sx={{ color: "status.danger.solid", flexShrink: 0 }}
+          />
+        )}
+        <Typography
+          sx={{
+            typography: "s2",
+            fontWeight: "fontWeightSemiBold",
+            fontVariantNumeric: "tabular-nums",
+            color: bad ? "status.danger.fg" : "text.primary",
+          }}
+        >
+          {typeof value === "number"
+            ? value.toLocaleString(undefined, {
+                maximumFractionDigits: 1,
+              })
+            : value}
+          {suffix}
+        </Typography>
+      </Stack>
+      <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+        {aggregation}
+      </Typography>
+    </Stack>
   );
-  return `linear-gradient(${tint}, ${tint})`;
+}
+GroupMetricValue.propTypes = {
+  value: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  suffix: PropTypes.string,
+  metric: PropTypes.string,
+  aggregation: PropTypes.string,
 };
 
-// The collapsible group header: chevron + label + count on the first descriptive
+// A group's mean score for one eval, heat-tinted, over how many calls it
+// averages; a skeleton while grading and a dash when nothing is scored.
+export function GroupEvalMean({ aggregate, grading = false, sx }) {
+  if (!aggregate?.scored)
+    return grading ? (
+      <CellSkeleton />
+    ) : (
+      <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+        -
+      </Typography>
+    );
+  const meanScore = aggregate.scoreSum / aggregate.scored;
+  return (
+    <Box
+      sx={{
+        bgcolor: interpolateColorBasedOnScore(meanScore, 1),
+        color: "text.primary",
+        ...sx,
+      }}
+    >
+      <Typography
+        sx={{
+          typography: "s2",
+          fontWeight: "fontWeightSemiBold",
+          fontVariantNumeric: "tabular-nums",
+          color: "text.primary",
+        }}
+      >
+        {Math.round(meanScore * 100)}%
+      </Typography>
+      <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+        Avg · {aggregate.scored} scored
+      </Typography>
+    </Box>
+  );
+}
+GroupEvalMean.propTypes = {
+  aggregate: PropTypes.shape({
+    scored: PropTypes.number,
+    scoreSum: PropTypes.number,
+  }),
+  grading: PropTypes.bool,
+  sx: PropTypes.object,
+};
+
+// Fills the whole eval cell with the tint.
+const evalFillSx = {
+  position: "absolute",
+  inset: 0,
+  display: "flex",
+  flexDirection: "column",
+  justifyContent: "center",
+  alignItems: "flex-start",
+  px: 2,
+  py: 1.5,
+};
+
+// The collapsible group header: chevron + label on the first descriptive
 // column, a per-column aggregate summary on the rest, and a heat-tinted mean
 // score per eval column. Clicking anywhere toggles the group.
 export default function TraceGroupHeaderRow({
@@ -39,13 +156,17 @@ export default function TraceGroupHeaderRow({
   show,
   showEvals,
   evals,
+  top = HEAD_ROW_PX,
+  loading = false,
+  leadingCell = false,
+  checkbox = null,
 }) {
   // Pinned under the head row while its group's calls scroll past; the next
   // group's row slides over it. Opaque for that, so the hover tint layers over
   // the paper instead of replacing it.
   const cellSx = {
     position: "sticky",
-    top: HEAD_ROW_PX,
+    top,
     zIndex: 2,
     bgcolor: "background.paper",
     borderBottom: "1px solid",
@@ -56,7 +177,10 @@ export default function TraceGroupHeaderRow({
     ".MuiTableRow-root:hover &": { backgroundImage: rowHover },
     // The same column dividers as the head and call rows, so the grid runs
     // unbroken through the group row.
-    "&:not(:first-of-type)": { borderLeft: "1px solid", borderColor: "divider" },
+    "&:not(:first-of-type)": {
+      borderLeft: "1px solid",
+      borderColor: "divider",
+    },
   };
   const numCellSx = { ...cellSx, textAlign: "left" };
 
@@ -66,21 +190,28 @@ export default function TraceGroupHeaderRow({
   const personaCount = uniqueBy((t) => t.persona);
 
   const descSummary = (key) => {
-    if (key === "status") {
-      // The group's calls load a page at a time, so only count once all of
-      // them are here — a partial count would read as the whole group.
-      if (group.rows.length < group.count) return "-";
-      const done = group.rows.filter(
-        (t) => t.executionStatus === "completed",
-      ).length;
-      return `${done}/${group.count} completed`;
-    }
     if (key === "persona")
       return personaCount
         ? `${personaCount} persona${personaCount === 1 ? "" : "s"}`
         : "-";
-    if (key === "scenario")
-      return `${group.count} scenario${group.count === 1 ? "" : "s"}`;
+    // Left empty: a scenario count would repeat the task count (one call per
+    // scenario trial).
+    if (key === "scenario") return null;
+    if (key === "situation")
+      return `${group.count} situation${group.count === 1 ? "" : "s"}`;
+    if (key === "subGoals") {
+      // Counted from the rows here, so only once every call in the group is
+      // on this page: a page's share would read as the whole group's.
+      if (group.rows.length < group.count) return "-";
+      const subGoalCount = new Set(
+        group.rows.flatMap((t) =>
+          (t.subGoalResults || []).map((goal) => goal.name),
+        ),
+      ).size;
+      return subGoalCount
+        ? `${subGoalCount} sub-goal${subGoalCount === 1 ? "" : "s"}`
+        : "-";
+    }
     if (key === "idealOutcome")
       return `${group.count} outcome${group.count === 1 ? "" : "s"}`;
     if (key === "conversationBranch")
@@ -88,50 +219,20 @@ export default function TraceGroupHeaderRow({
     return "-";
   };
 
-  const numCell = (value, suffix = "", metric, aggregation = "Avg") => {
-    const bad = metric
-      ? isBad(metric, typeof value === "number" ? value : Number(value))
-      : false;
-    return (
-      <TableCell sx={numCellSx}>
-        {value == null ? (
-          <Typography sx={{ typography: "s3", color: "text.disabled" }}>
-            -
-          </Typography>
-        ) : (
-          <Stack alignItems="flex-start" spacing={0.25}>
-            <Stack direction="row" alignItems="center" spacing={0.5}>
-              {bad && (
-                <Iconify
-                  icon="solar:danger-triangle-bold"
-                  width={13}
-                  sx={{ color: BUILD_TONES.red, flexShrink: 0 }}
-                />
-              )}
-              <Typography
-                sx={{
-                  typography: "s2",
-                  fontWeight: "fontWeightBold",
-                  fontVariantNumeric: "tabular-nums",
-                  color: bad ? BUILD_TONES.red : "text.primary",
-                }}
-              >
-                {typeof value === "number"
-                  ? value.toLocaleString(undefined, {
-                      maximumFractionDigits: 1,
-                    })
-                  : value}
-                {suffix}
-              </Typography>
-            </Stack>
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {aggregation}
-            </Typography>
-          </Stack>
-        )}
-      </TableCell>
-    );
-  };
+  const numCell = (key, value, suffix = "", metric, aggregation = "Avg") => (
+    <TableCell key={key} sx={numCellSx}>
+      {value == null && loading ? (
+        <CellSkeleton />
+      ) : (
+        <GroupMetricValue
+          value={value}
+          suffix={suffix}
+          metric={metric}
+          aggregation={aggregation}
+        />
+      )}
+    </TableCell>
+  );
 
   const label = (
     <Stack
@@ -153,33 +254,50 @@ export default function TraceGroupHeaderRow({
         noWrap
         sx={{
           typography: "s2",
-          fontWeight: "fontWeightBold",
+          fontWeight: "fontWeightSemiBold",
           color: "text.primary",
         }}
       >
         {group.label}
       </Typography>
-      <Typography
-        sx={{ typography: "s3", color: "text.subtitle", whiteSpace: "nowrap" }}
-      >
-        · {group.count} task{group.count === 1 ? "" : "s"}
-      </Typography>
     </Stack>
   );
 
-
   return (
     <TableRow onClick={onToggle}>
+      {/* Keeps the grid aligned under the call rows' checkbox column. */}
+      {leadingCell && (
+        <TableCell
+          sx={{
+            ...cellSx,
+            ...pinnedLeftSx,
+            zIndex: 3,
+            px: 1,
+            width: 44,
+            textAlign: "center",
+          }}
+        >
+          {checkbox?.selectable && (
+            <Checkbox
+              size="small"
+              checked={checkbox.checked}
+              indeterminate={checkbox.indeterminate}
+              // Ticks the group's calls; folding is the rest of the row's job.
+              onClick={(e) => e.stopPropagation()}
+              onChange={checkbox.onChange}
+              inputProps={{ "aria-label": `Select calls in ${group.label}` }}
+              sx={{ p: 0.25, ...neutralCheckboxSx }}
+            />
+          )}
+        </TableCell>
+      )}
       {descColumns.length === 0 ? (
         <TableCell sx={{ ...cellSx, pl: 2, overflow: "hidden" }}>
           {label}
         </TableCell>
       ) : (
         descColumns.map((key, i) => (
-          <TableCell
-            key={key}
-            sx={{ ...cellSx, overflow: "hidden" }}
-          >
+          <TableCell key={key} sx={{ ...cellSx, overflow: "hidden" }}>
             {i === 0 ? (
               label
             ) : (
@@ -193,57 +311,25 @@ export default function TraceGroupHeaderRow({
           </TableCell>
         ))
       )}
-      {show("csat") && numCell(a.csat, "", "csat")}
-      {show("turns") && numCell(a.turns, "", "turns")}
-      {show("latency") && numCell(a.latency, "ms", "latency")}
-      {show("tokens") && numCell(a.tokens, "", undefined, "Total")}
+      {GROUP_METRIC_COLUMNS.map(
+        (c) =>
+          show(c.key) &&
+          numCell(c.key, a[c.field], c.suffix, c.metric, c.aggregation),
+      )}
       {showEvals &&
         evals.map((e) => {
           const ea = a.evals?.[e.id];
-          if (!ea || !ea.scored) {
-            return (
-              <TableCell key={`eval-${e.id}`} sx={numCellSx}>
-                <Typography sx={{ typography: "s3", color: "text.disabled" }}>
-                  -
-                </Typography>
-              </TableCell>
-            );
-          }
-          const meanScore = ea.scoreSum / ea.scored;
-          const rate = Math.round(meanScore * 100);
           return (
             <TableCell
               key={`eval-${e.id}`}
-              sx={{ ...numCellSx, p: 0 }}
+              sx={ea?.scored ? { ...numCellSx, p: 0 } : numCellSx}
             >
-              <Box
-                sx={{
-                  position: "absolute",
-                  inset: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  alignItems: "flex-start",
-                  px: 2,
-                  py: 1.5,
-                  bgcolor: interpolateColorBasedOnScore(meanScore, 1),
-                  color: "text.primary",
-                }}
-              >
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    fontWeight: "fontWeightSemiBold",
-                    fontVariantNumeric: "tabular-nums",
-                    color: "text.primary",
-                  }}
-                >
-                  {rate}%
-                </Typography>
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  Avg · {ea.scored} scored
-                </Typography>
-              </Box>
+              <GroupEvalMean
+                aggregate={ea}
+                // A finished call can still be waiting on this eval's grade.
+                grading={loading || evalGrading(group.rows, e.id)}
+                sx={evalFillSx}
+              />
             </TableCell>
           );
         })}
@@ -257,4 +343,14 @@ TraceGroupHeaderRow.propTypes = {
   show: PropTypes.func,
   showEvals: PropTypes.bool,
   evals: PropTypes.array,
+  top: PropTypes.number,
+  loading: PropTypes.bool,
+  leadingCell: PropTypes.bool,
+  // The group's tick: whether it has calls to tick, and their state.
+  checkbox: PropTypes.shape({
+    selectable: PropTypes.bool,
+    checked: PropTypes.bool,
+    indeterminate: PropTypes.bool,
+    onChange: PropTypes.func,
+  }),
 };

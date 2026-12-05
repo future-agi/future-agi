@@ -61,6 +61,7 @@ func TestServerEnd2End(t *testing.T) {
 	})
 
 	s := New(Config{GRPCAddr: "127.0.0.1:0", BatchMaxRows: 1, BatchMaxAge: 50 * time.Millisecond}, w, nil, nil, nil)
+	s.cfg.HTTPAddr = "" // Test only gRPC; never bind the production HTTP port.
 	addr := testTCPAddr(t)
 	s.cfg.GRPCAddr = addr
 
@@ -313,6 +314,7 @@ func TestServerEnd2End_WritesTraceRow(t *testing.T) {
 	// curatedwriter over the SAME chwriter (as production: server.New wires it).
 	addr := testTCPAddr(t)
 	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1, BatchMaxAge: 50 * time.Millisecond}, w, nil, nil, nil)
+	s.cfg.HTTPAddr = "" // Test only gRPC; never bind the production HTTP port.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = s.Run(ctx) }()
@@ -627,12 +629,16 @@ type stubPricer struct {
 	cost      float64
 }
 
-func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32) (float64, bool) {
+func (s *stubPricer) TokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
 	s.lastOrgID = orgID
 	return s.cost, true
+}
+
+func (s *stubPricer) OpenRouterTokenCost(ctx context.Context, orgID, model string, p, c int32, projectID string) (float64, bool) {
+	return s.TokenCost(ctx, orgID, model, p, c, projectID)
 }
 
 func (s *stubPricer) snapshot() (calls int, lastOrgID string) {
@@ -697,6 +703,7 @@ func TestPricerWiredThroughGRPCExport(t *testing.T) {
 	stub := &stubPricer{cost: 0.0099}
 	addr := testTCPAddr(t)
 	s := New(Config{GRPCAddr: addr, BatchMaxRows: 1, BatchMaxAge: 50 * time.Millisecond}, w, nil, nil, nil, WithPricer(stub))
+	s.cfg.HTTPAddr = "" // Test only gRPC; never bind the production HTTP port.
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -914,6 +921,74 @@ func TestDrainAggregatesCuratedAcrossPayloads(t *testing.T) {
 	}
 }
 
+// TestDrainKeepsSameTraceIDPerProject: the traces table is keyed (project_id,
+// id), so one trace id exported to two projects within one drain must land as
+// two traces rows (one per project), while a repeat in the same project still
+// collapses. The same user/session names in both projects derive different
+// end_user / session ids, so those stay one row per project too.
+func TestDrainKeepsSameTraceIDPerProject(t *testing.T) {
+	const projA = "11111111-1111-4111-8111-111111111111"
+	const projB = "33333333-3333-4333-8333-333333333333"
+	const org = "22222222-2222-4222-8222-222222222222"
+
+	var mu sync.Mutex
+	rowsByTable := map[string]int{}
+	insertsByTable := map[string]int{}
+	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		table := ""
+		if i := strings.Index(q, "INSERT INTO "); i >= 0 {
+			rest := q[i+len("INSERT INTO "):]
+			if j := strings.IndexByte(rest, ' '); j >= 0 {
+				table = rest[:j]
+			}
+		}
+		body := make([]byte, 1<<16)
+		n, _ := r.Body.Read(body)
+		rows := strings.Count(strings.TrimSpace(string(body[:n])), "\n") + 1
+		if n == 0 {
+			rows = 0
+		}
+		mu.Lock()
+		insertsByTable[table]++
+		rowsByTable[table] = rows
+		mu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer chSrv.Close()
+
+	w, err := chwriter.New(chwriter.Config{
+		URL: chSrv.URL, Database: "default", Table: "spans",
+		MaxRetries: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond,
+		RequestTimeout: 2 * time.Second, DeadLetterFile: t.TempDir() + "/dl.jsonl",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{GRPCAddr: "", HTTPAddr: "", BatchMaxRows: 1_000_000, BatchMaxAge: time.Hour}, w, nil, nil, nil)
+
+	// Same trace id (idByte 0x01) in project A, then project B, then A again.
+	for _, proj := range []string{projA, projB, projA} {
+		rows, ids, err := chexp.ConvertWithIdentities(context.Background(), makeObserveTraces(proj, org, "userA", "sessX", 0x01), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.enqueue(rows, ids)
+	}
+	s.drainNow(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, tbl := range []string{"traces", "end_users", "trace_sessions"} {
+		if insertsByTable[tbl] != 1 {
+			t.Fatalf("expected exactly 1 %s insert (drain-scoped), got %d", tbl, insertsByTable[tbl])
+		}
+		if rowsByTable[tbl] != 2 {
+			t.Errorf("%s rows: got %d want 2 (one per project)", tbl, rowsByTable[tbl])
+		}
+	}
+}
+
 // A single span larger than gRPC's 4 MiB default must be accepted under the
 // default GRPCMaxRecvMiB. Regression: ended voice-call spans (full transcript
 // + raw_log) were rejected and silently lost, leaving traces stuck "In progress".
@@ -972,9 +1047,9 @@ func TestGRPCAcceptsSpanLargerThanFourMiB(t *testing.T) {
 }
 
 // An over-cap message must be rejected AND show up in the collector's own
-// logs. The transport rejects it before the handler runs, so only the
-// stats.Handler sees it — this pins that the error is logged (else the drop
-// is invisible server-side and diagnosable only from client logs).
+// logs (else the drop is diagnosable only from client logs). It is refused
+// from its length prefix, before it is read or leased, with INVALID_ARGUMENT:
+// Some exporters (Python, Java) retry RESOURCE_EXHAUSTED without RetryInfo.
 func TestGRPCOverCapRejectionIsLogged(t *testing.T) {
 	chSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -1032,17 +1107,19 @@ func TestGRPCOverCapRejectionIsLogged(t *testing.T) {
 
 	req := ptraceotlp.NewExportRequestFromTraces(traces)
 	_, err = client.Export(context.Background(), req)
-	if status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("want ResourceExhausted, got %v", err)
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "FI_GRPC_MAX_RECV_MIB") {
+		t.Fatalf("want InvalidArgument naming FI_GRPC_MAX_RECV_MIB, got %v", err)
+	}
+	if p := s.wire.peak.Load(); p != 0 {
+		t.Errorf("an over-cap message leased %d wire bytes, want it refused from its length prefix", p)
 	}
 
-	// stats.End may fire concurrently with the client seeing the status.
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		logMu.Lock()
 		got := logBuf.String()
 		logMu.Unlock()
-		if strings.Contains(got, "grpc message over size cap") && strings.Contains(got, "ResourceExhausted") {
+		if strings.Contains(got, "OTLP request refused") && strings.Contains(got, `"reason":"body_size"`) && strings.Contains(got, "InvalidArgument") {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

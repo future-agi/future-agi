@@ -18,11 +18,16 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Protocol
 
+import structlog
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
+    is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+
+logger = structlog.get_logger(__name__)
 
 _MAX_ACCESSIBLE_PROJECTS = 4096
 _MAX_PHYSICAL_SPANS = 1000
@@ -98,6 +103,10 @@ class TraceDetailRead:
     annotations: tuple[dict[str, Any], ...]
     query_count: int
     elapsed_ms: float
+    # Optional enrichments failed independently of the complete span tree.
+    # Bounds, deadline and core content failures never return a partial read.
+    eval_unavailable: bool = False
+    annotation_unavailable: bool = False
 
 
 class TraceDetailReadBuilder:
@@ -200,6 +209,38 @@ class TraceDetailReadBuilder:
             ),
             "detail_content_limit": len(identities) + 1,
         }
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            is_trajectory_store_read_enabled,
+        )
+
+        include_traj = is_trajectory_store_read_enabled()
+        traj_outer = (
+            """,
+                latest_input_item_hashes AS input_item_hashes,
+                latest_output_item_hashes AS output_item_hashes,
+                latest_tool_def_hashes AS tool_def_hashes,
+                latest_item_scope_id AS item_scope_id,
+                latest_payload_encoding AS payload_encoding,
+                latest_payload_envelope AS payload_envelope"""
+            if include_traj
+            else ""
+        )
+        traj_inner = (
+            """
+                    argMax(input_item_hashes, _version)
+                        AS latest_input_item_hashes,
+                    argMax(output_item_hashes, _version)
+                        AS latest_output_item_hashes,
+                    argMax(tool_def_hashes, _version)
+                        AS latest_tool_def_hashes,
+                    argMax(item_scope_id, _version) AS latest_item_scope_id,
+                    argMax(payload_encoding, _version)
+                        AS latest_payload_encoding,
+                    argMax(payload_envelope, _version)
+                        AS latest_payload_envelope,"""
+            if include_traj
+            else ""
+        )
         return (
             f"""
             SELECT
@@ -231,7 +272,7 @@ class TraceDetailReadBuilder:
                 toJSONString(latest_metadata) AS metadata_json,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
-                latest_attrs_bool AS attrs_bool
+                latest_attrs_bool AS attrs_bool{traj_outer}
             FROM (
                 SELECT
                     project_id AS grouped_project_id,
@@ -268,7 +309,7 @@ class TraceDetailReadBuilder:
                     argMax(metadata, _version) AS latest_metadata,
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
-                    argMax(attrs_bool, _version) AS latest_attrs_bool,
+                    argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
                     argMax(is_deleted, _version) AS latest_is_deleted
                 FROM {self.TABLE}
                 PREWHERE project_id IN %(detail_project_ids)s
@@ -332,7 +373,10 @@ class TraceDetailReadBuilder:
                 latest_error AS error,
                 latest_error_message AS error_message,
                 latest_status AS status,
-                latest_skipped_reason AS skipped_reason
+                latest_skipped_reason AS skipped_reason,
+                latest_created_at AS created_at,
+                latest_target_type AS target_type,
+                toString(grouped_eval_id) AS log_id
             FROM (
                 SELECT
                     id AS grouped_eval_id,
@@ -351,6 +395,8 @@ class TraceDetailReadBuilder:
                         AS latest_error_message,
                     {status_aggregate} AS latest_status,
                     {skipped_reason_aggregate} AS latest_skipped_reason,
+                    argMax(created_at, {version}) AS latest_created_at,
+                    argMax(target_type, {version}) AS latest_target_type,
                     {deleted} AS latest_is_deleted
                 FROM {table}
                 PREWHERE trace_id = %(detail_eval_trace_id)s
@@ -439,6 +485,7 @@ def read_trace_detail(
         params: dict[str, Any],
         *,
         max_result_rows: int,
+        allow_unknown_identifier: bool = False,
     ) -> list[dict[str, Any]]:
         nonlocal query_count
         remaining_ms = int((deadline - monotonic()) * 1000)
@@ -454,7 +501,9 @@ def read_trace_detail(
         except Exception as exc:
             if is_read_budget_error(exc):
                 raise TraceDetailReadUnavailable("read_budget_exceeded") from None
-            if is_clickhouse_query_error(exc):
+            if is_clickhouse_query_error(exc) or (
+                allow_unknown_identifier and is_clickhouse_unknown_identifier(exc)
+            ):
                 raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
             raise
         query_count += 1
@@ -523,6 +572,15 @@ def read_trace_detail(
             raise TraceDetailReadUnavailable("incomplete_content_replay")
         content_rows.extend(rows)
 
+    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
+
+    hydrate_span_dicts(
+        content_rows,
+        lambda sql, params: execute(sql, params, max_result_rows=10_000),
+        project_id_fallback=project_id,
+        attr_key="span_attributes",
+    )
+
     span_ids = [identity.span_id for identity in identities]
 
     # The eval table has no tracer-project column. Resolve the selected
@@ -547,28 +605,52 @@ def read_trace_detail(
         span_ids=span_ids,
         eval_config_ids=eval_config_ids,
     )
-    eval_rows = (
-        execute(
-            eval_query,
-            eval_params,
-            max_result_rows=_MAX_EVAL_ROWS + 1,
+    eval_unavailable = False
+    try:
+        eval_rows = (
+            execute(
+                eval_query,
+                eval_params,
+                max_result_rows=_MAX_EVAL_ROWS + 1,
+            )
+            if eval_query
+            else []
         )
-        if eval_query
-        else []
-    )
+    except TraceDetailReadUnavailable as exc:
+        # Only the enrichment query's ClickHouse execution failure becomes an
+        # explicit unavailable marker. A proven read-budget/deadline/bounds
+        # failure remains a 503 because a partial read must never look complete.
+        if exc.code != "clickhouse_query_failed":
+            raise
+        eval_rows = []
+        eval_unavailable = True
     if len(eval_rows) > _MAX_EVAL_ROWS:
         raise TraceDetailReadUnavailable("eval_limit_exceeded")
 
     annotation_rows: list[dict[str, Any]] = []
+    annotation_unavailable = False
     if include_annotations:
         annotation_query, annotation_params = builder.build_annotation_query(
             project_id=project_id, span_ids=span_ids
         )
-        annotation_rows = execute(
-            annotation_query,
-            annotation_params,
-            max_result_rows=_MAX_ANNOTATION_ROWS + 1,
-        )
+        try:
+            annotation_rows = execute(
+                annotation_query,
+                annotation_params,
+                max_result_rows=_MAX_ANNOTATION_ROWS + 1,
+                # Some score-table replicas lack the project scope column. Do
+                # not retry unscoped or weaken classification for core reads.
+                allow_unknown_identifier=True,
+            )
+        except TraceDetailReadUnavailable as exc:
+            if exc.code != "clickhouse_query_failed":
+                raise
+            annotation_unavailable = True
+            logger.warning(
+                "trace_detail_annotations_unavailable",
+                trace_id=trace_id,
+                error_code=exc.code,
+            )
     if len(annotation_rows) > _MAX_ANNOTATION_ROWS:
         raise TraceDetailReadUnavailable("annotation_limit_exceeded")
 
@@ -577,7 +659,9 @@ def read_trace_detail(
         spans=tuple(content_rows),
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
+        eval_unavailable=eval_unavailable,
         annotations=tuple(annotation_rows),
+        annotation_unavailable=annotation_unavailable,
         query_count=query_count,
         elapsed_ms=(monotonic() - started) * 1000,
     )

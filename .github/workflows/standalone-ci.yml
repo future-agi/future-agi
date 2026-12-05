@@ -48,6 +48,11 @@ on:
     branches: [dev, main]
     paths:
       - "docker-compose.yml"
+      - "docker-compose.distributed.yml"
+      - "deploy/helm/futureagi/**"
+      - "scripts/update_rehearsal_milestone.py"
+      - "scripts/update_rehearsal_shipping.py"
+      - ".github/workflows/update-real-boot-smoke.yml"
       - "deploy/standalone/**"
       - "deploy/tests/**"
       - "bin/install*"
@@ -62,6 +67,8 @@ on:
       - "agentcc-gateway/Dockerfile"
       - "scripts/image_size_budget.*"
       - "scripts/install-smoke.sh"
+      - "scripts/assert-oss-trials.sh"
+      - "scripts/test-assert-oss-trials.sh"
       - "scripts/test_install_smoke.py"
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
@@ -96,6 +103,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       install: ${{ steps.filter.outputs.install || steps.always.outputs.install }}
+      telemetry: ${{ steps.filter.outputs.telemetry }}
+      distributed_cdc: ${{ steps.filter.outputs.distributed_cdc }}
       arches: ${{ steps.arches.outputs.arches }}
     steps:
       - uses: actions/checkout@v4
@@ -125,6 +134,30 @@ jobs:
               - 'scripts/test_install_smoke.py'
               - 'scripts/reclaim-runner-disk.sh'
               - '.github/workflows/standalone-ci.yml'
+            distributed_cdc:
+              - 'docker-compose.distributed.yml'
+              - 'bin/install'
+              - 'bin/lib/**'
+              - '.env.example'
+              - 'futureagi/config/peerdb/**'
+              - 'futureagi/tracer/services/clickhouse/oss_cdc*.py'
+              - 'futureagi/tracer/services/clickhouse/oss_cdc_migrations/**'
+              - 'futureagi/tracer/services/clickhouse/schema.py'
+              - 'futureagi/simulate/migrations/**'
+              - 'futureagi/tfc/temporal/eval_tasks/registration.py'
+              - 'futureagi/tfc/temporal/eval_tasks/search_attributes.py'
+              - 'futureagi/tfc/management/commands/register_eval_task_search_attributes.py'
+              - 'deploy/tests/temporal_registration_witness.py'
+              - 'deploy/tests/test_temporal_registration_witness.py'
+              - 'scripts/assert-oss-trials.sh'
+              - 'scripts/test-assert-oss-trials.sh'
+              - '.github/workflows/standalone-ci.yml'
+            telemetry:
+              - 'docker-compose.distributed.yml'
+              - 'deploy/helm/futureagi/**'
+              - 'scripts/update_rehearsal_milestone.py'
+              - 'scripts/update_rehearsal_shipping.py'
+              - '.github/workflows/update-real-boot-smoke.yml'
             arm64:
               - 'deploy/standalone/**'
               - 'futureagi/Dockerfile.oss'
@@ -159,14 +192,23 @@ jobs:
   standalone-unit:
     name: standalone bootstrap unit tests
     needs: changes
-    if: needs.changes.outputs.install == 'true'
+    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Render the same retained tags that the boot jobs install.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: ./.github/actions/setup-helm-tools
+        with:
+          helm: "4"
+      - name: Render CI telemetry settings (Compose and Helm, no stack start)
+        run: |
+          python -m pip install PyYAML==6.0.3
+          python -m unittest deploy.tests.test_e2e_telemetry_env -v
       - name: deploy/tests (standalone bootstrap, first run, production setup) and install-smoke.sh
         run: |
           python -m unittest discover -s deploy/tests -p 'test_standalone_*.py' -v
@@ -201,6 +243,8 @@ jobs:
       FAGI_ADMIN_NAME: CI Admin
       FAGI_ADMIN_PASSWORD: Ci-Smoke-2026!x
       SMOKE_PROJECT: ci-smoke
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
     steps:
       - uses: actions/checkout@v4
 
@@ -218,10 +262,18 @@ jobs:
           docker run -d --name ci-registry -p 5000:5000 registry:2.8.3
           timeout 60 bash -c 'until curl -fsS http://127.0.0.1:5000/v2/ >/dev/null; do sleep 1; done'
 
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
       - uses: docker/setup-buildx-action@v3
         with:
+          # The pinned BuildKit image, from the local tag the step above set.
+          # No registry mirror here: the size budget reads docker.io :latest baselines
+          # through this builder and must see Docker Hub's current tag.
           # The builder container reaches the registry on the runner's loopback.
-          driver-opts: network=host
+          driver-opts: |
+            network=host
+            image=localhost/fagi-buildkit:v0.35.1
 
       - name: ghcr login (layer cache reads)
         # Fork PRs get no token and build cold until the cache packages are
@@ -239,37 +291,14 @@ jobs:
         # images, or the default backend variant instead of -slim. Covers this
         # workflow and the local builds of ./bin/install --from-source,
         # install.ps1 -FromSource and ./bin/dev (bin/lib/build-local.*): the
-        # standalone build's args against deploy/standalone/Dockerfile, every
-        # other build arg (the backend's IMAGE_VARIANT) against
-        # futureagi/Dockerfile.oss. The scripts build nothing of their own.
+        # guard checks each invocation against its own image's declarations.
         run: |
           set -euo pipefail
-          declared() { sed -nE 's/^[[:space:]]*ARG[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/p' "$1" | sort -u; }
-          names() { { grep -ohE -- "--build-arg['\", ]+[A-Za-z_][A-Za-z0-9_]*=" || true; } \
-            | sed -E "s/.*['\", ]([A-Za-z_][A-Za-z0-9_]*)=$/\1/" | sort -u; }
-          standalone=$({
-            printf '%s\n' "$STANDALONE_BUILD_ARGS" | sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p'
-            { sed -n '/build_local_image futureagi\/standalone:local/,/[^\\]$/p' bin/lib/build-local.sh
-              sed -n "/Build-Image 'futureagi\/standalone:local'/,/)/p" bin/lib/build-local.ps1; } | names
-          } | sort -u)
-          backend=$(cat bin/lib/build-local.sh bin/lib/build-local.ps1 | names | comm -23 - <(printf '%s\n' "$standalone"))
-          failed=0
           if own=$(grep -l -- '--build-arg' bin/install bin/install.ps1 bin/dev); then
             echo "::error::build the local images with bin/lib/build-local.*, not in $(paste -sd' ' - <<<"$own")"
-            failed=1
+            exit 1
           fi
-          unknown=$(comm -13 <(declared deploy/standalone/Dockerfile) <(printf '%s\n' "$standalone"))
-          if [ -n "$unknown" ]; then
-            echo "::error::build args not declared in deploy/standalone/Dockerfile: $(paste -sd' ' - <<<"$unknown")"
-            failed=1
-          fi
-          unknown=$(comm -13 <(declared futureagi/Dockerfile.oss) <(printf '%s\n' "$backend" | sed '/^$/d'))
-          if [ -n "$unknown" ]; then
-            echo "::error::build args not declared in futureagi/Dockerfile.oss: $(paste -sd' ' - <<<"$unknown")"
-            failed=1
-          fi
-          echo "standalone: $(paste -sd' ' - <<<"$standalone"); backend: $(paste -sd' ' - <<<"$backend")"
-          exit "$failed"
+          python3 -I deploy/standalone/check_build_args.py
 
       - name: Image label build args
         id: labels
@@ -330,6 +359,26 @@ jobs:
           cache-from: |
             type=registry,ref=${{ env.BUILD_CACHE }}:fi-collector-${{ matrix.arch }}
             ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:fi-collector', env.CACHE_REPO) || '' }}
+
+      - name: Hash the built fi-collector binary
+        # Copied out of the image just pushed (the one the standalone build
+        # below uses), never run. Compared with the running app container's
+        # copy after the smoke test.
+        id: collector_binary
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/futureagi/fi-collector:ci"
+          docker pull --quiet "$image"
+          cid=$(docker create "$image")
+          docker cp "$cid:/usr/local/bin/fi-collector" "$RUNNER_TEMP/fi-collector.built"
+          docker rm "$cid" >/dev/null
+          sha=$(sha256sum "$RUNNER_TEMP/fi-collector.built" | awk '{print $1}')
+          rm -f "$RUNNER_TEMP/fi-collector.built"
+          docker image rm "$image" >/dev/null || true
+          echo "built fi-collector sha256: $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Build agentcc-gateway image
         uses: docker/build-push-action@v5
@@ -426,6 +475,7 @@ jobs:
           df -h / /mnt
 
       - name: ./bin/install (standalone stack, fresh runner)
+        id: install
         if: matrix.arch == 'amd64'
         timeout-minutes: 30
         # CI=true makes the installer non-interactive; FAGI_ADMIN_* above has
@@ -492,6 +542,49 @@ jobs:
           eventually 180 workflow_completed || fail "no Temporal workflow completed; is the in-process worker polling?"
           pass "Temporal workflows completed by the worker in the API process"
 
+      - name: The running app container has the built fi-collector binary
+        # Also after a failed smoke test, as long as the stack was installed.
+        if: ${{ !cancelled() && matrix.arch == 'amd64' && steps.install.outcome == 'success' }}
+        shell: bash
+        env:
+          REVISION: ${{ steps.labels.outputs.revision }}
+          BUILT_SHA256: ${{ steps.collector_binary.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          image_id=""
+          running=""
+          cid=$(docker compose ps -q app || true)
+          if [ -n "$cid" ]; then
+            image_id=$(docker inspect --format '{{.Image}}' "$cid" || true)
+            running=$(docker compose exec -T app sha256sum /usr/local/bin/fi-collector | awk '{print $1}' || true)
+          fi
+          match=false
+          if [ -n "$BUILT_SHA256" ] && [ "$BUILT_SHA256" = "$running" ]; then
+            match=true
+          fi
+          jq -n --arg revision "$REVISION" --arg built "$BUILT_SHA256" --arg image "$image_id" \
+            --arg running "$running" --argjson match "$match" \
+            '{schema_version: 1, revision: $revision, built_collector_sha256: $built,
+              app_container_image_id: $image, running_collector_sha256: $running, match: $match}' \
+            > "$RUNNER_TEMP/collector-identity.json"
+          echo "built fi-collector sha256:   ${BUILT_SHA256:-none}"
+          echo "app container image ID:      ${image_id:-none}"
+          echo "running fi-collector sha256: ${running:-none}"
+          cat "$RUNNER_TEMP/collector-identity.json"
+          if [ "$match" != true ]; then
+            echo "::error::fi-collector in the running app container (${running:-none}) is not the built binary (${BUILT_SHA256:-none})"
+            exit 1
+          fi
+
+      - name: Upload the fi-collector identity record
+        if: always() && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: standalone-install-collector-identity-${{ matrix.arch }}
+          path: ${{ runner.temp }}/collector-identity.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Footprint
         if: matrix.arch == 'amd64'
         run: |
@@ -523,6 +616,53 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  distributed-install:
+    name: fresh Distributed install (PeerDB CDC)
+    needs: changes
+    if: needs.changes.outputs.distributed_cdc == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      COMPOSE_PROJECT_NAME: trials-fresh-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Test the Temporal registration witnesses
+        run: python3 -I -m unittest discover -s deploy/tests -p test_temporal_registration_witness.py
+      - name: Test the trials column assertion
+        run: scripts/test-assert-oss-trials.sh
+      - name: Reclaim runner disk
+        run: scripts/reclaim-runner-disk.sh
+      - name: Install from this checkout on empty Distributed volumes
+        run: ./bin/install --distributed --from-source -y
+      - name: Verify fresh 0093 registration in the application Temporal namespace
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          witness=deploy/tests/temporal_registration_witness.py
+          # Do not print or upload bootstrap logs; the witness emits a fixed verdict only.
+          docker compose logs --no-color --no-log-prefix postgres-schema-bootstrap 2>/dev/null |
+            python3 -I "$witness" migration
+          # The backend has the pinned SDK and the app namespace. Only list attributes.
+          docker compose exec -T backend python -I - types < "$witness" 2>/dev/null || {
+            echo 'Unable to confirm all four Keyword attributes in application Temporal' >&2
+            exit 1
+          }
+      # The installer waits for the backend, which depends on the completed
+      # PeerDB CDC bootstrap. Standalone's outbox would test a different path.
+      - name: Check the trials column in the installed ClickHouse database
+        run: |
+          db=$(docker compose exec -T clickhouse printenv CLICKHOUSE_DB)
+          password=$(docker compose exec -T clickhouse printenv CLICKHOUSE_PASSWORD)
+          scripts/assert-oss-trials.sh "$db" docker compose exec -T clickhouse clickhouse-client --password "$password"
+
   upgrade:
     name: upgrade from v1.41.1 (Distributed)
     # The label is read from the event: a re-run keeps the labels of the run
@@ -540,6 +680,8 @@ jobs:
       FAGI_ADMIN_EMAIL: ci-admin@example.com
       FAGI_ADMIN_PASSWORD: Ci-Smoke-2026!x
       SMOKE_PROJECT: ci-upgrade
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
     steps:
       - uses: actions/checkout@v4
         with:
@@ -549,7 +691,18 @@ jobs:
         # Same move as standalone-install: two releases' images and a build.
         run: scripts/reclaim-runner-disk.sh
 
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
       - uses: docker/setup-buildx-action@v3
+        with:
+          # The pinned BuildKit image, from the local tag the step above set.
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login (layer cache reads)
         uses: docker/login-action@v3
@@ -575,7 +728,13 @@ jobs:
           # does not try again.
           FAGI_ADMIN_NAME: CI Admin
         run: |
+          set -euo pipefail
           git -c advice.detachedHead=false checkout "$FROM_VERSION"
+          # Render with the retained installer's generated .env before it boots.
+          ./bin/install --no-up -y
+          docker compose config --format json | jq -e '
+            .services.backend.environment |
+            .FUTURE_AGI_TELEMETRY_DISABLED == "true" and .FUTURE_AGI_TELEMETRY_URL == "http://127.0.0.1:9"' >/dev/null
           ./bin/install -y
 
       - name: Send a trace to the v1.41.1 install

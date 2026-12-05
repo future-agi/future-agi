@@ -6,11 +6,17 @@ import re
 import time
 from typing import List, Dict, Any, Optional, Callable
 from ..base.base_optimizer import BaseOptimizer
-from ..types import OptimizationResult, IterationHistory, EvaluationResult
+from ..types import (
+    OptimizationResult,
+    IterationHistory,
+    EvaluationResult,
+    average_score,
+)
 from ..datamappers import BasicDataMapper
 from ..generators.litellm_generator import LiteLLMGenerator
 from ..base.evaluator import Evaluator
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
+from tfc.utils.evaluation_denials import EvaluationDenied
 from .stepper import BayesianStepper
 
 # Type for the per-trial callback
@@ -397,6 +403,10 @@ class BayesianSearchOptimizer(BaseOptimizer):
                     for idx, res in enumerate(results)
                 },
             )
+        except EvaluationDenied:
+            # A policy refusal is not a 0.0 trial score: optuna would keep
+            # running (and paying for) every remaining trial.
+            raise
         except Exception as e:
             logging.error(f"Failed to score prompt: {e}")
             return None
@@ -605,6 +615,5 @@ class BayesianSearchOptimizer(BaseOptimizer):
 
     @staticmethod
     def _default_score_aggregator(results: List[EvaluationResult]) -> float:
-        if not results:
-            return 0.0
-        return sum(r.score for r in results) / max(1, len(results))
+        # Rows refused unsent are kept but not averaged.
+        return average_score(results)

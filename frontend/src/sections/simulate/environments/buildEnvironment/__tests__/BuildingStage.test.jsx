@@ -13,7 +13,7 @@ vi.mock("../building/DerivingAnimation", () => ({
 }));
 vi.mock("../building/PipelineChecks", () => ({
   default: ({ pipeline }) => (
-    <div data-testid="checks">{pipeline.filter((s) => s.status === "done").length} done</div>
+    <div data-testid="checks" data-states={pipeline.map(s => s.id + ":" + s.status).join(",")}>{pipeline.filter((s) => s.status === "done").length} done</div>
   ),
 }));
 
@@ -58,6 +58,20 @@ describe("BuildingStage", () => {
     expect(stop).toHaveBeenCalled();
   });
 
+  it("keeps the collapsed rail's dot on while the builder waits on a question", () => {
+    window.localStorage.setItem("simEnv.chatPane.collapsed", "true");
+    try {
+      const chat = { turns: [], running: false, send: vi.fn(), inFlight: false, waiting: true, frozen: false };
+      const { rerender } = render(<BuildingStage progress={makeProgress()} chat={chat} />);
+      expect(screen.getByTestId("chat-split-busy")).toBeInTheDocument();
+
+      rerender(<BuildingStage progress={makeProgress()} chat={{ ...chat, waiting: false }} />);
+      expect(screen.queryByTestId("chat-split-busy")).not.toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem("simEnv.chatPane.collapsed");
+    }
+  });
+
   it("labels the deriving hero 'understand' when nothing is done yet", () => {
     render(<BuildingStage progress={makeProgress({ done: [] })} />);
     expect(screen.getByTestId("deriving")).toHaveTextContent(DERIVING_LABEL.understand);
@@ -79,6 +93,15 @@ describe("BuildingStage", () => {
     );
     expect(screen.getByTestId("deriving")).toHaveTextContent(DERIVING_LABEL.loading);
     expect(screen.getByTestId("checks")).toHaveTextContent("7 done");
+  });
+
+  it("uses successful design tool results for the four design steps and renders the original request", () => {
+    render(<BuildingStage progress={makeProgress({ done: ["scenarios"] })} design={{ requirements: "Check escalation for disputed refunds" }} conversation={{ events: [
+      { kind: "tool_result", payload: { tool: "save_world" } },
+      { kind: "tool_result", payload: { tool: "check_design", is_error: true } },
+    ] }} />);
+    expect(screen.getByText("Check escalation for disputed refunds")).toBeInTheDocument();
+    expect(screen.getByTestId("checks")).toHaveAttribute("data-states", "approved:done,world:done,suite:running,sealed:pending");
   });
 
   it("null-guards a mid-init progress without crashing", () => {

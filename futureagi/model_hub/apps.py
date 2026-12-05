@@ -1,4 +1,5 @@
 import os
+import uuid
 
 import structlog
 from django.apps import AppConfig
@@ -21,6 +22,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "createsuperuser",
         "reset_password",
         "generate_swagger",
+        "provision_sql_reader",
+        "provision_sql_service",
         "grpcrunaioserver",
         "runserver",
         # Read the migration table and the migration files; write nothing.
@@ -39,16 +42,26 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
         "ch25_apply_schema",
         "ch25_remove_pg",
+        "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
         "createcachetable",
         "drop_legacy_observation_span",
+        "harness_versions_backfill",
         "migrate",
         "provision_grouping_features",
+        "enable_sampled_grouping",
+        "requeue_budget_grouping",
+        "requeue_failed_grouping",
+        "requeue_investigations",
+        "register_harness_release",
         "register_temporal_schedules",
         "seed_system_evals",
+        "seed_ready_environments",
+        "purge_sql_results",
+        "erase_metric_data",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -64,6 +77,8 @@ OPERATOR_STARTUP_SERVICE_TYPE = "bootstrap"
 # schedule this release does not define is never touched.
 SCHEDULE_REGISTRAR_SERVICE_TYPE = "temporal-schedules"
 SCHEDULE_REGISTRATION_COMMAND = "register_temporal_schedules"
+SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE = "temporal-search-attributes"
+SEARCH_ATTRIBUTE_REGISTRATION_COMMAND = "register_eval_task_search_attributes"
 
 
 def startup_db_mutations_disabled() -> bool:
@@ -152,15 +167,28 @@ def schedule_registration_authorized(argv: list[str]) -> bool:
     )
 
 
+def search_attribute_registration_authorized(argv: list[str]) -> bool:
+    """Authorize only the dedicated registrar's bare registration command."""
+
+    return (
+        os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE
+        and _management_command(argv) == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND
+        and not argv[argv.index(SEARCH_ATTRIBUTE_REGISTRATION_COMMAND) + 1 :]
+    )
+
+
 def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     """Authorize one allowlisted explicit command, never an AppConfig hook.
 
     Hosted deployments require the dedicated operator/bootstrap pair, except
-    the schedule registrar's bare registration. Local and self-hosted
+    each Temporal registrar's bare registration. Local and self-hosted
     entrypoints preserve their documented migration workflow only when they
     explicitly export ``NO_STARTUP_DB_MUTATIONS=false``; that explicit local
     mode also runs the ``LOCAL_DEVELOPER_COMMANDS``.
     """
+
+    if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
+        return search_attribute_registration_authorized(argv)
 
     command = _management_command(argv)
     explicit_local_mode = (
@@ -178,11 +206,50 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     return explicit_local_mode
 
 
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _harness_backfill_check_only(options: list[str]) -> bool:
+    """The read-only ``harness_versions_backfill --check`` form, and nothing else.
+
+    Only exact tokens pass: ``--check``, ``--json``, ``--job <uuid>`` and
+    ``--output <path>`` (a local file, not the database). Abbreviations and ``=`` forms
+    stay blocked.
+    """
+    if "--check" not in options:
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"--check", "--json"}:
+            index += 1
+        elif token == "--job" and _is_uuid(following):
+            index += 2
+        elif token == "--output" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
     command = _management_command(argv)
+    # This one-shot has no other duties, including normally safe commands.
+    if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
+        return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
+        return None
+    if command == "harness_versions_backfill" and _harness_backfill_check_only(
+        argv[argv.index(command) + 1 :]
+    ):
         return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
@@ -241,6 +308,12 @@ class ModelHubConfig(AppConfig):
         startup_db_mutations_disabled()
         if command := guarded_management_command(sys.argv):
             if not explicit_management_mutation_authorized(sys.argv):
+                if command == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND:
+                    raise RuntimeError(
+                        f"{command} is disabled during mutation-free startup. "
+                        f"Run the one-shot SERVICE_TYPE={SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE} "
+                        "service without command-line options."
+                    )
                 raise RuntimeError(
                     f"{command} is disabled during mutation-free startup. "
                     f"Only {sorted(OPERATOR_STARTUP_MUTATION_COMMANDS)} may run "

@@ -1,0 +1,1483 @@
+"""Versions of a connected agent, made from the Agents page: Sync, a new upload, a
+prompt edit or a credentials change, each through the one version engine; which
+version is production; and whether an environment follows it or is pinned."""
+
+from __future__ import annotations
+
+import tarfile
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import structlog
+from django.db import transaction
+from django.db.models import QuerySet
+from django.utils import timezone
+from minio.error import S3Error
+from urllib3.exceptions import HTTPError
+
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+    ProviderCredentials,
+)
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
+from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+from simulate.services.harness_agent_versions import (
+    POLICY_FOLLOW,
+    POLICY_KEY,
+    POLICY_PINNED,
+    bound_environments,
+    create_agent_version,
+    discard_agent_version,
+    environment_owned,
+    environment_policy,
+    generated_value_names,
+    lock_agent_production,
+    make_production,
+    missing_required_names,
+    next_version_number,
+    promote_to_production,
+    record_hand_move,
+    retry_preflight,
+    stamp_requested_at,
+    uploaded_fingerprint,
+    values_made_by_environment,
+    version_credential_names,
+    version_provider_keys,
+)
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.voice_binding import MARKER, logical
+from tracer.models.observability_provider import ObservabilityProvider
+
+logger = structlog.get_logger(__name__)
+
+Trigger = HarnessAgentVersionRuntime.Trigger
+SourceKind = HarnessAgentVersionRuntime.SourceKind
+Status = HarnessAgentVersionRuntime.PreflightStatus
+
+# The provider a connector reads its agent from, when the two names differ.
+_SYNC_PROVIDERS = {"retell_chat": "retell"}
+_CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
+_CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
+_TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
+KIND_SYNC = "sync"
+KIND_UPLOAD = "upload"
+KIND_CREDENTIALS = "credentials"
+KIND_MANUAL = "manual"
+KIND_MOVE = "move"
+KINDS = (KIND_SYNC, KIND_UPLOAD, KIND_CREDENTIALS, KIND_MANUAL, KIND_MOVE)
+
+_VOICE_HOSTED_PROVIDERS = frozenset(
+    {"vapi", "retell", "bland", "livekit", "livekit_bridge"}
+)
+_CHAT_HOSTED_PROVIDERS = frozenset({"retell_chat"})
+_HOSTED_MOVE_SOURCES = _VOICE_HOSTED_PROVIDERS | _CHAT_HOSTED_PROVIDERS
+_VOICE_MOVE_TARGETS = frozenset({"vapi", "retell", "livekit", "livekit_bridge"})
+_CHAT_MOVE_TARGETS = frozenset({"retell_chat"})
+
+
+@dataclass(frozen=True)
+class VersionChange:
+    version: AgentVersion
+    created: bool
+
+
+def connected_payload(
+    connector: str,
+    *,
+    target: str,
+    inbound: bool,
+    speaks_first: bool | None,
+    prompt: str = "",
+    livekit_url: str = "",
+) -> dict[str, Any]:
+    chat = connector == "retell_chat"
+    config: dict[str, Any] = {}
+    if connector in _TARGET_KEYS:
+        config[_TARGET_KEYS[connector]] = target
+    elif connector == "livekit":
+        config.update(agent_name=target, livekit_url=livekit_url)
+    elif connector == "phone":
+        config["phone_number"] = target
+    if not chat:
+        config["inbound"] = inbound
+        config["target_speaks_first"] = speaks_first
+    if connector in _CONFIGURED_KINDS:
+        config["target_system_prompt"] = prompt
+    payload: dict[str, Any] = {
+        "connector": connector,
+        "mode": "connect_only",
+        "config": {
+            name: value for name, value in config.items() if value not in (None, "")
+        },
+    }
+    if not chat:
+        payload["call_direction"] = "inbound" if inbound else "outbound"
+    return payload
+
+
+def environment_of(
+    definition: AgentDefinition, environment_id: UUID
+) -> HostedHarnessJob:
+    """A live environment of the agent's organization, or ``environment_not_found``."""
+    environment = HostedHarnessJob.objects.filter(
+        id=environment_id,
+        organization_id=definition.organization_id,
+        environment__isnull=True,
+        deleted=False,
+    ).first()
+    if environment is None:
+        raise HostedHarnessError(
+            "environment_not_found", "environment not found", status_code=404
+        )
+    return environment
+
+
+def _versions_of(definition: AgentDefinition) -> QuerySet[AgentVersion]:
+    return AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition.id
+    ).order_by("-version_number")
+
+
+def production_version(definition: AgentDefinition) -> AgentVersion | None:
+    return _versions_of(definition).filter(status="active").first()
+
+
+def latest_version(definition: AgentDefinition) -> AgentVersion | None:
+    return _versions_of(definition).first()
+
+
+def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
+    if version is None:
+        return None
+    return (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=version)
+        .defer("credential_blob", "diff")
+        .first()
+    )
+
+
+def _parent(definition: AgentDefinition) -> AgentVersion:
+    parent = production_version(definition) or latest_version(definition)
+    if parent is None:
+        raise HostedHarnessError(
+            "agent_has_no_version",
+            "This agent has no version to change yet",
+            status_code=409,
+        )
+    return parent
+
+
+def _github_source(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any]:
+    if runtime is None or runtime.source_kind != SourceKind.GITHUB:
+        raise HostedHarnessError(
+            "sync_unsupported",
+            "Only an agent connected from a GitHub repository can be synced",
+            status_code=422,
+        )
+    source = dict(runtime.source or {})
+    access = (runtime.agent_payload or {}).get("source_access") or {}
+    return {
+        "kind": "github",
+        "repository": source.get("repository"),
+        "ref": source.get("ref"),
+        "commit_sha": source.get("commit_sha"),
+        "subfolder": source.get("subfolder"),
+        "visibility": access.get("visibility") or "public",
+        "installation_id": access.get("installation_id"),
+        "repository_id": access.get("repository_id"),
+    }
+
+
+def _source_unreachable(status: str, *, retryable: bool = True) -> HostedHarnessError:
+    return HostedHarnessError(
+        "source_unreachable",
+        "The repository's branch could not be read; try again",
+        status_code=503,
+        retryable=retryable,
+        details={"status": status},
+    )
+
+
+def _source_gone() -> HostedHarnessError:
+    return HostedHarnessError(
+        "source_not_found",
+        "The repository or branch no longer exists on GitHub",
+        status_code=422,
+    )
+
+
+def _branch_head(definition: AgentDefinition, source: dict[str, Any]) -> str:
+    from simulate.services.harness_agent_changes import mark_source_checked
+
+    head: str = branch_head_of(
+        definition.organization_id, definition.workspace_id, source
+    )
+    mark_source_checked([definition.id])
+    return head
+
+
+def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, Any]):
+    """The commit a source's branch points at now; a private repository is read
+    through its installation, and a public one can be read anonymously."""
+    from simulate.services.harness_agent_changes import github_head
+    from simulate.services.harness_github import read_credential, read_refused
+
+    installation_id = source.get("installation_id")
+    if source.get("visibility") == "private":
+        from integrations.services.github_app import (
+            GitHubAppError,
+            branch_head,
+            installation_connected,
+        )
+
+        if not installation_id or not installation_connected(
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            installation_id=str(installation_id),
+        ):
+            raise HostedHarnessError(
+                "github_installation_not_connected",
+                "Connect GitHub in Settings > Integrations before syncing a"
+                " private repository",
+                status_code=422,
+            )
+        try:
+            sha = branch_head(
+                str(installation_id),
+                repository=str(source["repository"]),
+                repository_id=source.get("repository_id"),
+                ref=source.get("ref"),
+            )
+        except GitHubAppError as exc:
+            raise _source_unreachable(exc.code, retryable=exc.retryable) from exc
+        if sha is None:
+            raise _source_gone()
+        return sha
+    with read_credential(
+        organization_id, workspace_id, allow_public=True
+    ) as credential:
+        head = github_head(
+            str(source["repository"]),
+            source.get("ref"),
+            credential=credential,
+            purpose="create",
+            repository_id=source.get("repository_id"),
+        )
+    if head.status == "not_found":
+        raise _source_gone()
+    if head.status not in ("ok", "not_modified") or not head.sha:
+        raise read_refused(head.status, head.reset_at) or _source_unreachable(
+            head.status
+        )
+    return head.sha
+
+
+def sync_version(definition: AgentDefinition, *, user: Any = None) -> AgentVersion:
+    """A version at the branch's current head, or the parent when it is at the head.
+    A Vapi or Retell agent syncs from its provider instead."""
+    from simulate.services.provider_profile import PROVIDERS
+
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    if runtime is not None and runtime.source_kind == SourceKind.PROVIDER:
+        return provider_sync(definition, parent, dict(runtime.source or {}), user=user)
+    connector = str(definition.provider or "")
+    if runtime is None and _SYNC_PROVIDERS.get(connector, connector) in PROVIDERS:
+        return provider_sync(definition, parent, None, user=user)
+    head_sha = _branch_head(definition, _github_source(runtime))
+    version, _created = version_at_head(
+        definition, head_sha, trigger=Trigger.SYNC, user=user
+    )
+    return version
+
+
+def live_version_at(
+    definition_id: Any,
+    commit_sha: str,
+    *,
+    credential_fingerprints: Mapping[str, str],
+    access: Mapping[str, Any],
+    failed_stands: bool = False,
+) -> AgentVersion | None:
+    """The newest version of the agent made at ``commit_sha``, with these credentials
+    and reached this way, that still stands for it: a discarded version does not,
+    and a failed check only when ``failed_stands``."""
+    not_standing = (
+        (Status.DISCARDED,)
+        if failed_stands
+        else (
+            Status.FAILED,
+            Status.DISCARDED,
+        )
+    )
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition_id,
+            source__commit_sha__iexact=commit_sha,
+            credential_fingerprints=dict(credential_fingerprints),
+            agent_payload__source_access=dict(access),
+        )
+        .exclude(preflight_status__in=not_standing)
+        .select_related("agent_version")
+        .defer("credential_blob", "diff")
+        .order_by("-created_at")
+        .first()
+    )
+    return runtime.agent_version if runtime is not None else None
+
+
+def _restart_stalled_check(version: AgentVersion) -> None:
+    """Start the check of a pending version whose check never began or has run past
+    the wait limit, so a version whose workflow failed to start is not reported as
+    up to date forever. Starting it again is safe: a check already running is
+    joined, not repeated."""
+    from simulate.services.harness_agent_versions import _WAIT_LIMIT, queue_check
+
+    runtime = _runtime(version)
+    if runtime is None or runtime.preflight_status != Status.PENDING:
+        return
+    started = runtime.check_started_at
+    if started is not None and started > timezone.now() - _WAIT_LIMIT:
+        return
+    logger.info("agent_version_check_restarted", version_id=str(version.id))
+    queue_check(version)
+
+
+def version_at_head(
+    definition: AgentDefinition,
+    head_sha: str,
+    *,
+    trigger: str,
+    user: Any = None,
+) -> tuple[AgentVersion, bool]:
+    """The agent's version at ``head_sha`` of its branch, and whether this call made
+    it: the parent when it is already there, a version Sync or the poller already
+    made at it, else a new one. Sync and the poller both come here, so a commit gets
+    one version whichever looks first."""
+    from simulate.services.harness_versioning.backfill import source_access
+
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    source = _github_source(runtime)
+    assert runtime is not None
+    if head_sha.lower() == str(source.get("commit_sha") or "").lower():
+        return parent, False
+    at_head = {
+        key: value for key, value in {**source, "commit_sha": head_sha}.items() if value
+    }
+    existing = live_version_at(
+        definition.id,
+        head_sha,
+        credential_fingerprints=runtime.credential_fingerprints or {},
+        access=source_access({"source": at_head}),
+        failed_stands=trigger == Trigger.PUSH,
+    )
+    if existing is not None:
+        _restart_stalled_check(existing)
+        return existing, False
+    first_new = next_version_number(definition.id)
+    version = create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        source=at_head,
+        trigger=trigger,
+        user=user,
+    )
+    return version, version.version_number >= first_new
+
+
+def provider_sync(
+    definition: AgentDefinition,
+    parent: AgentVersion,
+    parent_source: Mapping[str, Any] | None,
+    *,
+    user: Any = None,
+    read: bool = True,
+) -> AgentVersion:
+    """Read the agent as its provider holds it now. The first Sync records what it
+    found on the parent; a later one that finds a change makes a version carrying
+    the new document, and the parent stands when nothing changed. A parent made
+    before versions were checked always gets a checked version, so it can be built."""
+    from simulate.services.agent_definition import resolve_api_key_for_version
+    from simulate.services.agent_setup import stored_agent
+    from simulate.services.provider_profile import (
+        PROVIDERS,
+        profile_digest,
+        profile_document,
+        read_profile,
+    )
+    from simulate.services.voice_binding import (
+        Bound,
+        Reason,
+        Refused,
+        resolve_voice_binding,
+        revision,
+        scope_matches,
+        scope_workspace,
+    )
+    from simulate.services.voice_binding_writer import reentry_enforced, writer_source
+
+    source = dict(parent_source or {})
+    connector = str(
+        source.get("provider")
+        or (parent.configuration_snapshot or {}).get("provider")
+        or ""
+    )
+    provider = _SYNC_PROVIDERS.get(connector, connector)
+    if provider not in PROVIDERS:
+        raise HostedHarnessError(
+            "sync_unsupported",
+            "Only an agent connected from GitHub, Vapi or Retell can be synced",
+            status_code=422,
+        )
+    org_id = definition.organization_id
+    # An agent saved before workspaces is read in its organization's default
+    # workspace, as the request-scoped managers read it.
+    workspace = scope_workspace(definition.workspace, org_id)
+    before = resolve_voice_binding(
+        organization_id=org_id,
+        workspace=workspace,
+        definition_id=definition.id,
+        expected_provider=provider,
+        expected_target=source.get("assistant_id"),
+        purpose="sync",
+        selection=parent.id,
+    )
+    # Until re-entry is enforced, a key saved before bindings (or none) is read
+    # as it was before; a key bound to another provider or version never is.
+    legacy = not isinstance(before, Bound) and not reentry_enforced()
+    if isinstance(before, Refused) and before.reason not in {
+        Reason.AMBIGUOUS,
+        Reason.KEY,
+    }:
+        # With no default workspace an agent saved before workspaces is still
+        # read in its own (null) scope, so an owner refusal is a real mismatch.
+        legacy = False
+    if not isinstance(before, Bound) and not legacy:
+        raise HostedHarnessError(
+            "credentials_need_reentry",
+            "Re-enter the provider credentials",
+            status_code=422,
+        )
+    if isinstance(before, Bound):
+        api_key, assistant_id = before.api_key, before.target
+    else:
+        api_key = resolve_api_key_for_version(parent) or ""
+        assistant_id = str(source.get("assistant_id") or definition.assistant_id or "")
+    modality = (
+        "chat"
+        if connector == "retell_chat"
+        or (parent.configuration_snapshot or {}).get("agent_type") == "text"
+        else "voice"
+    )
+    profile = read_profile(
+        provider,
+        assistant_id=assistant_id,
+        api_key=api_key,
+        modality=modality,
+    )
+    digest = profile_digest(profile)
+    document = profile_document(provider, assistant_id, profile, modality=modality)
+    with transaction.atomic():
+        # Not the request's workspace filter; the scope is checked just below.
+        locked = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=definition.pk)
+            .first()
+        )
+        if locked is None or not scope_matches(locked, org_id, workspace):
+            raise HostedHarnessError(
+                "agent_not_found", "Agent not found", status_code=404
+            )
+        definition = locked
+        after = writer_source(definition, parent.id, workspace=workspace)
+        row = after.row
+        if isinstance(before, Bound) and (
+            row is None
+            or row.pk != before.row_id
+            or revision(row) != before.revision
+            or after.provenance() != (before.provider, before.target, before.server)
+        ):
+            raise HostedHarnessError(
+                "credentials_need_reentry",
+                "Provider configuration changed",
+                status_code=409,
+            )
+        if parent_source is not None:
+            known = source.get("profile_digest")
+            current = stored_agent(parent.id, include_stale=True)
+            if known is None and current is None:
+                # The first look at this agent: what it holds now is what the parent is.
+                store_provider_document(parent, document)
+                if read:
+                    _read_synced(parent)
+                return parent
+            changed = (
+                known != digest
+                if known is not None
+                else (current or {}).get("setup_hash") != document["setup_hash"]
+            )
+            if not changed:
+                return parent
+        version = create_agent_version(
+            definition,
+            parent=parent,
+            env=None,
+            source={"kind": "provider", "profile_digest": digest},
+            prompt=document_prompt(document) or None,
+            agent_payload=(
+                connected_payload(
+                    connector,
+                    target=assistant_id,
+                    inbound=definition.inbound,
+                    speaks_first=definition.target_speaks_first,
+                )
+                if parent_source is None
+                else None
+            ),
+            trigger=Trigger.PROVIDER_SYNC,
+            user=user,
+        )
+        store_provider_document(version, document)
+        if read:
+            _read_synced(version)
+        logger.info(
+            "provider_sync_version",
+            agent_definition_id=str(definition.id),
+            version_id=str(version.id),
+            provider=provider,
+            tools=len(document["tools"]),
+        )
+        return version
+
+
+def document_prompt(document: Mapping[str, Any]) -> str:
+    return "\n\n".join(
+        str(unit.get("instructions") or "")
+        for unit in document.get("behaviour") or []
+        if unit.get("instructions")
+    )
+
+
+def store_provider_document(
+    version: AgentVersion, document: dict[str, Any], *, at_connect: bool = False
+) -> None:
+    """Keep the agent document read from a Vapi or Retell agent's provider on one of
+    its versions, as a reading, so its profile is there for whatever reads it next.
+    A document the store refuses is logged and the version stands without it; a
+    later Sync stores it."""
+    from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.agent_setup import AgentStoreError, store_agent
+    from simulate.services.provider_profile import (
+        CONNECT_SDK_VERSION,
+        PLATFORM_SDK_VERSION,
+    )
+
+    try:
+        store_agent(
+            agent_version_id=version.id,
+            agent=document,
+            sdk_version=CONNECT_SDK_VERSION if at_connect else PLATFORM_SDK_VERSION,
+            origin=AgentVersionSetup.Origin.READING,
+        )
+    except AgentStoreError as exc:
+        if exc.code != "setup_outcome_already_stored":
+            logger.warning(
+                "provider_sync_not_stored",
+                agent_version_id=str(version.id),
+                code=exc.code,
+            )
+
+
+def _read_synced(version: AgentVersion) -> None:
+    from simulate.services.harness_design_review import review_applies
+
+    if not review_applies(_runtime(version)):
+        return
+    version_id = str(version.id)
+    transaction.on_commit(lambda: _start_contract_reading(version_id), robust=True)
+
+
+def _start_contract_reading(version_id: str) -> None:
+    from temporalio.service import RPCError
+
+    from simulate.tasks.harness_agent_versions import schedule_agent_contract_reading
+
+    try:
+        schedule_agent_contract_reading(version_id)
+    except (RPCError, RuntimeError, OSError):
+        logger.warning(
+            "provider_sync_reading_not_started",
+            agent_version_id=version_id,
+            exc_info=True,
+        )
+
+
+def upload_version(
+    definition: AgentDefinition, *, archive_artifact_id: UUID | None, user: Any = None
+) -> AgentVersion:
+    from simulate.services.harness_versioning.archives import archive_exists
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    if runtime is not None and runtime.source_kind not in (
+        SourceKind.ARCHIVE,
+        SourceKind.GITHUB,
+    ):
+        raise HostedHarnessError(
+            "upload_unsupported",
+            "Only a code agent takes a new upload",
+            status_code=422,
+        )
+    if runtime is not None and str(archive_artifact_id) == str(
+        (runtime.source or {}).get("archive_artifact_id") or ""
+    ):
+        return parent
+    if not archive_exists(
+        _source_object_key(definition.organization_id, str(archive_artifact_id))
+    ):
+        raise HostedHarnessError(
+            "archive_source_not_found",
+            "The upload expired; upload the folder again",
+            status_code=422,
+        )
+    existing = _same_upload_version(definition, archive_artifact_id, runtime)
+    if existing is not None:
+        return existing
+    source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
+    version = create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        source=source,
+        trigger=Trigger.UPLOAD,
+        user=user,
+        source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
+    )
+    return version
+
+
+_UPLOAD_COMPARE_LIMIT = 5
+
+
+def _same_upload_version(
+    definition: AgentDefinition,
+    archive_artifact_id: Any,
+    parent_runtime: HarnessAgentVersionRuntime | None,
+) -> AgentVersion | None:
+    """The newest live upload version of the agent with the same files as this
+    upload and the parent's credentials, so the same folder again makes no version."""
+    if parent_runtime is None:
+        return None
+    candidates = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id,
+            source_kind=SourceKind.ARCHIVE,
+            credential_fingerprints=parent_runtime.credential_fingerprints or {},
+        )
+        .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
+        .select_related("agent_version")
+        .defer("credential_blob", "diff")
+        .order_by("-created_at")[:_UPLOAD_COMPARE_LIMIT]
+    )
+    rows = list(candidates)
+    if not rows:
+        return None
+    uploaded = _upload_digests(definition.organization_id, archive_artifact_id)
+    if uploaded is None:
+        return None
+    for runtime in rows:
+        current = _upload_digests(
+            definition.organization_id,
+            (runtime.source or {}).get("archive_artifact_id"),
+        )
+        if current is not None and current == uploaded:
+            return runtime.agent_version
+    return None
+
+
+def _upload_digests(
+    organization_id: Any, artifact_id: Any
+) -> dict[str, tuple[str, int]] | None:
+    """The per-file digests of an upload, so two uploads compare by content even
+    though each is packed on its own; an upload that can't be read compares as
+    different."""
+    from simulate.services.harness_versioning.archives import (
+        get_archive,
+        member_digests,
+    )
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    if not artifact_id:
+        return None
+    try:
+        return member_digests(
+            get_archive(_source_object_key(organization_id, str(artifact_id)))
+        )
+    except (S3Error, HTTPError, tarfile.TarError, OSError, EOFError) as exc:
+        logger.warning(
+            "agent_upload_compare_failed",
+            archive=str(artifact_id),
+            error=type(exc).__name__,
+        )
+        return None
+
+
+def credentials_version(
+    definition: AgentDefinition,
+    *,
+    secret_values: Mapping[str, str],
+    remove_names: Iterable[str] = (),
+    user: Any = None,
+) -> AgentVersion:
+    """The agent's values with these set and these removed, as its next version. A
+    value under a name the test environment makes itself is refused; removing one
+    is always allowed. An agent an environment made takes its values there."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its values from there",
+            status_code=409,
+        )
+    parent = _parent(definition)
+    values_made_by_environment(secret_values, generated_value_names(parent.id))
+    version = create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        secret_values=dict(secret_values),
+        remove_names=list(remove_names),
+        trigger=Trigger.CREDENTIALS,
+        user=user,
+    )
+    return version
+
+
+def _configured_payload(
+    definition: AgentDefinition, parent: AgentVersion, connector: str
+) -> dict[str, Any]:
+    from simulate.models import ProviderCredentials
+
+    if connector == "livekit":
+        row = ProviderCredentials.objects.filter(agent_version_id=parent.id).first()
+        config = {
+            "agent_name": getattr(row, "agent_name", ""),
+            "url": getattr(row, "server_url", ""),
+        }
+    else:
+        config = {"phone_number": definition.contact_number}
+    config["target_speaks_first"] = definition.target_speaks_first
+    config["target_system_prompt"] = parent.description
+    return {
+        "connector": connector,
+        "config": {
+            name: value for name, value in config.items() if value not in (None, "")
+        },
+    }
+
+
+def manual_version(
+    definition: AgentDefinition,
+    *,
+    prompt: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    user: Any = None,
+) -> AgentVersion:
+    """A version from an edited prompt or settings, or the parent when they are the
+    ones it already has."""
+    from simulate.services.harness_agent_changes import edit_agent_config
+
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    if runtime is not None and runtime.source_kind in (
+        SourceKind.GITHUB,
+        SourceKind.ARCHIVE,
+    ):
+        raise HostedHarnessError(
+            "prompt_in_source",
+            "A code agent's prompt lives in its source; sync or upload it instead",
+            status_code=422,
+        )
+    connector = str(definition.provider or "")
+    connector = _CONNECTOR_ALIASES.get(connector, connector)
+    if runtime is None and connector not in _CONFIGURED_KINDS:
+        if settings:
+            raise HostedHarnessError(
+                "agent_change_unsupported",
+                "This agent's source doesn't take that change",
+                status_code=422,
+                details={"field": "settings"},
+            )
+        if prompt is None or prompt == (parent.description or ""):
+            return parent
+        return create_agent_version(
+            definition,
+            parent=parent,
+            env=None,
+            prompt=prompt,
+            trigger=Trigger.PROMPT,
+            user=user,
+        )
+    if runtime is None:
+        kind: str = _CONFIGURED_KINDS[connector]
+        current = _configured_payload(definition, parent, connector)
+    else:
+        kind = runtime.source_kind
+        current = dict(runtime.agent_payload or {})
+    edit = edit_agent_config(
+        kind,
+        current,
+        description=parent.description or "",
+        prompt=prompt,
+        settings=settings,
+        settings_field="settings",
+    )
+    if not edit.changed:
+        return parent
+    changes: dict[str, Any] = {}
+    if runtime is None:
+        changes["source"] = {}
+        changes["agent_payload"] = {
+            **current,
+            "config": edit.config if edit.config is not None else current["config"],
+        }
+    elif edit.config is not None:
+        changes["agent_payload"] = {**current, "config": edit.config}
+        changes["source"] = dict(runtime.source or {})
+    return create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        prompt=edit.prompt,
+        trigger=edit.trigger,
+        user=user,
+        **changes,
+    )
+
+
+def move_version(
+    definition: AgentDefinition,
+    *,
+    provider: str,
+    assistant_id: str,
+    secret_values: Mapping[str, str] | None = None,
+    user: Any = None,
+) -> AgentVersion:
+    """Move a hosted platform agent to a new assistant ID or another live platform
+    of its own channel, saving a new active version while keeping the agent, its
+    prior versions, credentials and runs intact."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its connection from there",
+            status_code=409,
+        )
+    target_provider = str(provider or "").strip()
+    target_id = str(assistant_id or "").strip()
+    if not target_provider or not target_id:
+        raise HostedHarnessError(
+            "move_target_missing",
+            "Provider and target ID are required to move an agent",
+            status_code=400,
+        )
+    with transaction.atomic():
+        locked_def = AgentDefinition.no_workspace_objects.select_for_update().get(
+            pk=definition.pk
+        )
+        parent = _parent(locked_def)
+        parent_runtime = _runtime(parent)
+        if parent_runtime is not None and parent_runtime.source_kind in (
+            SourceKind.GITHUB,
+            SourceKind.ARCHIVE,
+            SourceKind.PHONE,
+        ):
+            raise HostedHarnessError(
+                "move_unsupported",
+                "Only a hosted platform agent can be moved to another platform or ID",
+                status_code=422,
+            )
+        parent_snapshot = (
+            parent.configuration_snapshot
+            if isinstance(parent.configuration_snapshot, dict)
+            else {}
+        )
+        parent_source = (
+            dict(parent_runtime.source or {}) if parent_runtime is not None else {}
+        )
+        current_provider = str(
+            parent_source.get("provider")
+            or (
+                "livekit"
+                if parent_runtime is not None
+                and parent_runtime.source_kind == SourceKind.LIVEKIT
+                else ""
+            )
+            or parent_snapshot.get("provider")
+            or locked_def.provider
+            or ""
+        ).strip()
+        if current_provider not in _HOSTED_MOVE_SOURCES:
+            raise HostedHarnessError(
+                "move_unsupported",
+                "Only a hosted platform agent can be moved to another platform or ID",
+                status_code=422,
+            )
+        is_chat = (
+            current_provider in _CHAT_HOSTED_PROVIDERS
+            or locked_def.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+        )
+        allowed_targets = _CHAT_MOVE_TARGETS if is_chat else _VOICE_MOVE_TARGETS
+        if target_provider not in allowed_targets:
+            raise HostedHarnessError(
+                "move_channel_mismatch",
+                "An agent can only move to a platform of its own channel",
+                status_code=422,
+            )
+
+        target_connector = _CONNECTOR_ALIASES.get(target_provider, target_provider)
+        current_logical = logical(
+            _SYNC_PROVIDERS.get(current_provider, current_provider)
+        )
+        target_logical = logical(_SYNC_PROVIDERS.get(target_provider, target_provider))
+        same_platform = current_logical == target_logical
+
+        parent_row = ProviderCredentials.objects.filter(
+            agent_version_id=parent.id
+        ).first()
+        if current_logical == "livekit":
+            current_target = str(
+                parent_source.get("agent_name")
+                or getattr(parent_row, "agent_name", "")
+                or parent_snapshot.get("livekit_agent_name")
+                or locked_def.assistant_id
+                or ""
+            ).strip()
+            current_server = str(
+                getattr(parent_row, "server_url", "")
+                or parent_snapshot.get("livekit_url")
+                or ""
+            ).strip()
+        else:
+            current_target = str(
+                parent_source.get("assistant_id")
+                or getattr(parent_row, "assistant_id", "")
+                or parent_snapshot.get("assistant_id")
+                or locked_def.assistant_id
+                or ""
+            ).strip()
+            current_server = ""
+
+        cleaned_secrets = {
+            str(k): str(v) for k, v in (secret_values or {}).items() if str(v).strip()
+        }
+        values_made_by_environment(cleaned_secrets, generated_value_names(parent.id))
+
+        livekit_url = ""
+        if target_connector == "livekit":
+            livekit_url = cleaned_secrets.get("LIVEKIT_URL", "").strip()
+            if not livekit_url and same_platform:
+                livekit_url = current_server
+
+        if (
+            same_platform
+            and target_id == current_target
+            and not cleaned_secrets
+            and (target_connector != "livekit" or livekit_url == current_server)
+        ):
+            return parent
+
+        required_aliases = CONNECTOR_ALIASES.get(target_connector, ())
+        if not same_platform:
+            missing = [
+                alias for alias in required_aliases if not cleaned_secrets.get(alias)
+            ]
+            if missing:
+                raise HostedHarnessError(
+                    "credentials_need_reentry",
+                    (
+                        "Enter the LiveKit URL, API key and API secret to move to"
+                        " LiveKit."
+                        if target_connector == "livekit"
+                        else "Enter the API key for the new platform."
+                    ),
+                    status_code=422,
+                    details={"missing": missing},
+                )
+
+        source: dict[str, Any] = (
+            {"kind": "provider"} if target_connector != "livekit" else {}
+        )
+        agent_payload = connected_payload(
+            target_connector,
+            target=target_id,
+            inbound=locked_def.inbound,
+            speaks_first=locked_def.target_speaks_first,
+            prompt=parent.description or "",
+            livekit_url=livekit_url,
+        )
+
+        version = create_agent_version(
+            locked_def,
+            parent=parent,
+            env=None,
+            source=source,
+            agent_payload=agent_payload,
+            secret_values=cleaned_secrets or None,
+            trigger=Trigger.AGENT_PAYLOAD,
+            user=user,
+        )
+        new_assistant_col = "" if target_connector == "livekit" else target_id
+        def_update_fields = ["provider", "assistant_id", "api_key", "updated_at"]
+        if locked_def.observability_provider_id is not None:
+            obs_row = (
+                ObservabilityProvider.no_workspace_objects.select_for_update()
+                .filter(pk=locked_def.observability_provider_id, deleted=False)
+                .first()
+            )
+            if obs_row is not None:
+                if not same_platform:
+                    obs_row.enabled = False
+                    obs_row.poll_state = {}
+                    obs_row.last_fetched_at = None
+                    if target_logical in ("vapi", "retell"):
+                        obs_row.provider = target_logical
+                        obs_row.save(
+                            update_fields=[
+                                "enabled",
+                                "provider",
+                                "poll_state",
+                                "last_fetched_at",
+                                "updated_at",
+                            ]
+                        )
+                    else:
+                        obs_row.save(
+                            update_fields=[
+                                "enabled",
+                                "poll_state",
+                                "last_fetched_at",
+                                "updated_at",
+                            ]
+                        )
+                        locked_def.observability_provider = None
+                        def_update_fields.append("observability_provider")
+                elif target_id != current_target:
+                    obs_row.poll_state = {}
+                    obs_row.last_fetched_at = None
+                    obs_row.save(
+                        update_fields=["poll_state", "last_fetched_at", "updated_at"]
+                    )
+        locked_def.provider = target_provider
+        locked_def.assistant_id = new_assistant_col
+        # Clear legacy definition-level fallback key so it never follows a move.
+        locked_def.api_key = ""
+        locked_def.save(update_fields=def_update_fields)
+        version = AgentVersion.no_workspace_objects.get(pk=version.pk)
+        snapshot = dict(version.configuration_snapshot or {})
+        if MARKER not in snapshot:
+            snapshot["provider"] = target_provider
+            snapshot["assistant_id"] = new_assistant_col
+            if target_connector == "livekit":
+                snapshot["livekit_agent_name"] = target_id
+                if livekit_url:
+                    snapshot["livekit_url"] = livekit_url
+            else:
+                snapshot["livekit_agent_name"] = ""
+                snapshot["livekit_url"] = ""
+            version.configuration_snapshot = snapshot
+            version.save(update_fields=["configuration_snapshot", "updated_at"])
+        make_production(version)
+        version.refresh_from_db()
+        logger.info(
+            "agent_moved_destination",
+            agent_definition_id=str(locked_def.id),
+            version_id=str(version.id),
+            from_provider=current_provider,
+            to_provider=target_provider,
+            same_platform=same_platform,
+        )
+        return version
+
+
+def change_version(
+    definition: AgentDefinition,
+    *,
+    kind: str,
+    user: Any = None,
+    archive_artifact_id: UUID | None = None,
+    secret_values: Mapping[str, str] | None = None,
+    remove_names: Iterable[str] = (),
+    prompt: str | None = None,
+    settings: Mapping[str, Any] | None = None,
+    provider: str | None = None,
+    assistant_id: str | None = None,
+) -> VersionChange:
+    """One change of ``kind`` to the agent, through the version engine. ``created``
+    is whether the call made a version: the same content again, a draft included,
+    returns the version that already stands for it."""
+    before = set(
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition=definition
+        ).values_list("id", flat=True)
+    )
+    if kind == KIND_SYNC:
+        version = sync_version(definition, user=user)
+    elif kind == KIND_UPLOAD:
+        version = upload_version(
+            definition, archive_artifact_id=archive_artifact_id, user=user
+        )
+    elif kind == KIND_CREDENTIALS:
+        version = credentials_version(
+            definition,
+            secret_values=secret_values or {},
+            remove_names=remove_names,
+            user=user,
+        )
+    elif kind == KIND_MANUAL:
+        version = manual_version(
+            definition, prompt=prompt, settings=settings, user=user
+        )
+    elif kind == KIND_MOVE:
+        version = move_version(
+            definition,
+            provider=provider or "",
+            assistant_id=assistant_id or "",
+            secret_values=secret_values,
+            user=user,
+        )
+    else:
+        raise HostedHarnessError(
+            "kind_unknown", f"unknown kind {kind!r}", status_code=400
+        )
+    return VersionChange(version, version.id not in before)
+
+
+def version_values(version: AgentVersion) -> dict[str, Any]:
+    """The names of a version's values, never a value: each with whether the reading
+    lists it as required, whether the test environment makes it itself and whether
+    it is a voice provider's key, and the required names it has no value for."""
+    runtime = _runtime(version)
+    if runtime is None:
+        return {"names": [], "missing_required_names": [], "made_by_environment": []}
+    provider_keys = version_provider_keys(runtime)
+    required = {str(name) for name in runtime.required_variable_names or []}
+    generated = generated_value_names(version.id)
+    names = version_credential_names(runtime)
+    return {
+        "names": [
+            {
+                "name": name,
+                "required": name in required,
+                "made_by_environment": name in generated,
+                "provider_key": name in provider_keys,
+            }
+            for name in names
+        ],
+        "missing_required_names": missing_required_names(runtime),
+        "made_by_environment": sorted(generated),
+    }
+
+
+def followers_to_rebuild(version: AgentVersion) -> int:
+    """How many built environments following production keep their values although
+    ``version`` becomes production: nothing is prepared for it there and preparing
+    is turned off, so each moves only when it is rebuilt. A number: the agent's
+    environments may be in workspaces the caller does not see."""
+    from simulate.services.harness_versioning.assembly import (
+        bundle_ready,
+        certify_enabled,
+    )
+    from simulate.services.hosted_harness import replays_default_pair
+
+    runtime = _runtime(version)
+    if runtime is None or certify_enabled():
+        return 0
+    left = 0
+    for environment in bound_environments(version.agent_definition_id):
+        built, suite = environment.environment_version, environment.suite_version
+        if (
+            environment.agent_version_id == version.id
+            or environment_policy(environment) != POLICY_FOLLOW
+            or built is None
+            or suite is None
+        ):
+            continue
+        left += not (
+            replays_default_pair(environment, version.id, built.id, suite.id)
+            or bundle_ready(environment, runtime, built, suite)
+        )
+    return left
+
+
+def missing_required(version: AgentVersion) -> list[str]:
+    """Names the reading lists as required that ``version`` has no value for."""
+    return missing_required_names(_runtime(version))
+
+
+def set_production(version: AgentVersion) -> list[Any]:
+    """Make ``version`` the agent's production version; a checked version must have
+    passed. Returns the environments moved to it. An agent an environment made has
+    no production here: its environment decides which version is in use."""
+    if environment_owned(version.agent_definition_id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its version from there",
+            status_code=409,
+        )
+    refuse_outside_the_epoch(
+        organization_id=version.organization_id, agent_version_id=version.id
+    )
+    runtime = _runtime(version)
+    if runtime is not None and runtime.preflight_status not in (
+        Status.PASSED,
+        Status.LEGACY,
+    ):
+        raise HostedHarnessError(
+            "version_not_ready",
+            "This version has not passed its check yet",
+            status_code=409,
+            details={"preflight_status": runtime.preflight_status},
+        )
+    return promote_to_production(version)
+
+
+def retry_version(version: AgentVersion) -> None:
+    if _runtime(version) is None:
+        raise HostedHarnessError(
+            "version_not_checked",
+            "This version has no check to retry",
+            status_code=409,
+        )
+    retry_preflight(version)
+
+
+def discard_version(version: AgentVersion) -> None:
+    from simulate.temporal.client import cancel_agent_version_workflow
+
+    with transaction.atomic():
+        lock_agent_production(version.agent_definition_id)
+        if AgentVersion._base_manager.filter(
+            id=version.id, status=AgentVersion.StatusChoices.ACTIVE
+        ).exists():
+            raise HostedHarnessError(
+                "version_in_production",
+                "The production version can't be discarded; make another production"
+                " first",
+                status_code=409,
+            )
+        discard_agent_version(version)
+        transaction.on_commit(lambda: cancel_agent_version_workflow(str(version.id)))
+
+
+def set_environment_policy(
+    environment: HostedHarnessJob,
+    *,
+    policy: str,
+    version_id: Any = None,
+    user: Any = None,
+) -> HostedHarnessJob:
+    """Make the environment follow the agent's production version, or pin it to one;
+    a pin names the version, a follow moves to production now."""
+    from simulate.services.harness_versioning.versions import move_default
+    from simulate.services.hosted_harness import agent_version_pickable
+
+    with transaction.atomic():
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(id=environment.id, environment__isnull=True)
+            .first()
+        )
+        if locked is None:
+            raise HostedHarnessError(
+                "environment_not_found", "environment not found", status_code=404
+            )
+        definition_id = (
+            AgentVersion._base_manager.filter(id=locked.agent_version_id)
+            .values_list("agent_definition_id", flat=True)
+            .first()
+            if locked.agent_version_id is not None
+            else None
+        )
+        target = None
+        if policy == POLICY_PINNED and version_id is not None:
+            target = AgentVersion.no_workspace_objects.filter(
+                id=version_id, agent_definition_id=definition_id
+            ).first()
+            if target is None:
+                raise HostedHarnessError(
+                    "version_not_found",
+                    "that version is not one of this agent's",
+                    status_code=404,
+                )
+        elif policy == POLICY_FOLLOW and definition_id is not None:
+            target = (
+                AgentVersion.no_workspace_objects.filter(
+                    agent_definition_id=definition_id, status="active"
+                )
+                .order_by("-version_number")
+                .first()
+            )
+        payload = dict(locked.payload or {})
+        payload["metadata"] = {**(payload.get("metadata") or {}), POLICY_KEY: policy}
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+        if policy == POLICY_FOLLOW and target is not None:
+            stamp_requested_at(target.id, locked.id)
+        if target is not None and locked.agent_version_id != target.id:
+            if not agent_version_pickable(locked, target.id):
+                raise HostedHarnessError(
+                    "version_not_pickable",
+                    "that version can't be this environment's default yet",
+                    status_code=409,
+                )
+            locked = move_default(
+                locked,
+                "agent",
+                target.id,
+                expected_default_id=locked.agent_version_id,
+                user=user,
+            )
+        elif policy == POLICY_PINNED:
+            record_hand_move(locked, user, locked.agent_version_id)
+        logger.info(
+            "harness_environment_policy_set",
+            environment_id=str(locked.id),
+            policy=environment_policy(locked),
+            agent_version_id=str(locked.agent_version_id),
+        )
+        return locked
+
+
+def build_preflight(
+    definition: AgentDefinition, version: AgentVersion | None
+) -> dict[str, Any]:
+    """What a build from this agent would find: the version to build from, its
+    check, its stored code and the credential names it answers for."""
+    from simulate.models import CodeArchive
+    from simulate.services.harness_agent_versions import (
+        LEGACY_VERSION_REFUSAL,
+        VERSION_UNOWNED,
+        names_without_values,
+        values_to_warn_of,
+        version_build_refusal,
+        version_credential_names,
+    )
+    from simulate.services.harness_versioning.archives import archive_exists
+    from simulate.services.hosted_harness_gateway import _source_object_key
+
+    version = version or production_version(definition) or latest_version(definition)
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, ok: bool, message: str) -> None:
+        checks.append(
+            {"name": name, "status": "ok" if ok else "blocked", "message": message}
+        )
+
+    if version is None:
+        check("version", False, "This agent has no version to build from yet")
+        return {"ok": False, "version_id": None, "checks": checks}
+    runtime = _runtime(version)
+    label = f"v{version.version_number}"
+    refusal = version_build_refusal(definition.id, runtime)
+    if runtime is None:
+        connector = str(definition.provider or "")
+        remedy = (
+            "Add a version of the agent"
+            if _CONNECTOR_ALIASES.get(connector, connector) in _CONFIGURED_KINDS
+            else "Sync the agent"
+        )
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: it was made before agent versions"
+            f" were checked. {remedy} to make a version that can be built",
+        )
+    elif refusal == VERSION_UNOWNED:
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: its agent is not connected on the"
+            " Agents page. Connect the agent to make a version that can be built",
+        )
+    else:
+        ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
+        check(
+            "version",
+            ready,
+            f"{label} is ready" if ready else f"{label} is {runtime.preflight_status}",
+        )
+    if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
+        source = runtime.source or {}
+        stored = CodeArchive.no_workspace_objects.filter(
+            organization_id=definition.organization_id,
+            workspace=definition.workspace_id,
+            repository=str(source.get("repository") or "").lower(),
+            commit_sha=str(source.get("commit_sha") or "").lower(),
+        ).exists()
+        check(
+            "code",
+            stored or bool(source.get("commit_sha")),
+            (
+                "the commit's code is stored"
+                if stored
+                else "the commit is pinned; its code is fetched on the first build"
+            ),
+        )
+    elif runtime is not None and runtime.source_kind == SourceKind.ARCHIVE:
+        artifact = str((runtime.source or {}).get("archive_artifact_id") or "")
+        present = bool(artifact) and archive_exists(
+            _source_object_key(definition.organization_id, artifact)
+        )
+        check(
+            "code",
+            present,
+            "the upload is stored" if present else "the upload expired; upload again",
+        )
+    names = version_credential_names(runtime) if runtime is not None else []
+    # The build refuses a version whose names nothing can answer: say so here too.
+    unanswered = names_without_values(runtime)
+    check(
+        "credentials",
+        not unanswered,
+        (
+            LEGACY_VERSION_REFUSAL
+            if unanswered
+            else "1 credential name comes from the version"
+            if len(names) == 1
+            else f"{len(names)} credential names come from the version"
+        ),
+    )
+    missing = values_to_warn_of(runtime)
+    if missing:
+        checks.append(
+            {
+                "name": "values",
+                "status": "warning",
+                "message": "This version has no value for "
+                + ", ".join(missing)
+                + ". You can ignore this if the agent's Compose file or the test "
+                + "environment supplies "
+                + ("it." if len(missing) == 1 else "them."),
+            }
+        )
+    from simulate.services.agent_connect import found_check_required
+
+    if found_check_required(definition):
+        check(
+            "found_check",
+            False,
+            "check what we found about this agent first",
+        )
+    return {
+        "ok": not any(one["status"] == "blocked" for one in checks),
+        "version_id": str(version.id),
+        "checks": checks,
+    }

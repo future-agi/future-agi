@@ -36,11 +36,33 @@ var (
 	forbiddenNets = mustParseCIDRs(
 		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
 		"::/128", "fe80::/10", "ff00::/8",
-		"100.100.100.200/32", "fd00:ec2::254/128", "168.63.129.16/32",
+		"100.100.100.200/32", "fd00:ec2::254/128", "fd20:ce::254/128", "168.63.129.16/32",
+		// Local-use NAT64 (RFC 8215): where the IPv4 address sits varies by
+		// network, so the address it reaches cannot be told.
+		"64:ff9b:1::/48",
 	)
 	loopbackNets = mustParseCIDRs("127.0.0.0/8", "::1/128")
 	privateNets  = mustParseCIDRs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+
+	// The well-known NAT64 prefix (RFC 6052) carries an IPv4 address in its
+	// last four bytes, which a NAT64 gateway connects to.
+	nat64WellKnown = mustParseCIDRs("64:ff9b::/96")
+
+	// Metadata endpoints by name, refused before any lookup.
+	metadataHosts = map[string]bool{
+		"metadata":                   true,
+		"metadata.google.internal":   true,
+		"metadata.goog":              true,
+		"instance-data":              true,
+		"instance-data.ec2.internal": true,
+	}
 )
+
+// IsMetadataHost reports whether host is the name of a cloud metadata
+// service, in any case and with or without a trailing dot.
+func IsMetadataHost(host string) bool {
+	return metadataHosts[strings.TrimSuffix(strings.ToLower(host), ".")]
+}
 
 func mustParseCIDRs(cidrs ...string) []*net.IPNet {
 	nets := make([]*net.IPNet, len(cidrs))
@@ -64,8 +86,13 @@ func inNets(ip net.IP, nets []*net.IPNet) bool {
 }
 
 // Classify says which class ip is in. IPv4-mapped IPv6 addresses count as
-// their IPv4 address (net.IPNet.Contains unmaps them).
+// their IPv4 address (net.IPNet.Contains unmaps them), and so do well-known
+// NAT64 addresses (64:ff9b::a.b.c.d), which a NAT64 gateway turns into a
+// connection to a.b.c.d.
 func Classify(ip net.IP) Class {
+	if ip.To4() == nil && inNets(ip, nat64WellKnown) {
+		return Classify(net.IP(ip.To16()[12:16]))
+	}
 	switch {
 	case inNets(ip, forbiddenNets):
 		return Forbidden
@@ -103,6 +130,9 @@ type BlockedError struct {
 
 func (e *BlockedError) Error() string {
 	if e.IP == nil {
+		if e.Class == Forbidden {
+			return "refused to connect: a cloud metadata host"
+		}
 		return "refused to connect: not an IP address"
 	}
 	return fmt.Sprintf("refused to connect to %s (%s address)", e.IP, e.Class)

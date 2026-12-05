@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import asyncio
-
+from django.db import DatabaseError
 from django.utils import timezone
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
-    HostedHarnessAuthoringOutput,
     HostedHarnessGatewayInput,
     HostedHarnessLaunchFailureInput,
     HostedHarnessLaunchOutput,
@@ -17,100 +16,12 @@ from simulate.temporal.types.hosted_harness_gateway import (
 )
 
 
-@activity.defn(name="author_hosted_harness_job")
-async def author_hosted_harness_job(
-    input: HostedHarnessGatewayInput,
-) -> HostedHarnessAuthoringOutput:
-    """Author the frozen bundle in a managed sandbox before execution launch.
-
-    Contract/environment/scenario generation is model-heavy, so it runs in a throwaway sandbox
-    (authoring credentials only) rather than on the control-plane worker. A job that already
-    carries ``authoring_object_key`` is treated as authored and skipped.
-    """
-    from simulate.models import HostedHarnessJob
-    from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_gateway import (
-        HostedHarnessGateway,
-        store_authoring_archive,
-    )
-
-    def _prepare() -> bool:
-        job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
-            id=input.job_id
-        )
-        metadata = (job.payload or {}).get("metadata") or {}
-        if metadata.get("authoring_object_key"):
-            return True
-        job.current_stage = "understanding_agent"
-        job.state = HostedHarnessJob.State.ADMITTED
-        job.save(update_fields=["current_stage", "state", "updated_at"])
-        return False
-
-    def _author_and_store() -> None:
-        job = HostedHarnessJob.no_workspace_objects.select_related("organization").get(
-            id=input.job_id
-        )
-        body = HostedHarnessGateway().author(job)
-        store_authoring_archive(job, body)
-
-    def _failed(code: str, detail: str) -> None:
-        job = HostedHarnessJob.no_workspace_objects.get(id=input.job_id)
-        job.state = HostedHarnessJob.State.FAILED
-        job.current_stage = "failed"
-        job.failure = {
-            # Missing credentials are the user's environment to fix, not a simulator fault.
-            "domain": "environment"
-            if code == "provider_credentials_missing"
-            else "simulator",
-            "stage": "authoring",
-            "code": code,
-            "message": detail[:1000],
-        }
-        job.terminal_at = timezone.now()
-        job.save(
-            update_fields=[
-                "state",
-                "current_stage",
-                "failure",
-                "terminal_at",
-                "updated_at",
-            ]
-        )
-
-    def _touch_authoring_heartbeat() -> None:
-        HostedHarnessJob.no_workspace_objects.filter(id=input.job_id).update(
-            updated_at=timezone.now()
-        )
-
-    try:
-        cached = await _run_db(_prepare)
-        if cached:
-            return HostedHarnessAuthoringOutput(ready=True, state="admitted")
-        # The sandbox authoring run blocks for minutes with no streamed output; keep the
-        # Temporal activity alive with periodic heartbeats until it settles.
-        task = asyncio.ensure_future(_run_db(_author_and_store))
-        while not task.done():
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=20)
-            except TimeoutError:
-                activity.heartbeat("ALK authoring in sandbox is active")
-                await _run_db(_touch_authoring_heartbeat)
-        await task
-        return HostedHarnessAuthoringOutput(ready=True, state="admitted")
-    except Exception as exc:
-        detail = str(exc) or type(exc).__name__
-        code = exc.code if isinstance(exc, HostedHarnessError) else "authoring_failed"
-        await _run_db(_failed, code, detail)
-        return HostedHarnessAuthoringOutput(
-            ready=False, state="failed", detail=detail[:1000]
-        )
-
-
 @activity.defn(name="launch_hosted_harness_job")
 async def launch_hosted_harness_job(
     input: HostedHarnessGatewayInput,
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
+    from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _launch() -> str:
@@ -122,8 +33,33 @@ async def launch_hosted_harness_job(
         )
         return str(attempt.id)
 
-    attempt_id = await _run_db(_launch)
+    try:
+        attempt_id = await _run_db(_launch)
+    except HostedHarnessError as exc:
+        # A refusal no retry can change (a missing repository or ref, an unreadable
+        # source) ends the launch now, and its cause reaches the job instead of a
+        # generic launch failure.
+        raise ApplicationError(
+            exc.message,
+            {
+                "code": exc.code,
+                "message": exc.message,
+                "domain": "infrastructure"
+                if exc.retryable
+                else _refusal_domain(exc.code),
+                "retryable": exc.retryable,
+            },
+            type=exc.code,
+            non_retryable=not exc.retryable,
+        ) from exc
     return HostedHarnessLaunchOutput(attempt_id=attempt_id)
+
+
+def _refusal_domain(code: str) -> str:
+    """Whose to fix: the user's source setup, or the platform's."""
+    if code.startswith(("github_", "archive_", "source_")):
+        return "environment"
+    return "infrastructure"
 
 
 @activity.defn(name="record_hosted_harness_launch_failure")
@@ -131,7 +67,11 @@ async def record_hosted_harness_launch_failure(
     input: HostedHarnessLaunchFailureInput,
 ) -> HostedHarnessLaunchRecoveryOutput:
     """Make exhausted pre-attempt launch failures visible instead of leaving jobs queued."""
-    from simulate.models import HostedHarnessJob
+    from django.db import transaction
+    from django.db.models import Q
+
+    from simulate.models import CallExecution, HostedHarnessJob
+    from simulate.services.hosted_harness import project_terminal_job_onto_run
 
     def _record() -> HostedHarnessLaunchRecoveryOutput:
         job = HostedHarnessJob.no_workspace_objects.get(id=input.job_id)
@@ -144,21 +84,58 @@ async def record_hosted_harness_launch_failure(
         # If a launch created an attempt, its provider cleanup belongs to the
         # gateway's attempt protocol.  Do not turn an active call into a false
         # terminal job just because the Temporal activity response was lost.
-        attempt = job.attempts.order_by('-attempt_number').first()
-        if attempt is not None and attempt.provider_ref:
+        # An attempt whose sandbox is already verified gone (an earlier attempt of a
+        # re-run job) is not that call.
+        attempt = job.attempts.order_by("-attempt_number").first()
+        if (
+            attempt is not None
+            and attempt.provider_ref
+            and attempt.cleanup_verified_at is None
+        ):
             return HostedHarnessLaunchRecoveryOutput(
                 state=job.state, attempt_id=str(attempt.id)
             )
         job.state = HostedHarnessJob.State.FAILED
         job.current_stage = "failed"
         job.failure = {
-            "domain": "infrastructure",
+            "domain": input.domain or "infrastructure",
             "stage": "acquiring_source",
-            "code": "hosted_launch_failed",
-            "message": "The hosted run could not launch after its bounded retries; no call was attempted.",
+            "code": input.code or "hosted_launch_failed",
+            "message": (
+                f"The hosted run could not launch: {input.message}"
+                if input.message
+                else "The hosted run could not launch after its bounded retries; no call was attempted."
+            ),
         }
+        if input.code and not input.retryable:
+            # A refusal reads in its own words, not as a stop to run again.
+            job.failure["retryable"] = False
         job.terminal_at = timezone.now()
-        job.save(update_fields=["state", "current_stage", "failure", "terminal_at", "updated_at"])
+        with transaction.atomic():
+            job.save(
+                update_fields=[
+                    "state",
+                    "current_stage",
+                    "failure",
+                    "terminal_at",
+                    "updated_at",
+                ]
+            )
+            # Keep the launch diagnostic on a person's open calls, independently
+            # of the retry guidance that the projection writes to ended_reason.
+            if job.test_execution_id and not (
+                (job.payload or {}).get("metadata") or {}
+            ).get("coding_agent_key_id"):
+                CallExecution.no_workspace_objects.filter(
+                    Q(error_message__isnull=True) | Q(error_message=""),
+                    test_execution_id=job.test_execution_id,
+                    status__in=(
+                        CallExecution.CallStatus.PENDING,
+                        CallExecution.CallStatus.REGISTERED,
+                        CallExecution.CallStatus.ONGOING,
+                    ),
+                ).update(error_message=job.failure["message"])
+            project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
     return await _run_db(_record)
@@ -190,6 +167,7 @@ async def cancel_hosted_harness_attempt(
     input: HostedHarnessAttemptInput,
 ) -> HostedHarnessPollOutput:
     from simulate.models import HostedHarnessAttempt
+    from simulate.services.harness_cancel import record_overdue_cleanup_failure
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     def _cancel() -> str:
@@ -197,7 +175,7 @@ async def cancel_hosted_harness_attempt(
             "job", "job__organization"
         ).get(id=input.attempt_id)
         reason = attempt.job.cancel_reason or "user_canceled"
-        job = HostedHarnessGateway().cancel(attempt.job, reason=reason)
+        job = HostedHarnessGateway().cancel(attempt.job, reason=reason, await_seal=True)
         return job.state
 
     try:
@@ -207,6 +185,13 @@ async def cancel_hosted_harness_attempt(
             "hosted harness cancellation cleanup is still pending; attempt_id=%s",
             input.attempt_id,
         )
+        try:
+            await _run_db(record_overdue_cleanup_failure, input.attempt_id)
+        except DatabaseError:
+            activity.logger.exception(
+                "hosted harness cleanup failure not recorded; attempt_id=%s",
+                input.attempt_id,
+            )
         return HostedHarnessPollOutput(
             done=False,
             state="cleaning_up",

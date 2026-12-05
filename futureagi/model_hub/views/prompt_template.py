@@ -4,6 +4,7 @@ import re
 import time
 import traceback
 import uuid
+from typing import Any
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -25,8 +26,11 @@ except ImportError:
     PromptGenerator = _ee_stub("PromptGenerator")
     PromptSuggestionGenerator = _ee_stub("PromptSuggestionGenerator")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
+import atexit
+import concurrent.futures
+
 from django.core.cache import cache
-from django.db import close_old_connections, models, transaction
+from django.db import close_old_connections, connection, models, transaction
 from django.db.models import Case, IntegerField, Prefetch, Q, Value, When
 from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
@@ -43,22 +47,6 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.models.organization import Organization
-from model_hub.serializers.prompt_requests import (
-    PromptRunRequestSerializer,
-    PromptRunStatusQuerySerializer,
-    PromptRunStatusResponseSerializer,
-    PromptTemplateListQuerySerializer,
-    PromptTemplatePatchSerializer,
-    PromptVersionsQuerySerializer,
-)
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-
-logger = structlog.get_logger(__name__)
-import atexit
-import concurrent.futures
-
-from django.db import connection
-
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
@@ -68,6 +56,10 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.constants import (
     PROMPT_CURL_CODE,
     PROMPT_GO_CODE,
@@ -83,7 +75,6 @@ from model_hub.models.choices import ModalityType, OwnerChoices, StatusType
 from model_hub.models.develop_dataset import (
     Cell,
     Column,
-    Dataset,
     KnowledgeBaseFile,
     Row,
 )
@@ -103,6 +94,14 @@ from model_hub.serializers.contracts import (
     UploadFileResponseSerializer,
 )
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
+from model_hub.serializers.prompt_requests import (
+    PromptRunRequestSerializer,
+    PromptRunStatusQuerySerializer,
+    PromptRunStatusResponseSerializer,
+    PromptTemplateListQuerySerializer,
+    PromptTemplatePatchSerializer,
+    PromptVersionsQuerySerializer,
+)
 from model_hub.serializers.prompt_template import (
     CommitSerializer,
     CompareVersionsSerializer,
@@ -119,6 +118,10 @@ from model_hub.serializers.prompt_template import (
     VersionDefaultSerializer,
 )
 from model_hub.services.prompt_placeholder import validate_and_parse_placeholder
+from model_hub.services.prompt_service import (
+    delete_prompt_template,
+    set_default_prompt_version,
+)
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
@@ -138,6 +141,7 @@ from model_hub.utils.workspace_scope import (
     scoped_dataset_queryset,
 )
 from model_hub.views.eval_runner import EvaluationRunner
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -150,13 +154,17 @@ from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
+    MediaToolUnavailable,
     convert_image_from_url_to_base64,
     detect_audio_format,
     download_document_from_url,
     upload_audio_to_s3_duration,
     upload_document_to_s3,
     upload_image_to_s3,
+    upload_key_prefix,
 )
+
+logger = structlog.get_logger(__name__)
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
@@ -269,6 +277,15 @@ def handle_media(item: dict, model_name: str):
                 "input_audio": {"data": encoded_string, "format": audio_type},
             }
 
+        except MediaToolUnavailable as exc:
+            if model_mode == "stt":
+                # Speech-to-text reads the audio_url item itself and sends the
+                # audio unconverted when ffmpeg is missing (RunPrompt STT).
+                logger.warning("stt_audio_not_converted", reason=str(exc))
+                return item
+            # Names the missing ffmpeg and the image to use; a None item would
+            # fail later with an unrelated error.
+            raise
         except (KeyError, ValueError) as e:
             logger.error(f"Data processing error: {e}")
         except Exception as e:
@@ -619,6 +636,9 @@ class UploadFileView(APIView):
             media_type = validated_data["type"]
             urls = []
             org_id = self._request_organization_id(request)
+            # Keys name the uploading organization (tempcust/<org_id>/...), so a
+            # script scenario can load only its own organization's upload.
+            key_prefix = upload_key_prefix(org_id)
             if media_type in ["image", "audio", "pdf", "text"]:
                 upload_func = (
                     upload_image_to_s3
@@ -644,12 +664,14 @@ class UploadFileView(APIView):
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             else:
                                 url = upload_func(
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             file_name = self._file_name_with_extension(file_name, url)
                             urls.append({"url": url, "file_name": file_name})
@@ -1232,14 +1254,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             if prompt_folder:
                 try:
-                    prompt_folder = PromptFolder.no_workspace_objects.get(
+                    prompt_folder = PromptFolder.no_workspace_objects.filter(
+                        request_workspace_filter(request),
                         id=prompt_folder,
                         organization=getattr(self.request, "organization", None)
                         or self.request.user.organization,
                         deleted=False,
-                    )
+                    ).first()
                 except Exception as e:
                     return self._gm.bad_request(f"Prompt folder not found: {str(e)}")
+                if prompt_folder is None:
+                    return self._gm.bad_request("Prompt folder not found")
 
             if not prompt_name:
                 # Find the next available number for Untitled-N
@@ -2032,11 +2057,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 except ImportError:
                                     emit = None
 
-                                if (
-                                    emit is not None
-                                    and UsageEvent is not None
-                                    and BillingEventType is not None
-                                ):
+                                if emit is not None and UsageEvent is not None:
                                     emit(
                                         UsageEvent(
                                             org_id=str(organization.id),
@@ -2254,11 +2275,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             kb = None
-            if new_config.get("kb_id", None):
-                try:
-                    kb = KnowledgeBaseFile.objects.get(id=new_config.get("kb_id"))
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
+            kb_id = new_config.get("kb_id", None)
+            if kb_id:
+                kb = KnowledgeBaseFile.no_workspace_objects.filter(
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
+                ).first()
+                if kb is None:
+                    return self._gm.bad_request("Knowledge base not found")
             normalized_config = normalize_eval_runtime_config(
                 eval_template.config,
                 {
@@ -2286,9 +2311,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 prompt_eval.mapping = new_config.get("mapping", {})
                 prompt_eval.config = normalized_config
                 prompt_eval.kb = kb
-                prompt_eval.error_localizer = new_config.get(
-                    "error_localizer", False
-                )
+                prompt_eval.error_localizer = new_config.get("error_localizer", False)
                 prompt_eval.save(
                     update_fields=[
                         "name",
@@ -2499,14 +2522,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return self._gm.bad_request("Invalid evaluation configuration id.")
 
-            existing_eval_configs = set(
+            existing_eval_configs = {
                 str(config_id)
                 for config_id in PromptEvalConfig.objects.filter(
                     id__in=prompt_eval_config_ids,
                     prompt_template=template,
                     deleted=False,
                 ).values_list("id", flat=True)
-            )
+            }
             missing_eval_configs = [
                 config_id
                 for config_id in prompt_eval_config_ids
@@ -2852,7 +2875,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
+                        return {}
 
                 if (
                     emit is not None
@@ -2885,7 +2910,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     api_call_log_row.save()
                 except Exception:
                     pass
-            logger.exception(f"{e} error")
+            if input_too_large_refusal(e) is not None:
+                logger.warning(
+                    "prompt_eval_input_too_large_not_sent",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            else:
+                logger.exception(f"{e} error")
             raise e
 
     def _setup_eval_params(
@@ -3049,7 +3080,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
         except Exception as e:
-            logger.exception(f"Error in evaluation: {str(e)}")
+            if input_too_large_refusal(e) is not None:
+                logger.warning(
+                    "prompt_eval_input_too_large_not_sent",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            else:
+                logger.exception(f"Error in evaluation: {str(e)}")
 
             # Prepare error result data
             error_result_data = {
@@ -3311,29 +3348,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         validated_data = serializer.validated_data
 
         try:
-            with transaction.atomic():
-                version_obj = PromptVersion.objects.select_for_update().get(
-                    original_template=template,
-                    template_version=validated_data.get("version_name"),
-                    deleted=False,
-                )
-
-                now = timezone.now()
-                PromptVersion.objects.filter(
-                    original_template=template,
-                    deleted=False,
-                ).exclude(id=version_obj.id).update(
-                    is_default=False,
-                    updated_at=now,
-                )
-                version_obj.is_default = True
-                version_obj.updated_at = now
-                version_obj.save(update_fields=["is_default", "updated_at"])
-
+            version_obj = set_default_prompt_version(
+                template=template,
+                version_name=validated_data.get("version_name"),
+            )
             return self._gm.success_response(
                 PromptHistoryExecutionSerializer(version_obj).data
             )
-
         except PromptVersion.DoesNotExist:
             return self._gm.bad_request("Prompt Version Not Found")
 
@@ -3436,16 +3457,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
     def perform_destroy(self, instance):
-        now = timezone.now()
-        instance.deleted = True
-        instance.deleted_at = now
-        instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
-
-        # Mark all versions of the template as inactive
-        PromptVersion.objects.filter(original_template=instance).update(
-            deleted=True,
-            deleted_at=now,
-        )
+        delete_prompt_template(instance)
 
     @action(detail=False, methods=["post"], url_path="generate-prompt")
     def generate_prompt(self, request):
@@ -3503,7 +3515,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
+                        return {}
 
                 _org = (
                     getattr(request, "organization", None) or request.user.organization
@@ -3641,7 +3655,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 try:
                     from ee.usage.utils.event_properties import token_usage_properties
                 except ImportError:
-                    token_usage_properties = lambda token_usage: {}
+
+                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
+                        return {}
 
                 _org = (
                     getattr(request, "organization", None) or request.user.organization

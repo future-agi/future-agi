@@ -1,16 +1,18 @@
 import concurrent.futures
 import hashlib
 import json
+import math
 import uuid
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache as django_cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import close_old_connections
 from django.db.models import (
     Avg,
@@ -23,6 +25,7 @@ from django.db.models import (
     JSONField,
     OuterRef,
     Q,
+    QuerySet,
     Subquery,
     When,
 )
@@ -48,6 +51,7 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.evals_metric import Feedback
+from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.models.score import Score
 from model_hub.utils.eval_playground_span_context import build_span_context
@@ -55,13 +59,19 @@ from model_hub.views.scores import (
     _auto_complete_queue_items,
     _auto_create_queue_items_for_default_queues,
 )
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.observation_span import (
+    EndUser,
+    EvalEntryStatus,
+    EvalLogger,
+    ObservationSpan,
+)
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.span_notes import SpanNotes
@@ -99,7 +109,11 @@ from tracer.serializers.observation_span import (
     SubmitFeedbackActionTypeSerializer,
     SubmitFeedbackSerializer,
 )
-from tracer.serializers.trace import TraceNavigationResponseSerializer, TraceSerializer
+from tracer.serializers.trace import (
+    RUN_SCOPE_KEYS,
+    TraceNavigationResponseSerializer,
+    TraceSerializer,
+)
 from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_READ_EXPLICIT_SEGMENT,
     AttributeReadMetadata,
@@ -163,6 +177,21 @@ from tracer.services.clickhouse.v2.span_selectors import (
     flatten_span_attributes_into_entry,
     merge_content_rows,
 )
+from tracer.services.eval_tasks.recalculate import (
+    HANDED_TO_TASK,
+    KEPT,
+    LEFT_RETIRED,
+    RESTORED,
+    RecalculationRefused,
+    abandon_recalculation,
+    begin_recalculation,
+    begin_untasked_recalculation,
+    close_untasked_recalculation,
+    keep_replacement,
+    refuse_unfinished,
+    refuse_while_untasked_runs,
+)
+from tracer.services.eval_tiles import count_column_metadata
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
     graph_execution_filters,
@@ -177,13 +206,17 @@ from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
-from tracer.utils.create_otel_span import create_single_otel_span
+from tracer.utils.create_otel_span import (
+    create_single_otel_span,
+    scrub_pii_in_otel_spans,
+)
 from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
 )
 from tracer.utils.filters import FilterEngine
 from tracer.utils.helper import (
+    eval_output_type_for_config,
     get_annotation_labels_by_project,
     get_annotation_labels_for_project,
     get_default_span_config,
@@ -194,6 +227,7 @@ from tracer.utils.otel import (
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -207,6 +241,18 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# Bound header and data cells, including blanks for sparse custom attributes.
+SPAN_EXPORT_MAX_CELLS = 100_000
+# Bound the text one export holds: rows are kept in memory and the CSV is
+# buffered before it is sent, so cell counts alone do not bound memory.
+SPAN_EXPORT_MAX_TEXT_CHARS = 16_000_000
+# A later page starts only with this much of the shared wall left, so the
+# walk does not admit a page it cannot finish.
+SPAN_EXPORT_MIN_PAGE_MS = 2_000
+# A cursor carries the widened scan slice to its next response. Lanes without
+# a seed width policy cap that carried width at the unmeasured ceiling the
+# row-budgeted lanes use (FilterSeedWidthPolicy.unsignalled_cap).
+SPAN_LIST_CARRIED_SLICE_WIDTH_CAP = timedelta(hours=4)
 # The bounded selector sizes workers per statement kind: one for a narrow seed,
 # a classifier and every probe; FILTER_SELECTOR_WIDE_SEED_MAX_THREADS for a
 # seed over a slice wider than one day; FILTER_SELECTOR_POPULATION_MAX_THREADS
@@ -258,6 +304,22 @@ SPAN_NAVIGATION_CANDIDATE_LIMIT = settings.OBSERVABILITY_NAVIGATION_CANDIDATE_LI
 SPAN_NAVIGATION_SCAN_PAGE_SIZE = settings.OBSERVABILITY_NAVIGATION_SCAN_PAGE_SIZE
 SPAN_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 SPAN_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+
+
+# A later export page answering with one of these statuses fails the export
+# closed. Page 1 already validated the request shape and filters, so a later
+# 400 can only mean the project left the caller's scope ("Project not found or
+# access denied"), the continuation cursor no longer verifies for this scope
+# (``cursor_mismatch`` and the other cursor errors), or the filter principal is
+# gone. 401/403/404 are kept for any future authorization check on this path.
+_SCOPE_FAILURES = frozenset(
+    {
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+    }
+)
 
 
 class SpanNavigationReadUnavailable(RuntimeError):
@@ -590,6 +652,78 @@ def _build_eval_metric_entry(
     return None, None
 
 
+def _matches_resolved_project(span, project_id):
+    if "project_id" not in span:
+        return True
+    try:
+        return uuid.UUID(str(span["project_id"])) == project_id
+    except ValueError:
+        return False
+
+
+def _same_pk(value, pk):
+    if value is None:
+        return False
+    try:
+        return uuid.UUID(str(value)) == uuid.UUID(str(pk))
+    except ValueError:
+        return str(value) == str(pk)
+
+
+def _scoped_row(queryset: QuerySet[Any], value: Any) -> Any:
+    """Return the row with primary key ``value`` in ``queryset``, or None."""
+    try:
+        return queryset.filter(pk=value).first()
+    except (DjangoValidationError, TypeError, ValueError):
+        return None
+
+
+def _relation_id_key_error(
+    model: Any,
+    row: dict[str, Any],
+    resolved: dict[str, Any],
+    scoped: dict[str, QuerySet[Any]] | None = None,
+) -> str | None:
+    """Check ``<relation>_id`` keys in a row passed to ``model(**row)``.
+
+    ``Model.__init__`` applies a leftover ``<relation>_id`` key after the
+    related object, so the raw id would replace the object the view looked
+    up. ``resolved`` maps relation names to those looked-up objects. A key
+    that names the same row, or an empty key, is dropped from ``row``.
+
+    ``scoped`` maps the other relation names to querysets already limited to
+    the request organization (and project where the relation has one). A
+    key for such a relation is looked up there: a row found replaces the key
+    with the related object, and an id outside the queryset gives an error.
+    Any other key gives an error message for the caller to return.
+    """
+    scoped = scoped or {}
+    for field in model._meta.concrete_fields:
+        if not field.is_relation or field.attname not in row:
+            continue
+        value = row[field.attname]
+        related = resolved.get(field.name)
+        if related is not None:
+            if _same_pk(value, related.pk):
+                row.pop(field.attname)
+                continue
+            return f"{field.attname} must match {field.name}"
+        if value is None:
+            row.pop(field.attname)
+            continue
+        queryset = scoped.get(field.name)
+        if queryset is None:
+            if field.name in resolved:
+                return f"{field.attname} must match {field.name}"
+            return f"{field.attname} is not accepted"
+        found = _scoped_row(queryset, value)
+        if found is None:
+            return f"{field.attname} not found"
+        row.pop(field.attname)
+        row[field.name] = found
+    return None
+
+
 def _get_request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -630,6 +764,36 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
         return scope
 
     return scope & Q(**{workspace_field: workspace})
+
+
+def _span_relation_scopes(request: Any, project: Project) -> dict[str, QuerySet[Any]]:
+    """Querysets a bulk span row may name through a ``<relation>_id`` key.
+
+    Each one is limited to the request organization and, where the related
+    row belongs to a project, to the span's own project.
+    """
+    organization = _get_request_organization(request)
+    workspace_scope = _project_workspace_scope_q(request)
+    in_project = Q(project=project, project__organization=organization)
+    return {
+        "project_version": ProjectVersion.no_workspace_objects.filter(
+            workspace_scope, in_project
+        ),
+        "custom_eval_config": CustomEvalConfig.no_workspace_objects.filter(
+            workspace_scope, in_project
+        ),
+        "end_user": EndUser.no_workspace_objects.filter(
+            workspace_scope, in_project, organization=organization
+        ),
+        "prompt_version": PromptVersion.no_workspace_objects.filter(
+            original_template__organization=organization
+        ),
+        # Global system labels carry no organization and are shared by all.
+        "prompt_label": PromptLabel.no_workspace_objects.filter(
+            Q(organization=organization)
+            | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
+        ),
+    }
 
 
 def allowed_root_spans_for_request(
@@ -682,6 +846,117 @@ def allowed_root_spans_for_request(
     }
 
 
+class _RecalculateLeftNoResult(Exception):
+    """A recalculate's recompute saved no live result.
+
+    ``outcome`` says what happened to the previous result
+    (``tracer.services.eval_tasks.recalculate``): ``RESTORED`` (live again),
+    ``LEFT_RETIRED`` (the task was deleted or rerun meanwhile, the span,
+    trace or eval was deleted, or a newer entry holds its slot) or
+    ``HANDED_TO_TASK`` (the task's engine took the recompute over).
+    """
+
+    def __init__(self, outcome: str = RESTORED):
+        super().__init__()
+        self.outcome = outcome
+
+    @property
+    def message(self) -> str:
+        return _LEFT_NO_RESULT_MESSAGES[self.outcome]
+
+
+_LEFT_NO_RESULT_MESSAGES = {
+    RESTORED: (
+        "The evaluation could not be recalculated. The previous result is kept."
+    ),
+    LEFT_RETIRED: (
+        "The evaluation could not be recalculated. Its task, span or eval "
+        "changed while it ran, so the previous result was not kept."
+    ),
+    HANDED_TO_TASK: (
+        "The evaluation task is evaluating this result again. It will be "
+        "updated when the task's run finishes."
+    ),
+}
+
+
+def _recompute_task_result(previous, entry, feedback_id, *, accepted=None):
+    """Run a Recalculate on an eval-task result that ``begin_recalculation``
+    started (Recalculate on an Observe result).
+
+    The result is an entry of the task's engine: at most one live entry per
+    (task, row, config), written by ``run_entry``. Only a finished result is
+    recomputed; an unfinished one, or another Recalculate's replacement, was
+    refused before this. In one transaction the previous result was retired,
+    ``entry`` took its place for the same row and config, and the pair was
+    recorded (``EvalRecalculation``), so the row never has two live results
+    nor none, and a request that dies mid-eval is finished by the eval-task
+    sweep. ``entry`` is now run synchronously through ``run_entry``, the same
+    eval core the engine's workers use. Only a completed run keeps it.
+    Otherwise (the eval errored or was skipped, or the run raised) the new
+    entry is retired, the previous result is put back and
+    ``_RecalculateLeftNoResult`` is raised, also when the run, or
+    ``accepted`` (what the request records once the recalculation is under
+    way, called first), raised (the exception is logged and chained). If
+    something else retired the new
+    entry meanwhile (the task was deleted, Delete & rerun), that retirement
+    stands and the previous result stays retired too. If the task's engine
+    took the new entry over (its reaper or a pause requeued it), it is left
+    to the engine and the sweep.
+
+    See ``tracer.services.eval_tasks.recalculate``.
+    """
+    from tracer.services.eval_tasks.run_entry import run_entry
+
+    try:
+        if accepted is not None:
+            accepted()
+        status = run_entry(entry, feedback_id=feedback_id)
+    except Exception as exc:
+        logger.exception(
+            "recalculate_task_result_run_raised",
+            eval_logger_id=str(previous.pk),
+            eval_task_id=str(previous.eval_task_id),
+        )
+        outcome = abandon_recalculation(
+            entry, previous, left_as=EvalEntryStatus.RUNNING
+        )
+        # Say what became of the result, as for a run that did not complete.
+        raise _RecalculateLeftNoResult(outcome) from exc
+    if status != EvalEntryStatus.COMPLETED:
+        logger.info(
+            "recalculate_task_result_not_completed",
+            eval_logger_id=str(previous.pk),
+            eval_task_id=str(previous.eval_task_id),
+            status=str(status),
+        )
+        outcome = abandon_recalculation(
+            entry,
+            previous,
+            # The status this run's terminal write left; none when the entry
+            # was taken from it ("reclaimed"). A retired ("deleted") one is
+            # found retired whatever is passed.
+            left_as=status
+            if status in (EvalEntryStatus.ERRORED, EvalEntryStatus.SKIPPED)
+            else (EvalEntryStatus.RUNNING if status == "deleted" else None),
+        )
+        raise _RecalculateLeftNoResult(outcome)
+    keep_replacement(entry, previous)
+    return True
+
+
+def _record_action_type(feedback, action_type) -> None:
+    feedback.action_type = action_type
+    feedback.save(update_fields=["action_type"])
+
+
+def _accepted(feedback, action_type, properties) -> None:
+    """A Recalculate was accepted and its previous result retired: record
+    the feedback's action and report the run as started."""
+    _record_action_type(feedback, action_type)
+    track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
+
+
 class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -695,6 +970,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             .get_queryset()
             .filter(project__organization=_get_request_organization(self.request))
         )
+
+        # Mutations must load the latest row, not overwrite it from a stale replica.
+        if getattr(self, "action", None) in {"update", "partial_update", "destroy"}:
+            query_Set = query_Set.using("default")
 
         if observation_span_id:
             return query_Set.filter(id=observation_span_id)
@@ -837,7 +1116,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             TraceDetailReadUnavailable,
         )
 
-        selector = getattr(request, "validated_query_data", {}) or {}
+        query = getattr(request, "validated_query_data", {}) or {}
+        # The run parameters are not part of the selector: they only replace the
+        # project set with a run's hidden project, never describe a span.
+        selector = {k: v for k, v in query.items() if k not in RUN_SCOPE_KEYS}
         # ``project_id`` alone pins a bare span id to the project the span was
         # opened from; any other selector is a full physical reference.
         physical_reference = selector if selector.keys() - {"project_id"} else None
@@ -846,15 +1128,32 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             observation_span_id = kwargs.get("pk")
             organization = _get_request_organization(request)
             project_manager = getattr(Project, "no_workspace_objects", Project.objects)
+            run_scope = None
+            if any(query.get(key) is not None for key in RUN_SCOPE_KEYS):
+                from tracer.services.simulation_project import (
+                    run_scope_project_ids,
+                    simulation_scope_for_run,
+                )
+
+                run_scope = simulation_scope_for_run(
+                    request,
+                    test_execution_id=query.get("test_execution_id"),
+                    call_execution_id=query.get("call_execution_id"),
+                )
             if physical_reference:
                 # Explicit identity is authority-scoped before a CH service is
                 # constructed. Never widen a denied selector to bare-ID lookup.
-                if not project_manager.filter(
-                    _project_workspace_scope_q(request, project_prefix=""),
-                    organization=organization,
-                    deleted=False,
-                    id=physical_reference["project_id"],
-                ).exists():
+                # With a run, the only project that opens is the run's hidden one.
+                if run_scope is not None:
+                    allowed = str(physical_reference["project_id"]) == str(run_scope.id)
+                else:
+                    allowed = project_manager.filter(
+                        _project_workspace_scope_q(request, project_prefix=""),
+                        organization=organization,
+                        deleted=False,
+                        id=physical_reference["project_id"],
+                    ).exists()
+                if not allowed:
                     raise PhysicalSpanDetailError("span_reference_not_found")
                 return self._retrieve_clickhouse(
                     request,
@@ -863,20 +1162,25 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     authorized_project_ids=[str(physical_reference["project_id"])],
                     physical_reference=physical_reference,
                 )
-            project_scope = project_manager.filter(
-                _project_workspace_scope_q(request, project_prefix=""),
-                organization=organization,
-                deleted=False,
-            )
-            if pinned_project_id:
-                # Outside the caller's scope this resolves like a missing span.
-                project_scope = project_scope.filter(id=pinned_project_id)
-            authorized_project_ids = [
-                str(project_id)
-                for project_id in project_scope.values_list("id", flat=True)[:4097]
-            ]
-            if len(authorized_project_ids) > 4096:
-                raise TraceDetailReadUnavailable("project_scope_too_large")
+            if run_scope is not None:
+                authorized_project_ids = run_scope_project_ids(
+                    run_scope, pinned_project_id
+                )
+            else:
+                project_scope = project_manager.filter(
+                    _project_workspace_scope_q(request, project_prefix=""),
+                    organization=organization,
+                    deleted=False,
+                )
+                if pinned_project_id:
+                    # Outside the caller's scope this resolves like a missing span.
+                    project_scope = project_scope.filter(id=pinned_project_id)
+                authorized_project_ids = [
+                    str(project_id)
+                    for project_id in project_scope.values_list("id", flat=True)[:4097]
+                ]
+                if len(authorized_project_ids) > 4096:
+                    raise TraceDetailReadUnavailable("project_scope_too_large")
 
             # Direct-write CH25 is the sole span source.  The project dimension
             # above is the tenant authority; no PG ObservationSpan existence
@@ -1149,7 +1453,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if observation_span["prompt_version"]:
             try:
                 prompt_version = PromptVersion.objects.get(
-                    id=observation_span["prompt_version"]
+                    id=observation_span["prompt_version"],
+                    original_template__organization=_get_request_organization(request),
                 )
                 observation_span["prompt_template_id"] = str(
                     prompt_version.original_template.id
@@ -1342,7 +1647,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 eval_tag["custom_eval_config_id"] for eval_tag in eval_tags
             }
             custom_eval_configs = CustomEvalConfig.objects.filter(
-                id__in=custom_eval_config_ids, deleted=False
+                _project_workspace_scope_q(request),
+                id__in=custom_eval_config_ids,
+                deleted=False,
             ).select_related("eval_template")
             name_suffix = ""
 
@@ -1465,6 +1772,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     id=observation_span["project"],
                     organization=_get_request_organization(self.request),
                 )
+                if not _matches_resolved_project(
+                    observation_span, observation_span["project"].pk
+                ):
+                    return self._gm.bad_request("project_id must match project")
+                observation_span.pop("project_id", None)
                 if observation_span.get("project_version"):
                     observation_span["project_version"] = ProjectVersion.objects.get(
                         _project_workspace_scope_q(self.request),
@@ -1472,12 +1784,44 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         project=observation_span["project"],
                         project__organization=_get_request_organization(self.request),
                     )
-                observation_span["trace"] = Trace.objects.get(
+                observation_span["trace"] = Trace.objects.using("default").get(
                     _project_workspace_scope_q(self.request),
                     id=observation_span["trace"],
                     project=observation_span["project"],
                     project__organization=_get_request_organization(self.request),
                 )
+                span_version = observation_span.get("project_version") or None
+                # A ``<relation>_id`` key may name the caller's own row; it is
+                # looked up in the request organization and the span's project.
+                relation_error = _relation_id_key_error(
+                    ObservationSpan,
+                    observation_span,
+                    {
+                        "project": observation_span["project"],
+                        "project_version": span_version,
+                        "trace": observation_span["trace"],
+                    },
+                    _span_relation_scopes(self.request, observation_span["project"]),
+                )
+                if relation_error:
+                    return self._gm.bad_request(relation_error)
+
+                # A sender's Observe cost, including zero, takes precedence over an estimate.
+                if (
+                    observation_span["project"].trace_type == "observe"
+                    and observation_span.get("cost") is not None
+                ):
+                    reported_cost_input = observation_span["cost"]
+                    if isinstance(reported_cost_input, bool):
+                        return self._gm.bad_request("cost must be a finite number")
+                    try:
+                        reported_cost = float(reported_cost_input)
+                    except (TypeError, ValueError, OverflowError):
+                        return self._gm.bad_request("cost must be a finite number")
+                    if not math.isfinite(reported_cost):
+                        return self._gm.bad_request("cost must be a finite number")
+                    observation_span["cost"] = reported_cost
+                    continue
 
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
@@ -1486,6 +1830,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     model=model,
+                    project_type=observation_span["project"].trace_type,
                     organization_id=(
                         getattr(request, "organization", None)
                         or request.user.organization
@@ -1541,6 +1886,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 future_to_config = {
                     executor.submit(
@@ -1549,6 +1898,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         organization_id,
                         user_id,
                         workspace_id,
+                        pii_scrubbed=True,
                     ): data
                     for data in data_arr
                 }
@@ -1573,6 +1923,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except ValueError as e:
             logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
             return self._gm.bad_request(str(e))
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error=str(e))
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -1662,7 +2019,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Span data could not be loaded")
 
+    # Primary for the whole request: the result the user gives feedback on is
+    # shown from ClickHouse, which can be ahead of a lagging replica, so its
+    # span, trace and config may be seconds old.
     @action(detail=False, methods=["post"])
+    @primary_required
     def submit_feedback(self, request, *args, **kwargs):
         try:
             serializer = SubmitFeedbackSerializer(data=request.data)
@@ -1694,7 +2055,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 raise Exception("Custom eval config not found")  # noqa: B904
 
             try:
-                EvalLogger.objects.get(
+                # Primary: the result the user gives feedback on is shown from
+                # ClickHouse and may be newer than a lagging replica.
+                EvalLogger.objects.using("default").get(
                     observation_span=observation_span,
                     custom_eval_config_id=custom_eval_config_id,
                     deleted=False,
@@ -1754,7 +2117,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             span_id = request.data.get("span_id")
             if not span_id:
                 return self._gm.bad_request("span_id is required")
-            span = ObservationSpan.objects.get(
+            span = ObservationSpan.objects.using("default").get(
                 _project_workspace_scope_q(request),
                 id=span_id,
                 project__organization=_get_request_organization(request),
@@ -1773,7 +2136,114 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(f"Error updating span tags: {e}")
             return self._gm.bad_request("Error updating tags")
 
+    def _recalculate(
+        self, request, observation_span, custom_eval_config, feedback, action_type
+    ):
+        """Retire the span's live result for the config and recompute it.
+        Raises ``RecalculationRefused`` before writing anything (the
+        feedback's action type included) when the result may not be replaced
+        now, and ``_RecalculateLeftNoResult``, after putting the retired
+        result back where it can, when the recompute leaves no live result.
+
+        Not one transaction: the eval activities close the request's
+        connection when called (close_old_connections), which would end it.
+        Each recalculation is recorded instead (``EvalRecalculation``), so the
+        request finishes it, or the eval-task sweep does if the request dies.
+        """
+        feedback_id = str(feedback.id)
+        try:
+            # Primary: the live result may be newer than a lagging
+            # replica (a fresh eval, or the previous recalculate's).
+            eval_logger = EvalLogger.objects.using("default").get(
+                observation_span=observation_span,
+                custom_eval_config=custom_eval_config,
+                deleted=False,
+            )
+        except EvalLogger.DoesNotExist:
+            # Retired by a Recalculate of a result with no task that is still
+            # evaluating: say so, rather than that the span has no eval.
+            refuse_while_untasked_runs(observation_span.id, custom_eval_config.id)
+            raise Exception("No eval associated with this span")  # noqa: B904
+        task_id = eval_logger.eval_task_id
+        # Classed by its task link alone: a task's entry on a span that also
+        # has a project_version is still that task's entry, and must not be
+        # retired as a result with no task while the engine runs it.
+        task_result = bool(task_id)
+        if task_result:
+            # Only a finished result, and not another Recalculate's
+            # replacement: refused whatever the task's status.
+            refuse_unfinished(eval_logger)
+
+        properties = get_mixpanel_properties(
+            user=request.user,
+            span=observation_span,
+            eval=custom_eval_config.eval_template,
+            count=1,
+            type=MixpanelTypes.FEEDBACK.value,
+        )
+
+        if task_result:
+            # A result an eval task produced is an entry of that task's
+            # engine. The per-span activity refuses task work (it only
+            # re-wakes the task), so recompute the entry the way the engine
+            # does.
+            entry = begin_recalculation(eval_logger)
+            # Recorded inside the recalculation's guarded region: if it
+            # raises, the replacement is retired and the previous result put
+            # back, as for a failed run.
+            return _recompute_task_result(
+                eval_logger,
+                entry,
+                feedback_id,
+                accepted=lambda: _accepted(feedback, action_type, properties),
+            )
+
+        # Two-phase: the result keeps its Error Feed memberships until its
+        # replacement exists, so a recompute that fails puts it back whole.
+        # Conditional on it still being live: a second request is refused
+        # here instead of evaluating alongside this one.
+        journal = begin_untasked_recalculation(eval_logger)
+        try:
+            # Inside the guarded region: if it raises, the recalculation is
+            # closed (the previous result put back) before the error goes on.
+            _accepted(feedback, action_type, properties)
+            if observation_span.project_version:
+                # Experiment spans: results carry no eval task, and the
+                # activity takes (span, config, feedback_id).
+                status = evaluate_observation_span(
+                    str(observation_span.id),
+                    str(custom_eval_config.id),
+                    feedback_id=feedback_id,
+                    project_id=str(observation_span.project_id),
+                )
+            else:
+                status = evaluate_observation_span_observe(
+                    str(observation_span.id),
+                    str(custom_eval_config.id),
+                    task_id,
+                    feedback_id,
+                    project_id=str(observation_span.project_id),
+                )
+        except Exception as exc:
+            # Keeps a result the eval wrote before it raised, or puts the
+            # previous one back; never both.
+            outcome = close_untasked_recalculation(journal)
+            if outcome == KEPT:
+                raise
+            logger.exception(
+                "recalculate_untasked_result_raised",
+                eval_logger_id=str(eval_logger.pk),
+            )
+            raise _RecalculateLeftNoResult(outcome) from exc
+        outcome = close_untasked_recalculation(journal)
+        if outcome != KEPT:
+            raise _RecalculateLeftNoResult(outcome)
+        return status
+
+    # Primary for the whole request, as submit_feedback: the recalculate it
+    # runs in place reads the same fresh span and config.
     @action(detail=False, methods=["post"])
+    @primary_required
     def submit_feedback_action_type(self, request, *args, **kwargs):
         try:
             serializer = SubmitFeedbackActionTypeSerializer(data=request.data)
@@ -1789,10 +2259,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 feedback = Feedback.objects.get(
                     id=feedback_id, user=request.user, source_id=observation_span_id
                 )
-                feedback.action_type = action_type
-                feedback.save(update_fields=["action_type"])
             except Feedback.DoesNotExist:
                 raise Exception("Feedback not found")  # noqa: B904
+            if action_type != "recalculate":
+                # A Recalculate records it once it is accepted: a refused
+                # duplicate must not overwrite what the winning request wrote.
+                _record_action_type(feedback, action_type)
 
             try:
                 observation_span = ObservationSpan.objects.get(
@@ -1816,43 +2288,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 pass  ### This is coz we are using mapping_fields fxn in utils
 
             elif action_type == "recalculate":
+                # Retire the live result and compute its replacement as one
+                # unit: if the recompute leaves no live result (it raised, or
+                # returned without saving one), the retirement rolls back and
+                # the previous result stays live.
                 try:
-                    eval_logger = EvalLogger.objects.get(
-                        observation_span=observation_span,
-                        custom_eval_config=custom_eval_config,
-                        deleted=False,
+                    status = self._recalculate(
+                        request,
+                        observation_span,
+                        custom_eval_config,
+                        feedback,
+                        action_type,
                     )
-                    task_id = eval_logger.eval_task_id
-
-                    eval_logger.deleted = True
-                    eval_logger.deleted_at = timezone.now()
-                    eval_logger.save(update_fields=["deleted", "deleted_at"])
-                except EvalLogger.DoesNotExist:
-                    raise Exception("No eval associated with this span")  # noqa: B904
-
-                properties = get_mixpanel_properties(
-                    user=request.user,
-                    span=observation_span,
-                    eval=custom_eval_config.eval_template,
-                    count=1,
-                    type=MixpanelTypes.FEEDBACK.value,
-                )
-                track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
-
-                if observation_span.project_version:
-                    status = evaluate_observation_span(
-                        str(observation_span.id),
-                        str(custom_eval_config.id),
-                        task_id,
-                        feedback_id,
-                    )
-                else:
-                    status = evaluate_observation_span_observe(
-                        str(observation_span.id),
-                        str(custom_eval_config.id),
-                        task_id,
-                        feedback_id,
-                    )
+                except RecalculationRefused as refused:
+                    # Refused before anything changed: the feedback too.
+                    return self._gm.bad_request(refused.message)
+                except _RecalculateLeftNoResult as left:
+                    return self._gm.bad_request(left.message)
 
                 if status:
                     count = 1
@@ -1910,6 +2362,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # download. The users export already opts out this way.
                     page_wall=False,
                 )
+                # Later export pages resume the signed continuation of the
+                # page before; the cursor is bound to this same query.
+                if kwargs.get("export_cursor"):
+                    validated_data["cursor"] = kwargs["export_cursor"]
             validated_data["filters"] = bind_request_my_annotations_principal(
                 request,
                 validated_data.get("filters", []),
@@ -1970,6 +2426,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 org_project_ids=org_project_ids,
                 org=org,
                 read_deadline=kwargs.get("read_deadline"),
+                bounded_export=bool(kwargs.get("bounded_export")),
             )
 
         except ListCursorError as exc:
@@ -2015,6 +2472,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         org_project_ids=None,
         org=None,
         read_deadline=None,
+        bounded_export=False,
     ):
         """List spans from the direct-write ClickHouse 25 schema."""
         from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
@@ -2113,6 +2571,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 deleted=False,
             ).select_related("eval_template")
             eval_config_ids = [str(c.id) for c in eval_configs]
+
         else:
             # Configuration metadata is already a finite project-scoped PG
             # read. A window-wide CH discovery query before the page selector
@@ -2126,6 +2585,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 ).select_related("eval_template")
             )
             eval_config_ids = [str(c.id) for c in eval_configs]
+
+        eval_output_types = {
+            str(config.id): eval_output_type_for_config(config)
+            for config in eval_configs
+        }
+        eval_declared_choices = {
+            str(config.id): list(config.eval_template.choices or [])
+            for config in eval_configs
+            if getattr(config, "eval_template", None) is not None
+        }
+        eval_target_types: dict[str, str | None] = {}
+        eval_observed_choice_labels: dict[str, list[str]] = {}
 
         # Labels can be project-local or org/shared labels referenced by span
         # scores. Completeness is project-local, so retain that mapping for the
@@ -2171,6 +2642,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             eval_config_ids=eval_config_ids,
             annotation_label_ids=annotation_label_ids,
             annotation_label_ids_by_project=annotation_label_ids_by_project,
+            eval_count_mode=True,
             bounded_internal_scan=cursor_enabled,
         )
         requires_cursor = builder.requires_cursor_for_long_filtered_read()
@@ -2272,6 +2744,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     cursor_state.scan_before_id if cursor_state is not None else None
                 ),
                 bounded_continuation=cursor_enabled,
+                # Keep the widened scan slice across cursor responses, as the
+                # trace list does. Without it every continuation restarts at the
+                # initial five-minute slice, so a sparse filter re-reads the same
+                # hours in many small seeds before it reaches older matches.
+                carry_continuation_slice_width=cursor_enabled,
+                # Span lanes without a seed width policy replay a carried slice
+                # as their first statement; keep it within the width a policy
+                # lane may read unmeasured.
+                carried_slice_width_cap=(
+                    SPAN_LIST_CARRIED_SLICE_WIDTH_CAP if cursor_enabled else None
+                ),
             )
             if not bounded_page.complete:
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
@@ -2441,9 +2924,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _fetch_content():
             if not span_identities:
                 return _stats([], [], False)
-            content_query, content_params = builder.build_content_query(
-                span_ids, span_identities=span_identities
-            )
+            is_bounded_export = bool(bounded_export)
+            if is_bounded_export:
+                content_query, content_params = builder.build_content_query(
+                    span_ids,
+                    span_identities=span_identities,
+                    include_trajectory=True,
+                )
+            else:
+                content_query, content_params = builder.build_content_query(
+                    span_ids, span_identities=span_identities
+                )
             if not content_query:
                 return _stats([], [], False)
             content_result = analytics.execute_ch_query(
@@ -2452,6 +2943,29 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
+            if is_bounded_export and content_result.data:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    hydrate_span_dicts,
+                    is_trajectory_store_read_enabled,
+                )
+
+                if is_trajectory_store_read_enabled():
+                    hydrate_span_dicts(
+                        content_result.data,
+                        lambda traj_sql, traj_params: list(
+                            analytics.execute_ch_query(
+                                traj_sql,
+                                traj_params,
+                                timeout_ms=read_deadline.remaining_ms(
+                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                                ),
+                                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
+                            ).data
+                            or []
+                        ),
+                        project_id_fallback=None if org_scope else str(project_id),
+                        attr_key="attributes_extra",
+                    )
             return _stats(content_result.data, content_result.data, True)
 
         def _fetch_count():
@@ -2506,6 +3020,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 span_ids,
                 created_after=page_min_created_at,
                 span_entities=span_entities,
+                count_mode=True,
             )
             if not eval_query:
                 return _stats({}, [], False)
@@ -2516,8 +3031,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
             external_map = SpanListQueryBuilder.pivot_eval_results(
-                eval_result.data, key_by_trace=True
+                eval_result.data,
+                key_by_trace=True,
+                count_mode=True,
+                output_types=eval_output_types,
+                declared_choices=eval_declared_choices,
             )
+            target_types, observed_labels = count_column_metadata(
+                eval_result.data, external_map, eval_output_types
+            )
+            eval_target_types.update(target_types)
+            eval_observed_choice_labels.update(observed_labels)
             # Every copy gets the pivot; the table below keeps only the
             # columns of configs owned by the row's project.
             value = {
@@ -2660,7 +3184,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Build column config (from PG config tables)
         column_config = get_default_span_config(include_user_fields=True)
         column_config = update_column_config_based_on_eval_config(
-            column_config, eval_configs
+            column_config,
+            eval_configs,
+            skip_choices=True,
+            target_types=eval_target_types,
+            observed_choice_labels=eval_observed_choice_labels,
+            count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
             column_config, annotation_labels
@@ -2731,28 +3260,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 config_id = str(config.id)
                 if config_id not in span_evals:
                     continue
-                val = span_evals[config_id]
-                # Lifecycle marker — ``{"status": ...}`` (pending/running/skipped)
-                # or ``{"error": True}`` (errored): pass the whole marker through
-                # on the ``config_id`` column so the cell renders the
-                # loading / pending / skipped / error state instead of a blank.
-                if isinstance(val, dict) and (
-                    isinstance(val.get("status"), str) or val.get("error")
-                ):
-                    entry[config_id] = val
-                # CHOICES eval: spread per-choice percentages into separate
-                # columns keyed ``{config_id}**{choice}`` to match the
-                # column config produced by
-                # ``update_column_config_based_on_eval_config``.
-                elif isinstance(val, dict) and not val.get("error") and val:
-                    for choice, pct in val.items():
-                        entry[f"{config_id}**{choice}"] = pct
-                else:
-                    entry[config_id] = val
-                    if isinstance(val, dict):
-                        entry[config_id] = val.get("score")
-                    else:
-                        entry[config_id] = val
+                entry[config_id] = span_evals[config_id]
 
             # Add annotations
             span_annotations = annotation_map.get(span_entity, {})
@@ -3433,6 +3941,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                 return finish(self._gm.success_response(graph))
             except Exception as exc:
+                if (
+                    isinstance(exc, BoundedGraphReadError)
+                    and exc.error_code == "runtime_read_too_large"
+                ):
+                    return finish(
+                        self._gm.custom_error_response(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Too many skill matches. Narrow the graph's time range or filters.",
+                            code=exc.error_code,
+                        )
+                    )
                 if not (
                     isinstance(exc, BoundedGraphReadError)
                     or is_clickhouse_api_read_unavailable_error(exc)
@@ -3864,10 +4383,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         max_traces: int | None = None,
         max_spans: int | None = None,
     ) -> list:
-        """Session-level paths: session fields + ``traces.<i>.<trace_field>``
-        + ``traces.<i>.spans.<j>.<key>`` up to the observed max traces-per-
-        session and spans-per-trace."""
-        paths = list(self._SESSION_PUBLIC_FIELDS)
+        """Session-level paths: session fields, the whole conversation
+        (``transcript``, and ``transcript_full`` with tool calls) +
+        ``traces.<i>.<trace_field>`` + ``traces.<i>.spans.<j>.<key>`` up to
+        the observed max traces-per-session and spans-per-trace."""
+        from tracer.utils.eval import (
+            SESSION_FULL_TRANSCRIPT_FIELD,
+            SESSION_TRANSCRIPT_FIELD,
+        )
+
+        paths = [
+            *self._SESSION_PUBLIC_FIELDS,
+            SESSION_TRANSCRIPT_FIELD,
+            SESSION_FULL_TRANSCRIPT_FIELD,
+        ]
         if max_traces is None:
             max_traces = self._max_traces_per_session(project_id)
         if max_spans is None:
@@ -3944,15 +4473,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         output_metadata = row.get("output_metadata")
         if not output_metadata or not isinstance(output_metadata, dict):
             output_metadata = {}
+        localization = self._observe_localization_payload(
+            row.get("id"), output_metadata, _get_request_organization(self.request)
+        )
 
         # Handle error case — consistent with retrieve() and _retrieve_clickhouse()
         if row.get("error") or row.get("output_str") == "ERROR":
             return self._gm.success_response(
                 {
-                    "error_analysis": output_metadata.get("error_analysis"),
-                    "selected_input_key": output_metadata.get("selected_input_key"),
-                    "input_data": output_metadata.get("input_data"),
-                    "input_types": output_metadata.get("input_types"),
+                    **localization,
                     "score": None,
                     "explanation": row.get("error_message"),
                     "error": True,
@@ -3976,14 +4505,52 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         return self._gm.success_response(
             {
-                "error_analysis": output_metadata.get("error_analysis"),
-                "selected_input_key": output_metadata.get("selected_input_key"),
-                "input_data": output_metadata.get("input_data"),
-                "input_types": output_metadata.get("input_types"),
+                **localization,
                 "score": evaluation_result,
                 "explanation": evaluation_explanation,
             }
         )
+
+    @staticmethod
+    def _observe_localization_payload(eval_logger_id, output_metadata, organization):
+        """Localization fields for one span eval result.
+
+        The result's ``output_metadata`` carries a finished analysis once CDC
+        has copied the worker's write to ClickHouse; the localization task
+        carries its status and the failure or skip reason, which never reach
+        ``output_metadata``. A completed task also fills the analysis while
+        ClickHouse still lags behind the write.
+        """
+        from model_hub.selectors.error_localizer import (
+            get_observe_error_localizer_state,
+        )
+
+        payload = {
+            "error_analysis": output_metadata.get("error_analysis"),
+            "selected_input_key": output_metadata.get("selected_input_key"),
+            "input_data": output_metadata.get("input_data"),
+            "input_types": output_metadata.get("input_types"),
+            "error_localizer_status": None,
+            "error_localizer_message": None,
+        }
+        state = get_observe_error_localizer_state(
+            eval_logger_id, organization=organization
+        )
+        if state is None:
+            return payload
+        status_value = state.get("error_localizer_status")
+        payload["error_localizer_status"] = status_value
+        if status_value in ("failed", "skipped", "completed"):
+            payload["error_localizer_message"] = state.get("error_localizer_message")
+        if status_value == "completed" and not payload["error_analysis"]:
+            for key in (
+                "error_analysis",
+                "selected_input_key",
+                "input_data",
+                "input_types",
+            ):
+                payload[key] = state.get(key)
+        return payload
 
     @validated_request(
         responses={
@@ -4013,8 +4580,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # telemetry read, then pass that project anchor into the CH selector.
             # Use one generic absence response so foreign config UUIDs do not
             # become an existence oracle.
+            # Primary: the result is read from ClickHouse, which can be ahead
+            # of a lagging replica, so its config may be seconds old.
             config_scope = (
-                CustomEvalConfig.no_workspace_objects.filter(
+                CustomEvalConfig.no_workspace_objects.using("default")
+                .filter(
                     _project_workspace_scope_q(self.request),
                     id=custom_eval_config_id,
                     project__organization=_get_request_organization(self.request),
@@ -4062,6 +4632,106 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="server_error",
             )
 
+    def _collect_span_export_pages(self, request):
+        """Walk the list view's cursor pages for one bounded span export.
+
+        Each page is the exact ``list_spans_observe`` read (same filters,
+        project and workspace scope), resumed from the signed cursor of the
+        page before. The walk stops at the end of the population, at the row
+        or CSV cell limit, or when the shared deadline expires. Any stop
+        before the end publishes ``has_more`` so the CSV ends with the
+        truncation row.
+
+        Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
+        own error response when that page failed, and ``None`` otherwise.
+        """
+
+        max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
+        export_deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+        rows: list[dict[str, Any]] = []
+        columns: set[str] = set()
+        text_chars = 0
+        metadata: dict[str, Any] = {}
+        cursor = None
+        stopped_early = False
+        inexact = False
+        while True:
+            if cursor is not None:
+                try:
+                    remaining_ms = export_deadline.remaining_ms()
+                except ReadDeadlineExceeded:
+                    remaining_ms = 0
+                if remaining_ms < SPAN_EXPORT_MIN_PAGE_MS:
+                    stopped_early = True
+                    break
+            page_response = self.list_spans_observe(
+                request,
+                bounded_export=True,
+                read_deadline=export_deadline,
+                export_cursor=cursor,
+            )
+            if page_response.status_code != status.HTTP_200_OK:
+                # The first page's failure, or a later page losing project or
+                # workspace scope, fails the export closed: no rows are
+                # released. Other later failures keep the rows already read
+                # and end the CSV with the truncation row.
+                if cursor is None or page_response.status_code in _SCOPE_FAILURES:
+                    return page_response, [], {}
+                logger.warning(
+                    "observation_span_export_page_failed",
+                    status_code=page_response.status_code,
+                    exported_rows=len(rows),
+                )
+                stopped_early = True
+                break
+            result = (page_response.data or {}).get("result", {})
+            metadata = dict(result.get("metadata") or {})
+            page_rows = result.get("table") or ()
+            # An empty, unfinished scan checkpoint proves nothing about any
+            # exported row, so its exactness is not the export's. Every other
+            # page's exactness is, whether or not the walk continues after it.
+            if page_rows or metadata.get("query_complete") is not False:
+                inexact = inexact or (
+                    metadata.get("query_exact") is False
+                    or metadata.get("ordering_exact") is False
+                )
+            for row in page_rows:
+                # New keys widen the header and *every* earlier row, not just
+                # this row. Reject an over-wide row before copying its keys.
+                max_columns = SPAN_EXPORT_MAX_CELLS // (len(rows) + 2)
+                row_chars = sum(
+                    len(str(value)) for value in row.values() if value is not None
+                )
+                if (
+                    len(rows) >= max_rows
+                    or len(row) > max_columns
+                    or len(columns.union(row)) > max_columns
+                    or text_chars + row_chars > SPAN_EXPORT_MAX_TEXT_CHARS
+                ):
+                    stopped_early = True
+                    break
+                columns.update(row)
+                rows.append(row)
+                text_chars += row_chars
+            if stopped_early:
+                break
+            next_cursor = metadata.get("next_cursor")
+            if not (metadata.get("has_more") and next_cursor):
+                break
+            if len(rows) >= max_rows:
+                stopped_early = True
+                break
+            cursor = next_cursor
+
+        if stopped_early:
+            metadata["has_more"] = True
+        # The export is exact only if every page that carried rows was.
+        metadata.pop("query_exact", None)
+        metadata.pop("ordering_exact", None)
+        if inexact:
+            metadata["query_exact"] = False
+        return None, rows, metadata
+
     @validated_request(
         query_serializer=SpanExportQuerySerializer,
         responses={
@@ -4088,13 +4758,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if not project:
                 return self._gm.bad_request("Project not found")
 
-            page_response = self.list_spans_observe(request, bounded_export=True)
-            if page_response.status_code != status.HTTP_200_OK:
-                return page_response
-            result = page_response.data.get("result", {})
+            failure, rows, metadata = self._collect_span_export_pages(request)
+            if failure is not None:
+                # The first page failed: keep its typed status, not a CSV.
+                return failure
             return bounded_page_csv_response(
-                rows=result.get("table"),
-                metadata=result.get("metadata"),
+                rows=rows,
+                metadata=metadata,
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 
@@ -4125,13 +4795,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
             try:
                 if observation_span_id:
-                    observation_span = ObservationSpan.objects.get(
+                    observation_span = ObservationSpan.objects.using("default").get(
                         _project_workspace_scope_q(request),
                         id=observation_span_id,
                         project__organization=_get_request_organization(request),
                     )
                 elif trace_id:
-                    observation_span = ObservationSpan.objects.get(
+                    observation_span = ObservationSpan.objects.using("default").get(
                         _project_workspace_scope_q(request),
                         trace_id=trace_id,
                         project__organization=_get_request_organization(request),
@@ -4195,7 +4865,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     default_item = resolve_default_queue_item_for_source(
                         "observation_span",
                         observation_span,
-                        request.user.organization,
+                        _get_request_organization(request),
                         request.user,
                     )
                     if default_item is None:
@@ -4226,7 +4896,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "value": score_value,
                             "score_source": "human",
                             "notes": notes or "",
-                            "organization": request.user.organization,
+                            "organization": _get_request_organization(request),
                             **(
                                 {"tracer_project_id": tracer_project_id}
                                 if tracer_project_id
@@ -4244,7 +4914,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 deleted=False,
                                 defaults={
                                     "notes": notes,
-                                    "organization": request.user.organization,
+                                    "organization": _get_request_organization(request),
                                     "workspace": getattr(request, "workspace", None)
                                     or default_item.workspace,
                                 },
@@ -4262,7 +4932,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                     if observation_span.project_version is not None:
                         annotation = observation_span.project_version.annotations
-                        if annotation is not None:
+                        organization = _get_request_organization(request)
+                        if (
+                            annotation is not None
+                            and annotation.organization_id != organization.id
+                        ):
+                            # The run points at an annotation of another
+                            # organization: leave it and the run unchanged.
+                            logger.warning(
+                                "span_annotation_run_annotation_skipped",
+                                project_version_id=str(
+                                    observation_span.project_version.pk
+                                ),
+                            )
+                        elif annotation is not None:
                             annotation.labels.add(annotation_label)
                             annotation.save()
                         else:
@@ -4375,6 +5058,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             project_id=str(project_id),
             page_number=0,
             page_size=SPAN_NAVIGATION_CANDIDATE_LIMIT,
+            eval_count_mode=project_version_id is None,
             filters=list(filters or []),
             project_version_id=(
                 str(project_version_id) if project_version_id is not None else None
@@ -5361,7 +6045,10 @@ def _build_span_response(span):
 
     if data["prompt_version"]:
         try:
-            prompt_version = PromptVersion.objects.get(id=data["prompt_version"])
+            prompt_version = PromptVersion.objects.get(
+                id=data["prompt_version"],
+                original_template__organization_id=span.project.organization_id,
+            )
             data["prompt_template_id"] = str(prompt_version.original_template.id)
             data["prompt_name"] = (
                 str(prompt_version.original_template.name)

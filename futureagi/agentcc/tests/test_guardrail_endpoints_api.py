@@ -68,9 +68,7 @@ class TestGuardrailPolicyCRUD:
 
     def test_retrieve_returns_policy(self, auth_client, user):
         policy = _make_policy(user, name="retrieve-me")
-        response = auth_client.get(
-            f"/agentcc/guardrail-policies/{policy.id}/"
-        )
+        response = auth_client.get(f"/agentcc/guardrail-policies/{policy.id}/")
         assert response.status_code == 200
         assert response.json()["result"]["id"] == str(policy.id)
 
@@ -103,9 +101,7 @@ class TestGuardrailPolicyCRUD:
 
     def test_destroy_soft_deletes_policy(self, auth_client, user):
         policy = _make_policy(user, name="destroy-me")
-        response = auth_client.delete(
-            f"/agentcc/guardrail-policies/{policy.id}/"
-        )
+        response = auth_client.delete(f"/agentcc/guardrail-policies/{policy.id}/")
         assert response.status_code in (200, 204)
         policy.refresh_from_db()
         assert policy.deleted is True
@@ -120,6 +116,32 @@ class TestGuardrailPolicySync:
         assert response.status_code == 200
         result = response.json()["result"]
         assert result["synced"] is True
+
+    def test_sync_refuses_a_config_the_gateway_cannot_take(self, auth_client, user):
+        from unittest.mock import patch
+
+        from agentcc.models.org_config import AgentccOrgConfig
+        from agentcc.services.config_push import OrgConfigRejected
+
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization, version=1, is_active=True
+        )
+        before = config.guardrails
+        _make_policy(user, name="refused", is_active=True)
+
+        with (
+            patch(
+                "agentcc.services.config_push.validate_org_config",
+                side_effect=OrgConfigRejected("The gateway cannot accept this config."),
+            ),
+            patch("agentcc.services.config_push.push_org_config") as push,
+        ):
+            response = auth_client.post("/agentcc/guardrail-policies/sync/")
+
+        assert response.status_code == 400, response.json()
+        push.assert_not_called()
+        config.refresh_from_db()
+        assert config.guardrails == before
 
 
 @pytest.mark.integration
@@ -227,9 +249,7 @@ class TestGuardrailFeedbackCRUD:
         log = _make_request_log(user)
         fb = _make_feedback(user, log)
 
-        response = auth_client.get(
-            f"/agentcc/guardrail-feedback/{fb.id}/"
-        )
+        response = auth_client.get(f"/agentcc/guardrail-feedback/{fb.id}/")
         assert response.status_code == 200
         assert response.json()["result"]["id"] == str(fb.id)
 
@@ -267,9 +287,7 @@ class TestGuardrailFeedbackCRUD:
         log = _make_request_log(user)
         fb = _make_feedback(user, log)
 
-        response = auth_client.delete(
-            f"/agentcc/guardrail-feedback/{fb.id}/"
-        )
+        response = auth_client.delete(f"/agentcc/guardrail-feedback/{fb.id}/")
         assert response.status_code in (200, 204)
         fb.refresh_from_db()
         assert fb.deleted is True

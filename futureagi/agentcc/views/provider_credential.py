@@ -1,19 +1,42 @@
 import requests as http_requests
 import structlog
+from django.db import DataError, transaction
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
-from integrations.services.credentials import CredentialManager
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
+    REENTER_KEY_FOR_DESTINATION,
     AgentccProviderCredentialCreateSerializer,
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
+    applies_api_path_prefix,
+    changes_destination,
+    holds_saved_credentials,
+    new_credentials_error,
+    saved_credentials,
+    stated_api_path_prefix,
+    with_saved_secrets,
 )
-from agentcc.services.config_push import push_org_config
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    extra_config_secret_fallback,
+    kept_extra_config_secrets,
+    measure_org_payload,
+    provider_write_error,
+    push_org_config,
+)
+from agentcc.services.credential_manager import (
+    SECRET_FIELD_SPELLINGS,
+    secret_keys_in,
+    without_secret_keys,
+)
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -22,16 +45,27 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from integrations.services.credentials import CredentialManager
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 _DEFAULT_API_PATH_PREFIX = "/v1"
+
+# The api_format of a structured-decision provider (TypeSafe, Perplexity
+# Decider, a custom System One endpoint), and the gateway's alias for it.
+_SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
+
+_BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
+
+# The listing errors whose text is shown: the URL checks' fixed messages,
+# which carry no part of the URL or key.
+_LISTING_URL_ERRORS = frozenset(
+    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+)
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -51,6 +85,66 @@ def _join_api_endpoint(base_url, api_path_prefix, path):
     if not prefix or base.endswith(prefix):
         return base + path
     return base + prefix + path
+
+
+def _without_pushed_secrets(extra_config):
+    """``extra_config`` without the secret spellings the push reads, or ``None``.
+
+    ``None`` when it holds none. New credentials replace every saved secret:
+    left in extra_config, one would still be pushed for a field the new
+    credentials lack (an old AWS pair beside a new api_key, say).
+    """
+    if not isinstance(extra_config, dict) or not any(
+        key in SECRET_FIELD_SPELLINGS for key in extra_config
+    ):
+        return None
+    return {k: v for k, v in extra_config.items() if k not in SECRET_FIELD_SPELLINGS}
+
+
+def _resolve_saved_secrets(instance, data, moves):
+    """``data`` with what it keeps of the secrets ``instance`` holds in
+    extra_config, and the credentials to store for a migration (or ``None``).
+
+    A move keeps none of them: a placeholder sent in extra_config is left
+    out, and one not sent is dropped. Otherwise, when extra_config is sent,
+    each placeholder a read showed in it, and each secret-named entry it
+    leaves out, keeps what is saved; the secret spellings the push reads move
+    into the encrypted credentials (update-provider's migration) unless new
+    credentials are sent, which replace them. New credentials sent without
+    extra_config drop those spellings from the saved one.
+    """
+    saved_extra = instance.extra_config
+    if not isinstance(saved_extra, dict):
+        saved_extra = {}
+    new_key = "credentials" in data
+    if moves:
+        if "extra_config" in data:
+            sent = with_saved_secrets(data["extra_config"], None)
+            return {**data, "extra_config": sent}, None
+        if secret_keys_in(saved_extra):
+            return {**data, "extra_config": without_secret_keys(saved_extra)}, None
+        return data, None
+    if "extra_config" not in data:
+        if new_key and (kept := _without_pushed_secrets(saved_extra)) is not None:
+            return {**data, "extra_config": kept}, None
+        return data, None
+    sent = with_saved_secrets(data["extra_config"], saved_extra)
+    sent = {k: v for k, v in sent.items() if k not in SECRET_FIELD_SPELLINGS}
+    decrypted = None if new_key else saved_credentials(instance)
+    migrated, kept = kept_extra_config_secrets(saved_extra, decrypted)
+    if not new_key and decrypted is None:
+        # Unreadable credentials cannot take a migration; what the push reads
+        # from extra_config stays there.
+        migrated = {}
+        kept.update(
+            (k, v) for k, v in saved_extra.items() if k in SECRET_FIELD_SPELLINGS
+        )
+    data = {**data, "extra_config": {**kept, **sent}}
+    if new_key or not migrated or decrypted is None:
+        # No migration without readable credentials to merge it into: what
+        # the push reads from extra_config stays there (see above).
+        return data, None
+    return data, {**decrypted, **migrated}
 
 
 class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -76,9 +170,12 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             queryset = self.get_queryset()
             serializer = AgentccProviderCredentialSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
-        except Exception as e:
-            logger.exception("provider_credential_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
+            # A read decrypts every row's credentials: no error text is kept.
+            logger.warning("provider_credential_list_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"Provider credentials could not be listed ({type(e).__name__})."
+            )
 
     def retrieve(self, request, *args, **kwargs):
         try:
@@ -86,8 +183,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return self._gm.success_response(
                 AgentccProviderCredentialSerializer(instance).data
             )
-        except Exception as e:
-            logger.exception("provider_credential_retrieve_error", error=str(e))
+        except (Http404, NotFound):
             return self._gm.not_found("Provider credential not found")
 
     def create(self, request, *args, **kwargs):
@@ -118,19 +214,27 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
 
             encrypted = CredentialManager.encrypt(data["credentials"])
 
-            credential = AgentccProviderCredential.no_workspace_objects.create(
-                organization=org,
-                provider_name=data["provider_name"],
-                display_name=data.get("display_name", ""),
-                encrypted_credentials=encrypted,
-                base_url=data.get("base_url", ""),
-                api_format=data.get("api_format", "openai"),
-                models_list=data.get("models_list", []),
-                default_timeout_seconds=data.get("default_timeout_seconds", 60),
-                max_concurrent=data.get("max_concurrent", 100),
-                conn_pool_size=data.get("conn_pool_size", 100),
-                extra_config=data.get("extra_config", {}),
-            )
+            with transaction.atomic():
+                before = measure_org_payload(org.id)
+                credential = AgentccProviderCredential.no_workspace_objects.create(
+                    organization=org,
+                    provider_name=data["provider_name"],
+                    display_name=data.get("display_name", ""),
+                    encrypted_credentials=encrypted,
+                    base_url=data.get("base_url", ""),
+                    api_format=data.get("api_format", "openai"),
+                    models_list=data.get("models_list", []),
+                    default_timeout_seconds=data.get("default_timeout_seconds", 60),
+                    max_concurrent=data.get("max_concurrent", 100),
+                    conn_pool_size=data.get("conn_pool_size", 100),
+                    extra_config=data.get("extra_config", {}),
+                )
+                # Measured as the gateway would receive it: a row it would
+                # leave out, or one that takes the organization over its
+                # size limit, is not kept.
+                if reason := provider_write_error(org.id, before, credential):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(org)
 
@@ -139,44 +243,118 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.create_response(data)
-        except Exception as e:
-            logger.exception("provider_credential_create_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
+            # Any error's text can repeat the credentials it was handed.
+            logger.warning("provider_credential_create_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     def update(self, request, *args, **kwargs):
         return self.partial_update(request, *args, **kwargs)
 
+    def _lock_scoped(self, scoped):
+        """``scoped`` re-read under a row lock, within this organization.
+
+        Call inside ``transaction.atomic()``. Every rule that decides what a
+        write keeps or replaces runs on this copy: a concurrent update-provider
+        re-key that landed after the first read is what gets compared.
+        """
+        try:
+            return self.get_queryset().select_for_update().get(pk=scoped.pk)
+        except AgentccProviderCredential.DoesNotExist:
+            raise NotFound() from None
+
     def partial_update(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            serializer = AgentccProviderCredentialUpdateSerializer(data=request.data)
+            # Resolve the object before any write or gateway push. A missing or
+            # out-of-organization credential answers 404 below, with no writes.
+            scoped = self.get_object()
+            serializer = AgentccProviderCredentialUpdateSerializer(
+                scoped, data=request.data
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            # The URL check can wait on DNS, so it runs before the row lock.
+            # What the row is moved to, and with which key, is decided below.
+            new_base_url = serializer.validated_data.get("base_url")
             try:
                 ensure_provider_base_url_allowed(
-                    serializer.validated_data.get("base_url"),
-                    saved_base_url=instance.base_url,
+                    new_base_url, saved_base_url=scoped.base_url
                 )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
 
-            safe_fields = {
-                "display_name",
-                "base_url",
-                "api_format",
-                "models_list",
-                "default_timeout_seconds",
-                "max_concurrent",
-                "conn_pool_size",
-                "extra_config",
-                "is_active",
-            }
-            update_fields = ["updated_at"]
-            for field, value in serializer.validated_data.items():
-                if field in safe_fields:
-                    setattr(instance, field, value)
-                    update_fields.append(field)
-            instance.save(update_fields=update_fields)
+            with transaction.atomic():
+                instance = self._lock_scoped(scoped)
+                serializer = AgentccProviderCredentialUpdateSerializer(
+                    instance, data=request.data
+                )
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                data = serializer.validated_data
+                # Passed above only as the URL saved then: check it again
+                # against the URL saved now.
+                if instance.base_url != scoped.base_url:
+                    try:
+                        ensure_provider_base_url_allowed(
+                            data.get("base_url"), saved_base_url=instance.base_url
+                        )
+                    except ValueError as e:
+                        return self._gm.bad_request(str(e))
+                # A saved key only goes where it was saved for: moving the
+                # provider to another URL, path prefix or API format takes a
+                # key sent with the move.
+                moves = changes_destination(instance, data)
+                if (
+                    moves
+                    and "credentials" not in data
+                    and holds_saved_credentials(instance)
+                ):
+                    return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+                # A secret an older save left in extra_config is pushed only
+                # for fields the encrypted credentials lack. None of it goes
+                # to a new destination or stays beside a new key; otherwise a
+                # read sent back, or a partial extra_config, keeps it.
+                data, migrated_credentials = _resolve_saved_secrets(
+                    instance, data, moves
+                )
+                before = measure_org_payload(instance.organization_id)
+
+                safe_fields = {
+                    "display_name",
+                    "base_url",
+                    "api_format",
+                    "models_list",
+                    "default_timeout_seconds",
+                    "max_concurrent",
+                    "conn_pool_size",
+                    "extra_config",
+                    "is_active",
+                }
+                update_fields = ["updated_at"]
+                for field, value in data.items():
+                    if field in safe_fields:
+                        setattr(instance, field, value)
+                        update_fields.append(field)
+                if "credentials" in data:
+                    instance.encrypted_credentials = CredentialManager.encrypt(
+                        data["credentials"]
+                    )
+                    instance.last_rotated_at = timezone.now()
+                    update_fields += ["encrypted_credentials", "last_rotated_at"]
+                elif migrated_credentials is not None:
+                    # The same key, moved from extra_config: not a rotation.
+                    instance.encrypted_credentials = CredentialManager.encrypt(
+                        migrated_credentials
+                    )
+                    update_fields.append("encrypted_credentials")
+                instance.save(update_fields=update_fields)
+                if reason := provider_write_error(
+                    instance.organization_id, before, instance
+                ):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(instance.organization)
 
@@ -185,9 +363,19 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("provider_credential_update_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except (Http404, NotFound):
+            return self._gm.not_found("Provider credential not found")
+        except DataError as e:
+            # A value the database refuses. Its error text quotes the JSON
+            # around that value, and a saved secret stored beside it with it,
+            # so only the class is logged and answered; left to the default
+            # handler, the text would reach the server log in a traceback.
+            # The atomic block has rolled the save back by now. Any other
+            # fault keeps its server-error status.
+            logger.warning("provider_credential_update_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     def destroy(self, request, *args, **kwargs):
         try:
@@ -195,37 +383,68 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             instance.deleted = True
             instance.deleted_at = timezone.now()
             instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            # Never refused: removing a provider only shrinks the config. The
+            # push reports it not synced while the organization is still over
+            # its size limit, or the last bulk sync left it out.
             synced = self._push_config_to_gateway(instance.organization)
             data = {"deleted": True, "gateway_synced": synced}
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("provider_credential_delete_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except (Http404, NotFound):
+            return self._gm.not_found("Provider credential not found")
 
     @action(detail=True, methods=["post"])
     def rotate(self, request, pk=None):
         """Rotate credentials — accepts new credentials, encrypts, and updates."""
         try:
-            instance = self.get_object()
-            credentials = request.data.get("credentials")
-            if not credentials or not isinstance(credentials, dict):
+            scoped = self.get_object()
+            if not isinstance(request.data, dict):
+                return self._gm.bad_request("Request body must be a JSON object")
+            sent = request.data.get("credentials")
+            if not sent or not isinstance(sent, dict):
                 return self._gm.bad_request(
                     "credentials must be a JSON object with at least an 'api_key' field"
                 )
-            if "api_key" not in credentials:
-                return self._gm.bad_request("credentials must contain 'api_key'")
 
-            instance.encrypted_credentials = CredentialManager.encrypt(credentials)
-            instance.last_rotated_at = timezone.now()
-            instance.save(
-                update_fields=[
-                    "encrypted_credentials",
-                    "last_rotated_at",
-                    "updated_at",
-                ]
-            )
+            with transaction.atomic():
+                # Checked on the row as it is now, not as first read, and on
+                # the values as sent: an older mask can end in a space or
+                # line break that trimming would take away.
+                instance = self._lock_scoped(scoped)
+                reason = new_credentials_error(
+                    sent,
+                    instance.provider_name,
+                    instance.api_format,
+                    instance.base_url,
+                )
+                if reason:
+                    return self._gm.bad_request(reason)
+                # Stored trimmed, as create and PATCH store them: a key pasted
+                # with a line break would be sent with it, and refused.
+                credentials = {
+                    key: value.strip() if isinstance(value, str) else value
+                    for key, value in sent.items()
+                }
+                update_fields = ["encrypted_credentials", "last_rotated_at"]
+                before = measure_org_payload(instance.organization_id)
+                # The new credentials replace every saved secret, one an
+                # older save left in extra_config included.
+                kept = _without_pushed_secrets(instance.extra_config)
+                if kept is not None:
+                    instance.extra_config = kept
+                    update_fields.append("extra_config")
+                instance.encrypted_credentials = CredentialManager.encrypt(credentials)
+                instance.last_rotated_at = timezone.now()
+                instance.save(update_fields=[*update_fields, "updated_at"])
+                # Only the key changes, so an organization already over its
+                # size limit can still replace one; the push then reports it
+                # not synced.
+                if reason := provider_write_error(
+                    instance.organization_id, before, instance, key_only=True
+                ):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_config_to_gateway(instance.organization)
 
@@ -234,9 +453,14 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("provider_credential_rotate_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except (Http404, NotFound):
+            return self._gm.not_found("Provider credential not found")
+        except DataError as e:
+            # As for PATCH: the error's text can repeat what is stored.
+            logger.warning("provider_credential_rotate_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider credential could not be saved ({type(e).__name__})."
+            )
 
     @action(detail=False, methods=["post"])
     def fetch_models(self, request):
@@ -251,7 +475,8 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         base_url = None
         api_format = None
         api_path_prefix = None
-        saved_base_url = None
+        cred = None
+        saved_models = []
 
         if provider_name:
             organization = getattr(request, "organization", None)
@@ -266,45 +491,57 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except Exception:
+                except (TypeError, ValueError) as e:
+                    # What decrypt raises for a missing or wrong key, a token
+                    # it cannot read, or text that is not JSON.
                     logger.warning(
                         "provider_credential_decrypt_failed",
                         provider_name=provider_name,
                         organization_id=str(organization.id),
-                        exc_info=True,
+                        **error_log_fields(e),
                     )
                     return self._gm.bad_request(
                         "Saved provider credential could not be decrypted. "
                         "Rotate the credential or check the encryption configuration."
                     )
-                api_key = decrypted.get("api_key", "")
+                # A row an older save left its key in extra_config for is
+                # listed with the key the config push sends for it.
+                fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+                api_key = decrypted.get("api_key") or fallback.get("api_key", "")
                 base_url = cred.base_url.rstrip("/") if cred.base_url else ""
-                saved_base_url = base_url
                 api_format = cred.api_format
-                api_path_prefix = (cred.extra_config or {}).get("api_path_prefix")
+                api_path_prefix = stated_api_path_prefix(cred.extra_config)
+                saved_models = list(cred.models_list or [])
 
-        # The saved key only ever goes where it was saved for: a caller who can
-        # use the credential but not read it must not be able to redirect it.
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
-        if (
-            saved_base_url is not None
-            and not request.data.get("api_key")
-            and requested_base_url
-            and requested_base_url != saved_base_url
-        ):
-            return self._gm.bad_request(
-                "The saved API key is only sent to the provider's saved base URL. "
-                "Provide an api_key to fetch models from a different one."
-            )
-
-        # Raw values from request body override or fill gaps.
-        base_url = (requested_base_url or base_url or "").rstrip("/")
+        requested_format = request.data.get("api_format")
+        # The saved key only ever goes where it was saved for: its base URL,
+        # API format (the google branch puts the key in the query string) and
+        # path prefix. A caller who can use the credential but not read it
+        # must send a key of its own to list from anywhere else.
+        uses_saved_key = cred is not None and not request.data.get("api_key")
+        if uses_saved_key:
+            requested = {}
+            if requested_base_url:
+                requested["base_url"] = requested_base_url
+            if requested_format:
+                requested["api_format"] = requested_format
+            # Presence, not truthiness: "" is an explicit "no version segment".
+            if "api_path_prefix" in request.data:
+                requested["extra_config"] = {
+                    "api_path_prefix": request.data.get("api_path_prefix")
+                }
+            if changes_destination(cred, requested):
+                return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+        else:
+            # A key of the caller's own may be listed wherever it says.
+            base_url = (requested_base_url or base_url or "").rstrip("/")
+            api_format = requested_format or api_format
+            if "api_path_prefix" in request.data:
+                api_path_prefix = request.data.get("api_path_prefix")
         api_key = request.data.get("api_key") or api_key or ""
-        api_format = request.data.get("api_format") or api_format or "openai"
-        # Presence, not truthiness: "" is an explicit "no version segment", and
-        # an `or` chain would silently swap it for the stored value.
-        if "api_path_prefix" in request.data:
-            api_path_prefix = request.data.get("api_path_prefix")
+        base_url = base_url or ""
+        api_format = api_format or "openai"
 
         if not api_key:
             msg = (
@@ -315,22 +552,43 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             )
             return self._gm.bad_request(msg)
 
+        # A decision provider is never probed: a listing call is not free on
+        # every decision vendor, and its models come from the preset or the
+        # user. What was saved is the list.
+        if api_format in _SYSTEM_ONE_API_FORMATS:
+            return self._gm.success_response({"models": saved_models})
+
         try:
             models = self._fetch_models_from_provider(
                 provider_name, base_url, api_key, api_format, api_path_prefix
             )
             return self._gm.success_response({"models": models})
-        except ValueError as e:
-            return self._gm.bad_request(str(e))
-        except ConnectionError as e:
-            return self._gm.bad_request(str(e))
+        except (ValueError, ConnectionError) as e:
+            # Only the URL checks' own messages are shown. Any other error's
+            # text can carry the key (an invalid header repeats its value, and
+            # the Gemini listing sends it in the URL), so its class stands in.
+            if str(e) in _LISTING_URL_ERRORS:
+                return self._gm.bad_request(str(e))
+            logger.warning(
+                "fetch_models_refused",
+                provider_name=provider_name,
+                api_format=api_format,
+                error_type=type(e).__name__,
+            )
+            return self._gm.bad_request(
+                f"Failed to fetch models from provider ({type(e).__name__})."
+            )
         except Exception as e:
+            # The class and status only: an HTTP error's text carries the
+            # request URL, and the Gemini listing sends the key in its query.
+            response = getattr(e, "response", None)
             logger.warning(
                 "fetch_models_error",
                 provider_name=provider_name,
                 api_format=api_format,
                 base_url=base_url,
-                error=str(e),
+                error_type=type(e).__name__,
+                status_code=getattr(response, "status_code", None),
             )
             # Never expose raw exception message — may contain credentials/URLs
             return self._gm.success_response(
@@ -348,6 +606,13 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         ``provider_name`` first; falls back to ``api_format`` for custom /
         unknown providers.
         """
+        # Azure inference addresses deployment names, not catalogue model IDs.
+        # Listing deployments requires management-plane credentials this API
+        # does not accept. Require explicit deployment names instead of probing
+        # a different protocol or presenting unusable catalogue IDs.
+        if api_format == "azure":
+            return []
+
         timeout = 15
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
@@ -361,7 +626,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 private_message=PROVIDER_PRIVATE_URL_ERROR,
             )
             http = build_ssrf_safe_session(
-                "Connection to private address blocked", allow_private=allow_private
+                _BLOCKED_CONNECTION_ERROR, allow_private=allow_private
             )
         else:
             http = http_requests
@@ -369,7 +634,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         name = (provider_name or "").lower()
 
         if name == "anthropic" or api_format == "anthropic":
-            url = f"{base_url or 'https://api.anthropic.com'}/v1/models"
+            # Anthropic's catalogue is always at /v1/models, so state "/v1" as
+            # the prefix rather than concatenating it: a base URL that already
+            # carries one must not produce "/v1/v1/models", and a trailing
+            # slash must not produce "//v1/models". Reachable from a custom
+            # provider, which can select the anthropic API format.
+            url = _join_api_endpoint(
+                base_url or "https://api.anthropic.com",
+                _DEFAULT_API_PATH_PREFIX,
+                "/models",
+            )
             resp = http.get(
                 url,
                 headers={
@@ -382,8 +656,23 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             data = resp.json()
             return sorted(m["id"] for m in data.get("data", []))
 
-        if name in ("google", "gemini", "google_gemini") or api_format in ("gemini", "google"):
-            url = "https://generativelanguage.googleapis.com/v1beta/models"
+        if name in ("google", "gemini", "google_gemini") or api_format in (
+            "gemini",
+            "google",
+        ):
+            # base_url is a Gemini-protocol host only in the google/gemini
+            # formats. The Google preset can also be saved in the openai format
+            # against Google's OpenAI-compatible base (".../v1beta/openai"); its
+            # key is still a Google key, so it is listed at Google's own host.
+            gemini_base_url = base_url if api_format in ("gemini", "google") else ""
+            # No prefix to de-duplicate: the gateway's Gemini provider always
+            # appends "/v1beta" to the base URL (gemini/translate.go buildURL),
+            # so a base already ending in it fails there and must fail here.
+            url = _join_api_endpoint(
+                gemini_base_url or "https://generativelanguage.googleapis.com",
+                "",
+                "/v1beta/models",
+            )
             resp = http.get(
                 url,
                 params={"key": api_key},
@@ -402,12 +691,15 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return sorted(models)
 
         if name == "cohere":
-            # Cohere native: /v1/models with Bearer auth.
-            base = (base_url or "https://api.cohere.com").rstrip("/")
-            if base.endswith("/compatibility/v1"):
-                url = f"{base}/models"
-            else:
-                url = f"{base}/v1/models"
+            # Cohere native: /v1/models with Bearer auth. Stating "/v1" as the
+            # prefix subsumes the old "/compatibility/v1" special case — that
+            # base already ends in the prefix, so it lands on the identical URL
+            # — and stops any other base ending in "/v1" from doubling it.
+            url = _join_api_endpoint(
+                base_url or "https://api.cohere.com",
+                _DEFAULT_API_PATH_PREFIX,
+                "/models",
+            )
             resp = http.get(
                 url,
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -421,10 +713,19 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return sorted(m["name"] for m in data.get("models", []) if m.get("name"))
 
         # Default: OpenAI-compatible (OpenAI, Groq, Together, Fireworks, Mistral,
-        # Azure OpenAI-compat, custom/self-hosted). The version segment is the
+        # custom/self-hosted). For the openai format the version segment is the
         # provider's own, so discovery probes the URL the proxy will really use.
+        # Every other format reaching here (a custom cohere row, bedrock with an
+        # api_key, deepgram, cartesia) is called without the stated prefix, so
+        # it is listed at the default "/v1" whatever prefix the row states: a
+        # change to that prefix needs no new key, and must not move the key.
+        prefix = (
+            api_path_prefix
+            if applies_api_path_prefix(api_format)
+            else _DEFAULT_API_PATH_PREFIX
+        )
         url = _join_api_endpoint(
-            base_url or "https://api.openai.com/v1", api_path_prefix, "/models"
+            base_url or "https://api.openai.com/v1", prefix, "/models"
         )
         resp = http.get(
             url,
@@ -447,5 +748,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 )
             return push_org_config(str(org.id), config)
         except Exception as e:
-            logger.warning("config_push_failed", org_id=str(org.id), error=str(e))
+            logger.warning(
+                "config_push_failed", org_id=str(org.id), **error_log_fields(e)
+            )
             return False

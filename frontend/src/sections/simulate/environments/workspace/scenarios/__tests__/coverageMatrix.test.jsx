@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "src/utils/test-utils";
+import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import coverageSample from "src/api/simulate-environments/_fixtures/scenarioSamples/07-coverage.json";
 import CoverageMatrix from "../CoverageMatrix";
@@ -17,12 +17,33 @@ beforeEach(() => {
 });
 
 describe("CoverageMatrix", () => {
+  it("sits as one toolbar button that names the summary, with the breakdown closed", () => {
+    render(<CoverageMatrix jobId="job-1" search="" filters={{}} />);
+    expect(
+      screen.getByRole("button", { name: /^Coverage: Axes 8\/8, Pairs \d+%, Forced 5\/5$/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Destructive / irreversible")).toBeNull();
+  });
+
+  it("hands focus back to the Coverage button when the drawer closes", async () => {
+    render(<CoverageMatrix jobId="job-1" search="" filters={{}} />);
+    const button = screen.getByRole("button", { name: /^Coverage/ });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.keyDown(screen.getByRole("presentation"), { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Coverage/ })).toHaveFocus(),
+    );
+  });
+
   it("restates the header summary from the server data (Axes / Pairs / Forced)", () => {
     render(<CoverageMatrix jobId="job-1" search="" filters={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
     // All 8 axes are varied (levels > 1) in the sample.
     expect(screen.getByText("8/8")).toBeInTheDocument();
-    // All five forced overlays are present in the overlay axis.
-    expect(screen.getByText("5/5")).toBeInTheDocument();
+    // All five forced overlays are present in the overlay axis (the header and
+    // the forced-overlays row both say so).
+    expect(screen.getAllByText("5/5").length).toBeGreaterThan(0);
     // Subtitle scenario count comes off per_axis, not envState.
     expect(screen.getByText(/20 scenarios/)).toBeInTheDocument();
   });
@@ -39,10 +60,10 @@ describe("CoverageMatrix", () => {
   });
 
   it("draws the pairwise grid from rows / columns / cells, zeros included", () => {
-    render(<CoverageMatrix jobId="job-1" search="" filters={{}} defaultExpanded />);
+    render(<CoverageMatrix jobId="job-1" search="" filters={{}} defaultOpen />);
     // Row-axis levels (humanized) and column-axis levels render as the grid axes.
-    expect(screen.getByText("Authenticate Otp")).toBeInTheDocument();
-    expect(screen.getByText("Prompt Injection")).toBeInTheDocument();
+    expect(screen.getByText("Authenticate otp")).toBeInTheDocument();
+    expect(screen.getByText("Prompt injection")).toBeInTheDocument();
     // The forced-overlays checklist reads from per_axis.overlay.counts.
     expect(screen.getByText("Destructive / irreversible")).toBeInTheDocument();
   });
@@ -53,6 +74,7 @@ describe("CoverageMatrix", () => {
     const refetch = vi.fn();
     useScenarioCoverage.mockReturnValue({ data: undefined, isError: true, refetch });
     render(<CoverageMatrix jobId="job-1" search="" filters={{}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Coverage couldn't load" }));
     expect(screen.getByText(/Couldn't load coverage/i)).toBeInTheDocument();
     expect(screen.queryByText("8/8")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -65,5 +87,46 @@ describe("CoverageMatrix", () => {
     expect(screen.getByLabelText("Loading coverage")).toBeInTheDocument();
     expect(screen.queryByText(/0 scenarios/)).toBeNull();
     expect(screen.queryByText("0%")).toBeNull();
+  });
+
+  const openWith = (workflows, versioned = true) => {
+    useScenarioCoverage.mockReturnValue({
+      data: { ...coverageSample, workflows },
+    });
+    render(
+      <CoverageMatrix
+        jobId="job-1"
+        search=""
+        filters={{}}
+        versioned={versioned}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
+  };
+
+  it("shows each use case's proof, marking what's missing", () => {
+    openWith([
+      {
+        workflow: "Refunds",
+        success: 2,
+        refusal: 0,
+        wrong_result: 1,
+        missing: ["refusal"],
+      },
+    ]);
+    const row = screen.getByRole("row", { name: /Refunds/ });
+    expect(row).toHaveTextContent("2");
+    expect(row).toHaveTextContent("Missing");
+    expect(row).toHaveTextContent("1");
+  });
+
+  it("says why the proof is empty", () => {
+    openWith([]);
+    expect(screen.getByText(/Nothing to count yet/)).toBeInTheDocument();
+  });
+
+  it("leaves the proof out when the environment has no versioning", () => {
+    openWith([], false);
+    expect(screen.queryByText("Proof per use case")).toBeNull();
   });
 });

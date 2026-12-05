@@ -1,5 +1,9 @@
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
@@ -13,19 +17,23 @@ const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
 // v3 run-results contract sends, where the server has already scored the eval.
 function liveEvalCell(col, data) {
   const stored =
-    data.value && typeof data.value === "object" ? storedEvalCell(col, data) : null;
+    data.value && typeof data.value === "object"
+      ? storedEvalCell(col, data)
+      : null;
   return {
     id: col.id,
+    kind: col.kind ?? "evaluation",
     name: data.name || col.name || col.column_name || col.id,
     score: data.score ?? stored?.score ?? to01(data.value?.score) ?? null,
     passed: data.passed ?? stored?.passed ?? null,
-    label: typeof data.value === "string" ? data.value : (stored?.label ?? null),
+    label: typeof data.value === "string" ? data.value : stored?.label ?? null,
     reason: data.reason || "",
-    // "completed", "failed", "error", "skipped" or "pending" — lets an
+    // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
-    status: String(data.status || "completed").toLowerCase(),
+    status: String(data.status || "succeeded").toLowerCase(),
     threshold: 0.5,
     removed: data.removed === true,
+    required: data.required === true,
   };
 }
 
@@ -35,7 +43,10 @@ function liveEvalCell(col, data) {
 // drawer's list-derived fallback (while `useCallDetail` is loading or errored)
 // can mark it too — same expression as `runDetail.js`'s `callEvalResult`.
 function storedEvalCell(col, data) {
-  const norm = normalizeEvalResult(data.value, data.type ?? col.eval_config?.output);
+  const norm = normalizeEvalResult(
+    data.value,
+    data.type ?? col.eval_config?.output,
+  );
   if (norm.kind === "empty") return null;
   let score = null;
   let passed = null;
@@ -53,6 +64,7 @@ function storedEvalCell(col, data) {
   }
   return {
     id: col.id,
+    kind: col.kind ?? "evaluation",
     name: data.name || col.column_name || col.name || col.id,
     score,
     passed,
@@ -98,12 +110,19 @@ export function mapCallRow(row, evalColumns = []) {
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
-    subGoals: row?.sub_goals ?? [],
+    subGoalResults: row?.sub_goal_results ?? [],
+    // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
+    failureDomain: row?.failure_domain ?? null,
+    failureCode: row?.failure_code ?? null,
     scenario: trialIndex
       ? `${scenarioName} · Trial ${trialIndex}`
       : scenarioName,
     sourceScenario: scenarioName,
+    // The key a re-run sends; null on calls the harness never tagged.
+    sourceScenarioKey: row?.source_scenario_key ?? null,
     harnessOutcomeStatus: row?.harness_outcome_status ?? outcome ?? null,
+    outcomeReason: row?.outcome_reason ?? null,
+    requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
@@ -119,8 +138,16 @@ export function mapCallRow(row, evalColumns = []) {
     executionStatus: row?.execution_status ?? row?.status ?? null,
     critical: false,
     csat: row?.csat != null ? Math.round(row.csat * 10) / 10 : null,
+    // How far the call's scoring got: `pending`, `succeeded`, `failed`,
+    // `timed_out` or `not_applicable`; CSAT adds `skipped`. Null from an API
+    // that predates scoring status.
+    scoringStatus: row?.scoring_status ?? null,
+    csatStatus: row?.csat_status ?? null,
+    csatReason: row?.csat_reason ?? null,
     turns: row?.turn_count ?? null,
     latencyMs: row?.latency_ms ?? row?.avg_agent_latency ?? null,
+    stopLatencyMs: row?.avg_stop_time_after_interruption ?? null,
+    aiInterruptions: row?.ai_interruption_count ?? null,
     tokens: row?.tokens ?? row?.total_tokens ?? null,
     durationMs:
       row?.duration_seconds != null
@@ -173,7 +200,7 @@ export function taskFromCallDetail(detail) {
  * @returns {import("./runDetail").TraceColumn[]}
  */
 export function buildTraceColumns(columnOrder = []) {
-  const staticCols = TRACE_COLUMNS.filter((c) => c.key !== "evals").map(
+  const staticCols = TRACE_COLUMNS.filter((c) => c.key !== "subGoalEvals").map(
     (c) => ({
       key: c.key,
       label: c.label,
@@ -187,9 +214,66 @@ export function buildTraceColumns(columnOrder = []) {
     label: c.name || c.id,
     defaultOn: true,
     width: 150,
-    group: "Evaluations",
+    group: c.kind === "sub_goal" ? "Sub-goal Results" : "Evaluations",
   }));
   return [...staticCols, ...evalCols];
+}
+
+/**
+ * One `/calls/` `groups[]` entry's figures, as the group header reads them:
+ * the call count, measured and passed calls, and the per-column aggregates.
+ * The caller adds the group's rows. Pure.
+ * @param {Object} group
+ */
+export function mapGroupAggregates(group) {
+  const aggregates = group?.aggregates ?? {};
+  const evals = Object.fromEntries(
+    Object.entries(aggregates.evaluations ?? {}).map(([id, aggregate]) => [
+      id,
+      { scored: aggregate.scored, scoreSum: aggregate.score_sum },
+    ]),
+  );
+  return {
+    label: group?.label,
+    count: group?.total,
+    measured: group?.measured,
+    passed: group?.outcomes?.passed ?? 0,
+    passRate: group?.pass_rate ?? null,
+    agg: {
+      csat: aggregates.csat ?? null,
+      turns: aggregates.turns ?? null,
+      latency: aggregates.latency_ms ?? null,
+      stopLatency: aggregates.avg_stop_time_after_interruption ?? null,
+      aiInterruptions: aggregates.ai_interruptions ?? null,
+      tokens: aggregates.tokens ?? null,
+      evals,
+    },
+  };
+}
+
+/**
+ * The run header's read. Every calls page carries the same whole-run
+ * `execution`, so the table feeds it and the header only fetches without one.
+ * @param {string} executionId
+ */
+export const runSummaryKey = (executionId) => [
+  "simulation-run-results-v3",
+  executionId,
+  "summary",
+];
+
+/**
+ * One calls-list request, stamped with when it was sent. Writes to the header
+ * entry are ordered by that stamp, so an older snapshot never replaces a newer
+ * one however the responses arrive.
+ * @param {string} executionId
+ * @param {Object} params
+ */
+export function fetchRunCalls(executionId, params) {
+  const requestedAt = Date.now();
+  return axios
+    .get(endpoints.runResultsV3.calls(executionId), { params })
+    .then((response) => ({ ...response.data, requestedAt }));
 }
 
 /**
@@ -218,17 +302,13 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       groupBy,
     ],
     queryFn: () =>
-      axios
-        .get(endpoints.runResultsV3.calls(executionId), {
-          params: {
-            page,
-            page_size: limit,
-            search,
-            filters: JSON.stringify(filters),
-            ...(groupBy ? { group_by: groupBy } : {}),
-          },
-        })
-        .then((response) => response.data),
+      fetchRunCalls(executionId, {
+        page,
+        page_size: limit,
+        search,
+        filters: JSON.stringify(filters),
+        ...(groupBy ? { group_by: groupBy } : {}),
+      }),
     staleTime: 1000 * 60,
   };
 }
@@ -240,20 +320,46 @@ export function runCallsQueryOptions(executionId, opts = {}) {
  * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string, enabled?: boolean }} [opts]
  * @returns {{ tasks: import("./runDetail").RunTask[],
  *   columns: import("./runDetail").TraceColumn[], count: number,
- *   isLoading: boolean }}
+ *   isLoading: boolean, isFirstLoad: boolean }}
  */
 export function useRunCalls(executionId, opts = {}) {
-  const { enabled = true, ...listOpts } = opts;
+  // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
+  const { enabled = true, keepPrevious = false, ...listOpts } = opts;
   const query = useQuery({
     ...runCallsQueryOptions(executionId, listOpts),
+    ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
     enabled: !!executionId && enabled,
+    // A finished run can still have calls scoring (an eval added later, a
+    // failed run's late verdicts), so keep polling until none are pending.
     refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status)
+      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
+      query.state.data?.summary?.scoring?.pending > 0
         ? 3000
         : false,
   });
 
   const data = query.data;
+  const { dataUpdatedAt } = query;
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!data?.execution || data.requestedAt == null) return;
+    const key = runSummaryKey(executionId);
+    const current = queryClient.getQueryData(key)?.requestedAt;
+    // Only a snapshot requested later than the header's replaces it.
+    if (current != null && current >= data.requestedAt) return;
+    queryClient.setQueryData(
+      key,
+      {
+        execution: data.execution,
+        // The calls table owns this cache entry on the default tab. Preserve
+        // the server's run-level scoring summary so the header can observe
+        // pending verdicts and invalidate dependent data when they settle.
+        summary: data.summary,
+        requestedAt: data.requestedAt,
+      },
+      { updatedAt: dataUpdatedAt },
+    );
+  }, [data, dataUpdatedAt, executionId, queryClient]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
     useMemo(() => {
       if (!data) {
@@ -270,36 +376,12 @@ export function useRunCalls(executionId, opts = {}) {
       const evalColumns = data.evaluation_columns ?? [];
       const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
       const rowsById = new Map(rows.map((row) => [row.id, row]));
-      const serverGroups = (data.groups ?? []).map((group) => {
-        const groupRows = (group.result_ids ?? [])
+      const serverGroups = (data.groups ?? []).map((group) => ({
+        ...mapGroupAggregates(group),
+        rows: (group.result_ids ?? [])
           .map((id) => rowsById.get(id))
-          .filter(Boolean);
-        const evals = Object.fromEntries(
-          Object.entries(group.aggregates?.evaluations ?? {}).map(
-            ([id, aggregate]) => [
-              id,
-              {
-                scored: aggregate.scored,
-                scoreSum: aggregate.score_sum,
-              },
-            ],
-          ),
-        );
-        return {
-          label: group.label,
-          rows: groupRows,
-          count: group.total,
-          measured: group.measured,
-          passed: group.outcomes?.passed ?? 0,
-          agg: {
-            csat: group.aggregates?.csat ?? null,
-            turns: group.aggregates?.turns ?? null,
-            latency: group.aggregates?.latency_ms ?? null,
-            tokens: group.aggregates?.tokens ?? null,
-            evals,
-          },
-        };
-      });
+          .filter(Boolean),
+      }));
       return {
         tasks: rows,
         columns: buildTraceColumns(evalColumns),
@@ -310,6 +392,8 @@ export function useRunCalls(executionId, opts = {}) {
         totalPages: data.total_pages ?? 1,
       };
     }, [data]);
+  const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
+  const levelLabels = useMemo(() => data?.level_labels ?? {}, [data]);
 
   return {
     tasks,
@@ -317,9 +401,16 @@ export function useRunCalls(executionId, opts = {}) {
     count,
     groups,
     facets,
+    levelLabels,
+    statusCounts,
     summary,
     totalPages,
-    isLoading: !!executionId && query.isPending,
+    agentType: data?.execution?.agent_type ?? null,
+    runActive: ACTIVE_EXECUTION_STATUSES.has(data?.execution?.status),
+    isLoading: !!executionId && (query.isPending || query.isPlaceholderData),
+    // No response yet and nothing kept over from an earlier one. Unlike
+    // isLoading, a reload that shows the previous page's data is not this.
+    isFirstLoad: !!executionId && query.isPending,
     error: query.error,
   };
 }

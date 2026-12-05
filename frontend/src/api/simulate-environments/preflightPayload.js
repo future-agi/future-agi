@@ -30,7 +30,6 @@ const ARTIFACTS = {
   level: "full",
   retention_days: 30,
   allow_bundle_download: false,
-  max_artifact_bytes: 1073741824,
 };
 
 export const PREFLIGHT_CONNECTOR = {
@@ -67,7 +66,7 @@ export const PROVIDER_TO_CONNECTOR = {
 // that doesn't exist. Italy keeps its 0 in international form.
 const KEEPS_TRUNK_ZERO = new Set(["39"]);
 
-function e164(contact) {
+export function e164(contact) {
   const dial = String(contact?.countryCode || "").replace(/\D/g, "");
   const raw = String(contact?.number || "").trim();
   const local = raw.replace(/\D/g, "");
@@ -81,10 +80,10 @@ function e164(contact) {
 // Who calls whom and who opens, as the backend's two config booleans. Only
 // emitted when the panel collected them, so a draft without contact details
 // keeps the schema defaults.
-function callBehaviour(contact) {
+function callBehaviour(contact, usesPhone) {
   if (!contact) return {};
   return {
-    inbound: contact.inboundCalls !== false,
+    inbound: usesPhone || contact.inboundCalls !== false,
     target_speaks_first: Boolean(contact.agentSpeaksFirst),
   };
 }
@@ -113,6 +112,17 @@ export function environmentNameFor(draft) {
   return "agent";
 }
 
+const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+const SUBFOLDER_MAX_LENGTH = 512;
+
+export const normalizeSubfolder = (value) =>
+  String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
+
+export const isValidSubfolder = (value) => {
+  const folder = normalizeSubfolder(value);
+  return !folder || (folder.length <= SUBFOLDER_MAX_LENGTH && SUBFOLDER_PATTERN.test(folder));
+};
+
 // parsed.ref (from a pasted tree URL) beats the panel's default "main"; an
 // explicitly typed non-default branch beats both. Empty on both sides → omit.
 function resolveRef(parsedRef, draftRef) {
@@ -130,13 +140,20 @@ function envelope(draft, name) {
     // to the default when a draft predates the field.
     scenario_count: draft.scenarioCount ?? SCENARIO_COUNT,
     artifacts: { ...ARTIFACTS },
-    metadata: { name, authoring_key: name },
+    metadata: {
+      name: String(draft.displayName || "").trim() || name,
+      authoring_key: name,
+    },
   };
   const parallelism = Math.min(
     MAX_PARALLELISM,
     Math.max(1, Math.trunc(Number(draft.parallelism) || 1)),
   );
   if (parallelism > 1) payload.runtime = { parallelism };
+  // Only code sources have an agent the platform can observe once it reads it.
+  if (draft.observabilityEnabled === true && (draft.kind === "repo" || draft.kind === "upload")) {
+    payload.metadata.observability_enabled = true;
+  }
   const domains = parseEgressDomains(draft.egress);
   if (domains.length) {
     payload.security = {
@@ -161,13 +178,22 @@ function repoPayload(draft, name) {
   };
   const ref = resolveRef(parsed.ref, draft.ref);
   if (ref) source.ref = ref;
+  const subfolder = normalizeSubfolder(draft.subfolder);
+  if (subfolder) source.subfolder = subfolder;
+  if (/^[0-9a-f]{40}$/i.test(draft.commitSha || "")) {
+    source.commit_sha = draft.commitSha;
+  }
   if (draft.visibility === "private" && String(draft.installationId || "").trim()) {
     source.installation_id = String(draft.installationId).trim();
   }
 
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source,
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -178,6 +204,9 @@ function repoPayload(draft, name) {
     },
   };
 }
+
+export const OUTBOUND_PHONE_UNSUPPORTED =
+  "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.";
 
 function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
@@ -190,29 +219,44 @@ function platformPayload(draft, name) {
     return { skipped: "A phone call needs the agent's number" };
   }
 
+  if (
+    phoneNumber &&
+    (connector === PREFLIGHT_CONNECTOR.VAPI || connector === PREFLIGHT_CONNECTOR.RETELL) &&
+    (draft.callDirection === "outbound" || contact.inboundCalls === false)
+  ) {
+    return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
+  }
+
   let config;
   if (connector === PREFLIGHT_CONNECTOR.PHONE) {
     const prompt = String(draft.prompt || "").trim();
     if (!prompt) return { skipped: "Others needs the agent's system prompt" };
-    // The platform dials the number itself, so the caller can only be the
-    // simulator: inbound is fixed, only who opens is a choice.
     config = {
       phone_number: phoneNumber,
       target_system_prompt: prompt,
-      ...(contact ? { inbound: true, target_speaks_first: Boolean(contact.agentSpeaksFirst) } : {}),
     };
+  } else if (connector === PREFLIGHT_CONNECTOR.LIVEKIT) {
+    const prompt = String(draft.prompt || "").trim();
+    if (!prompt) return { skipped: "LiveKit needs the agent's system prompt" };
+    config = phoneNumber
+      ? {
+          phone_number: phoneNumber,
+          target_system_prompt: prompt,
+        }
+      : {
+          agent_name: draft.agentId,
+          livekit_url: String(draft.livekitUrl || "").trim(),
+          target_system_prompt: prompt,
+        };
   } else {
     const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
     config = {
       [idKey]: draft.agentId,
       ...(phoneNumber ? { phone_number: phoneNumber } : {}),
-      ...callBehaviour(contact),
     };
   }
-  // Others is always inbound (the platform dials the number), so it sends that
-  // direction rather than whatever the toggle last held.
-  const callDirection =
-    connector === PREFLIGHT_CONNECTOR.PHONE ? "inbound" : draft.callDirection;
+  // Supported phone tests dial the agent; Web keeps the selected direction.
+  const callDirection = usesPhone ? "inbound" : draft.callDirection;
   const base = envelope(draft, name);
   // The provider's own name for the agent (read back by preflight) labels the
   // environment; `name`/`authoring_key` keep the ID as the stable identity.
@@ -223,7 +267,7 @@ function platformPayload(draft, name) {
       agent: {
         connector,
         mode: "connect_only",
-        config,
+        config: { ...config, ...callBehaviour(contact, usesPhone) },
         // The plaintext key never reaches here — the handoff exchanges it for an
         // opaque `{alias: reference}` map before the draft is persisted. Absent
         // (a provider with no single-key exchange), the schema default applies.
@@ -254,8 +298,31 @@ function uploadPayload(draft, name) {
   };
 }
 
+// The auto connector launches from the source, not a file. Only rely on
+// auto-detection when a complete scan of that immutable source agrees.
+export function soleScannedEntry(scan, picked, kind) {
+  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1) return null;
+  if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
+  const [agent] = scan.agents;
+  return agent.entry && agent.entry === picked?.entry && agent.subfolder === picked.subfolder
+    ? agent.entry : null;
+}
+
+export function codeSelectionError({ entry, scannedEntry, standalone }) {
+  // The standalone connector already sends its selected entry to the connect API;
+  // preflight must not impose the build drawer's single-agent gate.
+  if (standalone || !entry) return null;
+  return entry === scannedEntry
+    ? null
+    : "Code builds need a single agent. Isolate its code and run Find agents again.";
+}
+
 export function draftToPreflightPayload(draft) {
   if (!draft) return { skipped: "No source to preflight" };
+  if (draft.kind === "repo" || draft.kind === "upload") {
+    const skipped = codeSelectionError(draft);
+    if (skipped) return { skipped };
+  }
   const name = environmentNameFor(draft);
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);

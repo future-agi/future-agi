@@ -15,14 +15,31 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import { enqueueSnackbar } from "notistack";
 import CellMarkdown from "src/sections/common/CellMarkdown";
 import { ShowComponent } from "src/components/show";
 import useVoiceAudioStore from "./voiceAudioStore";
-import { computeTotals, enrichTurns, formatClock } from "./transcriptUtils";
-import { DEFAULT_ROLE_LABELS } from "./constants";
+import {
+  computeTotals,
+  enrichTurns,
+  formatClock,
+  isOtherRole,
+  otherPartyLabel,
+} from "./transcriptUtils";
+import {
+  DEFAULT_ROLE_LABELS,
+  OTHER_PARTY_SERIES,
+  WORLD_ACTOR_SERIES,
+} from "./constants";
 import FunctionCallContent from "./FunctionCallContent";
+import OtherPartyName from "./OtherPartyName";
+import CallParticipants from "./CallParticipants";
+import WorldActorAction from "./WorldActorAction";
+import { statusColors } from "src/utils/runStatus";
+import { seriesColor } from "src/theme/data-colors";
 
 // Highlight query matches in a string — returns React nodes.
 const highlightMatches = (text, query) => {
@@ -48,7 +65,7 @@ const highlightMatches = (text, query) => {
           bgcolor: "warning.lighter",
           color: "warning.darker",
           px: "2px",
-          borderRadius: "2px",
+          borderRadius: "4px",
         }}
       >
         {text.slice(found, found + needle.length)}
@@ -70,9 +87,14 @@ const useSpeakerColors = () => {
         theme.palette.mode === "dark"
           ? theme.palette.primary.light
           : theme.palette.primary.main,
-      user: theme.palette.mode === "dark" ? "#FF9933" : "#E9690C",
-      system: theme.palette.mode === "dark" ? "#a78bfa" : "#7c3aed",
-      tool: theme.palette.mode === "dark" ? "#fbbf24" : "#d97706",
+      // The caller (customer) reads orange, as in the live product — the
+      // design system's orange data colour (light and dark).
+      user: theme.palette.data?.[5] || statusColors(theme, "warning").fg,
+      system: theme.palette.text.secondary,
+      tool: statusColors(theme, "warning").fg,
+      actor: seriesColor(theme, OTHER_PARTY_SERIES),
+      world_actor: seriesColor(theme, WORLD_ACTOR_SERIES),
+      others: seriesColor(theme, OTHER_PARTY_SERIES),
       unknown: theme.palette.text.disabled,
     }),
     [theme],
@@ -119,8 +141,8 @@ const TalkRatioBar = ({
           sx={{
             typography: "s3",
             color: "text.secondary",
-            textTransform: "uppercase",
-            letterSpacing: "0.04em",
+            textTransform: "none",
+            letterSpacing: 0,
           }}
         >
           Talk ratio
@@ -145,13 +167,13 @@ const TalkRatioBar = ({
                 sx={{
                   width: 8,
                   height: 8,
-                  borderRadius: "2px",
+                  borderRadius: "4px",
                   bgcolor: colors[role] || colors.unknown,
                 }}
               />
               <Typography
                 sx={{
-                  fontSize: 10,
+                  fontSize: 12,
                   color: "text.secondary",
                   textTransform: "capitalize",
                 }}
@@ -217,7 +239,7 @@ const SpeakerTimelineStrip = ({
         bgcolor: "background.neutral",
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: "3px",
+        borderRadius: "4px",
         cursor: "pointer",
         overflow: "hidden",
       }}
@@ -227,9 +249,11 @@ const SpeakerTimelineStrip = ({
         const left = (t.start / dur) * 100;
         const width = Math.max(0.4, ((t.end - t.start) / dur) * 100);
         return (
-          <Tooltip
+          <CustomTooltip
             key={t.id}
-            title={`${t.role} · ${formatClock(t.start)}`}
+            show
+            size="small"
+            title={`${isOtherRole(t.role) ? otherPartyLabel(t) : t.role} · ${formatClock(t.start)}`}
             arrow
             placement="top"
           >
@@ -242,12 +266,12 @@ const SpeakerTimelineStrip = ({
                 width: `${width}%`,
                 bgcolor: colors[t.role] || colors.unknown,
                 opacity: 0.75,
-                borderRadius: "2px",
+                borderRadius: "4px",
                 transition: "opacity 120ms",
                 "&:hover": { opacity: 1 },
               }}
             />
-          </Tooltip>
+          </CustomTooltip>
         );
       })}
       {/* Playhead */}
@@ -259,7 +283,6 @@ const SpeakerTimelineStrip = ({
           left: `${playheadPct}%`,
           width: "2px",
           bgcolor: "text.primary",
-          boxShadow: "0 0 0 1px rgba(0,0,0,0.2)",
           pointerEvents: "none",
         }}
       />
@@ -291,6 +314,8 @@ const TurnRow = React.forwardRef(
       onCopy,
       onAnnotate,
       showTemporalMetadata,
+      errorLineId,
+      onOpenLogLine,
     },
     ref,
   ) => {
@@ -312,15 +337,17 @@ const TurnRow = React.forwardRef(
           borderColor: "divider",
           cursor: turn.start != null ? "pointer" : "default",
           bgcolor: isPlaying
-            ? "rgba(123, 86, 219, 0.08)"
+            ? "status.discovery.bg"
             : isFocused
               ? "action.hover"
               : isFunctionCall
                 ? "background.neutral"
-                : "transparent",
+                : isOtherRole(turn.role)
+                  ? alpha(color, 0.08)
+                  : "transparent",
           transition: "background-color 80ms",
           "&:hover": {
-            bgcolor: isPlaying ? "rgba(123, 86, 219, 0.12)" : "action.hover",
+            bgcolor: isPlaying ? "status.discovery.bg" : "action.hover",
           },
           "&:hover .turn-actions": { opacity: 1 },
           "&:focus-within .turn-actions": { opacity: 1 },
@@ -332,7 +359,7 @@ const TurnRow = React.forwardRef(
             top: 6,
             bottom: 6,
             width: "3px",
-            borderRadius: "2px",
+            borderRadius: "4px",
             bgcolor: color,
             opacity: isPlaying ? 1 : 0.7,
           },
@@ -349,15 +376,19 @@ const TurnRow = React.forwardRef(
             <Typography
               sx={{
                 fontFamily: "monospace",
-                fontSize: 10,
+                fontSize: 12,
                 color: "text.secondary",
                 px: 0.5,
-                borderRadius: "2px",
+                borderRadius: "4px",
                 pointerEvents: "none",
               }}
             >
               {formatClock(turn.start)}
             </Typography>
+          )}
+
+          {isOtherRole(turn.role) && (
+            <OtherPartyName party={turn} color={color} />
           )}
 
           {showTemporalMetadata &&
@@ -366,7 +397,7 @@ const TurnRow = React.forwardRef(
               <Typography
                 sx={{
                   fontFamily: "monospace",
-                  fontSize: 9.5,
+                  fontSize: 12,
                   color: "text.disabled",
                 }}
               >
@@ -385,26 +416,16 @@ const TurnRow = React.forwardRef(
                   alignItems: "center",
                   gap: "2px",
                   px: 0.5,
-                  // Theme-aware so the chip stays legible on both dark
-                  // and light backgrounds — same `lighter`/`darker` ↔
-                  // `darker`/`main` swap we use for diff highlights and
-                  // the KPI delta chips elsewhere in this drawer.
-                  bgcolor: (theme) =>
-                    theme.palette.mode === "dark"
-                      ? theme.palette.error.darker
-                      : theme.palette.error.lighter,
-                  color: (theme) =>
-                    theme.palette.mode === "dark"
-                      ? theme.palette.error.main
-                      : theme.palette.error.darker,
-                  borderRadius: "2px",
-                  fontSize: 9,
+                  bgcolor: "status.danger.bg",
+                  color: "status.danger.fg",
+                  borderRadius: "4px",
+                  fontSize: 12,
                   fontWeight: 600,
                   letterSpacing: "0.02em",
-                  textTransform: "uppercase",
+                  textTransform: "none",
                 }}
               >
-                <Iconify icon="mdi:alert-circle" width={10} />
+                <Iconify icon="solar:danger-circle-linear" width={12} />
                 interrupt
               </Box>
             </Tooltip>
@@ -428,9 +449,8 @@ const TurnRow = React.forwardRef(
                   e.stopPropagation();
                   onCopy?.(turn);
                 }}
-                sx={{ width: 22, height: 22 }}
               >
-                <Iconify icon="tabler:copy" width={12} />
+                <Iconify icon="solar:copy-linear" width={12} />
               </IconButton>
             </Tooltip>
             {onAnnotate && (
@@ -441,9 +461,8 @@ const TurnRow = React.forwardRef(
                     e.stopPropagation();
                     onAnnotate?.(turn);
                   }}
-                  sx={{ width: 22, height: 22 }}
                 >
-                  <Iconify icon="mdi:comment-text-outline" width={12} />
+                  <Iconify icon="solar:chat-round-line-linear" width={12} />
                 </IconButton>
               </Tooltip>
             )}
@@ -454,7 +473,7 @@ const TurnRow = React.forwardRef(
         <Box
           sx={{
             mt: 0.25,
-            fontSize: 12.5,
+            fontSize: 12,
             lineHeight: 1.45,
             color: "text.primary",
             "& p": { m: 0 },
@@ -467,9 +486,15 @@ const TurnRow = React.forwardRef(
               calls={turn.toolCalls}
               renderText={(text) => highlightMatches(text, query)}
             />
+          ) : turn.role === "world_actor" ? (
+            <WorldActorAction
+              text={turn.content}
+              query={query}
+              renderText={(text) => highlightMatches(text, query)}
+            />
           ) : query ? (
             <Typography
-              sx={{ fontSize: 12.5, lineHeight: 1.45, whiteSpace: "pre-wrap" }}
+              sx={{ fontSize: 12, lineHeight: 1.45, whiteSpace: "pre-wrap" }}
             >
               {highlightMatches(turn.content, query)}
             </Typography>
@@ -477,6 +502,24 @@ const TurnRow = React.forwardRef(
             <CellMarkdown spacing={0} text={turn.content} />
           )}
         </Box>
+        {errorLineId && onOpenLogLine && (
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLogLine(errorLineId);
+            }}
+            sx={{
+              mt: 0.5,
+              gap: 0.5,
+              color: "status.danger.fg",
+              typography: "s3",
+              "&:hover": { textDecoration: "underline" },
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={12} />
+            Error in log
+          </ButtonBase>
+        )}
       </Box>
     );
   },
@@ -493,6 +536,8 @@ TurnRow.propTypes = {
   onCopy: PropTypes.func,
   onAnnotate: PropTypes.func,
   showTemporalMetadata: PropTypes.bool,
+  errorLineId: PropTypes.string,
+  onOpenLogLine: PropTypes.func,
 };
 
 // Memoized wrapper — with ~40 turns and a 60Hz currentTime poll, the list
@@ -508,6 +553,8 @@ const MemoTurnRow = React.memo(TurnRow, (prev, next) => {
   if (prev.onSeek !== next.onSeek) return false;
   if (prev.onCopy !== next.onCopy) return false;
   if (prev.onAnnotate !== next.onAnnotate) return false;
+  if (prev.errorLineId !== next.errorLineId) return false;
+  if (prev.onOpenLogLine !== next.onOpenLogLine) return false;
   return true;
 });
 
@@ -530,12 +577,12 @@ const SilenceGap = ({ seconds }) => (
     }}
   >
     <Iconify
-      icon="mdi:timer-sand-empty"
-      width={10}
+      icon="solar:hourglass-linear"
+      width={12}
       sx={{ color: "text.disabled" }}
     />
     <Typography
-      sx={{ fontSize: 9.5, color: "text.disabled", fontFamily: "monospace" }}
+      sx={{ fontSize: 12, color: "text.disabled", fontFamily: "monospace" }}
     >
       {seconds.toFixed(1)}s silence
     </Typography>
@@ -557,6 +604,9 @@ const FILTERS = [
 
 const TranscriptView = ({
   transcript,
+  customerName,
+  participants = [],
+  hasCustomer = true,
   onAnnotate,
   embedded = false,
   // Header-row customization hooks used by the chat drawer to repurpose
@@ -582,6 +632,8 @@ const TranscriptView = ({
   // intervals. Disabling temporal features prevents those weights from being
   // rendered as seconds or interpreted as voice interruptions.
   enableTemporalFeatures = true,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) => {
   const colors = useSpeakerColors();
 
@@ -597,23 +649,33 @@ const TranscriptView = ({
   // user clicks a row, clicks "Follow playback", or jumps via the timeline.
   const [autoScroll, setAutoScroll] = useState(true);
 
-  const turns = useMemo(
-    () => enrichTurns(transcript, { enableTemporalFeatures }),
-    [transcript, enableTemporalFeatures],
-  );
+  const turns = useMemo(() => {
+    let agentTurnIdx = 0;
+    return enrichTurns(transcript, { enableTemporalFeatures }).map((t) => {
+      const isAgent = t.role === "assistant" || t.role === "agent";
+      return { ...t, agentTurnIdx: isAgent ? agentTurnIdx++ : -1 };
+    });
+  }, [transcript, enableTemporalFeatures]);
 
   const totals = useMemo(() => computeTotals(turns), [turns]);
+  const filters = participants.length
+    ? [...FILTERS, { id: "others", label: DEFAULT_ROLE_LABELS.others }]
+    : FILTERS;
+  // The view stays mounted across calls; the next call may have no others.
+  const activeFilter =
+    filter === "others" && !participants.length ? "all" : filter;
 
   const filteredTurns = useMemo(() => {
     const q = query.trim().toLowerCase();
     return turns.filter((t) => {
-      if (filter === "assistant" && t.role !== "assistant") return false;
-      if (filter === "user" && t.role !== "user") return false;
+      if (activeFilter === "assistant" && t.role !== "assistant") return false;
+      if (activeFilter === "user" && t.role !== "user") return false;
+      if (activeFilter === "others" && !isOtherRole(t.role)) return false;
       if (t.role === "system") return false;
       if (q && !t.content.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [turns, query, filter]);
+  }, [turns, query, activeFilter]);
 
   // Which turn is currently playing based on currentTime?
   //
@@ -813,6 +875,11 @@ const TranscriptView = ({
           Chat drawer hides the timeline strip (no audio-backed speaker
           timeline) and uses the talk-ratio row as a compact legend. */}
       <Stack gap={0.75} sx={{ flexShrink: 0 }}>
+        <CallParticipants
+          participants={participants}
+          customerName={customerName}
+          withCustomer={hasCustomer}
+        />
         <TalkRatioBar
           totals={totals}
           colors={colors}
@@ -841,6 +908,7 @@ const TranscriptView = ({
         <Box
           sx={{
             flex: 1,
+            minWidth: 0,
             display: "flex",
             alignItems: "center",
             gap: 0.5,
@@ -852,7 +920,11 @@ const TranscriptView = ({
             bgcolor: "background.paper",
           }}
         >
-          <Iconify icon="mdi:magnify" width={13} color="text.disabled" />
+          <Iconify
+            icon="solar:magnifier-linear"
+            width={14}
+            color="text.disabled"
+          />
           <Box
             component="input"
             placeholder="Search transcript"
@@ -860,10 +932,11 @@ const TranscriptView = ({
             onChange={(e) => setQuery(e.target.value)}
             sx={{
               flex: 1,
+              minWidth: 0,
               border: "none",
               outline: "none",
               bgcolor: "transparent",
-              fontSize: 11,
+              fontSize: 12,
               color: "text.primary",
               fontFamily: "inherit",
               py: 0.25,
@@ -872,7 +945,7 @@ const TranscriptView = ({
           />
           {query && (
             <Iconify
-              icon="mdi:close"
+              icon="solar:close-linear"
               width={12}
               onClick={() => setQuery("")}
               sx={{
@@ -887,6 +960,7 @@ const TranscriptView = ({
         <Box
           sx={{
             display: "inline-flex",
+            flexShrink: 0,
             border: "1px solid",
             borderColor: "divider",
             borderRadius: "4px",
@@ -894,20 +968,22 @@ const TranscriptView = ({
             bgcolor: "background.paper",
           }}
         >
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <ButtonBase
               key={f.id}
               onClick={() => setFilter(f.id)}
               sx={{
                 px: 1,
                 py: 0.4,
-                fontSize: 11,
-                fontWeight: filter === f.id ? 600 : 400,
-                color: filter === f.id ? "text.primary" : "text.secondary",
-                bgcolor: filter === f.id ? "background.neutral" : "transparent",
+                fontSize: 12,
+                fontWeight: activeFilter === f.id ? 600 : 400,
+                color:
+                  activeFilter === f.id ? "text.primary" : "text.secondary",
+                bgcolor:
+                  activeFilter === f.id ? "background.neutral" : "transparent",
                 "&:hover": { bgcolor: "action.hover" },
                 borderRight:
-                  f.id !== FILTERS[FILTERS.length - 1].id
+                  f.id !== filters[filters.length - 1].id
                     ? "1px solid"
                     : "none",
                 borderColor: "divider",
@@ -920,7 +996,7 @@ const TranscriptView = ({
 
         <Tooltip title="Press J/K to navigate turns" arrow placement="top">
           <Iconify
-            icon="mdi:keyboard-outline"
+            icon="solar:keyboard-linear"
             width={14}
             sx={{ color: "text.disabled" }}
           />
@@ -953,7 +1029,7 @@ const TranscriptView = ({
               minHeight: 120,
             }}
           >
-            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
               No matching turns
             </Typography>
           </Box>
@@ -976,6 +1052,12 @@ const TranscriptView = ({
                 onCopy={handleCopyTurn}
                 onAnnotate={onAnnotate}
                 showTemporalMetadata={enableTemporalFeatures}
+                errorLineId={
+                  turn.agentTurnIdx >= 0
+                    ? errorTurns?.[turn.agentTurnIdx]
+                    : undefined
+                }
+                onOpenLogLine={onOpenLogLine}
               />
             </React.Fragment>
           ))
@@ -1008,15 +1090,15 @@ const TranscriptView = ({
                 bgcolor: "primary.main",
                 color: "primary.contrastText",
                 borderRadius: "999px",
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 600,
-                boxShadow: "0 4px 16px rgba(0,0,0,0.18)",
+                boxShadow: (theme) => theme.customShadows?.dropdown,
                 "&:hover": {
                   bgcolor: "primary.dark",
                 },
               }}
             >
-              <Iconify icon="mdi:target" width={13} />
+              <Iconify icon="solar:target-linear" width={14} />
               Follow playback
             </ButtonBase>
           </Box>
@@ -1027,6 +1109,10 @@ const TranscriptView = ({
 };
 
 TranscriptView.propTypes = {
+  customerName: PropTypes.string,
+  // Who took part in the call, as the server says; none for a call with no actors.
+  participants: PropTypes.arrayOf(PropTypes.object),
+  hasCustomer: PropTypes.bool,
   transcript: PropTypes.array,
   onAnnotate: PropTypes.func,
   hideTimelineStrip: PropTypes.bool,
@@ -1036,6 +1122,8 @@ TranscriptView.propTypes = {
   hideSilenceMarkers: PropTypes.bool,
   enableTemporalFeatures: PropTypes.bool,
   embedded: PropTypes.bool,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
 };
 
 export default TranscriptView;

@@ -1,11 +1,14 @@
+import copy
 import re
 import uuid
+from functools import partial
 from typing import Any, Literal
 
+import structlog
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models, transaction
-from django.db.models import Max, Q
+from django.db.models import Q
 from pydantic import BaseModel, validator
 
 from accounts.models.organization import Organization
@@ -21,6 +24,8 @@ from model_hub.models.eval_groups import (  # Commented out to avoid circular im
     EvalGroup,
 )
 from tfc.utils.base_model import BaseModel as ModelBaseModel
+
+logger = structlog.get_logger(__name__)
 
 
 def validate_eval_name(value):
@@ -468,6 +473,36 @@ class Feedback(ModelBaseModel):
         self.full_clean()
         super().save(*args, **kwargs)
 
+    def delete(self, using=None, keep_parents=False):
+        super().delete(using=using, keep_parents=keep_parents)
+        transaction.on_commit(
+            partial(tombstone_feedback_vectors, self.id),
+            using=self._state.db,
+        )
+
+
+def tombstone_feedback_vectors(feedback_id):
+    """Revoke few-shot retrieval eligibility for a Feedback record's vectors.
+
+    Tombstones ClickHouse ``feedbacks`` rows carrying this record's identity.
+    Best-effort — a CH outage must not block the Postgres delete.
+    """
+    try:
+        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+
+        db_client = ClickHouseVectorDB()
+        try:
+            db_client.mark_deleted_by_metadata(
+                "feedbacks",
+                {"feedback_id": str(feedback_id)},
+            )
+        finally:
+            db_client.close()
+    except Exception:
+        logger.exception(
+            "feedback_vector_tombstone_failed", feedback_id=str(feedback_id)
+        )
+
 
 class EvalSettings(ModelBaseModel):
     eval_id = models.UUIDField(null=True, blank=True)
@@ -548,6 +583,8 @@ class EvalTemplateVersionManager(models.Manager):
         choice_scores=_UNSET,
         error_localizer_enabled=_UNSET,
         eval_tags=_UNSET,
+        choices=_UNSET,
+        multi_choice=_UNSET,
     ):
         """
         Create a new version for an eval template.
@@ -555,9 +592,10 @@ class EvalTemplateVersionManager(models.Manager):
         Uses select_for_update to prevent race conditions.
 
         Snapshot columns (output_type_normalized, pass_threshold, choice_scores,
-        error_localizer_enabled, eval_tags) default to capturing the current
-        template value at version-creation time. Pass an explicit value to
-        override (e.g. composite versions that don't carry these fields).
+        error_localizer_enabled, eval_tags, choices, multi_choice) default to
+        capturing the current template value at version-creation time. Pass an
+        explicit value to override (e.g. composite versions that don't carry
+        these fields).
         """
         from django.db import transaction
 
@@ -576,6 +614,10 @@ class EvalTemplateVersionManager(models.Manager):
             # ArrayField → list copy so later mutations to template.eval_tags
             # don't propagate into the immutable version snapshot.
             eval_tags = list(eval_template.eval_tags or [])
+        if choices is self._UNSET:
+            choices = copy.deepcopy(eval_template.choices)
+        if multi_choice is self._UNSET:
+            multi_choice = eval_template.multi_choice
 
         with transaction.atomic():
             # Lock the parent template row to serialize concurrent create_version
@@ -598,9 +640,9 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
-            self.filter(
-                eval_template=eval_template, is_default=True
-            ).update(is_default=False)
+            self.filter(eval_template=eval_template, is_default=True).update(
+                is_default=False
+            )
 
             version = self.create(
                 eval_template=eval_template,
@@ -618,6 +660,8 @@ class EvalTemplateVersionManager(models.Manager):
                 choice_scores=choice_scores,
                 error_localizer_enabled=error_localizer_enabled,
                 eval_tags=eval_tags,
+                choices=choices,
+                multi_choice=multi_choice,
             )
 
             return version
@@ -766,6 +810,16 @@ class EvalTemplateVersion(ModelBaseModel):
         null=True,
         blank=True,
         help_text="Eval tags at this version. NULL on pre-snapshot versions.",
+    )
+    choices = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Choice labels at this version. NULL on pre-snapshot versions.",
+    )
+    multi_choice = models.BooleanField(
+        null=True,
+        blank=True,
+        help_text="Whether several choices may be picked at this version. NULL on pre-snapshot versions.",
     )
 
     objects = EvalTemplateVersionManager()

@@ -1,18 +1,30 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tab } from "@mui/material";
+import { Alert, Box, Stack, Tab, Tooltip } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { paths } from "src/routes/paths";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
-import { ENV_TABS_SX } from "../environmentOptions";
+import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
+import WorldPanel from "./world/WorldPanel";
+import ActorsTab from "./actors/ActorsTab";
 import ScenariosStep from "./scenarios/ScenariosStep";
 import EvalsStep from "./evals/EvalsStep";
 import RunsSummary from "./runs/summary/RunsSummary";
 import SettingsPanel from "./settings/SettingsPanel";
+import VersionsPanel from "./versions/VersionsPanel";
+import ImprovementsPanel from "./improvements/ImprovementsPanel";
 import WorkspaceTabLabel from "./WorkspaceTabLabel";
-import { WORKSPACE_TABS } from "./workspace.constants";
+import CompositionPanel from "./composition/CompositionPanel";
+import { BUILD_STATUS } from "../myEnvironments.constants";
+import TabWaiting from "./TabWaiting";
+import {
+  TAB_UNAVAILABLE_COPY,
+  TAB_WAITING_COPY,
+  WORKSPACE_COPY,
+  WORKSPACE_TABS,
+} from "./workspace.constants";
 
 // The shared rail + body switch. One instance serves the route workspace and
 // the build page's in-place swap at 7/7, so it stays presentational: the active
@@ -20,8 +32,7 @@ import { WORKSPACE_TABS } from "./workspace.constants";
 // passed in, and the only data it reads for itself is the Runs history (the live
 // executions for a completed harness job — envState.runs is empty for those).
 //
-// The rail reuses the product tab treatment Phase-1 established (ENV_TABS_SX)
-// rather than the designer's CustomTabs px:1. Numeric counts are hidden while
+// The rail is the theme's own tabs, with no restyling. Numeric counts are hidden while
 // the builder streams — the parent passes `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
@@ -50,21 +61,66 @@ export default function WorkspacePanels({
   overviewWorld,
   graphData,
   onStartRun,
+  runDialogOpen = false,
   canRun = false,
+  runBlockedReason,
+  contractChat = null,
+  contractScenarios,
+  tabWaits = {},
 }) {
   const navigate = useNavigate();
-  const { runs, isLoading: runsLoading } = useEnvironmentRuns(env, envState);
+  const {
+    runs = [],
+    count: runCount,
+    isLoading: runsLoading,
+    error: runsError,
+  } = useEnvironmentRuns(env, envState);
 
-  // Runs appears once the environment has a run. While the list is still
-  // loading, a deep link to ?tab=runs keeps the tab so it does not bounce to
-  // the Overview and back.
-  const showRuns = runs.length > 0 || (runsLoading && tab === "runs");
-  const tabs = showRuns ? WORKSPACE_TABS : WORKSPACE_TABS.filter((t) => t.id !== "runs");
+  // Editing an eval waits while any run is being graded. Only the newest page
+  // of runs is read, and it polls while one is grading, so this clears itself.
+  const grading = runs.some((run) => run.grading);
+
+  // The runs list's total is what the Runs tab lists. The environment's own
+  // count comes with the environment, so it stands in until the list loads;
+  // it can run high once loaded, since a deleted run leaves its job behind.
+  const historyUnknown = runCount == null && (runsLoading || !!runsError);
+  const runsTotal = historyUnknown
+    ? overviewCounts?.runs
+    : runCount ?? runs.length;
+  // A failed first read is not an empty history. Leave the requested tab open
+  // so the user can retry there; a successful zero still hides the tab.
+  const showRuns = runsTotal > 0 || (historyUnknown && tab === "runs");
+  // Improvements appears once the environment has a fix, the same way Runs does.
+  // A backed environment whose list failed to load keeps it, so the tab says why.
+  const {
+    count: fixCount,
+    isLoading: fixesLoading,
+    error: fixesError,
+  } = useEnvironmentFixRuns(env?.id);
+  const showImprovements =
+    fixCount > 0 ||
+    (fixesLoading && tab === "improvements") ||
+    (backed && !!fixesError);
+  // Versions appears while versioning is on or an upstream benchmark update is available.
+  const showVersions = Boolean(
+    env?.versioning?.enabled || env?.upstreamUpdate?.available,
+  );
+  // Alignment exists only on a composition: a released environment bound to the agent.
+  const tabs = WORKSPACE_TABS.filter(
+    (t) =>
+      (t.id !== "runs" || showRuns) &&
+      (t.id !== "improvements" || showImprovements) &&
+      (t.id !== "versions" || showVersions) &&
+      (t.id !== "actors" || Boolean(env?.actorsTab)) &&
+      (t.id !== "composition" || Boolean(env?.composition)),
+  );
 
   // Default landing is the Overview, which is also the first tab in the rail.
   const current =
-    tabs.find((t) => t.id === tab) ||
-    tabs.find((t) => t.id === "overview");
+    tabs.find((t) => t.id === tab) || tabs.find((t) => t.id === "overview");
+
+  const unavailable =
+    tab && tab !== current.id ? TAB_UNAVAILABLE_COPY[tab] : null;
 
   const go = (tabId) => {
     if (!tabs.some((t) => t.id === tabId)) return;
@@ -74,30 +130,115 @@ export default function WorkspacePanels({
   const openRun = (run) => {
     const runTestId = env?.platform?.runTestId;
     if (!runTestId || !run?.executionId) return;
-    navigate(paths.dashboard.simulate.environments.execution(env.id, runTestId, run.executionId));
+    navigate(
+      paths.dashboard.simulate.environments.execution(
+        env.id,
+        runTestId,
+        run.executionId,
+      ),
+    );
   };
 
-  // Runs is badged from the live executions (envState.runs is empty for a
-  // harness env); the rest come from the injected client-state counts. A null
-  // `counts` (builder still streaming) hides every numeric badge.
+  // The rest come from the injected client-state counts. A null `counts`
+  // (builder still streaming) hides every numeric badge.
   const badgeCount = (badge) => {
     if (!counts) return null;
-    if (badge === "runs") return runs.length;
+    if (badge === "runs") return runsTotal;
+    if (badge === "improvements") return fixCount;
     return counts[badge] ?? 0;
   };
 
+  const buildLock =
+    env?.buildStatus === BUILD_STATUS.BUILDING
+      ? WORKSPACE_COPY.buildLock.building
+      : env?.buildStatus === BUILD_STATUS.FAILED
+        ? WORKSPACE_COPY.buildLock.stopped
+        : null;
+
   const renderBody = () => {
+    const wait = tabWaits[current.id];
+    if (wait)
+      return (
+        <TabWaiting tabId={current.id} tabLabel={current.label} wait={wait} />
+      );
     switch (current.id) {
+      case "world":
+        return (
+          <WorldPanel
+            env={env}
+            envState={envState}
+            graphData={graphData}
+            chat={locked ? null : contractChat}
+            locked={locked}
+            backed={backed}
+          />
+        );
       case "contract":
-        return <RlContractPanel env={env} envState={envState} patch={patch} onGo={go} locked={locked} onFork={onFork} graphData={graphData} />;
+        return (
+          <RlContractPanel
+            env={env}
+            backed={backed}
+            locked={locked}
+            chat={contractChat}
+            scenarios={
+              contractScenarios ||
+              serverEnvState?.scenarios ||
+              envState?.scenarios ||
+              []
+            }
+            coverageReady={!tabWaits.scenarios}
+            onGo={go}
+          />
+        );
+      case "actors":
+        return <ActorsTab env={env} locked={locked} lockReason={buildLock} />;
       case "scenarios":
-        return <ScenariosStep env={env} envState={envState} patch={patch} locked={locked} onFork={onFork} onStartRun={onStartRun} canRun={canRun} />;
+        return (
+          <ScenariosStep
+            env={env}
+            envState={envState}
+            locked={locked}
+            lockReason={buildLock}
+            onFork={onFork}
+            onStartRun={onStartRun}
+            runDialogOpen={runDialogOpen}
+            canRun={canRun}
+            runBlockedReason={runBlockedReason}
+          />
+        );
       case "evals":
-        return <EvalsStep env={env} envState={envState} patch={patch} onGo={go} locked={locked} backed={backed} onFork={onFork} />;
+        return (
+          <EvalsStep
+            env={env}
+            envState={envState}
+            patch={patch}
+            onGo={go}
+            locked={locked}
+            backed={backed}
+            grading={grading}
+            onFork={onFork}
+            scenarioCount={counts?.scenarios}
+          />
+        );
       case "runs":
         // The summary's eval columns come from the runs' own scores, so it
         // only needs the store for its scenario count.
-        return <RunsSummary env={env} envState={envState} onOpenRun={openRun} onGo={go} />;
+        return (
+          <RunsSummary
+            key={env.id}
+            env={env}
+            envState={envState}
+            scenarioCount={counts?.scenarios}
+            onOpenRun={openRun}
+            onGo={go}
+          />
+        );
+      case "improvements":
+        return <ImprovementsPanel env={env} />;
+      case "versions":
+        return <VersionsPanel env={env} />;
+      case "composition":
+        return <CompositionPanel composition={env.composition} />;
       case "settings":
         return <SettingsPanel env={env} locked={locked} backed={backed} />;
       default:
@@ -110,7 +251,6 @@ export default function WorkspacePanels({
           <OverviewPanel
             env={env}
             envState={serverEnvState}
-            patch={patch}
             onGo={go}
             agentConnected={!!envState?.agent}
             locked={locked}
@@ -118,6 +258,7 @@ export default function WorkspacePanels({
             backedWorld={overviewWorld}
             onFork={onFork}
             buildMode={buildMode}
+            waits={tabWaits}
           />
         );
     }
@@ -125,31 +266,81 @@ export default function WorkspacePanels({
 
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
-      <Box sx={{ flexShrink: 0, borderBottom: "1px solid", borderColor: "divider" }}>
+      <Box
+        sx={{
+          flexShrink: 0,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
         <CustomTabs
+          sx={{ boxShadow: "none" }}
           value={current.id}
           onChange={(_, v) => onTabChange(v)}
           variant="scrollable"
-          scrollButtons={false}
-          sx={ENV_TABS_SX}
+          scrollButtons="auto"
+          allowScrollButtonsMobile
         >
-          {tabs.map((t) => (
-            <Tab
-              key={t.id}
-              value={t.id}
-              label={
+          {tabs.map((t) => {
+            const wait = tabWaits[t.id];
+            const tip = wait ? TAB_WAITING_COPY.tabTip(wait) : t.hint;
+            const label = (
+              <Box
+                component="span"
+                sx={
+                  wait?.now
+                    ? { color: "text.primary", fontWeight: 500 }
+                    : wait
+                      ? { color: "text.tertiary" }
+                      : undefined
+                }
+              >
                 <WorkspaceTabLabel
                   label={t.label}
-                  count={t.badge ? badgeCount(t.badge) : null}
-                  gaps={gapsByTab?.[t.id]}
+                  count={t.badge && !wait ? badgeCount(t.badge) : null}
+                  gaps={wait ? null : gapsByTab?.[t.id]}
                 />
-              }
-            />
-          ))}
+              </Box>
+            );
+            return (
+              <Tab
+                key={t.id}
+                value={t.id}
+                label={
+                  tip ? (
+                    <Tooltip
+                      title={tip}
+                      describeChild
+                      arrow
+                      placement="bottom"
+                      enterDelay={400}
+                      enterNextDelay={200}
+                      slotProps={{ tooltip: { sx: { maxWidth: 320 } } }}
+                    >
+                      <span>{label}</span>
+                    </Tooltip>
+                  ) : (
+                    label
+                  )
+                }
+              />
+            );
+          })}
         </CustomTabs>
       </Box>
 
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>{renderBody()}</Box>
+      {unavailable && (
+        <Alert
+          severity="info"
+          data-testid="tab-unavailable"
+          sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
+        >
+          {unavailable}
+        </Alert>
+      )}
+      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" }}>
+        {renderBody()}
+      </Box>
     </Stack>
   );
 }
@@ -163,16 +354,24 @@ WorkspacePanels.propTypes = {
     id: PropTypes.string,
     name: PropTypes.string,
     surface: PropTypes.string,
+    composition: PropTypes.object,
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
     }),
+    versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    upstreamUpdate: PropTypes.shape({ available: PropTypes.bool }),
+    actorsTab: PropTypes.oneOf(["edit", "list"]),
+    buildStatus: PropTypes.string,
   }).isRequired,
   envState: PropTypes.shape({
     agent: PropTypes.shape({ name: PropTypes.string }),
     scenarios: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string })),
     evals: PropTypes.arrayOf(
-      PropTypes.oneOfType([PropTypes.string, PropTypes.shape({ id: PropTypes.string })]),
+      PropTypes.oneOfType([
+        PropTypes.string,
+        PropTypes.shape({ id: PropTypes.string }),
+      ]),
     ),
     runs: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string })),
   }).isRequired,
@@ -196,10 +395,25 @@ WorkspacePanels.propTypes = {
   overviewCounts: PropTypes.object,
   // Its real world content (stores/amendments/dependencies) for the Overview.
   overviewWorld: PropTypes.object,
-  // Its real capability-graph data (tools/flows/personas/guardrails) for Contract.
   graphData: PropTypes.object,
   // Starts a run scoped to the scenario selection × trials — (ids, trials).
   onStartRun: PropTypes.func,
+  runDialogOpen: PropTypes.bool,
   // Whether the env is runnable; gates the scenarios selection-bar Run.
   canRun: PropTypes.bool,
+  // Why Run is unavailable, for the Scenarios selection bar's disabled Run.
+  runBlockedReason: PropTypes.string,
+  tabWaits: PropTypes.objectOf(
+    PropTypes.shape({
+      phase: PropTypes.string.isRequired,
+      now: PropTypes.bool,
+      stopped: PropTypes.bool,
+    }),
+  ),
+  contractChat: PropTypes.shape({
+    send: PropTypes.func,
+    busy: PropTypes.bool,
+    live: PropTypes.bool,
+  }),
+  contractScenarios: PropTypes.arrayOf(PropTypes.object),
 };

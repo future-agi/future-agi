@@ -13,14 +13,23 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { getEval } from "src/api/simulate-environments/_fixtures/evalCatalog";
-import { useRemoveAppliedEvaluation } from "src/api/simulate-environments/environments";
+import {
+  useAddSuggestedEvaluation,
+  useRemoveAppliedEvaluation,
+  useSetEvaluationRequirement,
+} from "src/api/simulate-environments/environments";
+import { enqueueSnackbar } from "notistack";
 import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
 import { useToolCallEval } from "src/api/simulate-environments/toolCallEval";
 import { BUILD_STATUS } from "../../myEnvironments.constants";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 import SectionCard from "../../components/SectionCard";
 import EmptyState from "../../components/EmptyState";
 import EvalRow from "./EvalRow";
 import SelectedEvalRow from "./SelectedEvalRow";
+import { PassThreshold, RequiredSwitch } from "./RequirementControls";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import AddEvalsDrawer from "./AddEvalsDrawer";
 import AddEvaluationDrawer from "./AddEvaluationDrawer";
 import { useAppliedEvals } from "./useAppliedEvals";
@@ -53,11 +62,17 @@ export default function EvalsStep({
   onGo,
   locked = false,
   backed = false,
+  grading = false,
+  scenarioCount,
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const { canEdit } = useSimulationAccess();
+  // The id of the eval open for editing, or null.
+  const [editingId, setEditingId] = useState(null);
   // The workspace routes away from this tab when there are no scenarios; this
   // is the backstop if it is ever rendered directly without them.
-  const needsScenarios = (envState?.scenarios?.length || 0) === 0;
+  const needsScenarios =
+    (scenarioCount ?? (envState?.scenarios?.length || 0)) === 0;
 
   const store = useAppliedEvals(envState, patch);
   // Env-level "enable tool call evaluation". A backed env persists it through
@@ -113,9 +128,75 @@ export default function EvalsStep({
   // the source of truth. Disabled while building (409). A forked/template env
   // stays store-only.
   const removeEval = useRemoveAppliedEvaluation();
+  const addSuggested = useAddSuggestedEvaluation();
+  const setRequirement = useSetEvaluationRequirement();
+  const [suggestedChoices, setSuggestedChoices] = useState({});
+  const [confirmRemove, setConfirmRemove] = useState(null);
   const building = env.buildStatus === BUILD_STATUS.BUILDING;
   const removeDisabled =
-    locked || (backed && (building || removeEval.isPending));
+    !canEdit || locked || (backed && (building || removeEval.isPending));
+  const lockedOrBuildingTooltip = !canEdit
+    ? WORKSPACE_COPY.viewer.evals
+    : locked
+      ? LOCK_TOOLTIP
+      : backed && building
+        ? "Available once the environment finishes building."
+        : "";
+  const serverSuggested = backed
+    ? (detailQuery.data?.evaluations?.suggested || []).filter(Boolean)
+    : [];
+  const suggestDisabled =
+    !canEdit || locked || building || needsScenarios || addSuggested.isPending;
+  const suggestDisabledTip = !canEdit
+    ? WORKSPACE_COPY.viewer.evals
+    : locked
+      ? LOCK_TOOLTIP
+      : building
+        ? "Available once the environment finishes building."
+        : needsScenarios
+          ? EVALS_COPY.needsScenariosHint
+          : "";
+  const showEvalError = (error) =>
+    enqueueSnackbar(
+      refusalText(error, "Couldn’t save the evaluation. Try again."),
+      { variant: "error" },
+    );
+  const choiceFor = (entry) =>
+    suggestedChoices[entry.name] || {
+      required: Boolean(entry.required),
+      passThreshold: entry.pass_threshold,
+    };
+  const addOneSuggested = (entry) =>
+    addSuggested
+      .mutateAsync({
+        id: env.id,
+        name: entry.name,
+        ...choiceFor(entry),
+      })
+      .catch(showEvalError);
+  const addAllSuggested = async () => {
+    for (const entry of serverSuggested) {
+      try {
+        await addSuggested.mutateAsync({
+          id: env.id,
+          name: entry.name,
+          ...choiceFor(entry),
+        });
+      } catch (error) {
+        showEvalError(error);
+        return;
+      }
+    }
+  };
+  const saveRequirement = (entry, next) =>
+    setRequirement.mutate(
+      {
+        id: env.id,
+        evalConfigId: entry.id,
+        ...next,
+      },
+      { onError: showEvalError },
+    );
   const onRemove = (id) => {
     if (!backed) {
       store.remove(id);
@@ -187,59 +268,6 @@ export default function EvalsStep({
 
   return (
     <Box sx={{ p: 2 }}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        alignItems={{ sm: "flex-end" }}
-        spacing={2}
-        sx={{ mb: 3 }}
-      >
-        <Box flex={1}>
-          <Typography
-            sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
-          >
-            {EVALS_COPY.heading}
-          </Typography>
-          <Typography
-            sx={{ typography: "s1", color: "text.secondary", maxWidth: 720 }}
-          >
-            {EVALS_COPY.intro}
-          </Typography>
-        </Box>
-        {/*
-          The header CTA only appears once Added has something in it. While it's
-          empty the empty-state card below already offers a prominent Add button
-          — two CTAs for one action read as noise.
-        */}
-        {appliedEvals.length > 0 && (
-          <Tooltip
-            arrow
-            title={
-              locked
-                ? LOCK_TOOLTIP
-                : needsScenarios
-                  ? EVALS_COPY.needsScenariosHint
-                  : ""
-            }
-          >
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                size="small"
-                disabled={needsScenarios || locked}
-                onClick={() => setPickerOpen(true)}
-                startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={15} />
-                }
-                sx={{ typography: "s2", fontWeight: "fontWeightBold" }}
-              >
-                {EVALS_COPY.add}
-              </Button>
-            </span>
-          </Tooltip>
-        )}
-      </Stack>
-
       {/* Tool-call evaluation. Gated on a connected agent — tool calls are read
           from it during the run. */}
       <Stack
@@ -249,16 +277,14 @@ export default function EvalsStep({
         sx={{
           px: 2,
           py: 1.5,
-          mb: 3,
-          borderRadius: 1,
+          mb: 2,
+          borderRadius: "8px",
           border: "1px solid",
           borderColor: "divider",
         }}
       >
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
-          >
+          <Typography sx={{ typography: "s1", fontWeight: 600 }}>
             {EVALS_COPY.toolCall.title}
           </Typography>
           <Typography
@@ -270,17 +296,20 @@ export default function EvalsStep({
         <Tooltip
           arrow
           title={
-            locked
-              ? LOCK_TOOLTIP
-              : !envState?.agent
-                ? EVALS_COPY.toolCall.needsAgent
-                : ""
+            !canEdit
+              ? WORKSPACE_COPY.viewer.evals
+              : locked
+                ? LOCK_TOOLTIP
+                : !envState?.agent
+                  ? EVALS_COPY.toolCall.needsAgent
+                  : ""
           }
         >
           <span>
             <Switch
               checked={toolCallOn && !!envState?.agent}
               disabled={
+                !canEdit ||
                 locked ||
                 !envState?.agent ||
                 (backed && (detailUnknown || toolCall.isPending))
@@ -292,7 +321,7 @@ export default function EvalsStep({
         </Tooltip>
       </Stack>
       {backed && toolCall.isError && (
-        <Alert severity="error" sx={{ mt: -2, mb: 3, typography: "s3" }}>
+        <Alert severity="error" sx={{ mb: 2, typography: "s3" }}>
           {refusalText(
             toolCall.error,
             "Couldn’t change tool-call evaluation. Try again.",
@@ -306,6 +335,99 @@ export default function EvalsStep({
           environment is still building, 404 if already removed (safe to
           retry) — prefixed with the eval's own name so it's clear which row
           it belongs to. */}
+      {backed && serverSuggested.length > 0 && !needsScenarios && (
+        <SectionCard
+          title={EVALS_COPY.suggestedTitle(serverSuggested.length)}
+          subtitle={EVALS_COPY.suggestedSubtitle}
+          sx={{ mb: 2 }}
+          action={
+            <Tooltip arrow title={suggestDisabledTip}>
+              <span>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={suggestDisabled}
+                  onClick={addAllSuggested}
+                  sx={{ color: "text.primary", borderColor: "divider" }}
+                >
+                  {EVALS_COPY.addAll}
+                </Button>
+              </span>
+            </Tooltip>
+          }
+        >
+          {serverSuggested.map((entry) => {
+            const choice = choiceFor(entry);
+            const setChoice = (next) =>
+              setSuggestedChoices((current) => ({
+                ...current,
+                [entry.name]: { ...choice, ...next },
+              }));
+            return (
+              <Stack
+                key={entry.name}
+                direction="row"
+                alignItems="center"
+                spacing={1.5}
+                sx={{
+                  px: 2.5,
+                  py: 0.875,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                  "&:first-of-type": { borderTop: "none" },
+                }}
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography noWrap sx={{ typography: "s2", fontWeight: 500 }}>
+                    {entry.name}
+                  </Typography>
+                  {entry.description && (
+                    <Tooltip arrow title={entry.description} enterDelay={400}>
+                      <Typography
+                        noWrap
+                        sx={{ typography: "s3", color: "text.tertiary" }}
+                      >
+                        {entry.description}
+                      </Typography>
+                    </Tooltip>
+                  )}
+                </Box>
+                <PassThreshold
+                  name={entry.name}
+                  value={choice.passThreshold}
+                  disabled={suggestDisabled}
+                  onChange={(passThreshold) => setChoice({ passThreshold })}
+                />
+                <RequiredSwitch
+                  name={entry.name}
+                  checked={choice.required}
+                  disabled={suggestDisabled}
+                  disabledTip={suggestDisabledTip}
+                  onChange={(required) => setChoice({ required })}
+                />
+                <Tooltip arrow title={suggestDisabledTip}>
+                  <span>
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      disabled={suggestDisabled}
+                      onClick={() => addOneSuggested(entry)}
+                      sx={{
+                        color: "text.primary",
+                        borderColor: "divider",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {EVALS_COPY.addOne}
+                    </Button>
+                  </span>
+                </Tooltip>
+              </Stack>
+            );
+          })}
+        </SectionCard>
+      )}
+
       {backed && removeEval.isError && (
         <Alert severity="error" sx={{ mb: 2, typography: "s3" }}>
           {failedRemoveName ? `${failedRemoveName}: ` : ""}
@@ -324,8 +446,44 @@ export default function EvalsStep({
         }
         subtitle={
           !detailUnknown && appliedEvals.length
-            ? EVALS_COPY.addedSubtitle
+            ? EVALS_COPY.addedSubtitle(
+                appliedEvals.filter((e) => e.required).length,
+              )
             : undefined
+        }
+        action={
+          // Only once Added has something in it — while it's empty the
+          // empty-state card already offers a prominent Add button, and two
+          // CTAs for one action read as noise.
+          appliedEvals.length > 0 ? (
+            <Tooltip
+              arrow
+              title={
+                !canEdit
+                  ? WORKSPACE_COPY.viewer.evals
+                  : locked
+                    ? LOCK_TOOLTIP
+                    : needsScenarios
+                      ? EVALS_COPY.needsScenariosHint
+                      : ""
+              }
+            >
+              <span>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  disabled={!canEdit || needsScenarios || locked}
+                  onClick={() => setPickerOpen(true)}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={15} />
+                  }
+                >
+                  {EVALS_COPY.add}
+                </Button>
+              </span>
+            </Tooltip>
+          ) : undefined
         }
       >
         {detailUnknown ? (
@@ -372,14 +530,22 @@ export default function EvalsStep({
               // "add evaluations" branch is gated behind a fork.
               <Tooltip
                 arrow
-                title={locked && !needsScenarios ? LOCK_TOOLTIP : ""}
+                title={
+                  needsScenarios
+                    ? ""
+                    : !canEdit
+                      ? WORKSPACE_COPY.viewer.evals
+                      : locked
+                        ? LOCK_TOOLTIP
+                        : ""
+                }
               >
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Button
                     variant="contained"
                     color="primary"
                     size="small"
-                    disabled={locked && !needsScenarios}
+                    disabled={(locked || !canEdit) && !needsScenarios}
                     onClick={() =>
                       needsScenarios ? onGo?.("scenarios") : setPickerOpen(true)
                     }
@@ -388,7 +554,6 @@ export default function EvalsStep({
                         <Iconify icon="solar:arrow-right-linear" width={15} />
                       ) : null
                     }
-                    sx={{ typography: "s2", fontWeight: "fontWeightBold" }}
                   >
                     {needsScenarios ? EVALS_COPY.addScenarios : EVALS_COPY.add}
                   </Button>
@@ -403,25 +568,18 @@ export default function EvalsStep({
             }
           >
             {appliedEvals.map((e) => {
-              const action = (
+              const removeAction = (
                 // No always-on evals. Every added row is removable — except on a
                 // locked template, where every edit is gated behind a fork.
-                <Tooltip
-                  arrow
-                  title={
-                    locked
-                      ? LOCK_TOOLTIP
-                      : backed && building
-                        ? "Available once the environment finishes building."
-                        : ""
-                  }
-                >
+                <Tooltip arrow title={lockedOrBuildingTooltip}>
                   <Box component="span" sx={{ display: "inline-flex" }}>
                     <IconButton
                       size="small"
                       disabled={removeDisabled}
-                      aria-label={EVALS_COPY.remove}
-                      onClick={() => onRemove(e.id)}
+                      aria-label={EVALS_COPY.removeNamed(e.name)}
+                      onClick={() =>
+                        backed ? setConfirmRemove(e) : onRemove(e.id)
+                      }
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
@@ -432,21 +590,120 @@ export default function EvalsStep({
                   </Box>
                 </Tooltip>
               );
+              // Only a backed env's evals exist on the server to be edited. The
+              // same gates as remove apply (the server refuses while
+              // building), plus the server's own `editable`. The server
+              // doesn't refuse an edit while a run is being graded, so that
+              // wait is ours.
+              const editable = e.editable === true;
+              const editAction = backed && (
+                <Tooltip
+                  arrow
+                  title={
+                    lockedOrBuildingTooltip ||
+                    (!editable
+                      ? EVALS_COPY.notEditable
+                      : grading
+                        ? EVALS_COPY.gradingLocked
+                        : "")
+                  }
+                >
+                  <Box component="span" sx={{ display: "inline-flex" }}>
+                    <IconButton
+                      size="small"
+                      disabled={
+                        !canEdit ||
+                        !editable ||
+                        locked ||
+                        building ||
+                        grading ||
+                        removeEval.isPending ||
+                        Boolean(editingId)
+                      }
+                      aria-label={EVALS_COPY.editNamed(e.name)}
+                      onClick={() => setEditingId(e.id)}
+                    >
+                      <Iconify
+                        icon="solar:pen-linear"
+                        width={16}
+                        sx={{ color: "text.subtitle" }}
+                      />
+                    </IconButton>
+                  </Box>
+                </Tooltip>
+              );
               // A backed env's rows are catalogue entries; a forked/template env's rows
               // are still the fixture catalogue shape the store holds.
               return backed ? (
-                <SelectedEvalRow key={e.id} item={e} action={action} />
+                <SelectedEvalRow
+                  key={e.id}
+                  item={e}
+                  threshold={
+                    <PassThreshold
+                      name={e.name}
+                      value={e.pass_threshold}
+                      disabled={removeDisabled || setRequirement.isPending}
+                      onChange={(passThreshold) =>
+                        saveRequirement(e, { passThreshold })
+                      }
+                    />
+                  }
+                  action={
+                    <Stack direction="row" alignItems="center" spacing={0.25}>
+                      <RequiredSwitch
+                        name={e.name}
+                        checked={Boolean(e.required)}
+                        disabled={removeDisabled || setRequirement.isPending}
+                        disabledTip={lockedOrBuildingTooltip}
+                        onChange={(required) =>
+                          saveRequirement(e, { required })
+                        }
+                      />
+                      {editAction}
+                      {removeAction}
+                    </Stack>
+                  }
+                />
               ) : (
-                <EvalRow key={e.id} item={e} action={action} />
+                <EvalRow key={e.id} item={e} action={removeAction} />
               );
             })}
           </Stack>
         )}
       </SectionCard>
 
+      <ConfirmDialog
+        open={Boolean(confirmRemove)}
+        onClose={() => setConfirmRemove(null)}
+        title={EVALS_COPY.removeTitle(confirmRemove?.name)}
+        content={EVALS_COPY.removeBody}
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            onClick={() => {
+              onRemove(confirmRemove.id);
+              setConfirmRemove(null);
+            }}
+          >
+            {EVALS_COPY.remove}
+          </Button>
+        }
+      />
+
       {/* A backed env adds from the whole catalogue through the product picker,
           saved on its run test; a forked/template env keeps the store-only
           product picker. */}
+      {backed && (
+        <AddEvaluationDrawer
+          open={Boolean(editingId)}
+          env={env}
+          editingEvalId={editingId}
+          onClose={() => setEditingId(null)}
+          onEdited={() => setEditingId(null)}
+        />
+      )}
       {backed ? (
         <AddEvaluationDrawer
           open={pickerOpen}
@@ -468,10 +725,13 @@ export default function EvalsStep({
 }
 
 EvalsStep.propTypes = {
+  scenarioCount: PropTypes.number,
   env: ENV_SHAPE.isRequired,
   envState: ENV_STATE_SHAPE.isRequired,
   patch: PropTypes.func.isRequired,
   onGo: PropTypes.func,
   locked: PropTypes.bool,
   backed: PropTypes.bool,
+  // A run of this environment is being graded.
+  grading: PropTypes.bool,
 };

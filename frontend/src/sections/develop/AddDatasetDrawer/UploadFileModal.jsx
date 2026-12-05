@@ -57,9 +57,18 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
         headers: { "Content-Type": "multipart/form-data" },
       }),
     onSuccess: (data) => {
-      enqueueSnackbar("Dataset uploaded successfully", {
-        variant: "success",
-      });
+      // The file is processed in the background; rows appear as it runs.
+      const status = data?.data?.result?.processing_status;
+      if (status && status !== "completed") {
+        enqueueSnackbar(
+          "Dataset upload started. Rows will appear as the file is processed.",
+          { variant: "info" },
+        );
+      } else {
+        enqueueSnackbar("Dataset uploaded successfully", {
+          variant: "success",
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["develop", "dataset-list"] });
       queryClient.invalidateQueries({
         queryKey: ["develop", "dataset-name-list"],
@@ -167,7 +176,8 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
     <Dialog
       open={open}
       onClose={() => onCloseClick()}
-      maxWidth="sm"
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
       aria-labelledby="upload-file-dialog-title"
       aria-describedby="upload-file-dialog-description"
@@ -199,7 +209,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
               Upload a File
             </Typography>
             <IconButton onClick={() => onCloseClick()}>
-              <Iconify icon="mdi:close" color="text.primary" />
+              <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
           </Box>
           <HelperText
@@ -250,7 +260,6 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
                     sx={{
                       paddingY: (theme) => theme.spacing(0.75),
                       paddingX: (theme) => theme.spacing(3),
-                      borderRadius: (theme) => theme.spacing(1),
                       background: (theme) => theme.palette.divider,
                       color: "text.primary",
                       borderColor: "text.disabled",

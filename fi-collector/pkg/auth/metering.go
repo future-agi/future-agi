@@ -77,6 +77,9 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	if m == nil {
 		return CheckResult{Allowed: true}
 	}
+	// Share one budget across plan lookup, quota script and pause flag.
+	ctx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	defer cancel()
 
 	dimension, ok := eventTypeToDimension[eventType]
 	if !ok {

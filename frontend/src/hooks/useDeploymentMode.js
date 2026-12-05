@@ -16,15 +16,16 @@ export function useDeploymentMode() {
   const { data, isLoading, isSuccess } = useQuery({
     queryKey: ["deployment-info"],
     queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
-    select: (res) => res.data?.result?.mode || "oss",
+    select: (res) => res.data?.result,
     staleTime: Infinity,
     retry: 1,
   });
 
-  const mode = data || "oss";
+  const mode = data?.mode || "oss";
 
   return {
     mode,
+    hostUpdateStatus: data?.host_update_status === true,
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",

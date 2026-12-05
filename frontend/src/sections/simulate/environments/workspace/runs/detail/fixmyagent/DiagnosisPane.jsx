@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { alpha, keyframes } from "@mui/material/styles";
+import { keyframes } from "@mui/material/styles";
 import {
   Box,
   Stack,
@@ -11,12 +11,20 @@ import {
 
 import Iconify from "src/components/iconify";
 import EmptyState from "../../../../components/EmptyState";
-import { BUILD_TONES } from "../../../../buildEnvironment/buildTones";
-import GoalCard, { OneOffRow } from "./GoalCard";
+import GoalCard, { OneOffGroup } from "./GoalCard";
+import { groupOneOffs, plural } from "./oneOffs";
+
+// One bordered list, a hairline between rows.
+const listFrame = {
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: "8px",
+  "& > * + *": { borderTop: "1px solid", borderColor: "divider" },
+};
 
 /**
  * The run's diagnosis: which goals the evals say broke, what the broken calls
- * have in common (Omega, one call at a time), and agent issues seen only once.
+ * have in common (Omega, one call at a time), and agent issues no broken goal covers, grouped by name.
  */
 
 // Shown while the investigation runs; the report arrives in one piece.
@@ -82,12 +90,16 @@ function ThinkingLoader() {
   );
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function summaryOf({ summary }) {
+function summaryOf({ summary }, visibleGoalCount, oneOffs) {
   if (!summary) return "No results for this run yet.";
-  const { brokenGoals, brokenCalls, measuredCalls, oneOffs } = summary;
+  const { brokenGoals, brokenCalls, measuredCalls } = summary;
   const also = oneOffs ? `, plus ${plural(oneOffs, "one-off issue")}` : "";
+  if (visibleGoalCount < brokenGoals) {
+    const diagnosis = visibleGoalCount
+      ? `Showing findings for ${plural(visibleGoalCount, "broken goal")}`
+      : "No findings for broken goals yet";
+    return `${diagnosis}${also}.`;
+  }
   if (brokenGoals) {
     return `Your agent broke ${plural(brokenGoals, "goal")} on ${brokenCalls} of ${plural(
       measuredCalls,
@@ -98,6 +110,9 @@ function summaryOf({ summary }) {
     ? `Your agent held every goal on ${plural(measuredCalls, "call")}${also}.`
     : `Your agent held every goal on ${plural(measuredCalls, "call")}.`;
 }
+
+// The failure text ends as a sentence, so the rule's reason can follow it.
+const sentence = (text) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 export default function DiagnosisPane({
   analysis,
@@ -115,48 +130,71 @@ export default function DiagnosisPane({
     return <ThinkingLoader />;
   }
 
+  // A run the rule refuses is not a failed diagnosis: it says why, and a retry
+  // would be refused the same way.
+  if (analysis.refused) {
+    return (
+      <Box sx={{ flex: 1 }}>
+        <EmptyState
+          icon="solar:info-circle-linear"
+          title={analysis.errorMessage}
+        />
+      </Box>
+    );
+  }
+
   if (analysis.status === "failed") {
     return (
       <Box sx={{ flex: 1 }}>
         <EmptyState
           icon="solar:danger-triangle-linear"
           title="Couldn't finish the diagnosis"
-          body={analysis.errorMessage || "Couldn't read this run. Try again."}
+          body={
+            analysis.retryBlockedBy
+              ? `${sentence(analysis.errorMessage || "Couldn't read this run")} ${analysis.retryBlockedBy}`
+              : analysis.errorMessage || "Couldn't read this run. Try again."
+          }
           action={
-            <Button variant="outlined" size="small" onClick={onRetry}>
-              Try again
-            </Button>
+            !analysis.retryBlockedBy && (
+              <Button variant="outlined" size="small" onClick={onRetry}>
+                Try again
+              </Button>
+            )
           }
         />
       </Box>
     );
   }
 
+  const goalsWithFindings = analysis.goals.filter(
+    (goal) => goal.ways?.length > 0,
+  );
+
+  const oneOffGroups = groupOneOffs(analysis.oneOffs);
+
   return (
-    <Box sx={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+    <Box sx={{ flex: 1, overflowY: "auto", minHeight: 0, px: 2.5, py: 2 }}>
       <Box
         sx={{
-          mx: 2.5,
-          mt: 2.5,
           px: 1.75,
           py: 1.5,
-          borderRadius: 1,
-          border: "1px solid",
-          borderColor: (t) =>
-            alpha(BUILD_TONES.accent, t.palette.mode === "dark" ? 0.35 : 0.25),
-          bgcolor: (t) =>
-            alpha(BUILD_TONES.accent, t.palette.mode === "dark" ? 0.1 : 0.05),
+          borderRadius: "8px",
+          bgcolor: "status.discovery.bg",
         }}
       >
         <Stack direction="row" alignItems="flex-start" spacing={1.25}>
           <Iconify
             icon="solar:lightbulb-bolt-linear"
             width={15}
-            sx={{ color: BUILD_TONES.accent, flexShrink: 0, mt: "2px" }}
+            sx={{ color: "status.discovery.solid", flexShrink: 0, mt: "2px" }}
           />
           <Box>
             <Typography sx={{ typography: "s2" }}>
-              {summaryOf(analysis)}
+              {summaryOf(
+                analysis,
+                goalsWithFindings.length,
+                oneOffGroups.length,
+              )}
             </Typography>
             {analysis.groupingPending && (
               <Typography
@@ -169,26 +207,32 @@ export default function DiagnosisPane({
         </Stack>
       </Box>
 
-      {analysis.goals.length > 0 && (
-        <Stack spacing={1.25} sx={{ px: 2.5, pt: 2.5 }}>
-          {analysis.goals.map((goal) => (
+      {goalsWithFindings.length > 0 && (
+        <Box sx={{ ...listFrame, mt: 2 }}>
+          {goalsWithFindings.map((goal) => (
             <GoalCard key={goal.goal} goal={goal} onViewCalls={onViewCalls} />
-          ))}
-        </Stack>
-      )}
-
-      {analysis.oneOffs.length > 0 && (
-        <Box sx={{ px: 2.5, pt: 2.5 }}>
-          <Typography sx={{ typography: "s2", fontWeight: 700, mb: 0.5 }}>
-            Also seen, 1 call each
-          </Typography>
-          {analysis.oneOffs.map((way) => (
-            <OneOffRow key={way.id} way={way} onViewCalls={onViewCalls} />
           ))}
         </Box>
       )}
 
-      <Box sx={{ height: 20 }} />
+      {oneOffGroups.length > 0 && (
+        <Box sx={{ mt: 2.5 }}>
+          <Typography sx={{ typography: "s1", fontWeight: 500, mb: 1 }}>
+            Also seen
+          </Typography>
+          <Box sx={{ ...listFrame, py: 0.5 }}>
+            {oneOffGroups.map((group) => (
+              <OneOffGroup
+                key={group.phrase}
+                phrase={group.phrase}
+                ways={group.ways}
+                callIds={group.callIds}
+                onViewCalls={onViewCalls}
+              />
+            ))}
+          </Box>
+        </Box>
+      )}
     </Box>
   );
 }
@@ -198,12 +242,13 @@ DiagnosisPane.propTypes = {
     status: PropTypes.string,
     isWorking: PropTypes.bool,
     errorMessage: PropTypes.string,
+    refused: PropTypes.bool,
+    retryBlockedBy: PropTypes.string,
     groupingPending: PropTypes.bool,
     summary: PropTypes.shape({
       measuredCalls: PropTypes.number,
       brokenGoals: PropTypes.number,
       brokenCalls: PropTypes.number,
-      oneOffs: PropTypes.number,
     }),
     goals: PropTypes.array,
     oneOffs: PropTypes.array,

@@ -15,6 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
@@ -22,6 +23,7 @@ from mcp_server.oauth_provider import (
     CODE_TTL,
     FutureAGIAuthorizationCode,
 )
+from mcp_server.oauth_utils import is_allowed_redirect_uri
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
     MCPOAuthApproveInfoResponseSerializer,
@@ -32,6 +34,16 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
+
+
+def _invalid_redirect_uri_response(data):
+    logger.warning(
+        "mcp_oauth_redirect_uri_not_allowed", client_id=data.get("client_id")
+    )
+    return Response(
+        build_error_envelope("Invalid redirect_uri", status_code=400),
+        status=400,
+    )
 
 
 class MCPOAuthApproveInfoView(APIView):
@@ -67,6 +79,11 @@ class MCPOAuthApproveInfoView(APIView):
                 ),
                 status=404,
             )
+
+        # Requests stored before redirect URIs were checked at registration
+        # and authorization are refused here.
+        if not is_allowed_redirect_uri(data.get("redirect_uri")):
+            return _invalid_redirect_uri_response(data)
 
         # Build available tool groups with checked status
         requested_scopes = data.get("scopes", [])
@@ -104,7 +121,7 @@ class MCPOAuthApproveView(APIView):
     Requires JWT auth (authenticated user).
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
 
     @validated_request(
         request_serializer=MCPOAuthApproveRequestSerializer,
@@ -150,6 +167,11 @@ class MCPOAuthApproveView(APIView):
 
         redirect_uri = data.get("redirect_uri", "")
         state = data.get("state")
+
+        # Checked again here, whatever was stored, so the consent page is
+        # never handed a redirect it must not follow.
+        if not is_allowed_redirect_uri(redirect_uri):
+            return _invalid_redirect_uri_response(data)
 
         if not approved:
             # Denied

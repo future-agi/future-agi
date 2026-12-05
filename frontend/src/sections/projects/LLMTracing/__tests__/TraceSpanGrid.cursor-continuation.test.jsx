@@ -2,6 +2,7 @@ import React from "react";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { palette } from "src/theme/palette";
 
 const {
   getMock,
@@ -70,7 +71,7 @@ vi.mock("src/routes/hooks", () => ({
   useParams: () => ({ observeId: "project-1" }),
 }));
 vi.mock("src/routes/hooks/use-url-state", () => ({
-  useUrlState: () => ["day", vi.fn()],
+  useUrlState: () => ["day", vi.fn(), vi.fn()],
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "viewer" }),
@@ -523,7 +524,8 @@ describe("user page lists one id held by two projects (real AG Grid)", () => {
 
     expect(style(traceCopies[0])).toBeNull();
     expect(style(traceCopies[1])).toEqual({
-      backgroundColor: "rgba(120, 87, 252, 0.08)",
+      // Design system: the open row takes the theme's selected-row tint.
+      backgroundColor: palette("light").action.selected,
     });
   });
 
@@ -566,7 +568,11 @@ describe.each(["trace", "span"])("%s grid theme retention", (kind) => {
   const themedSubject = (subject, { color = "#123456", weight = 500, spacing = 8 } = {}) => (
     <ThemeProvider
       theme={createTheme({
-        palette: { text: { primary: color } },
+        // Start from the app palette: the grids read palette.border.subtle.
+        palette: {
+          ...palette("light"),
+          text: { ...palette("light").text, primary: color },
+        },
         typography: { fontWeightMedium: weight },
         spacing,
       })}
@@ -746,11 +752,10 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
     expect(params.api.refreshServerSide).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
-    expect(screen.getByRole("button", { name: "page 2" })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Go to page 2" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
     // The page button itself does not prefetch; AG Grid requests page two only
     // after performing the explicit pagination transition.
     expect(getMock).toHaveBeenCalledTimes(1);
@@ -764,17 +769,16 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       rowCount: 28,
     });
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "page 2" })).toHaveAttribute(
-        "aria-current",
-        "true",
-      ),
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toHaveAttribute("aria-current", "page"),
     );
     await waitFor(() =>
       expect(screen.queryByText("Loading page…")).not.toBeInTheDocument(),
     );
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Go to previous page" }),
+      screen.getByRole("button", { name: "Previous page" }),
     );
     expect(finalPageParams.api.paginationGoToPage).toHaveBeenCalledWith(0);
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
@@ -830,7 +834,7 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     await getRows(firstPage);
     await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
     expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
 
     const secondPage = makeParams(25, 50);
     gridState.api = secondPage.api;
@@ -844,7 +848,7 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       expect(screen.getByRole("status")).toHaveTextContent("Loading page…");
       expect(gridState.props.loading).toBe(false);
     });
-    expect(screen.getByRole("button", { name: "page 2" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Go to page 2" })).toBeDisabled();
 
     const renderedSecondPageRow =
       kind === "trace"
@@ -1638,9 +1642,7 @@ describe.each(["trace", "span"])("%s grid loading lifecycle", (kind) => {
     expect(params.fail).not.toHaveBeenCalled();
     if (kind === "trace") {
       expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
-      expect(gridState.props.noRowsOverlayComponent().props.children).toBe(
-        "No traces found",
-      );
+      expect(gridState.props.noRowsOverlayComponent()).toBe("No traces found");
     }
   });
 
@@ -2020,6 +2022,100 @@ describe("trace custom-property request pagination", () => {
   });
 });
 
+// A link scope (or any filter change) replaces the trace list's datasource.
+// The replaced one closes over the previous filters but would read the new
+// cursor generation, so a late call to it must not list, or the current
+// datasource's first page would join that unscoped load.
+describe("trace grid replaced datasource", () => {
+  const linkItem = {
+    column_id: "skill.version_id",
+    filter_config: {
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "0b6f2c1e-4a5d-4c3b-9e8f-1a2b3c4d5e6f",
+    },
+  };
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.api = null;
+    gridState.props = null;
+    resetMetricIds.mockReset();
+  });
+
+  const renderReplaced = async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const view = render(
+      renderGridSubject({ kind: "trace", ref, props, filters: props.filters }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const replaced = gridState.props.serverSideDatasource;
+    view.rerender(
+      renderGridSubject({
+        kind: "trace",
+        ref,
+        props: { ...props, extraFilters: [linkItem] },
+        filters: props.filters,
+      }),
+    );
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(replaced),
+    );
+    return { replaced, current: gridState.props.serverSideDatasource };
+  };
+
+  it("fails a late read of the replaced datasource and lists the current filters", async () => {
+    getMock.mockResolvedValue(listResponse());
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => current);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(stale.success).not.toHaveBeenCalled();
+    expect(getMock).not.toHaveBeenCalled();
+
+    const firstPage = makeParams();
+    await getRows(firstPage);
+    expect(getMock).toHaveBeenCalledOnce();
+    expect(getMock.mock.calls[0][1].params.filters).toContain(
+      linkItem.filter_config.filter_value,
+    );
+    expect(firstPage.success).toHaveBeenCalledOnce();
+    // AG Grid already held the current datasource: nothing to hand over. The
+    // hand-over check runs on a 0 ms timer; wait for it to read the option so
+    // the assertion below runs after it, not before.
+    await waitFor(() => expect(stale.api.getGridOption).toHaveBeenCalled());
+    expect(stale.api.setGridOption).not.toHaveBeenCalled();
+  });
+
+  it("hands AG Grid the current datasource when it still holds the replaced one", async () => {
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => replaced);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(getMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(stale.api.setGridOption).toHaveBeenCalledWith(
+        "serverSideDatasource",
+        current,
+      ),
+    );
+  });
+});
+
 describe("trace grid empty-state lifecycle", () => {
   beforeEach(() => {
     getMock.mockReset();
@@ -2057,9 +2153,7 @@ describe("trace grid empty-state lifecycle", () => {
     });
 
     await waitFor(() => expect(gridState.props.loading).toBe(false));
-    expect(gridState.props.noRowsOverlayComponent().props.children).toBe(
-      "No traces found",
-    );
+    expect(gridState.props.noRowsOverlayComponent()).toBe("No traces found");
     expect(params.api.showNoRowsOverlay).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,9 @@ from simulate.models import (
     CallTranscript,
     TestExecution,
 )
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
+from simulate.services.call_provider import call_agent_provider
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
@@ -72,12 +74,20 @@ class CallTranscriptSerializer(serializers.ModelSerializer):
 
     start_time_seconds = serializers.SerializerMethodField()
     end_time_seconds = serializers.SerializerMethodField()
+    speaker_name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
+    actor_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
 
     class Meta:
         model = CallTranscript
         fields = [
             "id",
             "speaker_role",
+            "speaker_name",
+            "actor_id",
             "content",
             "start_time_ms",
             "start_time_seconds",
@@ -220,6 +230,11 @@ class CallExecutionEvalMetricSerializer(serializers.Serializer):
     type = serializers.CharField(allow_blank=True, required=False)
     template_type = serializers.CharField(
         allow_blank=True, allow_null=True, required=False
+    )
+    kind = serializers.ChoiceField(
+        choices=["evaluation", "sub_goal"],
+        required=False,
+        help_text="Set on the v3 call detail: a sub-goal check or an evaluation",
     )
     visible = serializers.BooleanField(required=False)
     error = serializers.BooleanField(required=False)
@@ -491,7 +506,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         return row_session_id_map.get(str(row_id)) if row_id else None
 
     def get_recordings(self, obj):
-        """Return combined/stereo/customer/assistant URLs; model fields first, provider_call_data fallback."""
+        """Return combined/stereo/customer/assistant URLs; model fields first, provider_call_data fallback.
+
+        With a stereo URL, ``stereo_channels`` names the role on each channel.
+        """
         if not self.context.get("detail_mode", True):
             return {}
 
@@ -519,7 +537,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 shortcut = bucket["recording"]
                 break
 
-        recordings: dict[str, str] = {}
+        recordings: dict = {}
         # Model fields (FAGI-rehosted S3 URLs) win, then the provider shortcut.
         combined = obj.recording_url or shortcut.get("combined")
         if combined:
@@ -547,6 +565,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "customer": "recording_customer",
             "assistant": "recording_assistant",
         }
+        # Hosted per-speaker tracks are already labelled the way they are shown.
+        hosted_speaker_tracks = False
         for track, artifact_kind in hosted_track_kinds.items():
             artifact = hosted.get(artifact_kind)
             if (
@@ -555,6 +575,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 and artifact.get("url")
             ):
                 recordings[track] = artifact["url"]
+                if track in ("customer", "assistant"):
+                    hosted_speaker_tracks = True
 
         if not recordings and isinstance(pcd.get(ProviderChoices.VAPI.value), dict):
             from simulate.utils.session_comparison import (
@@ -578,7 +600,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 getattr(obj, "provider_call_data", None)
             )
             is_outbound = SpeakerRoleResolver.detect_is_outbound(obj)
-            if SpeakerRoleResolver.is_simulator(
+            if not hosted_speaker_tracks and SpeakerRoleResolver.is_simulator(
                 "assistant", provider=provider, is_outbound=is_outbound
             ):
                 recordings = {
@@ -586,38 +608,19 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                     "assistant": recordings.get("customer"),
                     "customer": recordings.get("assistant"),
                 }
+            if stereo_url := recordings.get("stereo"):
+                recordings["stereo_channels"] = (
+                    SpeakerRoleResolver.stereo_channel_roles(
+                        stereo_url,
+                        call_metadata,
+                        provider=provider,
+                        is_outbound=is_outbound,
+                    )
+                )
         return recordings or {}
 
     def get_provider(self, obj):
-        """Return the provider that produced this call's stored provider payload.
-
-        The agent definition can be Vapi while the executed call payload is
-        stored under another provider key (for example LiveKit web/SIP flows).
-        The drawer uses this value for both the chip and provider-specific
-        metrics rendering, so prefer the actual payload key when available.
-        """
-        provider_data = getattr(obj, "provider_call_data", None)
-        if isinstance(provider_data, dict):
-            for provider in (
-                ProviderChoices.VAPI.value,
-                ProviderChoices.RETELL.value,
-                ProviderChoices.LIVEKIT.value,
-                ProviderChoices.ELEVEN_LABS.value,
-                ProviderChoices.OTHERS.value,
-            ):
-                if isinstance(provider_data.get(provider), dict) and provider_data.get(
-                    provider
-                ):
-                    return provider
-
-            for provider, payload in provider_data.items():
-                if isinstance(payload, dict) and payload:
-                    return provider
-
-        try:
-            return obj.test_execution.agent_definition.provider
-        except (AttributeError, Exception):
-            return None
+        return call_agent_provider(obj)
 
     def get_call_type(self, obj):
         """
@@ -737,19 +740,25 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         # Filter out transcripts with 'unknown' speaker role
         if hasattr(obj, "transcripts"):
-            filtered_transcripts = obj.transcripts.exclude(
-                speaker_role=CallTranscript.SpeakerRole.UNKNOWN
+            filtered_transcripts = with_speakers(
+                obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
             call_metadata = getattr(obj, "call_metadata", None) or {}
             offset = call_metadata.get("recording_offset_ms", 0)
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
+            rows = CallTranscriptSerializer(
+                filtered_transcripts,
+                many=True,
+                context={"recording_offset_ms": offset},
+            ).data
+            # Pending calls commonly have neither transcripts nor provider data.
+            # Resolve only when there are roles to align; nonempty transcripts
+            # still diagnose missing/unsupported provider metadata.
+            if not rows:
+                return []
             return SpeakerRoleResolver.align_transcript_rows(
-                CallTranscriptSerializer(
-                    filtered_transcripts,
-                    many=True,
-                    context={"recording_offset_ms": offset},
-                ).data,
+                rows,
                 provider=SpeakerRoleResolver.detect_provider(
                     getattr(obj, "provider_call_data", None)
                 ),
@@ -1393,6 +1402,18 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
             "(TH-8057)."
         ),
     )
+    scenario_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). "
+            "Null for a native run, whose scenarios are the run's own."
+        ),
+    )
+    started_at = serializers.DateTimeField(
+        read_only=True,
+        help_text="When this run started (not when its run test was made).",
+    )
     avg_score = serializers.FloatField(read_only=True)
     avg_response = serializers.FloatField(read_only=True)
     calls_attempted = serializers.IntegerField(read_only=True)
@@ -1421,6 +1442,32 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
     avg_turn_count = serializers.FloatField(read_only=True)
     avg_csat_score = serializers.FloatField(read_only=True)
     failed_calls = serializers.IntegerField(read_only=True)
+    debug_failures_connected_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Connected calls as Debug failures counts them: per call and live "
+            "calls only. Null until the run finishes. Unlike connected_calls, it "
+            "counts a completed chat on a voice run and skips a deleted call."
+        ),
+    )
+    failing_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Calls whose outcome is failed or error, excluding hosted harness errors "
+            "not attributed to the agent. Null until the run finishes. Unlike "
+            "failed_calls, it counts a completed call that failed its evals."
+        ),
+    )
+    has_debug_failures_analysis = serializers.BooleanField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Whether the run has a Debug failures analysis the optimiser-analysis "
+            "read returns, in any status. Null until the run finishes."
+        ),
+    )
     total_duration = serializers.FloatField(read_only=True)
 
 
@@ -1551,19 +1598,25 @@ class CallExecutionSerializer(serializers.ModelSerializer):
         """Get transcripts excluding those with 'unknown' role"""
         # Filter out transcripts with 'unknown' speaker role
         if hasattr(obj, "transcripts"):
-            filtered_transcripts = obj.transcripts.exclude(
-                speaker_role=CallTranscript.SpeakerRole.UNKNOWN
+            filtered_transcripts = with_speakers(
+                obj.transcripts.exclude(speaker_role=CallTranscript.SpeakerRole.UNKNOWN)
             )
             call_metadata = getattr(obj, "call_metadata", None) or {}
             offset = call_metadata.get("recording_offset_ms", 0)
             from simulate.utils.speaker_roles import SpeakerRoleResolver
 
+            rows = CallTranscriptSerializer(
+                filtered_transcripts,
+                many=True,
+                context={"recording_offset_ms": offset},
+            ).data
+            # Pending calls commonly have neither transcripts nor provider data.
+            # Resolve only when there are roles to align; nonempty transcripts
+            # still diagnose missing/unsupported provider metadata.
+            if not rows:
+                return []
             return SpeakerRoleResolver.align_transcript_rows(
-                CallTranscriptSerializer(
-                    filtered_transcripts,
-                    many=True,
-                    context={"recording_offset_ms": offset},
-                ).data,
+                rows,
                 provider=SpeakerRoleResolver.detect_provider(
                     getattr(obj, "provider_call_data", None)
                 ),
@@ -1861,6 +1914,29 @@ class DebugAnalysisSummarySerializer(serializers.Serializer):
     unanalyzed_call_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+class DebugAnalysisCostSerializer(serializers.Serializer):
+    """Read-only credit preview or settled spend for Debug failures."""
+
+    status = serializers.ChoiceField(choices=("estimated", "actual", "unavailable"))
+    credits = serializers.FloatField(allow_null=True)
+    credits_max = serializers.FloatField(allow_null=True)
+    calls_count = serializers.IntegerField(min_value=0)
+    already_run = serializers.BooleanField()
+
+
+class DebugAnalysisScoringWarningSerializer(serializers.Serializer):
+    """Heuristic notice when Omega flags unrecovered issues on calls whose
+    checks passed while tool-call checks are turned off."""
+
+    kind = serializers.ChoiceField(choices=("tool_evaluation_disabled",))
+    affected_call_ids = serializers.ListField(child=serializers.UUIDField())
+    affected_call_count = serializers.IntegerField(min_value=1)
+    affected_goals = serializers.ListField(child=serializers.CharField())
+    message = serializers.CharField()
+    estimated_regrade_credits = serializers.FloatField(allow_null=True)
+    regrade_call_count = serializers.IntegerField(min_value=0)
+
+
 class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField()
     status = serializers.ChoiceField(
@@ -1871,9 +1947,11 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     error_message = serializers.CharField(allow_null=True)
     report = DebugAnalysisReportSerializer(allow_null=True)
     findings = DebugAnalysisFindingSerializer(many=True)
+    cost = DebugAnalysisCostSerializer()
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 
 class TestExecutionDebugAnalysisErrorSerializer(serializers.Serializer):

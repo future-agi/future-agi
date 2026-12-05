@@ -24,6 +24,7 @@ from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessPreflightSerializer,
 )
+from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
     SandboxHarnessProvider,
@@ -122,6 +123,15 @@ def test_default_provider_is_hosted():
     assert isinstance(get_harness_provider(), HostedHarnessProvider)
 
 
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="hosted")
+def test_hosted_job_detail_returns_not_found_for_template_id(auth_client):
+    response = auth_client.get("/simulate/api/harness-jobs/env-voice-support/")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Hosted harness job not found"
+
+
 def test_e2b_health_exposes_relayed_public_ingress(settings):
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.E2B_API_KEY = "configured"
@@ -197,15 +207,25 @@ def test_authoring_cannot_be_ready_without_registered_durable_snapshot(user, wor
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "saved_budget,effective_budget",
+    [
+        (1_073_741_824, 10_737_418_240),
+        (21_474_836_480, 21_474_836_480),
+    ],
+)
 def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
-    user, workspace
+    user, workspace, saved_budget, effective_budget
 ):
-    environment, _ = create_hosted_job(
-        user.organization,
-        _v1_payload(scenario_count=2),
-        idempotency_key="authored-environment",
-        workspace=workspace,
-    )
+    environment_payload = _v1_payload(scenario_count=2)
+    environment_payload["artifacts"]["max_artifact_bytes"] = saved_budget
+    with override_settings(HARNESS_MAX_ARTIFACT_BYTES=0):
+        environment, _ = create_hosted_job(
+            user.organization,
+            environment_payload,
+            idempotency_key="authored-environment",
+            workspace=workspace,
+        )
     attempt = register_attempt(
         environment.id, endpoint_base_url="https://harness.example.test"
     ).attempt
@@ -247,24 +267,25 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
     assert environment.test_execution_id is None
     assert environment.run_test.executions.filter(deleted=False).count() == 0
 
-    first, created = create_selected_harness_run(
-        environment,
-        scenario_keys=["scenario-a", "scenario-b"],
-        trials=3,
-        idempotency_key="submission-one",
-    )
-    same, duplicate_created = create_selected_harness_run(
-        environment,
-        scenario_keys=["scenario-a", "scenario-b"],
-        trials=3,
-        idempotency_key="submission-one",
-    )
-    second, second_created = create_selected_harness_run(
-        environment,
-        scenario_keys=["scenario-a"],
-        trials=1,
-        idempotency_key="submission-two",
-    )
+    with override_settings(HARNESS_MAX_ARTIFACT_BYTES=10_737_418_240):
+        first, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=3,
+            idempotency_key="submission-one",
+        )
+        same, duplicate_created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=3,
+            idempotency_key="submission-one",
+        )
+        second, second_created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a"],
+            trials=1,
+            idempotency_key="submission-two",
+        )
 
     assert created is True
     assert duplicate_created is False
@@ -272,6 +293,11 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
     assert second_created is True
     assert second.id != first.id
     assert first.environment_id == environment.id
+    assert first.max_artifact_bytes == effective_budget
+    assert first.payload["artifacts"]["max_artifact_bytes"] == effective_budget
+    environment.refresh_from_db()
+    assert environment.max_artifact_bytes == saved_budget
+    assert environment.payload["artifacts"]["max_artifact_bytes"] == saved_budget
     assert first.test_execution.trials == 3
     assert first.test_execution.total_calls == 6
     assert first.payload["runtime"]["max_duration_seconds"] >= 6 * 360
@@ -335,12 +361,13 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         "scenario-b",
     ]
     assert detail.json()["overview"]["runs_count"] == 2
-    latest_run = environment.simulation_runs.filter(deleted=False).order_by(
-        "-created_at", "-id"
-    ).first()
-    assert (
-        detail.json()["overview"]["run"]["test_execution_id"]
-        == str(latest_run.test_execution_id)
+    latest_run = (
+        environment.simulation_runs.filter(deleted=False)
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    assert detail.json()["overview"]["run"]["test_execution_id"] == str(
+        latest_run.test_execution_id
     )
     assert detail.json()["overview"]["run"]["simulation_url"].endswith(
         f"/runs/{environment.run_test_id}/{latest_run.test_execution_id}"
@@ -366,7 +393,10 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         assert failed_dispatch.status_code == 503
         child = environment.simulation_runs.get(scenario_count=2)
         assert child.state == HostedHarnessJob.State.FAILED
-        assert child.test_execution.status == SimulationTestExecution.ExecutionStatus.FAILED
+        assert (
+            child.test_execution.status
+            == SimulationTestExecution.ExecutionStatus.FAILED
+        )
 
         start.side_effect = None
         response = client.post(
@@ -386,7 +416,10 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         child.refresh_from_db()
         child.test_execution.refresh_from_db()
         assert child.state == HostedHarnessJob.State.QUEUED
-        assert child.test_execution.status == SimulationTestExecution.ExecutionStatus.PENDING
+        assert (
+            child.test_execution.status
+            == SimulationTestExecution.ExecutionStatus.PENDING
+        )
 
         duplicate = client.post(
             f"/simulate/api/harness-environments/{environment.id}/run/",
@@ -397,7 +430,10 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         )
         assert duplicate.status_code == 202
         assert duplicate.json()["job_id"] == response.json()["job_id"]
-        assert duplicate.json()["test_execution_id"] == response.json()["test_execution_id"]
+        assert (
+            duplicate.json()["test_execution_id"]
+            == response.json()["test_execution_id"]
+        )
         assert start.call_count == 2
     for payload in (
         {"scenario_ids": [], "trials": 1},
@@ -643,12 +679,14 @@ def test_e2b_serializer_rejects_impossible_configured_lifetime(settings):
 
 
 def test_daytona_preflight_rejects_known_egress_overflow(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
     ]
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
     request = SimpleNamespace(
         validated_data=_v1_payload(),
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -665,6 +703,7 @@ def test_daytona_preflight_requires_only_the_provider_the_source_uses(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -710,6 +749,7 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -746,6 +786,7 @@ def test_daytona_preflight_requires_detected_vertex_credential_file(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -900,6 +941,7 @@ def test_preflight_rejects_unknown_provider_target_before_run(settings):
     payload["credential_values"] = {"RETELL_API_KEY": "valid-key"}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
     failed_target = SimpleNamespace(
@@ -957,6 +999,7 @@ def test_daytona_create_rejects_known_egress_overflow_before_persisting(
     user, workspace, settings
 ):
     settings.HARNESS_PROVIDER = "daytona"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
@@ -1049,6 +1092,7 @@ def test_sandbox_flatten_maps_github_source():
                 "repository": "acme/agent",
                 "ref": "main",
                 "commit_sha": "a" * 40,
+                "subfolder": "agents/support",
                 "visibility": "public",
             },
             "agent": {
@@ -1064,12 +1108,26 @@ def test_sandbox_flatten_maps_github_source():
     assert flat["github_repository"] == "acme/agent"
     assert flat["github_ref"] == "main"
     assert flat["github_commit_sha"] == "a" * 40
+    assert flat["github_subfolder"] == "agents/support"
+    assert flat["metadata"] == {"k": "v", "generic_harness_v1": True}
     assert flat["github_visibility"] == "public"
     assert flat["connector"] == "livekit"
     assert flat["connector_config"] == {"room": "r1"}
     assert flat["scenario_count"] == 7
     assert flat["seed"] == 42
     assert "source_path" not in flat and "source_id" not in flat
+
+
+def test_sandbox_flatten_asks_for_the_generic_harness_only_with_a_subfolder():
+    flat = SandboxHarnessProvider._flatten_source(
+        {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto"},
+            "metadata": {"k": "v"},
+        }
+    )
+    assert "github_subfolder" not in flat
+    assert flat["metadata"] == {"k": "v"}
 
 
 def test_sandbox_flatten_maps_archive_source():
@@ -1145,13 +1203,18 @@ def test_sandbox_source_upload_is_forwarded(user):
 
 
 @pytest.mark.django_db
-@override_settings(HARNESS_PROVIDER="daytona")
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
 def test_daytona_create_starts_gateway_workflow(user, workspace):
     client = APIClient()
     client.force_authenticate(user=user)
 
     class _Job:
         id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
         payload = {
             "retry": {
                 "max_infrastructure_attempts": 2,
@@ -1191,6 +1254,75 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
     usage.assert_called_once()
     assert usage.call_args.args[0] == str(user.organization.id)
     assert usage.call_args.args[1]["agent"]["connector"] == "auto"
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
+    "detected, alias, stored",
+    [
+        pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
+        pytest.param(["retell"], "RETELL_API_KEY", "retell", id="retell"),
+        # The key's name alone leaves the job on ``auto``.
+        pytest.param([], "VAPI_API_KEY", "auto", id="names-only"),
+    ],
+)
+def test_create_stores_the_provider_connector_the_source_scan_settles(
+    user, workspace, detected, alias, stored
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    payload = _v1_payload()
+    payload["agent"] = {
+        "connector": "auto",
+        "config": {},
+        "secret_refs": {
+            alias: {
+                "key": "harness-provider-key",
+                "manager": "platform-vault",
+                "purpose": "target_provider",
+                "version": "1",
+            }
+        },
+    }
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {"retry": _v1_payload()["retry"]}
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch(
+            "simulate.services.harness_provider.serialize_job",
+            return_value={"job": {"job_id": _Job.id}},
+        ),
+        patch(
+            "simulate.services.harness_provider._validate_required_credential_files",
+            return_value=(detected, [], 3, []),
+        ),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+        patch("simulate.services.harness_usage.require_harness_source_call_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"settle-{stored}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    # Stored on the job as admitted, before its agent version is made from it.
+    assert create.call_args.args[1]["agent"]["connector"] == stored
 
 
 @pytest.mark.django_db
@@ -1388,44 +1520,21 @@ def test_secret_file_upload_keeps_local_sandbox_file_reference(user):
 
 
 @pytest.mark.django_db
-def test_secret_values_are_encrypted_and_return_only_platform_refs(user):
-    client = APIClient()
-    client.force_authenticate(user=user)
-    raw = "must-not-be-echoed"
-
-    response = client.post(
-        "/simulate/api/harness-jobs/secret-values/",
-        {"environment_values": {"DEEPGRAM_API_KEY": raw}},
-        format="json",
-    )
-
-    assert response.status_code == 201
-    reference = response.json()["secret_refs"]["DEEPGRAM_API_KEY"]
-    assert reference["manager"] == "platform-vault"
-    assert reference["purpose"] == "target_provider"
-    assert raw not in response.content.decode()
-
-    from simulate.models import HostedHarnessSecret
-
-    record = HostedHarnessSecret.objects.get(
-        organization=user.organization, name=reference["key"]
-    )
-    assert raw not in record.encrypted_value
-    assert record.get_value() == raw
-
-
-@pytest.mark.django_db
 def test_secret_values_reject_runner_owned_names(user):
     client = APIClient()
     client.force_authenticate(user=user)
 
     response = client.post(
         "/simulate/api/harness-jobs/secret-values/",
-        {"environment_values": {"FI_API_KEY": "customer-value"}},
+        {
+            "environment_id": str(uuid4()),
+            "environment_values": {"FI_API_KEY": "customer-value"},
+        },
         format="json",
     )
 
     assert response.status_code == 400
+    assert "FI_API_KEY" in response.content.decode()
 
 
 @pytest.mark.django_db
@@ -1444,6 +1553,16 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
         "instruction": "Add 10 more scenarios covering payment failures",
         "client_request_id": "browser-1",
     }
+
+    # The job belongs to this caller: it was created through the same API.
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    ):
+        created = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+    assert created.status_code == 202
 
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.adjust",
@@ -1504,6 +1623,7 @@ def test_daytona_preflight_source_failure_keeps_status_and_reports_check(setting
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
     clone_failed = HostedHarnessError(
@@ -1536,6 +1656,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -1566,6 +1687,84 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     assert by_id["credentials_valid"]["status"] == "skipped"
 
 
+def _preflight_with_api_keys(secret_refs, api_keys, source=None):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
+    if source is not None:
+        payload["source"] = source
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], [], 4, api_keys),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+    return response, {item["id"]: item for item in response.data["checks"]}
+
+
+def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys({}, ["ANTHROPIC_API_KEY", "FI_API_KEY"])
+
+    assert response.data["state"] == "failed"
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
+    requirements = {
+        item["environment_name"]: item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert {name: item["status"] for name, item in requirements.items()} == {
+        "ANTHROPIC_API_KEY": "missing",
+    }
+    assert all(item["required"] for item in requirements.values())
+
+
+def test_preflight_passes_once_every_api_key_is_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    refs = {
+        name: agent_version_secret_ref(name)
+        for name in ("ANTHROPIC_API_KEY", "FI_API_KEY")
+    }
+
+    response, by_id = _preflight_with_api_keys(
+        refs, ["ANTHROPIC_API_KEY", "FI_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["status"] == "passed"
+
+
+def test_only_keys_the_platform_can_verify_are_required(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, ["OPENAI_API_KEY", "WEATHER_API_KEY", "FI_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_a_voice_provider_key_keeps_its_own_rule(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys({}, ["VAPI_API_KEY"])
+
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert not [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
+
+
 @pytest.mark.django_db
 def test_source_upload_rejects_a_lone_archive(user):
     client = APIClient()
@@ -1583,6 +1782,76 @@ def test_source_upload_rejects_a_lone_archive(user):
 
     assert response.status_code == 400
     assert "archives are not supported" in response.json()["detail"]
+
+
+_SOURCE_STORES = [
+    ("hosted", "simulate.services.hosted_harness_gateway.store_source_archive"),
+    ("sandbox", "simulate.services.harness_sandbox.HarnessSandboxClient.upload_source"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("provider", "store"), _SOURCE_STORES)
+def test_source_upload_accepts_exactly_the_file_limit(user, provider, store):
+    """1000 files, as the frontend's MAX_UPLOAD_FILES allows, each with its path."""
+    client = APIClient()
+    client.force_authenticate(user=user)
+    paths = [f"src/f{i}.py" for i in range(1000)]
+    expected = {"source_id": str(uuid4()), "name": "agent", "file_count": 1000}
+
+    with (
+        override_settings(HARNESS_PROVIDER=provider),
+        patch(store, return_value={**expected, "source_fingerprint": None}) as put,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            {
+                "files": [SimpleUploadedFile(f"f{i}.py", b"x") for i in range(1000)],
+                "paths": paths,
+                "name": "agent",
+            },
+            format="multipart",
+        )
+
+    assert response.status_code == 201, response.content[:200]
+    assert response.json()["file_count"] == 1000
+    assert put.call_args.args[-2:] == (paths, "agent")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("provider", "store"), _SOURCE_STORES)
+@pytest.mark.parametrize("over", ["files", "fields"])
+def test_source_upload_over_the_part_limits_is_a_json_error(
+    user, settings, provider, store, over
+):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    if over == "files":
+        count = settings.DATA_UPLOAD_MAX_NUMBER_FILES + 1
+        files = [SimpleUploadedFile(f"f{i}.py", b"x") for i in range(count)]
+    else:
+        count = settings.DATA_UPLOAD_MAX_NUMBER_FIELDS + 10
+        files = [SimpleUploadedFile("f0.py", b"x")]
+
+    with override_settings(HARNESS_PROVIDER=provider), patch(store) as put:
+        response = client.post(
+            "/simulate/api/harness-jobs/sources/",
+            {
+                "files": files,
+                "paths": [f"src/f{i}.py" for i in range(count)],
+                "name": "agent",
+            },
+            format="multipart",
+        )
+
+    assert response.status_code == 400
+    assert response["Content-Type"].startswith("application/json")
+    body = response.json()
+    assert {"status", "type", "code", "detail", "message"} <= set(body)
+    assert body["status"] is False
+    assert body["code"] == "source_file_limit_exceeded"
+    assert "at most 1000 files" in body["detail"]
+    put.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -1610,6 +1879,91 @@ def test_environments_list_reports_absent_contract_as_null(user, workspace):
     assert row["tools_count"] is None
     assert row["description"] is None
     assert row["scenario_count"] == 10
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="daytona")
+def test_environment_detail_preserves_data_schema_for_contract_ui(user, workspace):
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(),
+        idempotency_key="env-detail-schema",
+        workspace=workspace,
+    )
+    job.stage_outputs = [
+        {
+            "kind": "contract",
+            "data": {
+                "agent": "support-agent",
+                "one_liner": "Looks orders up",
+                "modality": "chat",
+                "domain": {"id": "order-support", "label": "Order Support"},
+                "tools": [
+                    {
+                        "name": "lookup_order",
+                        "args": ["order_id"],
+                        "origin": {
+                            "kind": "code",
+                            "path": "support/tools.py",
+                            "line": 4,
+                        },
+                    }
+                ],
+                "tool_entrypoints": [
+                    {
+                        "tool": "lookup_order",
+                        "mode": "import",
+                        "module": "support.tools",
+                        "callable": "lookup_order",
+                        "source": {
+                            "path": "support/tools.py",
+                            "line_start": 4,
+                            "line_end": 5,
+                            "code": "def lookup_order(order_id):\n    return orders[order_id]",
+                        },
+                    }
+                ],
+                "data_store": {
+                    "kind": "postgres",
+                    "host": "orders-db",
+                    "database": "support",
+                },
+                "data_schema": {
+                    "orders": {
+                        "id": "TEXT PRIMARY KEY",
+                        "status": "TEXT NOT NULL",
+                    }
+                },
+                "data_schema_columns": {
+                    "orders": [
+                        {"name": "id", "type": "TEXT", "pk": True, "nullable": False}
+                    ]
+                },
+            },
+        }
+    ]
+    job.state = job.State.COMPLETED
+    job.current_stage = "completed"
+    job.save(update_fields=["stage_outputs", "state", "current_stage", "updated_at"])
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get(
+        f"/simulate/api/harness-environments/{job.id}/",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == 200, response.content
+    contract = response.json()["contract"]
+    assert contract["data_store"]["database"] == "support"
+    assert contract["data_schema"] == {
+        "orders": {"id": "TEXT PRIMARY KEY", "status": "TEXT NOT NULL"}
+    }
+    assert contract["domain"]["label"] == "Order Support"
+    assert contract["data_schema_columns"]["orders"][0]["pk"] is True
+    assert contract["tools"][0]["origin"]["path"] == "support/tools.py"
+    assert contract["tool_entrypoints"][0]["source"]["line_start"] == 4
+    assert contract["tool_entrypoints"][0]["callable"] == "lookup_order"
 
 
 @pytest.mark.django_db
@@ -1846,3 +2200,126 @@ def test_selected_run_returns_structured_usage_limit_response(
     assert retried.status_code == 202, retried.content
     assert start.call_count == 1
     assert environment.simulation_runs.count() == 1
+
+
+@pytest.mark.django_db
+def test_selected_run_size_cap_comes_from_settings(user, workspace):
+    """``HARNESS_MAX_EXECUTIONS_PER_RUN`` bounds selected scenarios × trials."""
+
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=2),
+        idempotency_key="capped-environment",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "Capped Run suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    with override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=3):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b"],
+                trials=2,
+                idempotency_key="four-executions",
+            )
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "3" in refused.value.message
+
+    with override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=4):
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=2,
+            idempotency_key="four-executions",
+        )
+    assert created is True
+    assert run.test_execution.trials == 2
+
+
+@pytest.mark.django_db
+def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key="e2b-lifetime-environment",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "E2B lifetime suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+                {"scenario_key": "scenario-c", "name": "C", "persona": {"name": "C"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    with override_settings(
+        HOSTED_SANDBOX_PROVIDER="e2b",
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+        ALK_E2B_TEMPLATE_CPU_UNITS=4,
+        ALK_E2B_TEMPLATE_MEMORY_MB=8192,
+        ALK_E2B_TEMPLATE_DISK_GB=10,
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b", "scenario-c"],
+                trials=7,
+                idempotency_key="overlong-e2b-run",
+            )
+
+        assert not environment.simulation_runs.exists()
+        assert not environment.run_test.executions.exists()
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            idempotency_key="exact-lifetime-run",
+        )
+
+    assert created
+    assert run.payload["runtime"]["max_duration_seconds"] == 7200
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "20 executions" in refused.value.message

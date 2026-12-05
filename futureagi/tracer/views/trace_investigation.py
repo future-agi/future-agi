@@ -10,15 +10,19 @@ from tfc.utils.api_errors import build_error_envelope
 from tracer.serializers.trace_investigation import (
     ClaimInvestigationsRequestSerializer,
     ClaimInvestigationsResponseSerializer,
+    ConversationEvidenceRequestSerializer,
+    ConversationEvidenceResponseSerializer,
     InvestigationControlErrorSerializer,
     PublishInvestigationRequestSerializer,
     PublishInvestigationResponseSerializer,
     RecordTraceNotificationsRequestSerializer,
     RecordTraceNotificationsResponseSerializer,
     SimulationEvidenceRequestSerializer,
+    SimulationEvidenceResponseSerializer,
     UpdateInvestigationAttemptRequestSerializer,
     UpdateInvestigationAttemptResponseSerializer,
 )
+from tracer.services.conversation_evidence import conversation_evidence_rows
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     simulation_evidence_page,
@@ -121,10 +125,33 @@ class PublishInvestigationView(InternalInvestigationView):
             return _error_response(error)
 
 
+class ConversationEvidenceView(InternalInvestigationView):
+    @validated_request(
+        ConversationEvidenceRequestSerializer,
+        responses={
+            200: ConversationEvidenceResponseSerializer,
+            409: InvestigationControlErrorSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request: Request, attempt_id) -> Response:
+        try:
+            return Response(
+                conversation_evidence_rows(
+                    attempt_id=attempt_id, **request.validated_data
+                )
+            )
+        except InvestigationControlError as error:
+            return _error_response(error)
+
+
 class SimulationEvidenceView(InternalInvestigationView):
     @validated_request(
         SimulationEvidenceRequestSerializer,
-        responses={409: InvestigationControlErrorSerializer},
+        responses={
+            200: SimulationEvidenceResponseSerializer,
+            409: InvestigationControlErrorSerializer,
+        },
         reject_unknown_fields=True,
     )
     def post(self, request: Request, attempt_id):

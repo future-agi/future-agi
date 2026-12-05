@@ -73,7 +73,9 @@ const DevelopBarLeftSection = ({
   const { processingComplete } = useDatasetOriginStore();
 
   const isData = Boolean(tableData?.data?.result?.table?.length);
-  const isSyntheticDataset = Boolean(tableData?.data?.result?.synthetic_dataset);
+  const isSyntheticDataset = Boolean(
+    tableData?.data?.result?.synthetic_dataset,
+  );
   const theme = useTheme();
   const { search, setSearch } = useDevelopSearchStore();
   const setCellHeight = useDevelopCellHeight((s) => s.setCellHeight);
@@ -119,15 +121,12 @@ const DevelopBarLeftSection = ({
     color: isData ? "text.primary" : "text.disabled",
   };
 
-  const handleHeightSelect = (mappingObject) => {
-    const height = mappingObject.height;
-    if (gridApi && gridApi.current) {
-      gridApi?.current?.api.forEachNode((node) => {
-        node.setRowHeight(height);
-      });
-    }
+  const handleHeightSelect = ({ height }) => {
+    const api = gridApi?.current;
+    if (!api) return;
 
-    gridApi?.current?.api.onRowHeightChanged();
+    api.forEachNode((node) => node.setRowHeight(height));
+    api.onRowHeightChanged();
   };
 
   const { data: datasetList } = useDevelopDatasetList();
@@ -255,7 +254,7 @@ const DevelopBarLeftSection = ({
               endAdornment: search && (
                 <InputAdornment position="end">
                   <Iconify
-                    icon="mingcute:close-line"
+                    icon="solar:close-linear"
                     onClick={() => setSearchExtended("")}
                     sx={{ color: "text.secondary", cursor: "pointer" }}
                   />

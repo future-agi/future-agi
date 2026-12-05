@@ -1,65 +1,114 @@
 import PropTypes from "prop-types";
-import { alpha } from "@mui/material/styles";
 import { Box, Stack, Typography } from "@mui/material";
 
 import CustomTooltip from "src/components/tooltip";
-import { BUILD_TONES } from "../../../../buildEnvironment/buildTones";
 import { STATUS_CHIPS } from "./traceTable.constants";
 
-const TONE = { red: BUILD_TONES.red, amber: BUILD_TONES.amber, green: BUILD_TONES.green };
-
-// Outcome quick-filter — one chip per status bucket plus All. The active chip is
-// filled in its status colour; each carries its count so the distribution is
-// legible before you click. Counts are over the loaded page, not the whole run.
-export default function StatusFilterChips({ value, counts, onChange, blocked = [] }) {
+// Outcome quick-filter: one joined group of segments, All plus one per status
+// bucket. The label carries the status colour, the count stays grey, and the
+// selected segment has a grey fill. Counts follow the table's other filters,
+// not the status one.
+// Once counts load, a bucket with no calls has no segment. All and the
+// selected segment always stay, so the current filter is never lost. A
+// reload (picking a status, paging) arrives with the previous counts still in
+// `counts`, so the bar stays as it was, even when those counts were all zero.
+export default function StatusFilterChips({
+  value,
+  counts,
+  onChange,
+  blocked = [],
+}) {
   return (
-    <Stack direction="row" alignItems="center" spacing={0.75} sx={{ flexWrap: "wrap", rowGap: 0.75 }}>
-      {STATUS_CHIPS.map((chip) => {
+    <Stack
+      direction="row"
+      alignItems="stretch"
+      role="group"
+      aria-label="Filter by status"
+      sx={{
+        display: "inline-flex",
+        alignSelf: "flex-start",
+        flexWrap: "nowrap",
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        overflow: "hidden",
+      }}
+    >
+      {STATUS_CHIPS.filter(
+        (chip) =>
+          chip.id === "all" || chip.id === value || (counts[chip.id] ?? 0) > 0,
+      ).map((chip) => {
         const active = value === chip.id;
-        const tone = chip.tone ? TONE[chip.tone] : null;
         const count = counts[chip.id] ?? 0;
         const blockedByGrouping = blocked.includes(chip.id);
-        const disabled = (chip.id !== "all" && count === 0) || blockedByGrouping;
+        const disabled =
+          (chip.id !== "all" && count === 0) || blockedByGrouping;
         return (
           <CustomTooltip
             key={chip.id}
             show={blockedByGrouping}
             arrow
-            title={blockedByGrouping
-              ? "Not available while grouping by a failure view. Passing runs have no failure bucket"
-              : ""}
+            title={
+              blockedByGrouping
+                ? "Not available while grouping by a failure view. Passing runs have no failure bucket"
+                : ""
+            }
           >
             <Box
               role="button"
               aria-label={chip.label}
+              aria-pressed={active}
               tabIndex={disabled ? -1 : 0}
               onClick={() => !disabled && onChange(chip.id)}
-              onKeyDown={(e) => { if (!disabled && (e.key === "Enter" || e.key === " ")) onChange(chip.id); }}
+              onKeyDown={(e) => {
+                if (!disabled && (e.key === "Enter" || e.key === " "))
+                  onChange(chip.id);
+              }}
               sx={{
-                display: "inline-flex", alignItems: "center", gap: 0.625,
-                height: 28, px: 1.125, borderRadius: 1,
-                border: "1px solid",
-                borderColor: active ? (tone || "text.primary") : "divider",
-                bgcolor: active
-                  ? (t) => alpha(tone || t.palette.text.primary, t.palette.mode === "dark" ? 0.16 : 0.1)
-                  : "transparent",
-                color: disabled ? "text.disabled" : "text.primary",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.75,
+                // 26 + the group's 1px border = 28, the Columns button's height.
+                height: 26,
+                px: 1.25,
+                borderLeft: "1px solid",
+                borderColor: "divider",
+                "&:first-of-type": { borderLeft: "none" },
+                bgcolor: active ? "action.selected" : "transparent",
                 cursor: disabled ? "default" : "pointer",
                 opacity: disabled ? 0.5 : 1,
-                transition: "border-color 120ms, background-color 120ms",
-                "&:hover": disabled ? {} : { borderColor: active ? (tone || "text.primary") : "text.disabled" },
+                transition: "background-color 120ms",
+                "&:hover":
+                  disabled || active ? {} : { bgcolor: "action.hover" },
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                  outlineOffset: -2,
+                },
               }}
             >
-              {chip.id !== "all" && (
-                <Box sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: tone || "text.disabled", flexShrink: 0 }} />
-              )}
-              <Typography sx={{ typography: "s2", fontWeight: "fontWeightBold", whiteSpace: "nowrap" }}>
+              <Typography
+                sx={{
+                  typography: "s2",
+                  fontWeight: 500,
+                  whiteSpace: "nowrap",
+                  color: disabled
+                    ? "text.disabled"
+                    : chip.role
+                      ? `status.${chip.role}.fg`
+                      : "text.primary",
+                }}
+              >
                 {chip.label}
               </Typography>
-              <Typography sx={{
-                typography: "s3", fontWeight: "fontWeightBold", fontVariantNumeric: "tabular-nums",
-                color: active ? "inherit" : "text.subtitle",
-              }}>
+              <Typography
+                sx={{
+                  typography: "s3",
+                  fontWeight: 500,
+                  fontVariantNumeric: "tabular-nums",
+                  color: "text.secondary",
+                }}
+              >
                 {count}
               </Typography>
             </Box>

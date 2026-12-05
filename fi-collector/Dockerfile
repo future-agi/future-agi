@@ -1,12 +1,15 @@
-# Multi-stage build — distroless runtime with no shell or package manager.
-# The build stage uses the official golang image so
-# we get the toolchain + git for module fetch; the runtime stage strips
-# everything except the three static commands and collector config.
+# Multi-stage build: distroless runtime with no shell or package manager.
+# The build stage starts from fi-collector-base (golang + `go mod download`
+# already baked in, see Dockerfile.base) so source edits never re-download
+# modules; republish it (base-image-publish.yml) when go.mod/go.sum change,
+# then bump the tag and digest together. The runtime stage strips everything except the static commands and
+# collector config.
 # Conventions shared by every futureagi/* image: TESTING.md › Image conventions.
 
-# The toolchain tag floats on the 1.24 minor on purpose: Go patch releases
-# carry standard-library security fixes that are compiled into the binaries.
-# Build stages only, never shipped.
+# The healthcheck probe keeps the plain toolchain, whose tag floats on the
+# 1.24 minor on purpose: Go patch releases carry standard-library security
+# fixes that are compiled into the binaries. Build stages only, never shipped.
+ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.0.0@sha256:063fecad580320789034d10a1359fcac356c7dc9df553a7bc5a0dd7be3bee74c
 ARG GO_IMAGE=golang:1.24-alpine
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
@@ -15,16 +18,10 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c8918
 # Cross-compile on the build host ($BUILDPLATFORM): the Go toolchain never runs
 # under QEMU for linux/arm64. The binaries are static, so this changes CI time
 # only.
-FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS build
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
-
-# Cache module downloads in a separate layer so source edits don't
-# re-trigger `go mod download`.
-COPY go.mod ./
-COPY go.sum* ./
-RUN go mod download
 
 COPY . .
 
@@ -49,7 +46,7 @@ ARG TARGETARCH
 WORKDIR /src/healthcheck
 RUN printf '%s\n' \
         '// healthcheck: HEALTHCHECK probe for images with no shell (docs.futureagi.com/docs/self-hosting/images#health-checks).' \
-        '// usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH' \
+        '// usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH' \
         '// Exits 0 when the URL answers HTTP 2xx, else 1. HEALTHCHECK_URL replaces' \
         '// the URL. -pid1 NAME: exit 0 without probing unless PID 1 runs NAME, so a' \
         '// container started with another command of the image is not unhealthy.' \
@@ -57,6 +54,7 @@ RUN printf '%s\n' \
         '' \
         'import (' \
         '    "bufio"' \
+        '    "crypto/tls"' \
         '    "net"' \
         '    "os"' \
         '    "strings"' \
@@ -76,13 +74,17 @@ RUN printf '%s\n' \
         '    if target == "" && len(args) == 1 {' \
         '        target = args[0]' \
         '    }' \
-        '    rest, ok := strings.CutPrefix(target, "http://")' \
-        '    if !ok || rest == "" {' \
-        '        fail("usage: healthcheck [-pid1 NAME] http://HOST:PORT/PATH")' \
+        '    scheme, rest, ok := strings.Cut(target, "://")' \
+        '    if !ok || rest == "" || (scheme != "http" && scheme != "https") {' \
+        '        fail("usage: healthcheck [-pid1 NAME] http[s]://HOST:PORT/PATH")' \
         '    }' \
         '    host, path, _ := strings.Cut(rest, "/")' \
         '    if _, _, err := net.SplitHostPort(host); err != nil {' \
-        '        host = net.JoinHostPort(host, "80")' \
+        '        port := "80"' \
+        '        if scheme == "https" {' \
+        '            port = "443"' \
+        '        }' \
+        '        host = net.JoinHostPort(host, port)' \
         '    }' \
         '    conn, err := net.DialTimeout("tcp", host, 3*time.Second)' \
         '    if err != nil {' \
@@ -90,6 +92,15 @@ RUN printf '%s\n' \
         '    }' \
         '    defer conn.Close()' \
         '    _ = conn.SetDeadline(time.Now().Add(5 * time.Second))' \
+        '    if scheme == "https" {' \
+        '        // A loopback liveness probe of this container, not an identity check:' \
+        '        // the certificate names the service, not 127.0.0.1.' \
+        '        secure := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})' \
+        '        if err := secure.Handshake(); err != nil {' \
+        '            fail(err.Error())' \
+        '        }' \
+        '        conn = secure' \
+        '    }' \
         '    request := "GET /" + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: healthcheck\r\n\r\n"' \
         '    if _, err := conn.Write([]byte(request)); err != nil {' \
         '        fail(err.Error())' \
