@@ -211,13 +211,13 @@ def test_classify_provider_call_simulation_all_signals():
 
 @pytest.mark.unit
 def test_hosted_runner_build_target_attaches_simulation_headers(monkeypatch):
-    from simulate.services.hosted_runner import _build_target
+    from simulate.services import hosted_runner
 
     monkeypatch.delenv(SIMULATION_HEADER_SECRET_ENV, raising=False)
-    agent = SimpleNamespace(
-        provider_credentials=SimpleNamespace(server_url="https://agent.example/chat")
-    )
-    target = _build_target(agent, run_id="run-http-77")
+    # No stored chat-endpoint source exists yet, so stand one in.
+    creds = SimpleNamespace(server_url="https://agent.example/chat", api_key="")
+    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    target = hosted_runner._build_target(SimpleNamespace(), run_id="run-http-77")
     assert target["adapter"] == "http"
     assert target["config"]["url"] == "https://agent.example/chat"
     assert target["config"]["headers"] == {

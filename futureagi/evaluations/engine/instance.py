@@ -209,6 +209,29 @@ def resolve_binding_model(
     return template_config.get("model")
 
 
+def refuse_decision_model(model):
+    """An ordinary evaluator is never given a decision model.
+
+    Called wherever the model handed to an ordinary evaluator is picked, and
+    once on the finished config. A decision model there means the
+    configuration names one model in one field and a different one in
+    another, so it is refused instead of being run on either.
+    """
+    from evaluations.decision_models import has_decision_prefix, is_decision_model
+
+    if not (is_decision_model(model) or has_decision_prefix(model)):
+        return
+    reject_jev_without_code()
+    from ee.decisions.errors import DecisionMappingError
+
+    raise DecisionMappingError(
+        "DECISION_MODEL_CONFLICT",
+        "model",
+        "This configuration names two different models. Choose one model "
+        "for it and save it again.",
+    )
+
+
 def _get_credentials(model, organization_id, workspace_id=None):
     """
     The saved credentials for the model and the provider they belong to.
@@ -274,6 +297,7 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
 
     if eval_template.owner == OwnerChoices.USER.value:
         model = eval_template.model if eval_template.model else model
+    refuse_decision_model(model)
 
     llm_model, provider = _get_futureagi_model_config(model=model)
     config["model"] = llm_model
@@ -338,6 +362,7 @@ def prepare_eval_config(
             else eval_template.config.get("rule_prompt")
         )
         config["model"] = model or eval_template.config.get("model")
+        refuse_decision_model(config["model"])
         raw_output = eval_template.config.get("output")
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
@@ -414,6 +439,7 @@ def prepare_eval_config(
 
         # Resolve model
         raw_model = model or eval_template.config.get("model")
+        refuse_decision_model(raw_model)
         futureagi_models = {
             ModelChoices.TURING_LARGE.value,
             ModelChoices.TURING_SMALL.value,
@@ -832,6 +858,10 @@ def create_eval_instance(
             )
     elif config:
         config.pop("template_format", None)
+
+    if isinstance(config, dict):
+        refuse_decision_model(config.get("model"))
+        refuse_decision_model(config.get("model_type"))
 
     # Instantiate
     if not config and not is_futureagi:

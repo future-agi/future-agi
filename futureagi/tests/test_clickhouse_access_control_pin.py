@@ -201,11 +201,11 @@ def test_every_bundled_clickhouse_server_mounts_the_pin() -> None:
 
 
 def test_api_contracts_clickhouse_mounts_the_pin() -> None:
-    """The one ClickHouse started by `docker run` rather than Compose."""
-    workflow = (ROOT / ".github" / "workflows" / "api-contracts.yml").read_text(
-        encoding="utf-8"
-    )
-    assert (
+    """The workflow ClickHouse servers started by `docker run`, not Compose."""
+    mount = (
         '-v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:'
         f'{TARGET}:ro"'
-    ) in workflow
+    )
+    for name in ("api-contracts.yml", "contracts-regen.yml"):
+        workflow = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+        assert mount in workflow, name

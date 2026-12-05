@@ -279,6 +279,26 @@ def test_agent_type_filter_matches_the_type_each_row_reports(
 
 
 @pytest.mark.django_db
+def test_a_design_is_filtered_by_its_recorded_type(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+
+    def design(minutes, modality):
+        return _payload(
+            _environment(agent, minutes), metadata={"design": {"modality": modality}}
+        )
+
+    voice, chat, undecided = design(1, "voice"), design(2, "chat"), design(3, None)
+
+    assert _ids(_get(auth_client, workspace, agent_type="voice")) == {str(voice.id)}
+    # An undecided design reports no type, so neither filter claims it.
+    assert _ids(_get(auth_client, workspace, agent_type="chat")) == {str(chat.id)}
+    rows = _get(auth_client, workspace)["results"]
+    assert {row["id"]: row["agent_type"] for row in rows}[str(undecided.id)] is None
+
+
+@pytest.mark.django_db
 def test_search_matches_the_shown_name_or_the_repository(
     auth_client, organization, workspace
 ):
