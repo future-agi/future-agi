@@ -20,6 +20,7 @@ import PropTypes from "prop-types";
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "escalating", label: "Escalating" },
+  { value: "reopened", label: "Reopened" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "for_review", label: "For review" },
   { value: "resolved", label: "Resolved" },
@@ -59,14 +60,7 @@ const FIX_LAYER_OPTIONS = [
 // the panel rows and the store stay interchangeable.
 const withoutAll = (options) => options.filter((opt) => opt.value !== "");
 
-const buildFilterFields = (projectOptions) => [
-  {
-    id: "project",
-    label: "Project",
-    type: "enum",
-    options: withoutAll(projectOptions),
-    operators: ["equals"],
-  },
+const buildFilterFields = () => [
   {
     id: "status",
     label: "Status",
@@ -107,7 +101,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       displayEmpty
       SelectDisplayProps={{
         style: {
-          fontSize: "13px",
+          fontSize: "12px",
           lineHeight: "32px",
           padding: "0 28px 0 10px",
           minHeight: "unset",
@@ -115,7 +109,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
       }}
       sx={{
         height: 32,
-        fontSize: "13px",
+        fontSize: "12px",
         minWidth,
         borderRadius: "6px",
         "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
@@ -127,7 +121,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
           borderWidth: "1px",
         },
         "& .MuiSelect-select": {
-          fontSize: "13px !important",
+          fontSize: "12px !important",
           padding: "0 28px 0 10px !important",
           lineHeight: "32px",
         },
@@ -142,7 +136,7 @@ function CompactSelect({ value, onChange, options, minWidth = 130 }) {
             borderColor: "divider",
             mt: 0.5,
             "& .MuiMenuItem-root": {
-              fontSize: "13px",
+              fontSize: "12px",
               minHeight: 32,
               py: 0.75,
             },
@@ -240,8 +234,6 @@ function BulkActionMenu({ count, selected, onClear }) {
           elevation: 3,
           sx: {
             borderRadius: 1,
-            border: "1px solid",
-            borderColor: "divider",
             minWidth: 180,
           },
         }}
@@ -299,14 +291,10 @@ export default function ErrorFeedFilters({
     setTimeRange,
   } = useErrorFeedStore();
 
-  const filterFields = useMemo(
-    () => buildFilterFields(projectOptions),
-    [projectOptions],
-  );
+  const filterFields = useMemo(() => buildFilterFields(), []);
   const filterValue = useMemo(
     () =>
       [
-        ["project", selectedProject],
         ["status", selectedStatus],
         ["severity", selectedSeverity],
         ["fix_layer", selectedFixLayer],
@@ -319,18 +307,11 @@ export default function ErrorFeedFilters({
           operator: "equals",
           value: [value],
         })),
-    [
-      selectedProject,
-      selectedStatus,
-      selectedSeverity,
-      selectedFixLayer,
-      selectedSource,
-    ],
+    [selectedStatus, selectedSeverity, selectedFixLayer, selectedSource],
   );
   const handleFilterChange = (rows) => {
     const valueOf = (field) =>
       (rows || []).find((row) => row.field === field)?.value?.[0] ?? "";
-    setSelectedProject(valueOf("project"));
     setSelectedStatus(valueOf("status"));
     setSelectedSeverity(valueOf("severity"));
     setSelectedFixLayer(valueOf("fix_layer"));
@@ -378,7 +359,7 @@ export default function ErrorFeedFilters({
             sx={{
               height: 32,
               width: 280,
-              fontSize: "13px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}
@@ -397,6 +378,12 @@ export default function ErrorFeedFilters({
             onChange={setTimeRange}
             options={TIME_RANGE_OPTIONS}
             minWidth={140}
+          />
+          <CompactSelect
+            value={selectedProject}
+            onChange={setSelectedProject}
+            options={projectOptions}
+            minWidth={150}
           />
           <FilterButton
             fields={filterFields}

@@ -1,6 +1,7 @@
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -226,7 +227,12 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
         'if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then'
     )
     mutating_branch = startup_block.index("    else\n", mutation_free_branch)
-    for mutation in ("create_cache_table", "run_migrations", "seed_system_evals"):
+    for mutation in (
+        "create_cache_table",
+        "run_migrations",
+        "seed_system_evals",
+        "seed_ready_environments",
+    ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
         assert mutation in startup_block[mutating_branch:]
     schedule_block = source[schedule_boundary : source.index("# Start the appropriate")]
@@ -256,6 +262,7 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         in source
     )
     assert "python manage.py seed_system_evals" in source
+    assert "python manage.py seed_ready_environments" in source
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
@@ -381,6 +388,63 @@ def test_schedule_registrar_startup_touches_no_database(guard):
 
     assert completed.returncode == 0
     assert "DB:" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("env_type", "args", "wait_status", "register_status", "expected_status"),
+    [
+        ("production", [], 0, 0, 0),
+        ("development", [], 0, 0, 0),  # even with schedule registration enabled
+        ("staging", [], 17, 0, 17),
+        ("prod", [], 0, 23, 23),
+        ("prod", ["--verbosity=2"], 0, 0, 64),
+    ],
+    ids=["hosted", "local", "unreachable", "registration-failed", "extra-argument"],
+)
+def test_search_attribute_registrar_only_waits_and_registers(
+    tmp_path, env_type, args, wait_status, register_status, expected_status
+):
+    # Exercise the full entrypoint with an isolated backend directory. Record
+    # every management command, including any unexpected DB or schedule setup.
+    calls = tmp_path / "calls"
+    calls.touch()
+    (tmp_path / "python").symlink_to(sys.executable)
+    helpers = tmp_path / "tfc/management/commands"
+    helpers.mkdir(parents=True)
+    (helpers / "bootstrap_install.py").write_text(
+        "def endpoint(value, default_port):\n"
+        "    assert value == 'registrar-host:8723' and default_port == 7233\n"
+        "    return 'registrar-host', 8723\n"
+        "def wait_tcp(name, host, port, timeout, log):\n"
+        "    assert (host, port) == ('registrar-host', 8723) and 0 < timeout <= 600\n"
+        "    with open('calls', 'a') as f: print('wait', file=f)\n"
+        f"    if {wait_status}: raise SystemExit({wait_status})\n"
+    )
+    (tmp_path / "manage.py").write_text(
+        "import sys\nwith open('calls', 'a') as f: print(*sys.argv[1:], file=f)\n"
+        f"sys.exit({register_status})\n"
+    )
+    source = ENTRYPOINT.read_text().replace("cd /app/backend", 'cd "$PWD"')
+    completed = subprocess.run(
+        ["bash", "-c", source, "entrypoint.sh", *args],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "SERVICE_TYPE": "temporal-search-attributes",
+            "ENV_TYPE": env_type,
+            "TEMPORAL_HOST": "registrar-host:8723",
+            "REGISTER_TEMPORAL_SCHEDULES": "true",
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed.returncode == expected_status, (completed.stdout, completed.stderr)
+    expected_calls = [] if args else ["wait"]
+    if not args and not wait_status:
+        expected_calls.append("register_eval_task_search_attributes")
+    assert calls.read_text().splitlines() == expected_calls
 
 
 def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path):

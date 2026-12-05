@@ -1,10 +1,12 @@
-import { request, type Request, type Page } from '@playwright/test';
+import { request, type Request, type Response, type Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes, type SendTraceConfig, type SeededTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { selectPageSize, pagerButton, waitForCurrentPage } from '../../lib/pager';
+import { selectPageSize, pagerButton, waitForCurrentPage, collectGridRowIds } from '../../lib/pager';
+import { CursorPageAccumulator, type ListChunk } from '../../lib/cursor-pages';
+import { readJsonWithin } from '../../lib/response-body';
 
 // TraceGrid.buildParams / tracer/serializers/trace.py: numbered sorted reads and
 // cursor reads share this endpoint, envelope and SYSTEM_METRIC numeric filter.
@@ -20,13 +22,19 @@ const ELIGIBLE = PAGE_SIZE + 3;
 test.use({ viewport: { width: 1440, height: 900 } });
 
 type TraceRow = { trace_id: string; input: string; output: string; total_tokens: number; cost: number };
-type TracePage = { result: { table: TraceRow[]; metadata: { total_rows: number; total_rows_is_lower_bound?: boolean; next_cursor?: string; has_more?: boolean } } };
+type TracePage = { result: ListChunk<TraceRow> };
 type Shape = 'or' | 'nested' | 'parent-only' | 'siblings' | 'independent-root' | 'explicit' | 'experiment';
 type Case = { key: string; shape: Shape; total: number; cost: number; display?: string; user: string; session: string; start: bigint; input: string; output: string; seeded: SeededTrace };
 const wire = (r: Request): Record<string, any> => r.method() === 'POST' ? r.postDataJSON() : Object.fromEntries(new URL(r.url()).searchParams);
 const ids = (rows: TraceRow[]) => rows.map(row => row.trace_id);
+// One DOM read in row-index order. AG Grid paints only the body viewport plus
+// rowBuffer (about 18 rows at this viewport), so this is complete only for the
+// 13-, 10- and 3-row pages it is compared with below; the full unfiltered list
+// is read with collectGridRowIds.
 const gridIds = (page: Page) => page.locator('.clean-data-table:visible .ag-center-cols-container .ag-row[row-id]')
-  .evaluateAll(rows => rows.map(row => row.getAttribute('row-id')));
+  .evaluateAll(rows => rows
+    .sort((a, b) => Number(a.getAttribute('row-index')) - Number(b.getAttribute('row-index')))
+    .map(row => row.getAttribute('row-id')));
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(Math.max(1e-18, Math.abs(expected) * 1e-9));
 
 // Wire attributes pinned from fi-collector's recorded OR1 fixture at
@@ -60,10 +68,11 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // A: SPAN_VISIBLE 15s; B: initial navigation/filter/resize/next/back plus
-  // four sorts * three page actions <= 17 UI_READY; C: 7 detail navigations;
-  // D: 3 navigations. 15 + (17+7+3)*60 + 105s headroom = 1,740s. No retries.
-  test.setTimeout(1_740_000);
+  // A: SPAN_VISIBLE 15s; B: unfiltered list/grid check, initial
+  // navigation/filter/resize/next/back plus four sorts * three page actions
+  // <= 18 UI_READY; C: 7 detail navigations; D: 3 navigations.
+  // 15 + (18+7+3)*60 + 105s headroom = 1,800s. No retries.
+  test.setTimeout(1_800_000);
   page.setDefaultTimeout(UI_READY);
   const req = await request.newContext();
   const prefix = `e2e-obs52-${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -172,27 +181,181 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       return q.project_id === projectId && JSON.parse(q.filters).some((f: any) => f.column_id === 'total_tokens'
         && f.filter_config.filter_op === 'greater_than' && f.filter_config.filter_value === 20);
     };
-    let lastQuery: Record<string, any> = {};
-    const capturePage = async (action: () => Promise<unknown>, predicate: (r: Request) => boolean = filtered) => {
-      const pending = page.waitForResponse(r => predicate(r.request()), { timeout: UI_READY });
-      await action();
-      const response = await pending;
-      expect(response.status()).toBe(200);
-      lastQuery = wire(response.request());
-      const body = await response.json() as TracePage;
-      await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(body.result.table));
-      const replay = await actor.api.post<TracePage>(LIST, lastQuery);
-      expect(ids(replay.result.table)).toEqual(ids(body.result.table));
-      for (const row of body.result.table) {
-        const c = cases.find(c => c.seeded.traceId === row.trace_id)!;
+    const canonical = [...eligible].sort((a, b) => b.start > a.start ? 1 : b.start < a.start ? -1 : b.seeded.traceId.localeCompare(a.seeded.traceId));
+    const eligibleIds = eligible.map(c => c.seeded.traceId).sort();
+    // Retain responses before clicking Next: TraceGrid can prefetch, and a
+    // terminal chunk can overflow into page 2 without another network request.
+    const responses: Response[] = [];
+    const recordResponse = (response: Response) => { if (filtered(response.request())) responses.push(response); };
+    page.on('response', recordResponse);
+    const remaining = (deadline: number) => {
+      const ms = deadline - Date.now();
+      if (ms <= 0) throw new Error('List walk passed its deadline before completing its logical page');
+      return ms;
+    };
+    const within = async <T,>(operation: Promise<T>, deadline: number): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([operation, new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('List walk passed its deadline; no terminal result accepted')), remaining(deadline));
+        })]);
+      } finally { clearTimeout(timer); }
+    };
+    const createWalk = (root: Record<string, any>, load: (query: Record<string, unknown>, deadline: number) => Promise<TracePage>) => {
+      // TraceGrid disables cursor mode for usage sorts; those responses have
+      // exact numbered totals rather than has_more/next_cursor metadata.
+      const numberedSort = JSON.parse(root.sort_params || '[]').length > 0;
+      const accumulator = new CursorPageAccumulator<TraceRow>(root.page_size, row => row.trace_id, { maxHops: 8, allowNumbered: numberedSort });
+      const readPage = async (deadline: number) => {
+        while (!accumulator.pageReady) {
+          remaining(deadline);
+          const query = accumulator.nextQuery(root);
+          const body = await within(load(query, deadline), deadline);
+          const metadata = body.result.metadata;
+          if (typeof metadata.has_more === 'boolean') {
+            expect(typeof metadata.query_complete).toBe('boolean');
+            if (metadata.query_complete) expect([metadata.query_status, metadata.query_error_code]).toEqual(['complete', null]);
+            else {
+              expect(body.result.table).toEqual([]);
+              expect(metadata.has_more).toBe(true);
+              expect(metadata.query_status).toBe('degraded');
+              expect(['deadline_exceeded', 'query_budget_exceeded']).toContain(metadata.query_error_code);
+            }
+          }
+          accumulator.append(body.result);
+        }
+        return accumulator.takePage();
+      };
+      return { accumulator, readPage };
+    };
+    const assertComplete = (walk: ReturnType<typeof createWalk>, expected: Case[]) => {
+      // Check the minted, nonempty cohort BEFORE any UI/API equality: two
+      // equally empty/truncated walks must never pass as parity.
+      expect(ids(walk.accumulator.allRows).sort()).toEqual(eligibleIds);
+      walk.accumulator.assertTerminal();
+      expect(ids(walk.accumulator.allRows)).toEqual(expected.map(c => c.seeded.traceId));
+      expect(walk.accumulator.metadata!.total_rows).toBe(ELIGIBLE);
+    };
+    const assertRows = (rows: TraceRow[]) => {
+      for (const row of rows) {
+        const c = eligible.find(c => c.seeded.traceId === row.trace_id)!;
+        expect(c, `Unexpected trace ${row.trace_id}`).toBeDefined();
         expect(row.total_tokens).toBe(c.total); near(row.cost, c.cost);
         expect([row.input, row.output]).toEqual([c.input, c.output]);
       }
-      return body;
     };
+    let lastQuery: Record<string, any> = {};
+    let browser: ReturnType<typeof createWalk>;
+    let replayPages: TraceRow[][];
+    let expectedOrder = canonical;
+    const capturePage = async (action: () => Promise<unknown>, predicate: (r: Request) => boolean = filtered, expected = canonical) => {
+      const deadline = Date.now() + UI_READY;
+      const startIndex = responses.length;
+      await action();
+      const findRoot = () => responses.slice(startIndex).find(r => predicate(r.request()) && !wire(r.request()).cursor && (wire(r.request()).page_number ?? 0) === 0);
+      await expect.poll(findRoot, { timeout: remaining(deadline), message: 'Browser root list request' }).toBeDefined();
+      const response = findRoot()!;
+      lastQuery = wire(response.request());
+      expect(lastQuery.cursor).toBeUndefined();
+      let position = responses.indexOf(response) - 1;
+      browser = createWalk(lastQuery, async (query, end) => {
+        const findResponse = () => responses.slice(position + 1).find(candidate => {
+          const params = wire(candidate.request());
+          return query.cursor !== undefined ? params.cursor === query.cursor
+            : params.cursor === undefined && (params.page_number ?? 0) === (query.page_number ?? 0);
+        });
+        await expect.poll(findResponse, { timeout: remaining(end), message: 'Browser continuation matching the previous response cursor/numbered page' }).toBeDefined();
+        const next = findResponse()!;
+        position = responses.indexOf(next);
+        expect(next.status()).toBe(200);
+        expect(wire(next.request())).toEqual(query);
+        return readJsonWithin<TracePage>(next, remaining(end));
+      });
+      const replay = createWalk(lastQuery, query => actor.api.post<TracePage>(LIST, query));
+      replayPages = [];
+      do { replayPages.push(await replay.readPage(deadline)); }
+      while (!replay.accumulator.terminal || replay.accumulator.bufferedCount > 0);
+      expectedOrder = expected;
+      assertComplete(replay, expectedOrder);
+      assertRows(replay.accumulator.allRows);
+      const rows = await browser.readPage(deadline);
+      expect(ids(rows)).toEqual(ids(replayPages[0]));
+      assertRows(rows);
+      await expect.poll(() => gridIds(page), { timeout: remaining(deadline) }).toEqual(ids(rows));
+      if (replayPages.length === 1) assertComplete(browser, expectedOrder);
+      return rows;
+    };
+    const captureNextPage = async () => {
+      const deadline = Date.now() + UI_READY;
+      await pagerButton(page, 'Next page').click();
+      const rows = await browser.readPage(deadline);
+      assertComplete(browser, expectedOrder);
+      expect(replayPages).toHaveLength(2);
+      expect(ids(rows)).toEqual(ids(replayPages[1]));
+      expect(rows).toHaveLength(ELIGIBLE - PAGE_SIZE);
+      assertRows(rows);
+      await expect.poll(() => gridIds(page), { timeout: remaining(deadline) }).toEqual(ids(rows));
+      await waitForCurrentPage(page, 2);
+      await expect(pagerButton(page, 'Next page')).toBeDisabled({ timeout: remaining(deadline) });
+      return rows;
+    };
+    const primaryIds = new Set(primary.map(c => c.seeded.traceId));
+    // Exact-set comparison that names each absent primary case (key:traceId),
+    // any foreign row and any repeated row, so a failure says which one.
+    const exactPrimary = { missing: [] as string[], unexpected: [] as string[], duplicated: [] as string[] };
+    const coverage = (listed: string[]) => ({
+      missing: primary.filter(c => !listed.includes(c.seeded.traceId)).map(c => `${c.key}:${c.seeded.traceId}`),
+      unexpected: listed.filter(id => !primaryIds.has(id)),
+      duplicated: listed.filter((id, index) => listed.indexOf(id) !== index),
+    });
+    const unfilteredRoot = (r: Request) => {
+      if (new URL(r.url()).pathname !== LIST || r.method() !== 'POST') return false;
+      const q = wire(r);
+      return q.project_id === projectId && q.cursor === undefined && (q.page_number ?? 0) === 0
+        && !JSON.parse(q.filters || '[]').some((f: any) => f.column_id === 'total_tokens');
+    };
+    await test.step('B: unfiltered list API and grid hold every primary trace', async () => {
+      const deadline = Date.now() + UI_READY;
+      // Each phase keeps `reserve` ms of the step for the phases after it, so
+      // a slow phase fails with its own message rather than the step timeout.
+      const left = (reserve: number) => Math.max(1_000, deadline - reserve - Date.now());
+      const roots: Response[] = [];
+      const recordRoot = (response: Response) => { if (unfilteredRoot(response.request())) roots.push(response); };
+      page.on('response', recordRoot);
+      try {
+        await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded', timeout: left(25_000) });
+        await expect.poll(() => roots.length, { timeout: left(25_000), message: 'Browser unfiltered root list request' }).toBeGreaterThan(0);
+        const root = wire(roots[0].request());
+        // Replay the browser's own query through the actor API across every
+        // chunk. Walk errors are returned as data, next to the last complete
+        // comparison, so the poll keeps polling and a timed-out attempt still
+        // reports which cases were missing.
+        let lastListed: ReturnType<typeof coverage> | undefined;
+        const listed = async () => {
+          try {
+            const walk = createWalk(root, query => actor.api.post<TracePage>(LIST, query));
+            do { await walk.readPage(deadline); }
+            while (!walk.accumulator.terminal || walk.accumulator.bufferedCount > 0);
+            lastListed = coverage(ids(walk.accumulator.allRows));
+            return lastListed;
+          } catch (error) {
+            return { ...lastListed, error: String(error) };
+          }
+        };
+        await expect.poll(listed, { timeout: left(20_000), message: 'Unfiltered list API (browser root query replayed) must return exactly the primary traces' })
+          .toEqual(exactPrimary);
+        // The grid does not refetch on its own, so load it again now the list
+        // API is proven complete: the grid check below is about rendering only.
+        const reloadFrom = roots.length;
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: left(15_000) });
+        await expect.poll(() => roots.length, { timeout: left(12_000), message: 'Browser unfiltered root list request after reload' }).toBeGreaterThan(reloadFrom);
+        // The grid paints only its viewport plus rowBuffer; read it by scrolling
+        // the body so the row count does not depend on the grid's height.
+        await expect.poll(async () => coverage(await collectGridRowIds(page)), { timeout: left(2_000), message: 'Traces grid, read through its virtualised body, must show exactly the primary traces' })
+          .toEqual(exactPrimary);
+      } finally { page.off('response', recordRoot); }
+    }, { timeout: UI_READY });
     await test.step('B: actual Total Tokens greater than 20 filter', async () => {
-      await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
-      await expect.poll(() => gridIds(page), { timeout: UI_READY }).toHaveLength(primary.length);
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
       await page.getByRole('button', { name: 'Property', exact: true }).click();
       await page.getByPlaceholder('Search properties...').fill('Total Tokens');
@@ -204,32 +367,30 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
         await page.getByPlaceholder('Value', { exact: true }).fill('20');
         await page.keyboard.press('Tab');
       });
-      expect(ids(result.result.table).sort()).toEqual(eligible.map(c => c.seeded.traceId).sort());
+      expect(ids(result).sort()).toEqual(eligibleIds);
       await page.keyboard.press('Escape');
       await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
     }, { timeout: UI_READY });
-    let first: TracePage;
+    let first: TraceRow[];
     await test.step('B: page size 10 is sent on the wire', async () => {
       first = await capturePage(() => selectPageSize(page, PAGE_SIZE), r => filtered(r) && wire(r).page_size === PAGE_SIZE);
-      expect(first.result.table).toHaveLength(PAGE_SIZE);
+      expect(first).toHaveLength(PAGE_SIZE);
     }, { timeout: UI_READY });
     await test.step('B: complete second page has no duplicate or omission', async () => {
-      const second = await capturePage(() => pagerButton(page, 'Next page').click());
-      await waitForCurrentPage(page, 2);
-      const union = [...ids(first.result.table), ...ids(second.result.table)];
-      expect(union.sort()).toEqual(eligible.map(c => c.seeded.traceId).sort());
-      expect(second.result.metadata.total_rows).toBe(ELIGIBLE);
-      expect(second.result.metadata.total_rows_is_lower_bound).toBe(false);
-      await expect(pagerButton(page, 'Next page')).toBeDisabled({ timeout: UI_READY });
+      const second = await captureNextPage();
+      expect([...ids(first), ...ids(second)]).toEqual(canonical.map(c => c.seeded.traceId));
+      expect(browser.accumulator.metadata!.has_more).toBe(false);
+      expect(browser.accumulator.metadata!.total_rows_is_lower_bound).toBe(false);
       await pagerButton(page, 'Previous page').click();
       await waitForCurrentPage(page, 1);
+      await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(first));
     }, { timeout: UI_READY });
     for (const [column, label, direction] of [
       ['total_tokens', 'Tokens', 'asc'], ['total_tokens', 'Tokens', 'desc'],
       ['cost', 'Total Cost', 'asc'], ['cost', 'Total Cost', 'desc'],
     ] as const) {
-      let sortedFirst: TracePage;
-      const expected = [...eligible].sort((a, b) => b.start > a.start ? 1 : b.start < a.start ? -1 : b.seeded.traceId.localeCompare(a.seeded.traceId));
+      let sortedFirst: TraceRow[];
+      const expected = [...canonical];
       const value = (c: Case) => column === 'cost' ? c.cost : c.total;
       expected.sort((a, b) => direction === 'asc' ? value(a) - value(b) : value(b) - value(a));
       await test.step(`B: real ${direction} ${label} sort request and first page`, async () => {
@@ -237,19 +398,22 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
         await page.mouse.wheel(1800, 0);
         sortedFirst = await capturePage(() => page.getByRole('button', { name: `Sort ${label}`, exact: true }).click(),
           r => filtered(r) && JSON.parse(wire(r).sort_params || '[]')[0]?.direction === direction
-            && JSON.parse(wire(r).sort_params || '[]')[0]?.column_id === column);
+            && JSON.parse(wire(r).sort_params || '[]')[0]?.column_id === column, expected);
         expect(lastQuery.cursor).toBeUndefined();
-        expect(ids(sortedFirst.result.table)).toEqual(expected.slice(0, PAGE_SIZE).map(c => c.seeded.traceId));
-        expect(sortedFirst.result.metadata.total_rows).toBe(ELIGIBLE);
+        expect(lastQuery.page_size).toBe(PAGE_SIZE);
+        expect(ids(sortedFirst)).toEqual(expected.slice(0, PAGE_SIZE).map(c => c.seeded.traceId));
+        // Exact totals are asserted on terminal walks, not partial chunks.
+        expect(replayPages.flat()).toHaveLength(ELIGIBLE);
       }, { timeout: UI_READY });
       await test.step(`B: ${direction} second page and stable return`, async () => {
-        const second = await capturePage(() => pagerButton(page, 'Next page').click());
-        expect([...ids(sortedFirst.result.table), ...ids(second.result.table)]).toEqual(expected.map(c => c.seeded.traceId));
+        const second = await captureNextPage();
+        expect([...ids(sortedFirst), ...ids(second)]).toEqual(expected.map(c => c.seeded.traceId));
         await pagerButton(page, 'Previous page').click();
         await waitForCurrentPage(page, 1);
-        await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(sortedFirst.result.table));
+        await expect.poll(() => gridIds(page), { timeout: UI_READY }).toEqual(ids(sortedFirst));
       }, { timeout: UI_READY });
     }
+    page.off('response', recordResponse);
     await testInfo.attach('filtered-sorted-request', { body: JSON.stringify(lastQuery), contentType: 'application/json' });
     for (const key of ['tiny', 'small', 'zero', 'nested', 'parent-only', 'equal-calls', 'root-content']) {
       const c = cases.find(c => c.key === key)!;
@@ -320,11 +484,18 @@ test('OBS-E2E-052: OpenRouter-shaped traces keep coherent usage through filters,
       // The session header uses the same cost formatter as the trace drawer;
       // 11 + 10 + 9 microdollars must not expose Float64 accumulation noise.
       await expect(drawer.getByText('Total Cost: $0.00003', { exact: true })).toBeVisible({ timeout: UI_READY });
+      // SessionConversation: one User and one Agent turn per trace, in session
+      // order, each keyed `${traceId}:${role}` and holding exactly its message.
+      const turns = drawer.getByTestId('session-turn');
+      await expect.poll(() => turns.evaluateAll(els => els.map(el => el.getAttribute('data-turn-key'))), { timeout: UI_READY })
+        .toEqual(shared.flatMap(c => [`${c.seeded.traceId}:user`, `${c.seeded.traceId}:agent`]));
       for (const c of shared) {
-        for (const message of [c.input, c.output]) {
-          const bubble = drawer.getByText(message, { exact: true });
+        for (const [role, message] of [['user', c.input], ['agent', c.output]]) {
+          const turn = drawer.locator(`[data-testid="session-turn"][data-turn-key="${c.seeded.traceId}:${role}"]`);
+          const bubble = turn.getByText(message, { exact: true });
           await bubble.scrollIntoViewIfNeeded();
           await expect(bubble).toBeVisible({ timeout: UI_READY });
+          await expect(drawer.getByText(message, { exact: true })).toHaveCount(1, { timeout: UI_READY });
         }
       }
       await testInfo.attach('session-history-desktop', { body: await page.screenshot(), contentType: 'image/png' });

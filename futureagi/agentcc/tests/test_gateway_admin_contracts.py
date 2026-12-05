@@ -61,9 +61,11 @@ def test_vertex_provider_paste_builds_trusted_endpoint_and_contract():
     )
     assert prepared["api_format"] == "gemini"
     assert "api_key" not in prepared
-    assert GatewayOrgConfig.model_validate(
-        {"providers": {"vertex": prepared}}
-    ).providers["vertex"].service_account_json
+    assert (
+        GatewayOrgConfig.model_validate({"providers": {"vertex": prepared}})
+        .providers["vertex"]
+        .service_account_json
+    )
 
     with pytest.raises(ValueError, match="service-account"):
         _prepare_vertex_provider_config(
@@ -71,10 +73,46 @@ def test_vertex_provider_paste_builds_trusted_endpoint_and_contract():
                 "gcp_project": "demo-project",
                 "gcp_location": "us-central1",
                 "service_account_json": raw.replace(
-                    "https://oauth2.googleapis.com/token", "https://attacker.example/token"
+                    "https://oauth2.googleapis.com/token",
+                    "https://attacker.example/token",
                 ),
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("location", "expected_base_url"),
+    [
+        (
+            "eu",
+            "https://aiplatform.eu.rep.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/eu",
+        ),
+        (
+            "us",
+            "https://aiplatform.us.rep.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/us",
+        ),
+        (
+            "global",
+            "https://aiplatform.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/global",
+        ),
+        (
+            "europe-west3",
+            "https://europe-west3-aiplatform.googleapis.com/v1beta1/"
+            "projects/demo-project/locations/europe-west3",
+        ),
+    ],
+)
+def test_vertex_provider_base_url_follows_location(location, expected_base_url):
+    prepared = _prepare_vertex_provider_config(
+        {"gcp_project": "demo-project", "gcp_location": location},
+    )
+
+    assert prepared["base_url"] == expected_base_url
+    assert prepared["api_format"] == "gemini"
+    assert "gcp_location" not in prepared
 
 
 def test_shared_org_config_fixture_validates_against_generated_python_contract():
@@ -129,9 +167,12 @@ def test_gateway_provider_contract_preserves_empty_api_path_prefix():
         {"providers": {"perplexity": {"api_path_prefix": ""}}}
     )
 
-    assert contract.model_dump(by_alias=True, exclude_none=True)["providers"][
-        "perplexity"
-    ]["api_path_prefix"] == ""
+    assert (
+        contract.model_dump(by_alias=True, exclude_none=True)["providers"][
+            "perplexity"
+        ]["api_path_prefix"]
+        == ""
+    )
 
 
 def test_gateway_org_config_accepts_duplicate_saved_aliases():

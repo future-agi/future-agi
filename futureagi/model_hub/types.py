@@ -140,9 +140,7 @@ class EvalCreateRequest(BaseModel):
     data_injection: dict | None = (
         None  # {variables_only, dataset_row, trace_context, ...}
     )
-    summary: dict | None = (
-        None  # {type: short|long|concise|custom, custom: str}
-    )
+    summary: dict | None = None  # {type: short|long|concise|custom, custom: str}
     # Error Localization — mirrors EvalUpdateRequest. Without this here the
     # FE's create payload (which always includes the toggle value) is
     # rejected by `extra="forbid"`.
@@ -295,7 +293,7 @@ class EvalVersionItem(BaseModel):
     created_by_name: str = ""
     created_by_email: str = ""
     created_at: str = ""
-    # Column-level snapshot fields (mirror _VERSION_SNAPSHOT_FIELDS).
+    # Column-level snapshot fields (mirror VERSION_SNAPSHOT_FIELDS in model_hub/services/eval_template_as_of.py).
     prompt_messages: list = Field(default_factory=list)
     output_type_normalized: str | None = None
     pass_threshold: float | None = None

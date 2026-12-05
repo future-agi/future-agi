@@ -1,15 +1,89 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../Mixpanel", () => ({
-  resetUser: vi.fn(),
+const mocks = vi.hoisted(() => ({ resetPostHogUser: vi.fn() }));
+
+vi.mock("../PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  resetPostHogUser: mocks.resetPostHogUser,
 }));
 
-import axiosInstance from "../axios";
+import axiosInstance, { endpoints } from "../axios";
+
+vi.mock("../recaptchaService", () => ({ getRecaptchaToken: vi.fn() }));
 
 describe("axios response shape", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it.each([new Error("network unavailable"), { response: { status: 503 } }])(
+    "preserves the session when a token refresh cannot complete",
+    async (failure) => {
+      localStorage.setItem("rememberMe", "true");
+      localStorage.setItem("refreshToken", "synthetic-refresh");
+      vi.spyOn(axiosInstance, "post").mockRejectedValue(failure);
+      const config = { url: "/accounts/user-info/", method: "get" };
+      const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+      try {
+        await expect(
+          rejected({ config, response: { status: 401, config } }),
+        ).rejects.toBe(failure);
+        expect(localStorage.getItem("refreshToken")).toBe("synthetic-refresh");
+      } finally {
+        localStorage.clear();
+      }
+    },
+  );
+
+  it("resets the analytics identity when a session without a refresh token is signed out", async () => {
+    mocks.resetPostHogUser.mockClear();
+    vi.spyOn(axiosInstance, "post").mockRejectedValue(new Error("no refresh"));
+    const config = { url: "/accounts/user-info/", method: "get" };
+    const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+    try {
+      await rejected({ config, response: { status: 401, config } }).catch(
+        () => {},
+      );
+      expect(mocks.resetPostHogUser).toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("keeps the analytics identity when a token refresh cannot complete", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    vi.spyOn(axiosInstance, "post").mockRejectedValue(
+      new Error("network unavailable"),
+    );
+    const config = { url: "/accounts/user-info/", method: "get" };
+    const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+    try {
+      await rejected({ config, response: { status: 401, config } }).catch(
+        () => {},
+      );
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("propagates a refused refresh instead of trying to refresh itself", async () => {
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    const post = vi.spyOn(axiosInstance, "post").mockRejectedValue(new Error());
+    const config = { url: endpoints.auth.refreshToken, method: "post" };
+    const rejected = axiosInstance.interceptors.response.handlers[0].rejected;
+    try {
+      await expect(
+        rejected({ config, response: { status: 401, config } }),
+      ).rejects.toMatchObject({ statusCode: 401 });
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
   });
 
   it("keeps request bodies immutable and lets contract validation catch drift", () => {
@@ -151,6 +225,62 @@ describe("axios response shape", () => {
       ...errorEnvelope,
       statusCode: 400,
       transportCode: "ECONNABORTED",
+    });
+  });
+
+  it.each([
+    ["14", 14],
+    ["0", 0],
+    [14, 14],
+    [" 12 ", 12],
+    [undefined, undefined],
+    ["", undefined],
+    ["-1", undefined],
+    ["1.5", undefined],
+    ["1e3", undefined],
+    ["Infinity", undefined],
+    ["9007199254740992", undefined],
+    ["<script>14</script>", undefined],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", undefined],
+    [["14", "15"], undefined],
+  ])(
+    "preserves only validated Retry-After seconds from 429 headers (%s)",
+    async (header, seconds) => {
+      const rejected = axiosInstance.interceptors.response.handlers.find(
+        (handler) => handler.rejected,
+      ).rejected;
+      const error = {
+        config: { url: "/tracer/eval-task/sampling_preview/", method: "post" },
+        response: {
+          status: 429,
+          headers: { "retry-after": header },
+          data: { detail: "Throttled", retryAfterSeconds: "untrusted body" },
+        },
+      };
+      await expect(rejected(error)).rejects.toMatchObject({
+        statusCode: 429,
+        retryAfterSeconds: seconds,
+      });
+    },
+  );
+
+  it("leaves non-throttle error envelopes unchanged even with Retry-After", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    await expect(
+      rejected({
+        config: { url: "/tracer/eval-task/sampling_preview/", method: "post" },
+        response: {
+          status: 503,
+          headers: { "retry-after": "14" },
+          data: { detail: "Unavailable" },
+        },
+      }),
+    ).rejects.toEqual({
+      statusCode: 503,
+      transportCode: undefined,
+      detail: "Unavailable",
     });
   });
 

@@ -4243,7 +4243,11 @@ class TestSessionListQueryBuilder:
 
 @pytest.mark.unit
 class TestUserListQueryBuilder:
-    def test_eval_pass_rate_join_keeps_eval_trace_id_indexable(self):
+    def test_eval_pass_rate_join_compares_eval_trace_id_to_cast_page_key(self):
+        """The eval table's own trace_id is compared to the page key cast to
+        its declared type, and empty page keys are excluded. Read volume is
+        not asserted here; the eval table is still read in full under FINAL.
+        """
         from tracer.services.clickhouse.query_builders.user_list import (
             UserListQueryBuilder,
         )
@@ -4261,8 +4265,14 @@ class TestUserListQueryBuilder:
             allowed_eval_config_ids=["00000000-0000-0000-0000-000000000004"],
         )
 
-        assert "eval_scan.trace_id = toUUIDOrNull(ut.trace_id)" in query
+        assert "ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id," in query
+        assert "AS probe LIMIT 0" in query
         assert "toString(eval_scan.trace_id)" not in query
+        # String loggers store trace-less evals as ''; an empty page key must
+        # not join them. INNER JOIN, so the filter cannot drop a user that has
+        # another matching trace.
+        assert "AND ut.trace_id != ''" in query.rsplit("WHERE", 1)[-1]
+        assert "eval_scan.trace_id != ''" not in query
 
     def test_build_excludes_eval_pass_rate_cte(self):
         from tracer.services.clickhouse.query_builders.user_list import (
@@ -6648,7 +6658,7 @@ class TestEvalMetricsQueryBuilderExtended:
         assert "sumMerge" not in query
 
     def test_pass_fail_raw_query(self):
-        """Pass/fail raw query should use avg(CASE WHEN output_bool ...)."""
+        """Pass/fail raw query should exclude unresolved verdicts."""
         from tracer.services.clickhouse.query_builders import EvalMetricsQueryBuilder
 
         builder = EvalMetricsQueryBuilder(
@@ -6660,6 +6670,11 @@ class TestEvalMetricsQueryBuilderExtended:
         query, _ = builder.build()
         assert "output_bool" in query
         assert "tracer_eval_logger" in query
+        assert "avgIf(" in query
+        assert "output_bool IS NOT NULL" in query
+        assert "count() AS primary_traffic" in query
+        assert "countIf(output_bool IS NOT NULL) AS primary_traffic" not in query
+        assert "CASE WHEN output_bool = 1 THEN 100.0 ELSE 0.0 END" not in query
 
     def test_choices_query_with_choices(self):
         """Choices query should parse the JSON-string choice list before has()."""

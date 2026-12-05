@@ -1,33 +1,52 @@
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 import structlog
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 
-from accounts.authentication import decode_token
+from accounts.authentication import INFRASTRUCTURE_ERRORS, decode_token
 
 logger = structlog.get_logger(__name__)
 
 User = get_user_model()
 
+# Close codes for a refused handshake. 4003 means the credential itself was
+# refused, so the client must not retry it. 1011 means authentication could
+# not be completed (database or cache unavailable); the client may retry.
+INVALID_TOKEN_CLOSE_CODE = 4003
+AUTH_UNAVAILABLE_CLOSE_CODE = 1011
+_AUTH_UNAVAILABLE = object()
+
+AUTH_PROTOCOL = "fi.auth.v1"
+# Routes whose browser clients send the credential in the subprotocol offer.
+# Matched exactly against the path with root_path removed; the query string is
+# not part of the ASGI path, so query parameters such as test_id and
+# workspace_id still reach the consumer unchanged.
+AUTH_PATHS = {
+    "/ws/connect/",
+    "/ws/falcon-ai/",
+    "/ws/prompt-stream/",
+    "/ws/simulation-updates/",
+}
+# Emitted once per handshake that authenticates with ``?token=``. Carries the
+# path only, never the token.
+QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
+
 
 class JWTAuthMiddleware:
-    """Middleware to authenticate WebSocket connections using JWT from query parameters."""
+    """Authenticate WebSocket connections before dispatching to a consumer."""
 
     def __init__(self, inner):
         self.inner = inner
 
     async def close_connection(self, send, code, reason):
-        """Properly close a WebSocket connection with custom code."""
-        # First, send a proper WebSocket accept to establish the connection
-        await send(
-            {
-                "type": "websocket.accept",
-            }
-        )
+        # A browser can only see our application-specific token rejection code
+        # after acceptance. An unavailable auth check must not open a socket;
+        # browsers surface that handshake failure as an ordinary network drop.
+        if code == INVALID_TOKEN_CLOSE_CODE:
+            await send({"type": "websocket.accept"})
 
-        # Then, send a proper close frame with the custom code
         await send(
             {
                 "type": "websocket.close",
@@ -37,34 +56,78 @@ class JWTAuthMiddleware:
         )
 
     async def __call__(self, scope, receive, send):
-        query_string = parse_qs(scope["query_string"].decode())
-        token = query_string.get("token", [None])[0]
+        protocols = scope.get("subprotocols", [])
+        remainder = scope["path"].removeprefix(scope.get("root_path", ""))
+        path = "/" + remainder.lstrip("/")
+        reply = send
+        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
+            # Browsers require a selected protocol even to receive a 4003 close.
+            async def select_protocol(message):
+                if message["type"] == "websocket.accept":
+                    message = {**message, "subprotocol": AUTH_PROTOCOL}
+                await send(message)
+
+            reply = select_protocol
+            token = None
+            if (
+                len(protocols) == 2
+                and protocols[0] == AUTH_PROTOCOL
+                and protocols[1].startswith("bearer.")
+            ):
+                token = unquote(protocols[1].removeprefix("bearer."))
+        else:
+            # Older clients and routes not yet migrated use the original handshake.
+            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
+            # the migrated paths; removing it is a separate, later change.
+            token = parse_qs(scope["query_string"].decode()).get("token", [""])[0]
+            if token:
+                logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
 
         if token:
             auth_result = await self.get_user_from_token(token)
-            if auth_result is None:
-                await self.close_connection(send, 4003, "Invalid token provided")
+            if auth_result is _AUTH_UNAVAILABLE:
+                await self.close_connection(
+                    reply,
+                    AUTH_UNAVAILABLE_CLOSE_CODE,
+                    "Authentication temporarily unavailable",
+                )
                 return
-
-            user, auth_scope, _token = auth_result
-            scope["user"] = user
-            scope["auth_scope"] = auth_scope
-            scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+            if auth_result is None:
+                await self.close_connection(
+                    reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                )
+                return
         else:
-            await self.close_connection(send, 4003, "Invalid token provided")
+            await self.close_connection(
+                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+            )
             return
 
-        return await self.inner(scope, receive, send)
+        user, auth_scope, _token = auth_result
+        scope["user"] = user
+        scope["auth_scope"] = auth_scope
+        scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        return await self.inner(scope, receive, reply)
 
     @database_sync_to_async
     def get_user_from_token(self, token):
-        """Validates JWT token and retrieves user"""
+        """Validate the token and return ``(user, auth_scope, token)``.
+
+        Returns ``None`` when the credential is refused and ``_AUTH_UNAVAILABLE``
+        when it could not be checked, for example while the database is down.
+        """
         try:
             close_old_connections()
             with connection.cursor():
                 try:
                     user, token, auth_scope = decode_token(token, transport="websocket")
                     return user, auth_scope, token
+                except INFRASTRUCTURE_ERRORS as e:
+                    logger.error(
+                        "websocket_auth_unavailable",
+                        error_type=type(e).__name__,
+                    )
+                    return _AUTH_UNAVAILABLE
                 except Exception as e:
                     logger.warning(
                         "websocket_auth_failed",
@@ -73,11 +136,12 @@ class JWTAuthMiddleware:
                     return None
 
         except Exception as e:
+            # Opening the database connection failed; the token was never checked.
             logger.error(
                 "websocket_auth_error",
                 error_type=type(e).__name__,
             )
-            return None
+            return _AUTH_UNAVAILABLE
         finally:
             # Always ensure connections are closed
             close_old_connections()

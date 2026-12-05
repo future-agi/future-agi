@@ -20,11 +20,17 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
+    parse_filter_list_payload,
 )
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_CHOICES,
+    SIMULATION_FILTER_EXCLUDE,
+)
+from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 
@@ -148,6 +154,8 @@ class TraceSerializer(serializers.ModelSerializer):
 
 
 class CommaSeparatedStringListField(serializers.Field):
+    swagger_empty_input_default = ""
+
     def to_internal_value(self, data):
         if data in (None, ""):
             return []
@@ -213,6 +221,7 @@ class TraceListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListQuerySerializer(StrictInputSerializer):
+    include_skill_links = serializers.BooleanField(required=False)
     sort_params = SortParamListQueryParamField(required=False, default=list)
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
@@ -251,6 +260,16 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
         ),
     )
     interval = serializers.CharField(required=False, allow_blank=True)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        default=SIMULATION_FILTER_EXCLUDE,
+        help_text=(
+            "Controls visibility of marked simulated traces: 'exclude' (default) "
+            "hides simulated traces from Tracing, 'only' shows only simulated "
+            "traces (Simulation view), and 'include' returns both."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -275,10 +294,40 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
             from tracer.services.clickhouse.query_builders.trace_usage import (
                 USAGE_COLUMNS,
             )
+            from tracer.services.clickhouse.runtime_cohorts import (
+                LATENCY_DESC,
+                latency_cohort_token,
+            )
             from tracer.services.clickhouse.v2.query_builders.observe_usage import (
                 usage_column,
             )
 
+            if attrs["sort_params"] == LATENCY_DESC:
+                if (
+                    not attrs.get("project_id")
+                    or any(
+                        attrs.get(k)
+                        for k in (
+                            "project_version_id",
+                            "session_id",
+                            "cursor",
+                            "cursor_mode",
+                        )
+                    )
+                    or parse_filter_list_payload(self.initial_data["sort_params"])
+                    != LATENCY_DESC
+                    or not latency_cohort_token(attrs["sort_params"], attrs["filters"])
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "sort_params": (
+                                "Slowest-first ordering requires a dated Runtime cohort in one project and numbered pages."
+                            )
+                        }
+                    )
+                return validate_cursor_exclusivity(
+                    self, attrs, page_field="page_number"
+                )
             if (
                 not attrs.get("project_id")
                 or attrs.get("project_version_id")
@@ -305,6 +354,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListMetadataSerializer(serializers.Serializer):
+    skill_links_exist = serializers.BooleanField(required=False)
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
@@ -560,6 +610,14 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         required=False, default=30, min_value=1, max_value=500
     )
     remove_simulation_calls = serializers.BooleanField(required=False, default=False)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated calls ('exclude', 'include', or "
+            "'only'). When set, takes precedence over remove_simulation_calls."
+        ),
+    )
     cursor = serializers.CharField(
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
@@ -690,9 +748,35 @@ class TraceVoiceCallDetailQuerySerializer(RunScopeQueryMixin, StrictInputSeriali
         required=False, help_text=_DETAIL_PROJECT_ID_HELP
     )
 
+    expected_span_id = serializers.CharField(
+        required=False,
+        max_length=255,
+        trim_whitespace=False,
+        help_text=(
+            "Optional evaluated span. Requires project_id; the response is "
+            "409 unless this read proves the span belongs to the call's "
+            "single conversation root."
+        ),
+    )
+
+    def validate_expected_span_id(self, value):
+        if not is_span_id(value):
+            raise serializers.ValidationError("Invalid span identifier.")
+        return value
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         self.reject_both(attrs)
+        if "expected_span_id" in attrs and (
+            "project_id" not in attrs
+            or "test_execution_id" in attrs
+            or "call_execution_id" in attrs
+        ):
+            raise serializers.ValidationError(
+                {
+                    "expected_span_id": "Requires an Observe project_id without run scope."
+                }
+            )
         trace_id = attrs.get("trace_id")
         legacy_trace_id = attrs.get("traceId")
         if trace_id is None and legacy_trace_id is None:
@@ -860,6 +944,7 @@ class TraceObserveIndexQuerySerializer(StrictInputSerializer):
 
 
 class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
+    split_by = serializers.ChoiceField(choices=("skill_version",), required=False)
     observe_type = serializers.ChoiceField(
         choices=["trace", "voice"],
         required=False,
@@ -878,9 +963,46 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "exactly as list_voice_calls' remove_simulation_calls does."
         ),
     )
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated traces/calls in graph counts "
+            "('exclude', 'include', or 'only'). Defaults to 'exclude' for "
+            "trace/span graphs and 'include' for voice graphs (preserving "
+            "remove_simulation_calls). Takes precedence over "
+            "remove_simulation_calls when set."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if attrs.get("split_by"):
+            from datetime import timedelta
+
+            from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+            from tracer.services.clickhouse.query_builders.filters import (
+                is_skill_filter,
+            )
+            from tracer.services.clickhouse.skill_graph import METRICS
+
+            window = BaseQueryBuilder.analyze_bounded_datetime_filters(attrs["filters"])
+            if window.end - window.start > timedelta(days=90, microseconds=1):
+                raise serializers.ValidationError(
+                    {"split_by": "Choose a window of at most 90 days."}
+                )
+            config = attrs["req_data_config"]
+            if (
+                attrs.get("observe_type") != "trace"
+                or config.get("type") != "SYSTEM_METRIC"
+                or str(config.get("id", "")).lower() not in METRICS
+                or not any(is_skill_filter(item) for item in attrs["filters"])
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "split_by": "Requires a supported trace system metric and SKILL filter."
+                    }
+                )
         is_voice = attrs.get("observe_type") == "voice"
         if attrs.get("remove_simulation_calls") and not is_voice:
             raise serializers.ValidationError(
@@ -968,9 +1090,9 @@ class UsersQuerySerializer(StrictInputSerializer):
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
     cursor_mode = serializers.BooleanField(required=False, default=False)
+    # Omission retains legacy enrichment; an explicit empty value opts out.
     requested_columns = JSONOrCommaSeparatedStringListField(
         required=False,
-        default=list,
         help_text=(
             "JSON-encoded list of visible Users-table fields. Raw-derived "
             "metrics are hydrated only when explicitly requested."

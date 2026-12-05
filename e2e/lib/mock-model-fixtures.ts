@@ -1,4 +1,5 @@
-import { test as base, expect, request } from '@playwright/test';
+import { expect, request } from '@playwright/test';
+import { test as base } from './skills-screenshot-redaction';
 import { E2E } from './env';
 import { provisionActor, type TestActor } from './provisioning';
 import { authInitScript } from './auth';

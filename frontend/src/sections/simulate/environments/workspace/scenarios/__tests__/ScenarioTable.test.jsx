@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "src/utils/test-utils";
+import { render, screen, fireEvent, within } from "src/utils/test-utils";
 
 import { MOCK_WORLD } from "src/api/simulate-environments/_fixtures/world";
 import { generatedPool } from "src/api/simulate-environments/_fixtures/scenarioPool";
@@ -13,7 +13,6 @@ const renderTable = (props = {}) => {
   render(
     <ScenarioTable
       rows={rows}
-      env={env}
       onEdit={() => {}}
       onRemove={() => {}}
       selectedIds={[]}
@@ -63,6 +62,38 @@ describe("ScenarioTable — pinned checkbox column", () => {
   });
 });
 
+describe("ScenarioTable columns", () => {
+  it("reads select, #, Scenario, Actor, Suites, Sub-goals, Must pass, Recent runs, Brief, Passes when", () => {
+    renderTable();
+    const labels = screen
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent.trim())
+      .filter(Boolean);
+    expect(labels).toEqual([
+      "#",
+      "Scenario",
+      "Actor",
+      "Suites",
+      "Sub-goals",
+      "Must pass",
+      "Recent runs",
+      "Brief",
+      "Passes when",
+    ]);
+    expect(screen.queryByText("Situation")).toBeNull();
+    expect(screen.queryByText("Ideal outcome")).toBeNull();
+  });
+
+  it("scrolls the Scenario column sideways but keeps the group heading put", () => {
+    renderTable({ groups: [{ id: "g1", label: "Group one", rows }] });
+    const cell = screen.getByText(rows[0].name || rows[0].title).closest("td");
+    expect(getComputedStyle(cell).position).not.toBe("sticky");
+    const heading = screen.getByText("Group one").parentElement;
+    expect(getComputedStyle(heading).position).toBe("sticky");
+    expect(getComputedStyle(heading).left).toBe("12px");
+  });
+});
+
 describe("ScenarioTable — hide group", () => {
   it("calls onHideGroup with the section id when the group's eye is clicked", () => {
     const onHideGroup = vi.fn();
@@ -71,7 +102,6 @@ describe("ScenarioTable — hide group", () => {
       <ScenarioTable
         rows={rows}
         groups={groups}
-        env={env}
         onEdit={() => {}}
         onRemove={() => {}}
         onHideGroup={onHideGroup}
@@ -99,19 +129,169 @@ describe("ScenarioTable — opening a row", () => {
 
     onOpen.mockClear();
     fireEvent.click(boxes[1]);
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit scenario" })[0]);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
     expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("opens a focused row with Enter", () => {
     const onOpen = vi.fn();
     renderTable({ rows: served, onOpen });
-    const row = screen.getByRole("row", { name: `Open ${served[0].name || served[0].title}` });
+    const row = screen.getByRole("row", {
+      name: `Open ${served[0].name || served[0].title}`,
+    });
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
     expect(onOpen).toHaveBeenCalledWith(served[0]);
   });
+});
 
+describe("ScenarioTable actors", () => {
+  it("names who else is in a scenario under its summary, as the row resolves them", () => {
+    renderTable({
+      rows: [
+        {
+          ...rows[0],
+          callActors: [{ id: "friend", name: "Rowan", instruction: "" }],
+        },
+        rows[1],
+      ],
+    });
+    expect(screen.getAllByText("With Rowan")).toHaveLength(1);
+    expect(screen.getByText("With Rowan").closest("td")).toHaveTextContent(
+      rows[0].name || rows[0].title,
+    );
+  });
+});
 
+describe("ScenarioTable source chip", () => {
+  const built = {
+    id: "s1",
+    label: "v1",
+    origin: "authoring",
+    createdAt: "2026-11-20T10:00:00Z",
+    createdBy: "Asha Rao",
+  };
 
+  it("marks each row Derived when the build wrote the only scenario version", () => {
+    renderTable({ batch: { version: built, latest: true, only: true } });
+    expect(screen.getAllByText("Derived")).toHaveLength(rows.length);
+  });
+
+  it("leaves the chip out when later versions changed the suite", () => {
+    renderTable({ batch: { version: built, latest: true, only: false } });
+    expect(screen.queryByText("Derived")).toBeNull();
+  });
+
+  it("leaves the chip out on an unsaved addition", () => {
+    renderTable({
+      rows: [{ ...rows[0], draftChange: "added" }, rows[1]],
+      batch: { version: built, latest: true, only: true },
+    });
+    expect(screen.getAllByText("Derived")).toHaveLength(1);
+  });
+});
+
+describe("ScenarioTable batch row", () => {
+  const version = {
+    id: "s1",
+    label: "v1",
+    origin: "authoring",
+    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    createdBy: "Asha Rao",
+  };
+  const groups = [{ id: "g1", label: "Group one", rows }];
+
+  it("names who built the scenarios, the latest chip, the source, when, the version and how many can run", () => {
+    renderTable({
+      groups,
+      total: rows.length,
+      batch: { version, latest: true, only: true },
+    });
+    expect(screen.getByText("Asha Rao built the environment")).toBeVisible();
+    expect(screen.getByText("Latest")).toBeVisible();
+    expect(
+      screen.getByText(
+        `Written from the agent · 2 hours ago · scenarios v1 · all ${rows.length} can run`,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText("Group one")).toBeVisible();
+  });
+
+  it("counts the scenarios that cannot run, and drops the Latest chip on an older version", () => {
+    renderTable({
+      rows: [
+        { ...rows[0], doorProblem: { code: "x", message: "y" } },
+        ...rows.slice(1),
+      ],
+      total: rows.length,
+      batch: { version: { ...version, createdBy: null }, latest: false },
+    });
+    expect(screen.getByText("System built the environment")).toBeVisible();
+    expect(screen.queryByText("Latest")).toBeNull();
+    expect(
+      screen.getByText(`${rows.length - 1} of ${rows.length} can run`, {
+        exact: false,
+      }),
+    ).toBeVisible();
+  });
+
+  it("keeps the toggle beside the title in a head pinned to the left edge", () => {
+    renderTable({
+      groups,
+      total: rows.length,
+      batch: { version, latest: true, only: true },
+    });
+    const head = screen.getByTestId("scenario-batch-head");
+    expect(head).toHaveStyle({ position: "sticky" });
+    expect(
+      within(head).getByRole("button", { name: `Hide ${rows.length}` }),
+    ).toBeVisible();
+  });
+
+  it("counts archived and draft scenarios as ones that cannot run", () => {
+    renderTable({
+      rows: [
+        { ...rows[0], lifecycle: { state: "archived" } },
+        { ...rows[1], lifecycle: { state: "draft" } },
+        { ...rows[2], lifecycle: { state: "active" } },
+      ],
+      total: rows.length,
+      batch: { version, latest: true, only: true },
+    });
+    expect(
+      screen.getByText(`1 of ${rows.length} can run`, { exact: false }),
+    ).toBeVisible();
+  });
+
+  it("hides and shows its rows", () => {
+    renderTable({
+      groups,
+      total: rows.length,
+      batch: { version, latest: true, only: true },
+    });
+    const name = rows[0].name || rows[0].title;
+    fireEvent.click(
+      screen.getByRole("button", { name: `Hide ${rows.length}` }),
+    );
+    expect(screen.queryByText(name)).toBeNull();
+    expect(screen.queryByText("Group one")).toBeNull();
+    const show = screen.getByRole("button", { name: `Show ${rows.length}` });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(show);
+    expect(screen.getByText(name)).toBeVisible();
+  });
+});
+
+describe("scenario row buttons", () => {
+  it("name the scenario they act on", async () => {
+    const { SCENARIOS_COPY } = await import("../scenarios.constants");
+    expect(SCENARIOS_COPY.editNamed("refund_after_cancel")).toBe(
+      "Edit refund_after_cancel",
+    );
+    expect(SCENARIOS_COPY.removeNamed("refund_after_cancel")).toBe(
+      "Remove refund_after_cancel from this environment",
+    );
+  });
 });

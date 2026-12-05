@@ -10,6 +10,8 @@
 #       against a fake registry, and the budget file against the compose
 #       files, release-images.yml and deploy/images.toml (the images page
 #       of the docs site is rendered from it by scripts/docs_site.py)
+#   deploy/tests/test_image_scan.py  scripts/image_scan.py on scanner and
+#       statement fixtures, including report mode and enforce-mode fail-closed
 name: Images CI
 
 on:
@@ -26,9 +28,14 @@ on:
       - "deploy/tests/test_image_*.py"
       - "frontend/nginx.conf"
       - "frontend/security-headers.conf"
+      - "frontend/docker-entrypoint.sh"
+      - "frontend/frontend-healthcheck.sh"
       - "docker-compose*.yml"
       - "scripts/verify-image-contents.sh"
       - "scripts/image_size_budget.*"
+      - "scripts/image_scan.py"
+      - "deploy/release-statements.lock"
+      - "deploy/tests/fixtures/image-scan/**"
       - "scripts/code-executor-base-pin.sh"
       - "deploy/images.toml"
       - "scripts/docs_site.py"
@@ -52,9 +59,14 @@ on:
       - "deploy/tests/test_image_*.py"
       - "frontend/nginx.conf"
       - "frontend/security-headers.conf"
+      - "frontend/docker-entrypoint.sh"
+      - "frontend/frontend-healthcheck.sh"
       - "docker-compose*.yml"
       - "scripts/verify-image-contents.sh"
       - "scripts/image_size_budget.*"
+      - "scripts/image_scan.py"
+      - "deploy/release-statements.lock"
+      - "deploy/tests/fixtures/image-scan/**"
       - "scripts/code-executor-base-pin.sh"
       - "deploy/images.toml"
       - "scripts/docs_site.py"
@@ -86,6 +98,8 @@ jobs:
           python-version: "3.11"
       - name: Image size budget script and budgets
         run: python -m unittest discover -s deploy/tests -p 'test_image_size_budget.py' -v
+      - name: Release image scan report
+        run: python -m unittest discover -s deploy/tests -p 'test_image_scan.py' -v
       - name: Image conventions
         run: |
           python -m pip install --quiet PyYAML==6.0.3

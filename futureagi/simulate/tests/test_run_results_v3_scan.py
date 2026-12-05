@@ -492,20 +492,30 @@ def test_authored_scenarios_match(run, organization, workspace):
         environment,
         "shared",
         use_case="Environment",
-        persona={"accent": "Scottish"},
+        name="Environment shared",
+        persona={"accent": "Scottish", "name": "Older"},
         sub_goals=["older"],
     )
     authored(
         own,
         "shared",
         use_case="Own",
-        persona={"accent": "", "age_group": "adult"},
+        name="Own shared",
+        instruction="Ask for a refund",
+        persona={"accent": "", "age_group": "adult", "name": "Ana"},
         coverage={"overlay": "jailbreak", "task": "refund"},
         sub_goals=["book", {"name": "pay"}],
     )
-    authored(environment, "environment-only", use_case="", sub_goals=None)
-    authored(other, "sibling-only", use_case="Sibling")
-    authored(environment, "newest", use_case="Environment newest")
+    authored(
+        environment,
+        "environment-only",
+        use_case="",
+        name="",
+        persona={"name": 7},
+        sub_goals=None,
+    )
+    authored(other, "sibling-only", use_case="Sibling", name="Sibling")
+    authored(environment, "newest", use_case="Environment newest", instruction="Env")
     authored(own, "newest", use_case="Own", persona=["not", "object"])
     linked_call = call("shared")
     authored(
@@ -513,6 +523,9 @@ def test_authored_scenarios_match(run, organization, workspace):
         "linked",
         call_execution=linked_call,
         use_case="Linked",
+        name="Linked",
+        instruction="Linked situation",
+        persona={"name": ""},
         coverage={"task": "linked task"},
         sub_goals=[],
     )
@@ -654,6 +667,73 @@ def test_rows_keep_the_call_value_shape(run, organization):
         *SCORING_ROW_FIELDS,
     ]
     assert list(row["scores"]) == [eval_id]
+
+
+@pytest.mark.django_db
+def test_scoring_state_matches_the_scoring_projection(run, organization):
+    """The scan reads the scoring columns in its own query, as the ORM projects them."""
+    from simulate.services.scoring_status import scoring_counts
+
+    execution, scenario = run
+    eval_id = _config(
+        execution, organization, "scoring", output_type_normalized="percentage"
+    )
+    now = timezone.now()
+    shapes = [
+        {"call_metadata": {"eval_dispatch_failed": "boom", "csat_status": "pending"}},
+        {"eval_outputs": [{"status": "pending"}]},
+        {"eval_outputs": "text"},
+        {"eval_outputs": {eval_id: "not an object", "other": {"status": "pending"}}},
+        {
+            "eval_outputs": {
+                eval_id: {"status": "completed", "source": "harness", "error": None}
+            }
+        },
+        {"conversation_metrics_data": {"csat_score": "7.5"}},
+        {"conversation_metrics_data": {"csat_score": 8}},
+        {"conversation_metrics_data": {"csat_score": None}},
+        {"conversation_metrics_data": {}},
+        {"overall_score": 0.25, "completed_at": now - timedelta(hours=2)},
+        {"overall_score": None, "ended_at": now - timedelta(minutes=5)},
+        {"status": "analyzing", "call_metadata": {"eval_started": True}},
+        {"status": "failed", "eval_outputs": {eval_id: {"status": "pending"}}},
+    ]
+    for fields in shapes:
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            **{"status": "completed", **fields},
+        )
+    columns = [{"id": eval_id}]
+    _assert_parity(execution, columns)
+    scanned = scan_call_values(execution, columns)
+    for rows in (scanned, _orm_rows(execution, columns, "-started_at")):
+        assert {row["id"] for row in rows} == {row["id"] for row in scanned}
+    counts = [
+        scoring_counts(
+            rows,
+            visible_ids=[eval_id],
+            runnable_ids=[eval_id],
+            run_status=execution.status,
+            now=now,
+        )
+        for rows in (scanned, _orm_rows(execution, columns, "-started_at"))
+    ]
+    assert counts[0] == counts[1]
+    assert sum(counts[0].values()) == len(shapes)
+
+
+@pytest.mark.django_db
+def test_scan_reads_the_scoring_state_without_a_second_query(run, organization):
+    execution, scenario = run
+    CallExecution.objects.create(
+        test_execution=execution, scenario=scenario, status="completed"
+    )
+    with CaptureQueriesContext(connection) as scoring:
+        scan_call_values(execution, [])
+    with CaptureQueriesContext(connection) as without:
+        scan_call_values(execution, [], scoring=False)
+    assert len(scoring) == len(without)
 
 
 def _page(execution, query, monkeypatch=None, scan=True):
@@ -957,8 +1037,8 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
     # Unconfigured keys, scored natively and judged as harness checks.
     columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
     entries = _corpus_entries(output_type)
-    calls: list[tuple[str, Any, Any]] = [
-        ("completed", None, outputs)
+    calls: list[tuple[str, Any, Any, str | None]] = [
+        ("completed", None, outputs, None)
         for outputs in (None, {}, [], "text", [eval_ids[0]], eval_ids[0], 3)
     ]
     for index, entry in enumerate(entries):
@@ -966,16 +1046,38 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
         # Shifted entries mix verdicts across keys within a call.
         outputs["native"] = entries[(index * 7 + 3) % len(entries)]
         outputs["loose"] = entries[(index * 11 + 5) % len(entries)]
-        calls.append(("completed", None, outputs))
-    # The lifecycle and harness outcome around a sample of the entries.
+        calls.append(("completed", None, outputs, None))
+    # The lifecycle and harness outcome around a sample of the entries, with and without the receipt's failure
+    # domain: an errored trial the agent failed counts as failed, any other errored trial as an error.
     lifecycle = itertools.product(
-        ["completed", "failed", "pending", "queued", "ongoing", "analyzing", "x"],
-        [None, "failed", " Passed", "passed", "error", "unknown", 1],
+        [
+            "completed",
+            "failed",
+            "cancelled",
+            "pending",
+            "queued",
+            "ongoing",
+            "analyzing",
+            "x",
+        ],
+        [
+            None,
+            "failed",
+            " Passed",
+            "passed",
+            "error",
+            "errored",
+            "unknown",
+            1,
+            "no_score",
+            "skipped",
+        ],
+        [None, "agent", "environment"],
     )
-    for index, (status, harness_status) in enumerate(lifecycle):
+    for index, (status, harness_status, domain) in enumerate(lifecycle):
         outputs = {key: entries[index * 13 % len(entries)] for key in eval_ids[:3]}
         outputs["native"] = entries[index * 17 % len(entries)]
-        calls.append((status, harness_status, outputs))
+        calls.append((status, harness_status, outputs, domain))
     started = timezone.now()
     CallExecution.objects.bulk_create(
         CallExecution(
@@ -983,15 +1085,50 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             scenario=scenario,
             status=status,
             started_at=started - timedelta(seconds=index // 2),
-            call_metadata={"harness_outcome_status": harness_status},
+            call_metadata={
+                "harness_outcome_status": harness_status,
+                **(
+                    {"hosted_harness_receipt": {"failure": {"domain": domain}}}
+                    if domain
+                    else {}
+                ),
+            },
             eval_outputs=outputs,
         )
-        for index, (status, harness_status, outputs) in enumerate(calls)
+        for index, (status, harness_status, outputs, domain) in enumerate(calls)
     )
     _assert_identical(
         scan_call_values(execution, columns, "-started_at"),
         _orm_rows(execution, columns, "-started_at"),
     )
+
+
+@pytest.mark.django_db
+def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organization):
+    # The receipt says no eval decided, and the configured evals' verdicts are
+    # undecided (NULL in SQL): no eval passed, so the call reads no_score on
+    # both paths, not inconclusive. These are the corpus entries the sampled
+    # lifecycle call above puts on such a call.
+    execution, scenario = run
+    eval_ids = [
+        _config(execution, organization, name, **dict(template))
+        for name, template in CORPUS_SPECS
+    ]
+    columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
+    entries = _corpus_entries("pass/fail")
+    outputs = dict.fromkeys(eval_ids[:3], entries[312])
+    outputs["native"] = entries[408]
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        call_metadata={"harness_outcome_status": "no_score"},
+        eval_outputs=outputs,
+    )
+
+    scanned = scan_call_values(execution, columns, "-started_at")
+    _assert_identical(scanned, _orm_rows(execution, columns, "-started_at"))
+    assert [row["result_outcome"] for row in scanned] == ["no_score"]
 
 
 ORDERING_CHOICES = list(RunCallsV3QuerySerializer().fields["ordering"].choices)
@@ -1169,3 +1306,45 @@ def test_soft_deleted_calls_are_left_out_like_the_sql_read_model(
         )
         status_facet = _facets(scanned["execution_rows"], execution)["status"]
         assert sum(facet["count"] for facet in status_facet) == len(live_ids)
+
+
+@pytest.mark.django_db
+def test_a_worker_s_own_failed_check_never_fails_the_call_on_either_read(run):
+    execution, scenario = run
+    checks = {
+        "task": {
+            "kind": "checkpoint",
+            "name": "task",
+            "output": "Passed",
+            "status": "completed",
+            "source": "harness",
+            "output_type": "Pass/Fail",
+        },
+        "worker": {
+            "kind": "checkpoint",
+            "name": "worker check",
+            "output": "Failed",
+            "status": "completed",
+            "source": "harness",
+            "output_type": "Pass/Fail",
+            "subject": "worker:order_lookup",
+        },
+    }
+    for harness_status in ("passed", None):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            started_at=timezone.now(),
+            call_metadata={"harness_outcome_status": harness_status}
+            if harness_status
+            else {},
+            eval_outputs=checks,
+        )
+    columns: list[dict[str, str]] = []
+    scanned = scan_call_values(execution, columns, "-started_at")
+    assert [row["result_outcome"] for row in scanned] == ["passed", "passed"]
+    assert sorted(
+        row["result_outcome"] for row in _orm_rows(execution, columns, None)
+    ) == ["passed", "passed"]
+    _assert_parity(execution, columns)

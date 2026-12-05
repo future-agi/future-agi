@@ -67,6 +67,8 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
+        # Text of the last turn alone; ``partial_content`` joins all turns.
+        self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
 
@@ -127,13 +129,23 @@ class AgentLoop:
 
     @database_sync_to_async
     def _load_memories(self):
-        """Load workspace memories for the prompt builder."""
+        """Load workspace memories for the prompt builder.
+
+        Memories belong to one workspace. None are loaded without a workspace
+        or when the user cannot access it.
+        """
         from ee.falcon_ai.models import FalconMemory
 
+        user = self.tool_context.user
+        workspace = self.tool_context.workspace
         try:
-            memories = FalconMemory.objects.filter(
+            if user is None or workspace is None:
+                return []
+            if not user.can_access_workspace(workspace):
+                return []
+            memories = FalconMemory.no_workspace_objects.filter(
                 organization=self.tool_context.organization,
-                workspace=self.tool_context.workspace,
+                workspace=workspace,
             ).values("key", "value")[:20]
             return list(memories)
         except Exception:
@@ -169,15 +181,20 @@ class AgentLoop:
         skill=None,
         system_prompt_override=None,
         tools_override=None,
+        raise_on_stream_error: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
+            raise_on_stream_error: Evaluation callers propagate failures instead of
+                returning partial content. Chat keeps its error callback behavior.
             tools_override: If provided, replaces the mode-detected tools list.
                 Used by AgentEvaluator to restrict available tools.
         """
+
+        self.tool_context.require_foreground_execution()
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
@@ -263,7 +280,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "Default"
+                else "No workspace"
             )
             user_email = self.tool_context.user.email
 
@@ -292,10 +309,11 @@ class AgentLoop:
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
-        self.conversation, history_messages = (
-            await self.context_manager.compact_if_needed(
-                self.conversation, history_messages, self.llm_client
-            )
+        (
+            self.conversation,
+            history_messages,
+        ) = await self.context_manager.compact_if_needed(
+            self.conversation, history_messages, self.llm_client
         )
 
         # 4. Build messages with context management
@@ -325,6 +343,7 @@ class AgentLoop:
         tool_call_counter = 0
         consecutive_errors = 0
 
+        finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
             # Force wrap-up when approaching the limit
             # Token-budget-based warning — more natural than iteration count
@@ -368,6 +387,7 @@ class AgentLoop:
             # Stream LLM response with retry
             tool_calls_accumulator = {}
             current_content = ""
+            self.final_turn_content = ""
             finish_reason = None
 
             # Debug: log message structure for eval debugging
@@ -457,6 +477,8 @@ class AgentLoop:
             except ManagedServiceError:
                 raise
             except Exception as e:
+                if raise_on_stream_error:
+                    raise
                 error_detail = str(e)
                 # Extract response body from httpx errors for debugging
                 if hasattr(e, "response") and e.response is not None:
@@ -482,6 +504,7 @@ class AgentLoop:
 
             full_content += current_content
             self.partial_content = full_content
+            self.final_turn_content = current_content
             self.partial_tool_calls = all_tool_calls_log
 
             # If LLM returned nothing (no text and no tool calls), break to prevent empty iterations
@@ -804,6 +827,7 @@ class AgentLoop:
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
             "title": title,
+            "finish_reason": finish_reason,
         }
 
     async def _maybe_generate_title(
@@ -1018,29 +1042,21 @@ class AgentLoop:
                 "action_label": "Go to prompts",
                 "path_prefix": "/dashboard/workbench/",
             },
-            "create_scenario": {
-                "title": "Scenario created",
-                "action_label": "Go to scenario",
-                "path_prefix": "/dashboard/simulate/scenarios/",
-                "detail_path": "/dashboard/simulate/scenarios/{id}",
-            },
             "create_agent": {
                 "title": "Agent definition created",
                 "action_label": "Go to agent definition",
                 "path_prefix": "/dashboard/simulate/agent-definitions/",
                 "detail_path": "/dashboard/simulate/agent-definitions/{id}",
             },
-            "create_agent_version": {
-                "title": "Agent version created",
-                "action_label": "Go to agent",
-                "path_prefix": "/dashboard/agents/",
-                "detail_path": "/dashboard/agents/playground/{id}",
+            "create_environment_build": {
+                "title": "Environment build started",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
-            "create_simulation_test": {
-                "title": "Run test created",
-                "action_label": "Go to test",
-                "path_prefix": "/dashboard/simulate/test/",
-                "detail_path": "/dashboard/simulate/test/{id}",
+            "create_environment_agent_version": {
+                "title": "Agent version created",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
             # Dashboards are routed at /dashboard/dashboards/:dashboardId, a
             # sibling of observe rather than a child of it (see

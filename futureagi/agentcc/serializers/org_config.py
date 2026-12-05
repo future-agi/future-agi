@@ -1,11 +1,19 @@
 from rest_framework import serializers
 
+from agentcc.guardrail_settings import (
+    normalize_guardrail_settings,
+    normalize_saved_guardrail_settings,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
     normalize_cache_config,
     normalize_cost_tracking_config,
+)
+from agentcc.services.outbound_settings import (
+    alerting_settings_error,
+    guardrail_settings_error,
 )
 
 
@@ -16,6 +24,11 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("cost_tracking")
         )
         data["cache"] = normalize_cache_config(data.get("cache"))
+        # Legacy aliases must not survive hydration: UI edits use canonical keys.
+        # Saved versions are read, never refused, so every version stays loadable.
+        data["guardrails"] = normalize_saved_guardrail_settings(
+            data.get("guardrails") or {}
+        )
         return data
 
     class Meta:
@@ -83,7 +96,13 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_guardrails(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("guardrails must be a JSON object")
-        return value
+        lookups = self.context.get("lookups")
+        if reason := guardrail_settings_error(value, lookups=lookups):
+            raise serializers.ValidationError(reason)
+        try:
+            return normalize_guardrail_settings(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
 
     def validate_routing(self, value):
         if not isinstance(value, dict):
@@ -162,6 +181,9 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
+        lookups = self.context.get("lookups")
+        if reason := alerting_settings_error(value, lookups=lookups):
+            raise serializers.ValidationError(reason)
         return value
 
     def validate_privacy(self, value):

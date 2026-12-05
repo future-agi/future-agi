@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { Stack, Typography } from "@mui/material";
-import { VersionBadge } from "../EnvVersionPin";
+import { VersionBadge } from "../versions/VersionBadge";
 import { AGENT_VERSIONS_COPY as COPY } from "../workspace.constants";
 
 const PREFLIGHT_ROLES = {
@@ -21,7 +21,14 @@ export function PreflightReport({ report }) {
   const checks = Array.isArray(report.checks) ? report.checks : [];
   const missing = Array.isArray(report.missing) ? report.missing : [];
   const invalid = Array.isArray(report.invalid) ? report.invalid : [];
-  if (!checks.length && !missing.length && !invalid.length && !report.error)
+  const unverified = Array.isArray(report.unverified) ? report.unverified : [];
+  if (
+    !checks.length &&
+    !missing.length &&
+    !invalid.length &&
+    !unverified.length &&
+    !report.error
+  )
     return null;
   const line = (text, color = "text.secondary") => (
     <Typography sx={{ typography: "s3", color }}>{text}</Typography>
@@ -33,7 +40,8 @@ export function PreflightReport({ report }) {
           key={check.id || check.label}
           sx={{
             typography: "s3",
-            color: check.status === "failed" ? "status.danger.fg" : "text.secondary",
+            color:
+              check.status === "failed" ? "status.danger.fg" : "text.secondary",
           }}
         >
           {`${check.label}: ${COPY.checks[check.status] || check.status}`}
@@ -42,6 +50,8 @@ export function PreflightReport({ report }) {
       ))}
       {missing.length > 0 && line(COPY.missing(missing), "status.danger.fg")}
       {invalid.length > 0 && line(COPY.invalid(invalid), "status.danger.fg")}
+      {unverified.length > 0 &&
+        line(COPY.unverified(unverified), "status.danger.fg")}
       {report.error && line(COPY.checkError(report.error), "status.danger.fg")}
     </Stack>
   );

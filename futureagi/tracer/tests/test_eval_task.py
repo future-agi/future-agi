@@ -10,6 +10,7 @@ import uuid
 import pytest
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -782,6 +783,65 @@ class TestEvalTaskDeleteAPI:
         other_logger.refresh_from_db()
         assert other_logger.deleted is False
 
+    def test_bulk_delete_leaves_another_organization_task_results(
+        self, auth_client, user, project, eval_task, trace, observation_span
+    ):
+        """Ids from another organization in the same request change nothing."""
+        other_org = Organization.objects.create(name="Other bulk delete org")
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other bulk delete workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        other_project = Project.no_workspace_objects.create(
+            name="Other bulk delete project",
+            organization=other_org,
+            workspace=other_workspace,
+            model_type=project.model_type,
+            trace_type="observe",
+        )
+        other_task = EvalTask.no_workspace_objects.create(
+            project=other_project,
+            name="Other organization task",
+            status=EvalTaskStatus.COMPLETED,
+        )
+        other_task_logger = EvalTaskLogger.objects.create(
+            eval_task=other_task,
+            status=EvalTaskStatus.COMPLETED,
+        )
+        # The result row is matched on its task id alone.
+        other_result = EvalLogger.objects.create(
+            trace=trace,
+            observation_span=observation_span,
+            eval_task_id=str(other_task.id),
+        )
+        own_result = EvalLogger.objects.create(
+            trace=trace,
+            observation_span=observation_span,
+            eval_task_id=str(eval_task.id),
+        )
+
+        response = auth_client.post(
+            "/tracer/eval-task/mark_eval_tasks_deleted/",
+            {"eval_task_ids": [str(eval_task.id), str(other_task.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        own_result = EvalLogger.all_objects.get(id=own_result.id)
+        assert own_result.deleted is True
+
+        other_task = EvalTask.all_objects.get(id=other_task.id)
+        assert other_task.deleted is False
+        assert other_task.status == EvalTaskStatus.COMPLETED
+        other_task_logger = EvalTaskLogger.all_objects.get(id=other_task_logger.id)
+        assert other_task_logger.deleted is False
+        other_result = EvalLogger.all_objects.get(id=other_result.id)
+        assert other_result.deleted is False
+        assert other_result.deleted_at is None
+
     def test_bulk_delete_rejects_running_tasks(self, auth_client, project):
         """Running tasks cannot be bulk-deleted; they must be paused first."""
         running_task = EvalTask.objects.create(
@@ -1012,6 +1072,23 @@ class TestEvalTaskGetDetailsAPI:
         )
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
+    def test_get_details_ignores_extra_query_parameters(
+        self, auth_client, eval_task, custom_eval_config
+    ):
+        """Cache-busting parameters must not turn a valid read into a 400."""
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/",
+            {"eval_id": str(eval_task.id), "_": "1731489000000", "v": "2"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["name"] == eval_task.name
+
+    def test_get_details_still_rejects_a_non_uuid_eval_id(self, auth_client):
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": "not-a-uuid"}
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
     def test_get_details_success(self, auth_client, eval_task, custom_eval_config):
         """Get details for an eval task."""
         # NOTE: API uses 'eval_id', not 'eval_task_id'
@@ -1022,6 +1099,13 @@ class TestEvalTaskGetDetailsAPI:
         assert response.status_code == status.HTTP_200_OK
         data = get_result(response)
         assert data["name"] == eval_task.name
+
+        from tracer.serializers.eval_task import EvalTaskDetailsResponseSerializer
+
+        contract = EvalTaskDetailsResponseSerializer(data=response.json())
+        assert contract.is_valid(), contract.errors
+        assert "sampling_policy" in data
+        assert "count" not in response.json() and "results" not in response.json()
 
     def test_get_details_internal_error_is_sanitized(
         self, auth_client, eval_task, monkeypatch

@@ -13,6 +13,11 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
 import ImaginePane from "./ImaginePane";
+import ToolCheckWarningNote from "./ToolCheckWarningNote";
+import {
+  DEBUG_FAILURES_REFUSALS,
+  debugFailuresRefusalReason,
+} from "src/sections/test-detail/debugFailuresRule";
 
 /**
  * Fix my agent — the Debug-failures drawer.
@@ -26,19 +31,22 @@ import ImaginePane from "./ImaginePane";
  * close-X — so this content deliberately does NOT add its own, or the two would
  * stack in the same corner.
  */
-// The API refuses a run whose calls are still in flight; anything else is a
-// generic failure — raw backend text is not user copy.
+// The API refuses a run with calls that have not finished, or one too small or
+// with nothing failed; anything else is a generic failure — raw backend text is
+// not user copy.
 function refusalMessage(error) {
-  return error?.code === "execution_not_completed"
-    ? "Diagnosis is available once every call in this run finishes."
-    : null;
+  return debugFailuresRefusalReason(error?.code);
 }
 
 export default function FixMyAgentDrawer({
   open,
   onClose,
+  envId,
   executionId,
+  canRegrade = false,
   stats,
+  blockedReason,
+  diagnosisOnly = false,
   onLaunch,
   onViewCalls,
 }) {
@@ -46,8 +54,16 @@ export default function FixMyAgentDrawer({
   const { analysis, isLoading, request, isRequesting, requestError } =
     useDebugAnalysis(open ? executionId : null);
 
-  // The first open of a finished run queues its diagnosis; later opens read it.
+  // Every open starts from the run as it is now. The drawer stays mounted while
+  // closed, so without this a reopen would send no request and keep showing the
+  // last refusal. The new request replaces the old error. Declared before the
+  // request effect so both run in the same commit, in this order.
   const requested = useRef(null);
+  useEffect(() => {
+    if (open) requested.current = null;
+  }, [open, executionId]);
+
+  // An open of an unanalyzed run queues its diagnosis; an analyzed one is read.
   useEffect(() => {
     if (!open || isLoading || analysis.status !== "not_requested") return;
     if (requested.current === executionId) return;
@@ -69,35 +85,54 @@ export default function FixMyAgentDrawer({
   );
 
   // A refused request (e.g. calls still running) must read as an error, never an
-  // endless loader.
+  // endless loader. The rule's refusals hold until the run changes, so they read
+  // as a reason with no retry. A retry of a failed diagnosis can fail too: its
+  // error replaces the old failure, or Try again would look like it did nothing.
   const view = useMemo(() => {
     const base =
-      requestError && analysis.status === "not_requested"
+      requestError &&
+      (analysis.status === "not_requested" || analysis.status === "failed")
         ? {
             ...analysis,
             status: "failed",
             errorMessage: refusalMessage(requestError),
+            refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
           }
         : analysis;
-    return withCallContext(base, citedCalls);
-  }, [analysis, requestError, citedCalls]);
+    // A failed diagnosis of a run the rule blocks is not read again, so a retry
+    // would do nothing: the rule's reason is the next step instead.
+    const retryBlockedBy =
+      base.status === "failed" && !base.refused ? blockedReason || null : null;
+    return withCallContext({ ...base, retryBlockedBy }, citedCalls);
+  }, [analysis, requestError, citedCalls, blockedReason]);
 
   // Once diagnosed, the header counts what the diagnosis counts, so they agree.
   // Before that only the run's failing count shows: it holds errored calls, which
   // the run's measured count leaves out, so the two can read as "19 of 18".
-  const failing = view.summary?.brokenCalls ?? stats?.failed ?? 0;
+  // Before diagnosis, use the authoritative KPI count. `stats.failed` also
+  // includes hosted environment errors and can double-count one failure.
+  const failing = view.summary?.brokenCalls ?? stats?.failingCalls ?? 0;
   const countLine = view.summary
     ? `${failing} failing of ${view.summary.measuredCalls} measured`
     : `${failing} failing`;
 
   // The primary path out of the diagnosis: start a fix from this run. Shown once
   // the diagnosis has finished, to orgs that have Fix my agent switched on.
+  // For hosted/non-code agents (Vapi, Retell, endpoint), hide Run Epoch and show
+  // the diagnosis-only note instead.
   const { allowed: fixAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const canLaunch =
+    !diagnosisOnly &&
     fixAllowed &&
     tab === "diagnosis" &&
     view.status === "completed" &&
     view.goals.length + view.oneOffs.length > 0;
+  const showScoringWarning =
+    tab === "diagnosis" &&
+    view.status === "completed" &&
+    Boolean(view.scoringWarning);
+  const showDiagnosisOnlyNote =
+    diagnosisOnly && tab === "diagnosis" && view.status === "completed";
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 570 }}>
@@ -144,7 +179,12 @@ export default function FixMyAgentDrawer({
         <CustomTabs
           value={tab}
           onChange={(_, v) => setTab(v)}
-          sx={{ boxShadow: "none", borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}
+          sx={{
+            boxShadow: "none",
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
         >
           <Tab
             value="diagnosis"
@@ -172,8 +212,9 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {canLaunch && (
-          <Box
+        {(showScoringWarning || canLaunch || showDiagnosisOnlyNote) && (
+          <Stack
+            spacing={1.25}
             sx={{
               px: 2.5,
               py: 2,
@@ -182,17 +223,48 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
-            {/* Fix my agent: opens the launch form for this run. */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={onLaunch}
-              startIcon={<Iconify icon="solar:magic-stick-3-bold" width={16} />}
-            >
-              Improve
-            </Button>
-          </Box>
+            {showScoringWarning && (
+              <ToolCheckWarningNote
+                envId={envId}
+                executionId={executionId}
+                warning={view.scoringWarning}
+                canRegrade={canRegrade}
+                onViewCalls={onViewCalls}
+                onRegraded={onClose}
+              />
+            )}
+            {showDiagnosisOnlyNote ? (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={1}
+                data-testid="diagnosis-only-note"
+              >
+                <Iconify
+                  icon="solar:info-circle-linear"
+                  width={16}
+                  sx={{ color: "text.secondary", flexShrink: 0 }}
+                />
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  Diagnosis only — this agent runs outside Future AGI. Apply
+                  changes where it is hosted.
+                </Typography>
+              </Stack>
+            ) : canLaunch ? (
+              /* Fix my agent: opens the launch form for this run. */
+              <Button
+                fullWidth
+                variant="contained"
+                color="primary"
+                onClick={onLaunch}
+                startIcon={
+                  <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                }
+              >
+                Run Epoch
+              </Button>
+            ) : null}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -202,10 +274,17 @@ export default function FixMyAgentDrawer({
 FixMyAgentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  envId: PropTypes.string,
   executionId: PropTypes.string,
+  canRegrade: PropTypes.bool,
   stats: PropTypes.shape({
     failed: PropTypes.number,
+    failingCalls: PropTypes.number,
   }),
+  // Why the rule blocks a new diagnosis of this run, or null.
+  blockedReason: PropTypes.string,
+  // Hosted/non-code agents (Vapi, Retell, endpoint) show diagnosis only, never Run Epoch.
+  diagnosisOnly: PropTypes.bool,
   onLaunch: PropTypes.func,
   onViewCalls: PropTypes.func,
 };

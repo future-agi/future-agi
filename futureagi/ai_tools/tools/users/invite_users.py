@@ -6,7 +6,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, markdown_table, section
+from ai_tools.formatting import markdown_table, section
 from ai_tools.registry import register_tool
 
 
@@ -48,21 +48,22 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
         from accounts.utils import generate_password
-        from tfc.constants.roles import RoleMapping, RolePermissions
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import RoleMapping
+        from tfc.permissions.utils import can_invite_at_level
 
         org = context.organization
         inviter = context.user
 
-        # Permission check: only Owner/Admin/Member can invite
-        if inviter.organization_role not in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-            OrganizationRoles.MEMBER,
-        ]:
+        if not is_organization_admin(inviter, org):
             return ToolResult.error(
                 "You do not have permission to invite users. "
-                "Only Owner, Admin, or Member roles can invite.",
+                "Only Owner or Admin roles can invite.",
                 error_code="PERMISSION_DENIED",
             )
 
@@ -109,6 +110,14 @@ class InviteUsersTool(BaseTool):
 
         role = params.role
         if role in [r.value for r in organization_level_roles]:
+            # An invite grants at most the inviter's own organization level.
+            if not can_invite_at_level(
+                membership_level(inviter, org), Level.STRING_TO_LEVEL[role]
+            ):
+                return ToolResult.error(
+                    "You can't invite someone with a role above your own.",
+                    error_code="PERMISSION_DENIED",
+                )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
             workspace_role = role

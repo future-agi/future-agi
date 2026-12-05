@@ -19,12 +19,17 @@ from accounts.models.workspace import Workspace
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
+    CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessSecret,
+    Scenarios,
+    TestExecution,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.models.run_test import RunTest
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HarnessJobCreateSerializer,
@@ -35,14 +40,24 @@ from simulate.services.harness_agent_versions import (
     CreationCheck,
     SubmittedCredentials,
     agent_version_secret_ref,
+    align_repo_agent_type,
+    create_agent_version,
     ensure_environment_agent,
     submitted_credentials,
 )
 from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
-from simulate.services.harness_provider import serialize_job
+from simulate.services.harness_provider import _environment_agent_maker, serialize_job
 from simulate.services.harness_versioning import run_warnings
-from simulate.services.hosted_harness import canonical_digest, create_hosted_job
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    canonical_digest,
+    create_hosted_job,
+    provision_scenarios,
+    register_attempt,
+)
 from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+from simulate.tests.test_harness_amend_archive import NAMES, _key
+from simulate.tests.test_harness_connected_versions import _connect
 from simulate.tests.test_harness_provider import _v1_payload
 from tfc.telemetry.middleware import _mask_sensitive
 
@@ -82,7 +97,7 @@ def gates():
 
         on("simulate.services.harness_provider._validate_known_hosted_egress")
         on(
-            "simulate.services.harness_agent_changes.validate_public_github_source",
+            "simulate.services.harness_agent_changes.validate_github_source",
             return_value=None,
         )
         on("simulate.services.harness_provider._validate_phone_connectivity")
@@ -515,7 +530,7 @@ class TestRequestedAgent:
         assert job.agent_version.agent_definition_id == definition_id
         assert "requested_agent_definition_id" not in job.payload["metadata"]
 
-    def test_a_customer_agent_is_not_bound_yet(
+    def test_a_customer_agent_is_bound_and_left_untouched(
         self, client, user, workspace, gates, caplog
     ):
         customer = AgentDefinition.no_workspace_objects.create(
@@ -542,11 +557,11 @@ class TestRequestedAgent:
         with caplog.at_level(logging.INFO):
             job = _job(_post(client, workspace, body))
 
-        assert job.agent_version.agent_definition_id != customer.id
+        assert job.agent_version.agent_definition_id == customer.id
         metadata = job.payload["metadata"]
-        assert metadata["requested_agent_definition_id"] == str(customer.id)
-        assert metadata["agent_definition_id"] != str(customer.id)
-        assert "reason=connected_unavailable" in caplog.text
+        assert metadata["agent_definition_id"] == str(customer.id)
+        assert metadata["agent_definition_owner"] == "connected"
+        assert "harness_environment_agent_bound" in caplog.text
         customer.refresh_from_db()
         assert (customer.description, customer.assistant_id) == ("theirs", "asst-1")
         assert before == list(
@@ -666,6 +681,32 @@ class TestRefusals:
         assert not _definitions(user.organization).exists()
         assert not ProviderCredentials.objects.exists()
 
+    def test_credential_reentry_during_environment_agent_save_is_a_422(
+        self, client, user, workspace, gates
+    ):
+        from simulate.services import agent_definition
+        from simulate.services.agent_definition import CredentialsNeedReentry
+
+        # The environment agent's identifiers are saved through the voice writer;
+        # its refusal is the caller's 422, never the scheduler's 503.
+        with patch.object(
+            agent_definition,
+            "sync_provider_credentials",
+            side_effect=CredentialsNeedReentry(
+                "Enter the API key again to change the provider or assistant.",
+                "credential_destination_changed",
+            ),
+        ):
+            response = _post(client, workspace, _vapi())
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "credentials_need_reentry"
+        assert response.json()["message"] == (
+            "Enter the API key again to change the provider or assistant."
+        )
+        assert not HostedHarnessJob.no_workspace_objects.exists()
+        assert not _definitions(user.organization).exists()
+
     def test_a_failure_inside_the_creation_rolls_back_the_job(
         self, client, user, workspace, gates, caplog
     ):
@@ -716,6 +757,7 @@ class TestRefusals:
 
         report = _side(job.agent_version_id).preflight_report
         assert report["source_scan"] == {
+            "api_keys": [],
             "detected_connectors": [],
             "required_files": [],
             "scanned_files": 0,
@@ -908,18 +950,130 @@ class TestSandboxProvider:
             assert not any(
                 ref["key"].startswith("harness-agent-version:") for ref in refs.values()
             )
-            assert (
-                PlatformSecretResolver().resolve(
-                    SimpleNamespace(
-                        organization=user.organization,
-                        organization_id=user.organization_id,
-                        agent_version_id=None,
-                        environment_id=None,
-                        payload={"agent": {"secret_refs": refs}},
-                    )
+        # The created job's values stay stored for its run.
+        created_refs = submit.call_args.args[0]["secret_refs"]
+        assert (
+            PlatformSecretResolver().resolve(
+                SimpleNamespace(
+                    organization=user.organization,
+                    organization_id=user.organization_id,
+                    workspace=workspace,
+                    agent_version_id=None,
+                    environment_id=None,
+                    payload={"agent": {"secret_refs": created_refs}},
                 )
-                == VALUES
             )
+            == VALUES
+        )
+        # A check's values were for that check only: none of them is kept.
+        checked_keys = [
+            ref["key"] for ref in preflight.call_args.args[0]["secret_refs"].values()
+        ]
+        assert not HostedHarnessSecret.all_objects.filter(
+            name__in=checked_keys
+        ).exists()
+
+    def test_a_check_alone_stores_no_values(self, client, user, workspace, settings):
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ) as preflight,
+            patch(
+                "simulate.services.harness_provider._sandbox_preflight_body",
+                return_value={},
+            ),
+        ):
+            checked = client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert checked.status_code == 200
+        # The sandbox server received refs for the submitted values...
+        assert set(preflight.call_args.args[0]["secret_refs"]) == set(VALUES)
+        # ...and no vault row is left once the check answered.
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_check_that_fails_part_way_keeps_no_values(
+        self, client, user, workspace, settings
+    ):
+        from simulate.services import harness_credentials
+
+        settings.HARNESS_PROVIDER = "sandbox"
+        before = HostedHarnessSecret.all_objects.filter(
+            organization=user.organization
+        ).count()
+        real_create = HostedHarnessSecret.objects.create
+        calls = []
+
+        def fail_on_second(**fields):
+            calls.append(fields["name"])
+            if len(calls) == 2:
+                raise RuntimeError("storage failed part way")
+            return real_create(**fields)
+
+        with (
+            patch.object(
+                harness_credentials.HostedHarnessSecret.objects,
+                "create",
+                side_effect=fail_on_second,
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+                return_value={},
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            client.post(
+                PREFLIGHT_URL,
+                _body(values=VALUES),
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert len(calls) == 2
+        assert (
+            HostedHarnessSecret.all_objects.filter(
+                organization=user.organization
+            ).count()
+            == before
+        )
+
+    def test_a_job_that_cannot_be_recorded_is_cancelled(
+        self, client, user, workspace, settings
+    ):
+        settings.HARNESS_PROVIDER = "sandbox"
+        with (
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+                return_value={"job_id": "unrecorded-job"},
+            ),
+            patch(
+                "simulate.services.harness_sandbox.HarnessSandboxClient.cancel",
+                return_value={},
+            ) as cancel,
+            patch(
+                "simulate.services.harness_credentials.save_environment_credentials",
+                side_effect=RuntimeError("record failed"),
+            ),
+        ):
+            created = _post(client, workspace, _body(values=VALUES))
+
+        assert created.status_code == 503
+        assert b"cancelled" in created.content
+        cancel.assert_called_once_with("unrecorded-job")
 
 
 class TestSecretHygiene:
@@ -939,3 +1093,1108 @@ class TestSecretHygiene:
             user.organization, {}, {"VAPI_API_KEY": "val-vapi-1", "DB_URL": "val-db-1"}
         )
         _no_values(repr(submitted))
+
+
+class TestConnectedAgentCreationCheck:
+    CHECKED = CreationCheck(report={"checked": True}, required_variable_names=["DB"])
+
+    @pytest.fixture
+    def maker(self, monkeypatch):
+        calls = SimpleNamespace(asked=[], made=[])
+
+        def check(*args):
+            calls.asked.append(args)
+            return self.CHECKED
+
+        def ensure(_job, **kwargs):
+            calls.made.append(kwargs["check"])
+
+        monkeypatch.setattr(service, "check_creation_credentials", check)
+        monkeypatch.setattr(service, "ensure_environment_agent", ensure)
+
+        def make(organization, agent_definition_id, workspace, connector="auto"):
+            payload = {
+                "agent": {"secret_refs": {}, "connector": connector},
+                "metadata": {"agent_definition_id": agent_definition_id},
+            }
+            _environment_agent_maker(
+                organization, payload, {}, None, None, workspace=workspace
+            )(None)
+            return calls
+
+        return make
+
+    @pytest.fixture
+    def agent(self, user, workspace):
+        return AgentDefinition.objects.create(
+            agent_name="support",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=user.organization,
+            workspace=workspace,
+        )
+
+    @pytest.mark.parametrize("reused", [True, False])
+    def test_the_maker_tells_the_bind_whether_the_agent_was_reused(
+        self, monkeypatch, user, workspace, reused
+    ):
+        seen = []
+        monkeypatch.setattr(service, "check_creation_credentials", lambda *a: None)
+        monkeypatch.setattr(
+            service,
+            "ensure_environment_agent",
+            lambda _job, **kwargs: seen.append(kwargs["agent_reused"]),
+        )
+        payload = {"agent": {"secret_refs": {}, "connector": "auto"}, "metadata": {}}
+
+        _environment_agent_maker(
+            user.organization,
+            payload,
+            {},
+            None,
+            None,
+            workspace=workspace,
+            agent_reused=reused,
+        )(None)
+
+        assert seen == [reused]
+
+    def test_a_connected_agent_is_bound_without_a_creation_check(
+        self, maker, user, agent, workspace
+    ):
+        _connect(agent)
+
+        calls = maker(user.organization, str(agent.id), workspace)
+
+        assert calls.asked == []
+        assert calls.made == [CreationCheck(report={}, required_variable_names=None)]
+
+    def test_an_agent_an_environment_made_is_checked(
+        self, maker, user, agent, workspace
+    ):
+        version = _connect(agent)
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version=version
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload={**runtime.agent_payload, "definition_owner": "environment"}
+        )
+
+        calls = maker(user.organization, str(agent.id), workspace)
+
+        assert len(calls.asked) == 1
+        assert calls.made == [self.CHECKED]
+
+    def test_another_workspaces_agent_is_checked(self, maker, user, agent):
+        from accounts.models.workspace import Workspace
+
+        _connect(agent)
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere", organization=user.organization, created_by=user
+        )
+
+        calls = maker(user.organization, str(agent.id), elsewhere)
+
+        assert len(calls.asked) == 1
+        assert calls.made == [self.CHECKED]
+
+    def test_a_connector_the_agent_cannot_run_is_checked(
+        self, maker, user, agent, workspace
+    ):
+        _connect(agent)
+
+        calls = maker(user.organization, str(agent.id), workspace, connector="vapi")
+
+        assert len(calls.asked) == 1
+        assert calls.made == [self.CHECKED]
+
+    @pytest.mark.parametrize("case", ["not_uuid", "unknown", "other_organization"])
+    def test_a_creation_naming_no_agent_of_its_own_is_checked(
+        self, maker, user, agent, case
+    ):
+        from accounts.models import Organization
+
+        organization, agent_definition_id = {
+            "not_uuid": (user.organization, "not-a-uuid"),
+            "unknown": (user.organization, str(uuid.uuid4())),
+            "other_organization": (
+                Organization.objects.create(name="Other Org"),
+                str(agent.id),
+            ),
+        }[case]
+
+        calls = maker(organization, agent_definition_id, agent.workspace)
+
+        assert len(calls.asked) == 1
+        assert calls.made == [self.CHECKED]
+
+
+def _from_version(job, version_id=None):
+    version = job.agent_version
+    return _body(
+        source={"kind": "provider", "visibility": "public"},
+        metadata={
+            "name": "from version",
+            "agent_definition_id": str(version.agent_definition_id),
+            "agent_version_id": str(version_id or version.id),
+        },
+    )
+
+
+class TestBuildFromEnvironmentVersion:
+    @pytest.mark.parametrize("made", [_vapi, _phone, _livekit])
+    def test_pins_the_named_version_and_takes_its_target(
+        self, client, user, workspace, gates, made
+    ):
+        first = _job(_post(client, workspace, made()))
+        definition_id = first.agent_version.agent_definition_id
+        agents = _definitions(user.organization).count()
+        versions = AgentVersion.objects.filter(
+            agent_definition_id=definition_id
+        ).count()
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        side = _side(first.agent_version_id)
+        stored = side.agent_payload
+        agent = job.payload["agent"]
+        assert job.agent_version_id == first.agent_version_id
+        assert agent["connector"] == stored["connector"]
+        assert agent["config"] == stored["config"]
+        assert agent["secret_refs"] == {
+            name: agent_version_secret_ref(name)
+            for name in service.version_credential_names(side)
+        }
+        assert job.payload["source"]["kind"] == "provider"
+        metadata = job.payload["metadata"]
+        assert metadata["agent_definition_owner"] == "environment"
+        assert metadata["build_agent_version_id"] == str(first.agent_version_id)
+        assert _definitions(user.organization).count() == agents
+        assert (
+            AgentVersion.objects.filter(agent_definition_id=definition_id).count()
+            == versions
+        )
+
+    def test_the_version_lends_its_provider_key(self, client, user, workspace, gates):
+        first = _job(_post(client, workspace, _vapi()))
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        assert job.payload["agent"]["config"]["assistant_id"] == "asst-1"
+        assert job.payload["agent"]["secret_refs"] == {
+            "VAPI_API_KEY": agent_version_secret_ref("VAPI_API_KEY")
+        }
+        _no_values(json.dumps(job.payload))
+
+    def test_a_build_of_a_version_keeps_its_connector_whatever_the_scan_finds(
+        self, client, user, workspace, gates
+    ):
+        # Made on ``auto``: its own admission's scan found no voice provider.
+        first = _job(_post(client, workspace, _body(values={"VAPI_API_KEY": "v-1"})))
+        definition = first.agent_version.agent_definition
+        assert definition.agent_type == "text"
+        side = _side(first.agent_version_id)
+        assert "VAPI_API_KEY" in service.version_credential_names(side)
+        agents = _definitions(user.organization).count()
+        gates.scan.return_value = (["vapi"], [], 3)
+
+        job = _job(_post(client, workspace, _from_version(first)))
+
+        # The build is not settled apart from the version it builds, so the agent
+        # it names is bound and no other is made.
+        assert job.agent_version_id == first.agent_version_id
+        assert job.payload["agent"]["connector"] == side.agent_payload["connector"]
+        assert job.payload["agent"]["connector"] == "auto"
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_version_of_another_agent_is_refused(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        other = _job(_post(client, workspace, _vapi(assistant="asst-2")))
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(
+            client, workspace, _from_version(first, other.agent_version_id)
+        )
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "version_not_buildable"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+    def test_a_version_that_has_not_passed_its_check_is_refused(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _vapi()))
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=first.agent_version_id
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(client, workspace, _from_version(first))
+
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+
+    def test_a_provider_source_without_a_version_is_refused(
+        self, client, user, workspace, gates
+    ):
+        body = _body(source={"kind": "provider", "visibility": "public"})
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 400, response.content
+
+
+GITHUB_LOOKUP = "simulate.services.harness_agent_changes.github_repository"
+PINNED = "c" * 40
+AGENT_VALUES = {"OPENAI_API_KEY": "val-openai-1"}
+
+
+@pytest.fixture
+def reading_on(settings):
+    settings.HARNESS_AGENT_READING_ENABLED = True
+    settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+
+
+def _connected_from_agents_page(user, workspace, **source):
+    from simulate.services.agent_connect import connect_agent
+    from simulate.services.harness_github import GitHubResponse
+
+    with patch(
+        GITHUB_LOOKUP, return_value=GitHubResponse("ok", {"id": 7, "private": False})
+    ):
+        return connect_agent(
+            organization=user.organization,
+            workspace=workspace,
+            user=user,
+            source={
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "commit_sha": PINNED,
+                **source,
+            },
+            name="Harbor",
+            env_values=AGENT_VALUES,
+        )
+
+
+def _repo(values=None, entry=None, **source):
+    return _body(
+        values=values,
+        source={
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "visibility": "public",
+            **source,
+        },
+        metadata={"name": "Harbor", **({"agent_entry": entry} if entry else {})},
+    )
+
+
+def _authored_as(job, modality):
+    # The contract stage the authoring writes: the modality the code was authored as.
+    contract = {"kind": "contract", "data": {"modality": modality}}
+    outputs = [*(job.stage_outputs or []), contract]
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        stage_outputs=outputs
+    )
+    job.refresh_from_db()
+
+
+def _voice_provision():
+    return {
+        "operation": "provision",
+        "name": "Suite",
+        "agent_prompt": "P1",
+        "modality": "voice",
+        "personas": [
+            {
+                "scenario_key": _key(name),
+                "name": name,
+                "role": "customer",
+                "situation": "s",
+                "outcome": "o",
+                "persona": {"name": name},
+            }
+            for name in NAMES[:2]
+        ],
+    }
+
+
+@pytest.mark.usefixtures("reading_on")
+class TestOneAgentPerRepository:
+    def test_two_environments_on_one_repository_share_its_connected_agent(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _repo(values=VALUES)))
+        gates.probe.reset_mock()
+        second = _job(_post(client, workspace, _repo()))
+        other_values = _job(
+            _post(client, workspace, _repo(values={"OPENAI_API_KEY": "val-openai-2"}))
+        )
+
+        version = first.agent_version
+        runtime = _side(version.id)
+        assert runtime.trigger == "connect"
+        assert runtime.agent_payload["definition_owner"] == "connected"
+        assert runtime.preflight_status == "passed"
+        assert version.status == "active"
+        assert json.loads(runtime.get_credentials())["env"] == VALUES
+        assert first.payload["metadata"]["agent_definition_owner"] == "connected"
+        for job in (second, other_values):
+            assert job.agent_version_id == first.agent_version_id
+            assert PlatformSecretResolver().resolve(job) == VALUES
+            assert job.payload["agent"]["secret_refs"] == {
+                name: agent_version_secret_ref(name) for name in sorted(VALUES)
+            }
+        gates.probe.assert_not_called()
+        assert _definitions(user.organization).count() == 1
+        assert AgentVersion.objects.count() == 1
+        _no_values(json.dumps(other_values.payload))
+
+    @pytest.mark.parametrize("mode", ["connect_only", None])
+    def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(
+        self, client, user, workspace, gates, mode
+    ):
+        # The repository's connected agent is a text agent: a LiveKit build bound to
+        # it failed scenario provisioning ("modality does not match") on every attempt.
+        # The suite's LiveKit agent, with its code in a repository.
+        body = _livekit()
+        body["source"] = _repo()["source"]
+        body["metadata"] = {"name": "Harbor"}
+        if mode is None:
+            body["agent"].pop("mode")
+
+        job = _job(_post(client, workspace, body))
+
+        definition = job.agent_version.agent_definition
+        assert definition.agent_type == "voice"
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
+            "environment"
+        )
+        # Its LiveKit agent is named on its own provider row, as without a repository.
+        row = ProviderCredentials.objects.get(agent_version=job.agent_version)
+        assert row.agent_name == "lk-agent"
+
+        # A later version the environment makes without a source (a key change)
+        # keeps the agent's name and is not refused.
+        child = create_agent_version(
+            definition,
+            parent=job.agent_version,
+            env=job,
+            trigger="credentials",
+            secret_values={
+                "LIVEKIT_API_KEY": "val-lk-key-2",
+                "LIVEKIT_API_SECRET": "val-lk-secret-2",
+            },
+        )
+        child_row = ProviderCredentials.objects.get(agent_version=child)
+        assert child_row.agent_name == "lk-agent"
+
+    def test_a_connector_build_of_a_connected_repository_keeps_its_own_agent(
+        self, client, user, workspace, gates
+    ):
+        # Reuse is decided before the creation's transaction: a build through a
+        # connector must not take the repository's agent (or its source) there either.
+        connected = _connected_from_agents_page(user, workspace)
+        body = _repo(values=VALUES)
+        # No agent name, so no LiveKit agent key: only the repository could be reused.
+        body["agent"] = {
+            "connector": "livekit",
+            "config": {
+                "target_system_prompt": "You are LiveKit support.",
+                "livekit_url": "wss://lk.example.test",
+            },
+            "secret_refs": {},
+        }
+        body["credential_values"] = {
+            **VALUES,
+            "LIVEKIT_API_KEY": "val-lk-key",
+            "LIVEKIT_API_SECRET": "val-lk-secret",
+        }
+        gates.probe.reset_mock()
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id != connected.version.id
+        definition = job.agent_version.agent_definition
+        assert definition.id != connected.definition.id
+        assert definition.agent_type == "voice"
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert "commit_sha" not in job.payload["source"]
+        gates.probe.assert_called()
+
+    def test_a_vapi_build_from_a_repository_binds_the_assistants_agent(
+        self, client, user, workspace, gates
+    ):
+        assistant = _job(_post(client, workspace, _vapi())).agent_version
+        body = _vapi()
+        body["source"] = _repo()["source"]
+        body["metadata"] = {"name": "Harbor"}
+
+        job = _job(_post(client, workspace, body))
+
+        definition = job.agent_version.agent_definition
+        assert definition.id == assistant.agent_definition_id
+        assert (definition.provider, definition.assistant_id) == ("vapi", "asst-1")
+        assert AgentDefinition.no_workspace_objects.count() == 1
+
+    def test_a_repository_agent_that_has_run_calls_keeps_its_type(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        run_test = RunTest.no_workspace_objects.create(
+            name="Earlier run", organization=user.organization, workspace=workspace
+        )
+        scenario = Scenarios.no_workspace_objects.create(
+            name="Earlier",
+            source="test",
+            organization=user.organization,
+            workspace=workspace,
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test, status="completed", agent_definition_id=definition_id
+        )
+        CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        )
+        _authored_as(job, "voice")
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert refused.value.code == "scenario_provision_failed"
+        assert "is a chat agent" in refused.value.message
+        assert "Connect the code as a new agent" in refused.value.message
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
+
+    @pytest.mark.parametrize("snapshot", [{}, {"name": "legacy"}])
+    def test_alignment_types_a_version_whose_snapshot_has_no_type(
+        self, client, user, workspace, gates, snapshot
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        AgentVersion.no_workspace_objects.filter(id=job.agent_version_id).update(
+            configuration_snapshot=snapshot
+        )
+
+        assert align_repo_agent_type(definition_id, "voice") is True
+
+        version = AgentVersion.no_workspace_objects.get(id=job.agent_version_id)
+        assert version.configuration_snapshot == {**snapshot, "agent_type": "voice"}
+        assert (
+            AgentDefinition.no_workspace_objects.get(id=definition_id).agent_type
+            == "voice"
+        )
+
+    @pytest.mark.parametrize("frozen_connector", [None, "livekit"])
+    def test_a_repository_agent_authored_as_voice_provisions_as_voice(
+        self, client, user, workspace, gates, frozen_connector
+    ):
+        # The web form builds a repository with connector "auto": its connected agent
+        # is made as a text agent, and voice scenarios were refused on every attempt.
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        made = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert made.agent_type == "text"
+        _authored_as(job, "voice")
+        if frozen_connector:
+            # Freezing the authored archive writes the connector the code turned out
+            # to use into the job before scenarios are provisioned.
+            payload = dict(job.payload)
+            payload["agent"] = {**payload["agent"], "connector": frozen_connector}
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                payload=payload
+            )
+            job.refresh_from_db()
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        provision_scenarios(
+            attempt,
+            {
+                "operation": "provision",
+                "name": "Suite",
+                "agent_prompt": "P1",
+                "modality": "voice",
+                "personas": [
+                    {
+                        "scenario_key": _key(name),
+                        "name": name,
+                        "role": "customer",
+                        "situation": "s",
+                        "outcome": "o",
+                        "persona": {"name": name},
+                    }
+                    for name in NAMES[:2]
+                ],
+            },
+        )
+
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "voice"
+        job.refresh_from_db()
+        version = AgentVersion._base_manager.get(id=job.agent_version_id)
+        assert version.configuration_snapshot["agent_type"] == "voice"
+        run_test = RunTest.no_workspace_objects.get(id=job.run_test_id)
+        assert run_test.agent_definition_id == definition_id
+
+    def test_a_text_run_never_retypes_a_voice_repository_agent(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+            agent_type="voice"
+        )
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(
+                attempt,
+                {
+                    "operation": "provision",
+                    "name": "Suite",
+                    "agent_prompt": "P1",
+                    "modality": "text",
+                    "personas": [
+                        {
+                            "scenario_key": _key(name),
+                            "name": name,
+                            "role": "customer",
+                            "situation": "s",
+                            "outcome": "o",
+                            "persona": {"name": name},
+                        }
+                        for name in NAMES[:2]
+                    ],
+                },
+            )
+
+        assert refused.value.code == "scenario_provision_failed"
+        assert "is a voice agent" in refused.value.message
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "voice"
+
+    @pytest.mark.parametrize(
+        "kind", ["read_on_agents_page", "not_connected_by_a_build"]
+    )
+    def test_an_agents_page_agent_is_never_retyped(
+        self, client, user, workspace, gates, kind
+    ):
+        # Only a repository agent no reading has typed follows its authored modality;
+        # a read agent, or one not connected from a repository, keeps its type.
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        version_id = job.agent_version_id
+        definition_id = job.agent_version.agent_definition_id
+        if kind == "read_on_agents_page":
+            AgentVersionSetup.no_workspace_objects.create(
+                agent_version_id=version_id,
+                status=AgentVersionSetup.Status.STORED,
+                origin=AgentVersionSetup.Origin.READING,
+            )
+        else:
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            ).update(trigger=HarnessAgentVersionRuntime.Trigger.CREATION)
+        _authored_as(job, "voice")
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert "is a chat agent" in refused.value.message
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
+        version = AgentVersion._base_manager.get(id=version_id)
+        assert version.configuration_snapshot["agent_type"] == "text"
+
+    @pytest.mark.parametrize(
+        ("read_as", "modality", "made_as"),
+        [("voice", "voice", "text"), ("chat", "text", "voice")],
+    )
+    def test_a_reading_of_the_runs_own_type_never_stops_the_retype(
+        self, client, user, workspace, gates, read_as, modality, made_as
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        version_id = job.agent_version_id
+        definition_id = job.agent_version.agent_definition_id
+        AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+            agent_type=made_as
+        )
+        AgentVersionSetup.no_workspace_objects.create(
+            agent_version_id=version_id,
+            status=AgentVersionSetup.Status.STORED,
+            origin=AgentVersionSetup.Origin.READING,
+            agent_type=read_as,
+        )
+        _authored_as(job, modality)
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        provision_scenarios(attempt, {**_voice_provision(), "modality": modality})
+
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == modality
+        version = AgentVersion._base_manager.get(id=version_id)
+        assert version.configuration_snapshot["agent_type"] == modality
+
+    def test_a_guest_saying_voice_never_retypes_a_text_repository_agent(
+        self, client, user, workspace, gates
+    ):
+        # Only the authored contract decides: a build's own request naming voice
+        # must not turn the repository's shared text agent into a voice one.
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        definition_id = job.agent_version.agent_definition_id
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert refused.value.code == "scenario_provision_failed"
+        assert "is a chat agent" in refused.value.message
+
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
+
+    def test_a_repository_connected_on_the_agents_page_is_reused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        assert _side(connected.version.id).preflight_status == "pending"
+
+        job = _job(_post(client, workspace, _repo()))
+
+        assert job.agent_version_id == connected.version.id
+        assert job.payload["source"]["commit_sha"] == PINNED
+        assert job.payload["metadata"]["agent_definition_id"] == str(
+            connected.definition.id
+        )
+        assert PlatformSecretResolver().resolve(job) == AGENT_VALUES
+        gates.probe.assert_not_called()
+        assert _definitions(user.organization).count() == 1
+
+    def test_a_build_makes_the_agent_the_agents_page_then_finds(
+        self, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _repo(values=VALUES, entry="agent.py")))
+
+        again = _connected_from_agents_page(user, workspace, entry="agent.py")
+
+        assert again.created is False
+        assert again.definition.id == job.agent_version.agent_definition_id
+
+    def test_a_build_on_the_default_branch_naming_no_entry_is_the_agents_page_agent(
+        self, client, user, workspace, gates
+    ):
+        body = _repo(values=VALUES)
+        del body["source"]["ref"]
+        with patch(
+            "simulate.services.agent_connect._default_branch", return_value="main"
+        ):
+            job = _job(_post(client, workspace, body))
+            again = _connected_from_agents_page(user, workspace, entry="agent.py")
+
+        assert again.created is False
+        assert again.definition.id == job.agent_version.agent_definition_id
+        assert _definitions(user.organization).count() == 1
+
+    @pytest.mark.parametrize(
+        ("base_entry", "other"),
+        [
+            (None, {"subfolder": "billing"}),
+            ("support/agent.py", {"entry": "billing/agent.py"}),
+            (None, {"ref": "dev"}),
+        ],
+        ids=["folder", "entry", "branch"],
+    )
+    def test_another_folder_entry_or_branch_gets_its_own_agent(
+        self, client, user, workspace, gates, base_entry, other
+    ):
+        base = _job(_post(client, workspace, _repo(values=VALUES, entry=base_entry)))
+        entry = other.pop("entry", None)
+
+        job = _job(_post(client, workspace, _repo(values=VALUES, entry=entry, **other)))
+
+        assert (
+            job.agent_version.agent_definition_id
+            != base.agent_version.agent_definition_id
+        )
+        assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
+            "connected"
+        )
+
+    def test_another_workspace_gets_its_own_agent(self, client, user, workspace, gates):
+        base = _job(_post(client, workspace, _repo(values=VALUES)))
+        other = Workspace.objects.create(
+            name="Other", organization=user.organization, created_by=user
+        )
+
+        job = _job(_post(client, other, _repo(values=VALUES)))
+
+        assert (
+            job.agent_version.agent_definition_id
+            != base.agent_version.agent_definition_id
+        )
+
+    def test_an_upload_keeps_an_agent_of_its_own(self, client, user, workspace, gates):
+        upload = _body(
+            values=VALUES,
+            source={"kind": "archive", "archive_artifact_id": str(uuid.uuid4())},
+        )
+
+        first = _job(_post(client, workspace, upload))
+        second = _job(_post(client, workspace, copy.deepcopy(upload)))
+
+        for job in (first, second):
+            runtime = _side(job.agent_version_id)
+            assert runtime.agent_payload["definition_owner"] == "environment"
+        assert (
+            first.agent_version.agent_definition_id
+            != second.agent_version.agent_definition_id
+        )
+
+    def test_a_named_agent_wins_over_the_repositorys(
+        self, client, user, workspace, gates
+    ):
+        _connected_from_agents_page(user, workspace)
+        named = _connected_from_agents_page(user, workspace, repository="acme/other")
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=named.version.id
+        ).update(preflight_status="passed")
+        AgentDefinition.no_workspace_objects.filter(id=named.definition.id).update(
+            found_checked_at=named.definition.created_at
+        )
+        body = _repo()
+        body["metadata"]["agent_definition_id"] = str(named.definition.id)
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == named.version.id
+
+    @staticmethod
+    def _named_legacy(user, workspace, names):
+        """An Agents-page agent whose version's row is legacy: names, no values."""
+        named = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=named.version.id
+        ).update(
+            preflight_status="legacy",
+            credential_blob=None,
+            credential_names=list(names),
+            credential_fingerprints={},
+        )
+        AgentDefinition.no_workspace_objects.filter(id=named.definition.id).update(
+            found_checked_at=named.definition.created_at
+        )
+        body = _repo()
+        body["metadata"]["agent_definition_id"] = str(named.definition.id)
+        return named, body
+
+    def test_a_named_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        _named, body = self._named_legacy(user, workspace, names)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_reused_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        # The repository's connected agent is found, not named: the build takes it
+        # through its source, so it is reused and its production version is built.
+        self._named_legacy(user, workspace, names)
+        body = _repo()
+        assert "agent_definition_id" not in body["metadata"]
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "saved before credentials" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
+    def test_a_named_legacy_version_without_credential_names_is_bound(
+        self, client, user, workspace, gates
+    ):
+        named, body = self._named_legacy(user, workspace, [])
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == named.version.id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert job.payload["agent"]["secret_refs"] == {}
+
+    def test_with_readings_off_the_environment_keeps_its_own_agent(
+        self, client, user, workspace, gates, settings
+    ):
+        settings.HARNESS_AGENT_READING_ENABLED = False
+
+        first = _job(_post(client, workspace, _repo(values=VALUES)))
+        second = _job(_post(client, workspace, _repo(values=VALUES)))
+
+        for job in (first, second):
+            assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert (
+            first.agent_version.agent_definition_id
+            != second.agent_version.agent_definition_id
+        )
+
+    def test_preflight_reads_the_agents_names_as_given(
+        self, client, user, workspace, gates
+    ):
+        _job(_post(client, workspace, _repo(values=VALUES)))
+        gates.scan.return_value = (["openai"], [], 3)
+
+        response = client.post(
+            PREFLIGHT_URL,
+            _repo(),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+        assert response.status_code == 200, response.content
+        present = {check["id"]: check["status"] for check in response.json()["checks"]}
+        assert present["credentials_present"] == "passed"
+
+
+def _agents_page_vapi(auth_client, **overrides):
+    from simulate.tests.test_agent_definition_api import _connect_vapi
+    from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
+
+    with patch(GET, return_value=provider_answer(200, VAPI)):
+        return _connect_vapi(auth_client, "Harbor", **overrides)
+
+
+class TestOneAgentPerAssistant:
+    def test_connecting_an_assistant_twice_answers_its_agent(self, auth_client, user):
+        first = _agents_page_vapi(auth_client)
+        again = _agents_page_vapi(auth_client, api_key="sk-vapi-other-654321")
+
+        assert first.status_code == 201, first.content
+        assert first.json()["exists"] is False
+        assert again.status_code == 200, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["agent"]["id"] == first.json()["agent"]["id"]
+        assert _definitions(user.organization).count() == 1
+        row = ProviderCredentials.objects.get(
+            agent_version__agent_definition_id=first.json()["agent"]["id"]
+        )
+        assert row.get_api_key() == "sk-vapi-key-123456"
+
+    def test_an_environment_build_binds_the_agents_page_agent(
+        self, auth_client, client, user, workspace, gates
+    ):
+        agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+
+        job = _job(_post(client, workspace, _vapi()))
+
+        assert str(job.agent_version.agent_definition_id) == agent_id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert PlatformSecretResolver().resolve(job) == {
+            "VAPI_API_KEY": "sk-vapi-key-123456"
+        }
+        assert _definitions(user.organization).count() == 1
+
+    def test_the_agents_page_finds_an_environments_agent(
+        self, auth_client, client, user, workspace, gates
+    ):
+        job = _job(_post(client, workspace, _vapi()))
+
+        response = _agents_page_vapi(auth_client)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["exists"] is True
+        assert response.json()["agent"]["id"] == str(
+            job.agent_version.agent_definition_id
+        )
+        assert _definitions(user.organization).count() == 1
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            {"contact_number": "+14155550100"},
+            {"agent_type": "text", "provider": "retell_chat"},
+        ],
+        ids=["phone_number", "agent_type"],
+    )
+    def test_another_number_or_type_gets_its_own_agent(
+        self, auth_client, client, user, workspace, gates, other
+    ):
+        job = _job(_post(client, workspace, _vapi()))
+
+        response = _agents_page_vapi(auth_client, **other)
+
+        assert response.status_code == 201, response.content
+        assert response.json()["agent"]["id"] != str(
+            job.agent_version.agent_definition_id
+        )
+
+    def test_another_workspaces_agent_is_not_reused(
+        self, auth_client, client, user, workspace, gates
+    ):
+        agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+        other = Workspace.objects.create(
+            name="Other", organization=user.organization, created_by=user
+        )
+
+        job = _job(_post(client, other, _vapi()))
+
+        assert str(job.agent_version.agent_definition_id) != agent_id
+
+    def test_both_sides_take_one_lock(
+        self, auth_client, client, user, workspace, gates
+    ):
+        taken = []
+        real = service.advisory_xact_lock
+
+        def record(name):
+            taken.append(name)
+            real(name)
+
+        with patch.object(service, "advisory_xact_lock", side_effect=record):
+            _agents_page_vapi(auth_client)
+            page = [name for name in taken if name.startswith("harness-agent:")]
+            taken.clear()
+            _job(_post(client, workspace, _vapi()))
+            build = [name for name in taken if name.startswith("harness-agent:")]
+
+        assert page
+        assert set(page) == set(build)
+
+    def test_the_build_form_finds_the_connected_agent_and_its_key_names(
+        self, auth_client, user
+    ):
+        agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+
+        found = auth_client.get(
+            "/simulate/agents/connected/",
+            {"connector": "vapi", "assistant_id": "asst-1"},
+        )
+        missing = auth_client.get(
+            "/simulate/agents/connected/",
+            {"connector": "vapi", "assistant_id": "asst-2"},
+        )
+
+        assert found.status_code == 200, found.content
+        assert found.json()["agent_id"] == agent_id
+        assert found.json()["secret_refs"] == {
+            "VAPI_API_KEY": agent_version_secret_ref("VAPI_API_KEY")
+        }
+        assert "sk-vapi-key-123456" not in found.content.decode()
+        assert missing.json()["agent_id"] is None
+        assert missing.json()["secret_refs"] == {}
+
+
+def _agents_page_livekit(auth_client, url="wss://lk.example.test"):
+    return auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_type": "voice",
+            "agent_name": "Front desk",
+            "provider": "livekit_bridge",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": True,
+            "description": "Greet callers.",
+            "livekit_agent_name": "lk-agent",
+            "livekit_url": url,
+            "livekit_api_key": "lk-key-123456",
+            "livekit_api_secret": "lk-secret-123456",
+            "livekit_config_json": {},
+            "livekit_max_concurrency": 5,
+        },
+        format="json",
+    )
+
+
+class TestOneLiveKitAgentPerNameAndUrl:
+    def test_environments_on_one_livekit_agent_share_it(
+        self, client, user, workspace, gates
+    ):
+        first = _job(_post(client, workspace, _livekit()))
+        second = _job(_post(client, workspace, _livekit()))
+
+        assert (
+            first.agent_version.agent_definition_id
+            == second.agent_version.agent_definition_id
+        )
+
+    def test_the_agents_page_and_builds_share_one_livekit_agent(
+        self, auth_client, client, user, workspace, gates
+    ):
+        first = _agents_page_livekit(auth_client)
+        again = _agents_page_livekit(auth_client)
+        elsewhere = _agents_page_livekit(auth_client, url="wss://other.example.test")
+
+        job = _job(_post(client, workspace, _livekit()))
+
+        agent_id = first.json()["agent"]["id"]
+        assert first.status_code == 201, first.content
+        assert again.status_code == 200, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["agent"]["id"] == agent_id
+        assert elsewhere.status_code == 201, elsewhere.content
+        assert elsewhere.json()["agent"]["id"] != agent_id
+        assert str(job.agent_version.agent_definition_id) == agent_id
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
