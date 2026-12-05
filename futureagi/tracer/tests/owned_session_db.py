@@ -244,7 +244,7 @@ def test_owned_session_database_guard(host, name, monkeypatch):
 )
 def test_owned_session_create_guard(host, name, monkeypatch):
     admin = Mock()
-    registry = set()
+    registry: set[str] = set()
     monkeypatch.setattr(__name__ + "._created", registry)
     with pytest.raises(RuntimeError, match="Refusing unexpected database creation"):
         _create_owned(admin, host, name)
@@ -314,11 +314,14 @@ def test_owned_session_fixture_target_guard(key, value, monkeypatch):
     cursor.fetchone.return_value = ("test_tfc_test",)
     monkeypatch.setattr(__name__ + ".connection", pg)
     monkeypatch.setattr(
-        __name__ + "._ch_test_http_port", lambda env: pytest.fail("CH port lookup reached")
+        __name__ + "._ch_test_http_port",
+        lambda env: pytest.fail("CH port lookup reached"),
     )
     monkeypatch.delitem(settings.CLICKHOUSE_V2, key, raising=False)
     monkeypatch.setenv(key, value)
-    with pytest.raises(RuntimeError, match="Refusing nonlocal or preselected ClickHouse"):
+    with pytest.raises(
+        RuntimeError, match="Refusing nonlocal or preselected ClickHouse"
+    ):
         next(owned_session_db.__wrapped__(Mock(), monkeypatch))
 
 
@@ -524,7 +527,7 @@ def test_owned_session_fixture_clickhouse_identity_guard(
     monkeypatch.setenv("FI_CH_TEST_SIDECAR_HTTP_PORT", "18123")
     monkeypatch.setenv("FI_CH_TEST_SIDECAR_NATIVE_PORT", "19000")
     _stub_active_postgres(monkeypatch, "test_tfc_test")
-    registry = set()
+    registry: set[str] = set()
     monkeypatch.setattr(__name__ + "._created", registry)
     statements = []
     opened = {}
@@ -620,7 +623,7 @@ def test_owned_session_drop_leftover_guard(leftover, monkeypatch):
     ],
 )
 def test_owned_session_name_pattern_guard(name, monkeypatch):
-    registry = set()
+    registry: set[str] = set()
     monkeypatch.setattr(__name__ + "._created", registry)
     # Control: a well-formed name on the same local host is accepted.
     control = Mock()

@@ -1048,7 +1048,7 @@ jobs:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
-          version: "0.13.9"
+          version: "0.11.33"
           enable-cache: true
           cache-dependency-glob: futureagi/uv.lock
       - uses: ./.github/actions/backend-test-packages
