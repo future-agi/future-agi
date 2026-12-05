@@ -2001,11 +2001,17 @@ def listed_epochs(
     *,
     states: list[str] | None = None,
     search: str | None = None,
+    agent_definition_id: UUID | None = None,
 ) -> QuerySet[AgentFixRun]:
     """The epochs of ``environments`` a list shows. With ``states``, only those in them;
-    with ``search``, only those whose environment's name, as the Environments list
-    searches it, or whose agent's name holds it."""
+    with ``agent_definition_id``, only epochs for that agent; with ``search``, only those
+    whose environment's name, as the Environments list searches it, or whose agent's name
+    holds it."""
     fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
+    if agent_definition_id is not None:
+        fixes = fixes.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
     if states:
         fixes = fixes.filter(state__in=states)
     term = (search or "").strip()
@@ -2019,12 +2025,20 @@ def listed_epochs(
 
 def epoch_environments(
     environments: QuerySet[HostedHarnessJob],
+    *,
+    agent_definition_id: UUID | None = None,
 ) -> list[dict[str, Any]]:
     """The ``environments`` that have an epoch, newest first, as a list's Environment filter
-    offers them: all of them, whichever page, state or search the list is on."""
-    with_epochs = Exists(
-        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    offers them: all of them, whichever page, state or search the list is on. With
+    ``agent_definition_id``, only the environments that have an epoch for that agent."""
+    epoch_filter = AgentFixRun.no_workspace_objects.filter(
+        environment_id=OuterRef("pk")
     )
+    if agent_definition_id is not None:
+        epoch_filter = epoch_filter.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
+    with_epochs = Exists(epoch_filter)
     return [
         environment_ref(job)
         for job in with_version_contract(environments.filter(with_epochs))

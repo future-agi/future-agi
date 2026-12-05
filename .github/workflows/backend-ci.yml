@@ -492,9 +492,20 @@ jobs:
     # "pytest shard N" and "metrics shard N" share these steps; the changes
     # job builds the matrix (suite, splits, marker term, timeout per leg).
     name: ${{ matrix.name }} shard ${{ matrix.group }}
-    needs: [changes, plan]
-    if: needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-24.04
+    # shard-runner is read only for its output. It is skipped unless a merge
+    # group opted in through a repository variable, so the condition names
+    # changes and plan itself: the same outcome as their implicit success().
+    needs: [changes, plan, shard-runner]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' }}
+    permissions:
+      contents: read
+    # Hosted ubuntu-24.04 unless all of these hold: a merge group, in this
+    # repository, with the BACKEND_QUEUE_RUNNER repository variable set to
+    # blacksmith, or to blacksmith-overflow while shard-runner reported a
+    # saturated hosted pool. Unset or any other value is hosted. Unsetting the
+    # variable returns new runs' shards to hosted runners. GitHub compares
+    # these strings ignoring case, so Blacksmith selects the same as blacksmith.
+    runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (vars.BACKEND_QUEUE_RUNNER == 'blacksmith' || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -504,7 +515,59 @@ jobs:
         working-directory: futureagi
     env: *backend_database_env
     steps:
-      - uses: actions/checkout@v4
+      - name: Off-pool shard guard (merge queue only, no private package)
+        # Runs only off the hosted pool, before any checkout, and fails the
+        # job rather than skipping. It re-checks the selection from the
+        # runner's own environment: a merge group in this repository whose
+        # suite runs without the private package (the queue forwards no
+        # credentials, so the EE checkout below never runs). HAS_EE_TOKEN is
+        # only whether that token is set, never its value; a set token fails
+        # the job too. Provenance goes to the job summary either way.
+        id: off-pool-guard
+        if: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (vars.BACKEND_QUEUE_RUNNER == 'blacksmith' || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) || runner.environment == 'self-hosted' }}
+        working-directory: .
+        env:
+          RUNNER_LABEL: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (vars.BACKEND_QUEUE_RUNNER == 'blacksmith' || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+          RUNNER_SWITCH: ${{ vars.BACKEND_QUEUE_RUNNER }}
+          SHARD: ${{ matrix.name }} shard ${{ matrix.group }}
+          HAS_EE_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN != '' }}
+        run: |
+          {
+            echo "### Shard runner provenance"
+            echo "- shard: $SHARD"
+            echo "- runner label: $RUNNER_LABEL"
+            echo "- runner name: ${RUNNER_NAME:-unknown}"
+            echo "- runner environment: ${RUNNER_ENVIRONMENT:-unknown}"
+            echo "- runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "- switch: ${RUNNER_SWITCH:-unset}"
+            echo "- event: $GITHUB_EVENT_NAME, repository: $GITHUB_REPOSITORY"
+            echo "- run: $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, commit $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ $GITHUB_EVENT_NAME != merge_group ]]; then
+            echo "::error title=Off-pool shard::Only merge-group shards may run off the hosted pool (event $GITHUB_EVENT_NAME)."
+            exit 1
+          fi
+          if [[ $GITHUB_REPOSITORY != future-agi/future-agi ]]; then
+            echo "::error title=Off-pool shard::Only this repository's merge groups may run off the hosted pool."
+            exit 1
+          fi
+          # Fail closed: only an explicit OSS run (no private package) passes.
+          if [[ ${IS_INTERNAL_RUN:-} != false ]]; then
+            echo "::error title=Off-pool shard::An internal run (private package) never runs off the hosted pool."
+            exit 1
+          fi
+          # Fail closed: only an explicit "false" (no private package token) passes.
+          if [[ ${HAS_EE_TOKEN:-} != false ]]; then
+            echo "::error title=Off-pool shard::A private package token is available to this job; it never runs off the hosted pool."
+            exit 1
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Hosted (guard skipped) keeps the default, true. Off the hosted
+          # pool nothing in this job talks to the remote, so the job token is
+          # not left in .git/config while the candidate's code runs.
+          persist-credentials: ${{ steps.off-pool-guard.outcome != 'success' }}
 
       - name: Derive the release pointer (internal runs only)
         # Empty unless this is a release-please pull request into main; then
@@ -541,6 +604,12 @@ jobs:
       - uses: ./.github/actions/backend-test-packages/environment
         with:
           profile: ${{ inputs.backend_setup || 'baseline' }}
+          # The same setup steps on either pool. Off the hosted pool (the guard
+          # above ran) the uv cache is off, neither restored nor saved, and the
+          # apt packages cache under an mq-bs- key that no hosted, dev, main,
+          # release or deploy run ever asks for. Hosted keeps today's values.
+          uv-cache: ${{ steps.off-pool-guard.outcome == 'success' && 'false' || 'true' }}
+          apt-cache-prefix: ${{ steps.off-pool-guard.outcome == 'success' && 'mq-bs-' || '' }}
 
       - name: Record the running service containers (observation only)
         # Which image each service runs, read from the running containers by
@@ -592,7 +661,7 @@ jobs:
         run: uv run pytest .ci/migrated_db.py --create-db -q
 
       - name: Apply pinned sharding plan
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: test-durations-plan
           path: futureagi
@@ -723,7 +792,7 @@ jobs:
         # Skip when the shard never ran: a missing-file error here would bury
         # the real failure (EE checkout, service health, dependency install).
         if: ${{ !cancelled() && steps.run-shard.conclusion != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: junit-results-${{ matrix.suite }}-${{ matrix.group }}
           path: futureagi/junit-${{ matrix.group }}.xml
@@ -732,7 +801,7 @@ jobs:
 
       - name: Upload the record of what this shard collected
         if: ${{ !cancelled() && steps.run-shard.conclusion != 'skipped' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}
           path: ${{ runner.temp }}/shard-receipt
@@ -742,7 +811,7 @@ jobs:
 
       - name: Upload timing data (dev pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: timing-data-${{ matrix.suite }}-${{ matrix.group }}
           path: futureagi/.test_durations
@@ -1042,6 +1111,8 @@ jobs:
         working-directory: futureagi
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -1057,12 +1128,14 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: uv.lock matches pyproject.toml and uv.toml
+        id: lock-check
         # Run from futureagi/ so uv.toml applies (prerelease = if-necessary is
         # recorded in the lock). A stale lock would otherwise be rewritten by
         # every `uv run` and developer `uv sync`.
         run: uv lock --check
 
       - name: Requirements exports match uv.lock (drift check)
+        id: export-check
         # requirements.txt = the base dependencies the OSS image installs;
         # ee/requirements.txt = every extra but `dev` (what the EE and cloud
         # images install), so a new extra lands there without editing this
@@ -1091,6 +1164,37 @@ jobs:
             echo "  uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev -o ee/requirements.txt"
           fi
           exit "$drift"
+
+      # A dependency change that needs a re-lock gets the files regenerated
+      # here, with this job's uv and the commands above, as a patch the author
+      # applies instead of running uv locally. Only after a failed lock or
+      # export check, and only for same-repository PRs: fork artifacts would be
+      # public and the queue re-tests merged code. A failed lock check skips
+      # the export check, so both exports are always regenerated.
+      - name: Re-lock and re-export the dependency files
+        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          uv lock
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt >/dev/null
+          uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev -o ee/requirements.txt >/dev/null
+          files=(uv.lock requirements.txt ee/requirements.txt)
+          changed=$(git diff --name-only -- "${files[@]}")
+          if [ -z "$changed" ]; then
+            echo "Re-locking changed none of the dependency files; no patch."
+            exit 0
+          fi
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/dependency-lock.patch"
+          echo "Files that differ after re-locking:"
+          sed 's/^/  /' <<<"$changed"
+          echo "::error::Apply the dependency-lock-patch artifact with git apply dependency-lock.patch from the repository root."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: dependency-lock-patch
+          path: ${{ runner.temp }}/dependency-lock.patch
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Boot Django, load URLconf and temporal registry
         run: |
@@ -1176,6 +1280,47 @@ jobs:
               ;;
             *) echo "::error::Docker Hub answered HTTP ${code}; re-run the job"; exit 1 ;;
           esac
+
+  shard-runner:
+    # Off by default. It runs only for a merge group in this repository whose
+    # BACKEND_QUEUE_RUNNER repository variable is blacksmith-overflow; every
+    # other run skips it at once and the shards stay hosted (their runs-on
+    # reads only this job's output, never its result). It counts this
+    # repository's queued workflow runs and answers blacksmith at or above
+    # OVERFLOW_QUEUED_THRESHOLD (40 when unset or not a number), else hosted.
+    # Any error answers hosted. No checkout and no repository code, so the
+    # candidate under test cannot change the answer.
+    name: Shard runner pool
+    if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+    steps:
+      - name: Count this repository's queued workflow runs
+        id: route
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THRESHOLD: ${{ vars.OVERFLOW_QUEUED_THRESHOLD }}
+        run: |
+          runner=hosted
+          threshold=40
+          if [[ ${THRESHOLD:-} =~ ^[0-9]{1,6}$ ]]; then threshold=$((10#$THRESHOLD)); fi
+          if [[ $GITHUB_EVENT_NAME == merge_group && $GITHUB_REPOSITORY == future-agi/future-agi ]]; then
+            if count=$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=queued&per_page=1" --jq .total_count 2>/dev/null) &&
+                [[ $count =~ ^[0-9]{1,9}$ ]]; then
+              if (( 10#$count >= threshold )); then runner=blacksmith; fi
+              echo "Queued workflow runs: $count; threshold $threshold; shards on $runner runners."
+            else
+              echo "::warning title=Shard runner::Could not read the queued run count; the shards stay on hosted runners."
+            fi
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
 
   timings:
     # Each shard of a dev push records its tests' times (--store-durations).
