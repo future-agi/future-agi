@@ -21,17 +21,43 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 import structlog
 
+from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.llm_payloads import (
+    choices_judge_instructions,
+    compute_choices_failure,
+    is_valid_choices_result,
+    response_format_schema,
+)
+from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.score import clamp_unit_score
+from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    EvalConfigError,
+    MediaNotAccessibleError,
+)
+from ee.evals.llm.agent_evaluator.context import EvalLLMClient
+from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
+from ee.evals.llm.agent_evaluator.prompts import (
+    CONTEXT_REF_BY_ROOT,
+    EXPLICIT_FLAG_TO_KWARG,
+    EXPLICIT_FLAG_TO_ROOT,
+    EXPLICIT_PATH_BY_ROOT,
+    EXPLORE_TRACE_ACTIONS_MENU,
+    LARGE_DATA_EXPLORATION_TEMPLATE,
+    TRAVERSAL_BY_ROOT,
+)
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
 )
+from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -75,23 +101,8 @@ def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     return {}
 
 
-from agentic_eval.core.utils.llm_payloads import (
-    choices_judge_instructions,
-    compute_choices_failure,
-    is_valid_choices_result,
-    response_format_schema,
-)
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
-
 logger = structlog.get_logger(__name__)
 
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
-from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core.utils.score import clamp_unit_score
-from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
-    EvalConfigError,
-    MediaNotAccessibleError,
-)
 
 # ── User-facing error message ────────────────────────────────────────────
 #
@@ -227,20 +238,6 @@ SUMMARY_PROMPTS = {
 }
 
 
-from ee.evals.llm.agent_evaluator.context import EvalLLMClient
-from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
-from ee.evals.llm.agent_evaluator.prompts import (
-    CONTEXT_REF_BY_ROOT,
-    EXPLICIT_FLAG_TO_KWARG,
-    EXPLICIT_FLAG_TO_ROOT,
-    EXPLICIT_PATH_BY_ROOT,
-    EXPLORE_TRACE_ACTIONS_MENU,
-    LARGE_DATA_EXPLORATION_TEMPLATE,
-    TRAVERSAL_BY_ROOT,
-)
-from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
-
-
 def _build_eval_system_prompt(
     output_type: str,
     choices: list[str] | None = None,
@@ -303,7 +300,7 @@ def _build_eval_system_prompt(
     tool_str = "\n".join(tool_instructions)
 
     _date_hint = (
-        f"\n\nToday is {datetime.now(timezone.utc).strftime('%Y-%m-%d')} (UTC)."
+        f"\n\nToday is {datetime.now(UTC).strftime('%Y-%m-%d')} (UTC)."
         if check_internet
         else ""
     )
@@ -374,9 +371,9 @@ Output ONLY the JSON. Nothing else."""
 
 
 def _build_openai_media_blocks(
-    image_urls: Optional[list],
-    url_media_types: Optional[dict],
-    url_to_key: Optional[dict] = None,
+    image_urls: list | None,
+    url_media_types: dict | None,
+    url_to_key: dict | None = None,
     strict_audio: bool = False,
 ) -> list:
     """Download detected media URLs and emit OpenAI-compatible content
@@ -614,9 +611,9 @@ class AgentEvaluator:
     def build_eval_input_blocks(
         rule_prompt: str,
         input_dict: dict,
-        input_types: Optional[dict] = None,
+        input_types: dict | None = None,
         *,
-        exclude_keys: Optional[set] = None,
+        exclude_keys: set | None = None,
         tag_keys: bool = False,
         text_truncate_chars: int = 1500,
     ) -> tuple[str, list[dict]]:
@@ -632,7 +629,7 @@ class AgentEvaluator:
 
         if input_types is None:
             _, derived, _ = AgentEvaluator.detect_eval_media(input_dict)
-            input_types = {url: kind for url, kind in derived.items()}
+            input_types = dict(derived.items())
 
         def _sub(match: "re.Match[str]") -> str:
             key = match.group(1)
@@ -1151,7 +1148,7 @@ class AgentEvaluator:
             logger.info(
                 "agent_eval_auto_context_loaded",
                 eval_id=self._current_eval_id,
-                loaded_roots={r: s for r, s in _loaded_roots_info},
+                loaded_roots=dict(_loaded_roots_info),
             )
 
             # Append a single discoverability block telling the agent
@@ -1680,8 +1677,9 @@ class AgentEvaluator:
     def _jinja_render(template_str: str, context: dict, finalize=None) -> str:
         """Render a Jinja2 template; preserve unknown ``{{key}}`` and fall back to str.replace on syntax errors."""
         import jinja2
-        from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
         from jinja2.sandbox import SandboxedEnvironment
+
+        from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 
         env_kwargs: dict = {
             "variable_start_string": "{{",
@@ -2115,7 +2113,6 @@ class AgentEvaluator:
         tools and instructions, runs the multi-turn loop, and returns the result.
         """
         # Import here to avoid circular imports
-        from ai_tools.base import ToolContext
         from ee.falcon_ai.agent import AgentLoop
 
         # Build tool context from stored org/workspace
@@ -2252,7 +2249,7 @@ class AgentEvaluator:
                             id=self.workspace_id, organization=org
                         ).first()
                     mcp_tools = load_mcp_tools(organization=org, workspace=ws)
-                    requested_ids = set(str(cid) for cid in connector_ids)
+                    requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
                         if connector_id in requested_ids and mcp_tool not in eval_tools:

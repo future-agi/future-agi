@@ -14,7 +14,6 @@ The agent can:
 """
 
 import json
-from typing import Optional
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -86,7 +85,7 @@ class TraceExploreInput(PydanticBaseModel):
             "'list_trace_spans' (query=trace_id, fetches spans for a trace)."
         )
     )
-    query: Optional[str] = Field(
+    query: str | None = Field(
         default=None,
         description=(
             "For 'get': a dot/bracket path like `transcript[0].content` or "
@@ -265,7 +264,7 @@ class TraceExplorerTool(BaseTool):
             content=f"Top-level value: {type(data).__name__} = {str(data)[:500]}"
         )
 
-    def _get_path(self, data, path: Optional[str]):
+    def _get_path(self, data, path: str | None):
         """Walk a dot / bracket path into the payload and return that value.
 
         Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`.
@@ -429,7 +428,7 @@ class TraceExplorerTool(BaseTool):
 
         _status = "error" if error_count > 0 else "ok"
         lines = [
-            f"## Trace Summary",
+            "## Trace Summary",
             f"**Name:** {data.get('trace_name', data.get('name', 'unnamed'))}",
             f"**Status:** {_status}",
             f"**Total spans:** {total_spans}",
@@ -627,9 +626,7 @@ class TraceExplorerTool(BaseTool):
 
         if not matches:
             # Show available values for that field to help the agent
-            available = sorted(
-                set(str(s.get(field, "")) for s in spans if s.get(field))
-            )
+            available = sorted({str(s.get(field, "")) for s in spans if s.get(field)})
             return ToolResult(
                 content=f"No spans match `{field}={value}`. "
                 f"Available values for `{field}`: {', '.join(available[:15])}",
@@ -648,8 +645,8 @@ class TraceExplorerTool(BaseTool):
             )
 
         lines.append(
-            f"\nUse action='span_detail' query='<span_id>' to see "
-            f"full input/output of a specific span."
+            "\nUse action='span_detail' query='<span_id>' to see "
+            "full input/output of a specific span."
         )
 
         return ToolResult(
@@ -668,9 +665,9 @@ class TraceExplorerTool(BaseTool):
         if not trace_id:
             return ToolResult.error("Provide a trace_id in `query` to list its spans.")
         try:
+            from tfc.middleware.workspace_context import get_current_organization
             from tracer.models.project import Project
             from tracer.services.clickhouse.v2 import get_reader
-            from tfc.middleware.workspace_context import get_current_organization
 
             # Org scoping is the only authorization check between an
             # agent-supplied trace_id and the DB. If we don't have an org
@@ -706,12 +703,12 @@ class TraceExplorerTool(BaseTool):
             if ch_spans_raw:
                 project_ids = {s.project_id for s in ch_spans_raw if s.project_id}
                 if project_ids:
-                    org_project_ids = set(
+                    org_project_ids = {
                         str(p)
                         for p in Project.objects.filter(
                             id__in=list(project_ids), organization=org
                         ).values_list("id", flat=True)
-                    )
+                    }
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
                     ]
@@ -771,8 +768,8 @@ class TraceExplorerTool(BaseTool):
                 _render(root)
 
             lines.append(
-                f"\nUse action='span_detail' query='<span_id>' to see "
-                f"full input/output of a specific span."
+                "\nUse action='span_detail' query='<span_id>' to see "
+                "full input/output of a specific span."
             )
 
             return ToolResult(
