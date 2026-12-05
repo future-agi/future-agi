@@ -188,8 +188,10 @@ def _items_url(queue_id):
 
 def _second_user(organization, workspace=None):
     """Create a second user in the same org for multi-annotator tests."""
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
     user = User.objects.create_user(
@@ -199,11 +201,21 @@ def _second_user(organization, workspace=None):
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
     if workspace:
         WorkspaceMembership.objects.get_or_create(
             workspace=workspace,
             user=user,
-            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "organization_membership": org_membership,
+            },
         )
     return user
 
@@ -482,6 +494,79 @@ class TestImportExportAnnotations:
         assert resp.status_code == status.HTTP_200_OK
         ann = Score.objects.get(queue_item=item, label=label, deleted=False)
         assert ann.annotator == user2
+
+    @pytest.mark.parametrize("active_elsewhere", [False, True])
+    @pytest.mark.parametrize("org_row", ["inactive", "soft_deleted", "none"])
+    def test_import_rejects_annotator_without_active_org_membership(
+        self, auth_client, organization, workspace, org_row, active_elsewhere
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        queue_id = _create_queue(auth_client, name=f"Imp Stale {org_row}")
+        label = _create_label(organization, workspace, name=f"L-ImpStale-{org_row}")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        # "none" is a legacy account: user.organization set, no org row.
+        legacy = org_row == "none"
+        stale = User.objects.create_user(
+            email=f"stale-annotator-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Stale Annotator",
+            organization=organization if legacy else None,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        if active_elsewhere:
+            # Active in a second organization, so only the organization
+            # filter refuses this annotator.
+            OrganizationMembership.no_workspace_objects.create(
+                user=stale,
+                organization=Organization.objects.create(
+                    name=f"Second Org {uuid.uuid4().hex[:8]}"
+                ),
+                role=OrganizationRoles.MEMBER,
+                level=Level.MEMBER,
+                is_active=True,
+            )
+        if not legacy:
+            org_membership = OrganizationMembership.no_workspace_objects.create(
+                user=stale,
+                organization=organization,
+                role=OrganizationRoles.MEMBER,
+                level=Level.MEMBER,
+                is_active=False,
+            )
+            if org_row == "soft_deleted":
+                org_membership.deleted = True
+                org_membership.save(update_fields=["deleted"])
+        WorkspaceMembership.no_workspace_objects.create(
+            user=stale,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+
+        resp = auth_client.post(
+            f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+            {
+                "annotator_id": str(stale.id),
+                "annotations": [{"label_id": str(label.id), "value": "Negative"}],
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Annotator not found" in str(resp.data)
+        assert not Score.no_workspace_objects.filter(
+            queue_item=item, annotator=stale
+        ).exists()
 
     def _member_client(self, queue_id, member, role, workspace):
         from conftest import WorkspaceAwareAPIClient

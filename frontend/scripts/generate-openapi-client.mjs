@@ -303,6 +303,26 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Workspace settings as code: nullable fields on plan changes, apply results,
+  // pending/unpromoted plans, and managed setting items.
+  PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
+  ChangeResult: [
+    "error_code",
+    "message",
+    "object_id",
+    "after_hash",
+    "new_version_id",
+    "removed_at",
+  ],
+  ConfigPlanResponse: [
+    "source_workspace",
+    "source_plan_ref",
+    "created_by",
+    "applied_by",
+    "applied_at",
+  ],
+  CreatePlanRequest: ["source_workspace_id"],
+  ManagedSettingItem: ["last_plan"],
 };
 
 function hasNullableFields(name) {
@@ -1485,6 +1505,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -2018,6 +2045,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",

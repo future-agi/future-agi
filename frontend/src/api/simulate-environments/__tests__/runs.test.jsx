@@ -344,6 +344,27 @@ describe("executionToRun", () => {
       skipped: 1,
     });
   });
+
+  it("carries unfinished call summaries and maps absent fields to null", () => {
+    const unfinished = {
+      count: 2,
+      total: 5,
+      reasons: [
+        { reason: "stopped", count: 1 },
+        { reason: "platform_error", count: 1 },
+      ],
+      resumable: true,
+    };
+    const flagged = executionToRun({
+      id: "ex-unfinished",
+      status: "Cancelled",
+      unfinished,
+    });
+    expect(flagged.unfinished).toEqual(unfinished);
+
+    const absent = executionToRun({ id: "ex-clean", status: "Completed" });
+    expect(absent.unfinished).toBeNull();
+  });
 });
 
 describe("useEnvironmentRuns", () => {
