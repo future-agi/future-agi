@@ -132,6 +132,10 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+  # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
+  # the changes job runs the ordinary jobs only when the group lands an
+  # UPDATE_CI_PATHS file or anything under .github/ (ci_scope.py), and runs
+  # them all when it cannot tell. Any other value runs them all.
   merge_group:
   workflow_dispatch:
     inputs:
@@ -166,7 +170,11 @@ jobs:
     if: ${{ !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) }}
     name: Update-relevant changes
     runs-on: ubuntu-24.04
-    # The proof check below is bounded to 4 minutes on its own.
+    # Pull requests spend this on the checkout, the planner and the proof check
+    # below (bounded to 4 minutes on its own). Merge groups spend it on a
+    # full-history checkout, the landed-base step (bounded to 3 minutes) and
+    # the planner. Neither budget has been measured against run history yet.
+    # A timeout fails this job, and every ordinary job then runs.
     timeout-minutes: 10
     permissions:
       # Other runs, their jobs and artifacts, for the proof check.
@@ -190,11 +198,44 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts
+      - name: Resolve the landed base of a merge group
+        # merge_group.base_sha is the entry ahead in the queue, which has not
+        # landed, and a passing group lands it too. With MERGE_GROUP_SCOPE on,
+        # the planner selects the ordinary jobs from what the group lands since
+        # this base (the same resolution as api-contracts.yml). Any failure or
+        # timeout here leaves the base empty, and the planner then runs every
+        # ordinary job.
+        id: landed
+        if: github.event_name == 'merge_group'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            return landedBase;
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          # Read for merge groups only; empty there runs every ordinary job.
+          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}
+          # The planner reads the landed base only when this is exactly "on".
+          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
         # Bootstrap is workflow policy; never execute a candidate loader.

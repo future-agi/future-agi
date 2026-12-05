@@ -34,6 +34,13 @@ on:
       - ".github/workflows/devflow-approval-selftest.yml"
       - ".github/workflows/reviewer-assigner-selftest.yml"
       - ".github/workflows/base-digest-check.yml"
+      # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs),
+      # and what its collector input guard reads.
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - "fi-collector/**/*_test.go"
+      - "fi-collector/benchmark/ci-compose.yml"
+      - "fi-collector/test/observed-catalog/*.yml"
   push:
     branches: [dev, main]
     paths:
@@ -65,6 +72,11 @@ on:
       - ".github/workflows/devflow-approval-selftest.yml"
       - ".github/workflows/reviewer-assigner-selftest.yml"
       - ".github/workflows/base-digest-check.yml"
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - "fi-collector/**/*_test.go"
+      - "fi-collector/benchmark/ci-compose.yml"
+      - "fi-collector/test/observed-catalog/*.yml"
   workflow_dispatch:
 
 permissions:

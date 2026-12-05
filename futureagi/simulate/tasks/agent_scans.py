@@ -36,14 +36,18 @@ def scan_agent_source(scan_id: str) -> str:
     """Find the agents in one scan's source; the input is its id only."""
     from simulate.models import AgentScan
     from simulate.services.agent_reading_sandbox import fail_scan, scan_source
+    from simulate.services.hosted_harness import HostedHarnessError
 
     close_old_connections()
     try:
         try:
             scan_source(scan_id)
-        except Exception:
+        except Exception as exc:
             if _last_attempt():
-                fail_scan(scan_id)
+                fail_scan(
+                    scan_id,
+                    error=exc if isinstance(exc, HostedHarnessError) else None,
+                )
             raise
         return str(
             AgentScan.no_workspace_objects.filter(id=scan_id)
