@@ -123,8 +123,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return
         msg_type = content.get("type")
 
-        # Rate limiting — only for actionable message types, not ping/reconnect
-        if msg_type in ("chat", "feedback", "stop"):
+        # Always allow cancellation, but count stops that have nothing to cancel.
+        if msg_type in ("chat", "feedback") or (
+            msg_type == "stop" and (self._agent_task is None or self._agent_task.done())
+        ):
             now = time.time()
             self._message_timestamps = [
                 t for t in self._message_timestamps if now - t < self._rate_window
@@ -320,13 +322,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         task = asyncio.create_task(coroutine)
         self._agent_task = task
         self._agent_runs.add(task)
-        task.add_done_callback(self._agent_runs.discard)
+        task.add_done_callback(self._agent_run_finished)
         return task
+
+    def _agent_run_finished(self, task):
+        self._agent_runs.discard(task)
+        if self._agent_task is task:
+            self._agent_task = None
 
     async def _handle_stop(self):
         if self._agent_task and not self._agent_task.done():
             await self._cancel_agent_task()
-            self._agent_task = None
             await self.send_json({"type": "stopped"})
 
     @staticmethod
@@ -647,7 +653,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
             # Mark stream as done in Redis (sets TTL for cleanup)
             await database_sync_to_async(stream_buffer.cleanup_after_done)()
-            self._agent_task = None
 
         except asyncio.CancelledError:
             # User clicked Stop — save partial response if any
@@ -679,7 +684,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                         getattr(agent.llm_client, "_gateway_cost", 0),
                     )
             await database_sync_to_async(stream_buffer.set_status)("cancelled")
-            self._agent_task = None
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
@@ -696,7 +700,6 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
             except Exception:
                 pass
-            self._agent_task = None
 
     async def disconnect(self, close_code):
         self._guard.stop()

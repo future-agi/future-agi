@@ -12,6 +12,7 @@ Tests cover:
 
 import asyncio
 import logging
+import time
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -158,6 +159,63 @@ class TestFalconAIConsumer:
         call_args = consumer.send_json.call_args[0][0]
         assert call_args["type"] == "error"
         assert "Unknown message type" in call_args["data"]["error"]
+
+    # --- Rate limiting ---
+
+    @patch("ee.falcon_ai.consumers.StreamBuffer")
+    async def test_full_window_stop_cancels_newer_run_after_older_run_finishes(
+        self, mock_buffer
+    ):
+        consumer = _make_consumer()
+        consumer._get_conversation_and_history = AsyncMock(side_effect=RuntimeError())
+        older = consumer._start_agent_run(consumer._run_agent("older", "hello", ""))
+        task = consumer._start_agent_run(asyncio.Event().wait())
+        try:
+            await older
+            mock_buffer.return_value.set_status.assert_called_with("error")
+            consumer._message_timestamps = [time.time()] * consumer._rate_limit
+            await consumer.receive_json({"type": "stop"})
+
+            assert task.cancelled()
+            consumer.send_json.assert_awaited_with({"type": "stopped"})
+            assert len(consumer._message_timestamps) == consumer._rate_limit
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    @pytest.mark.parametrize("finished_run", [False, True], ids=["no-run", "finished"])
+    async def test_stops_without_active_run_count_toward_limit(self, finished_run):
+        consumer = _make_consumer()
+        if finished_run:
+            await consumer._start_agent_run(asyncio.sleep(0))
+
+        for _ in range(consumer._rate_limit):
+            await consumer.receive_json({"type": "stop"})
+        consumer.send_json.assert_not_awaited()
+
+        await consumer.receive_json({"type": "stop"})
+        frame = consumer.send_json.await_args.args[0]
+        assert frame["type"] == "error"
+        assert "Rate limit exceeded" in frame["data"]["error"]
+
+    @pytest.mark.parametrize("pending_run", [False, True], ids=["idle", "pending"])
+    async def test_chat_blocked_when_rate_limit_reached(self, pending_run):
+        consumer = _make_consumer()
+        consumer._message_timestamps = [time.time()] * consumer._rate_limit
+        consumer._handle_chat = AsyncMock()
+        chat = {"type": "chat", "conversation_id": str(uuid.uuid4()), "message": "hi"}
+        run = consumer._start_agent_run(asyncio.Event().wait()) if pending_run else None
+        try:
+            await consumer.receive_json(chat)
+        finally:
+            if run is not None:
+                run.cancel()
+                await asyncio.gather(run, return_exceptions=True)
+
+        consumer._handle_chat.assert_not_called()
+        frame = consumer.send_json.await_args.args[0]
+        assert frame["type"] == "error"
+        assert "Rate limit exceeded" in frame["data"]["error"]
 
     # --- Chat message validation ---
 
