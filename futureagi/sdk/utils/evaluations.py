@@ -16,6 +16,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _without_unconfigured_jev_label,
 )
 from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
@@ -40,6 +41,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     model=None,
     kb_id=None,
     workspace=None,
+    runtime_config=None,
 ):
     log_config = {
         "reference_id": str(user.id),
@@ -51,6 +53,11 @@ def _log_and_deduct_cost_for_standalone_eval(
     }
 
     api_call_type = _get_api_call_type(model, template=eval_template)
+    if runtime_config is not None:
+        # Can only remove the Jev label the run is not configured with.
+        api_call_type = _without_unconfigured_jev_label(
+            api_call_type, model, eval_template, runtime_config
+        )
 
     try:
         from ee.usage.services.metering import check_usage
@@ -139,6 +146,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
+    from tfc.constants.api_calls import APICallTypeChoices
 
     eval_type_id = eval_template.config.get("eval_type_id")
     if not eval_type_id:
@@ -211,6 +219,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         model=model,
         kb_id=kb_id,
         workspace=workspace,
+        runtime_config=_engine_runtime_config,
     )
 
     # --- Run eval via unified engine ---
@@ -313,7 +322,10 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
 
-            api_call_type = _get_api_call_type(model)
+            # Can only remove the Jev label from what the caller's model gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(model), model, eval_template, _engine_runtime_config
+            )
             evaluator = getattr(result, "evaluator", None)
             if (
                 emit is not None
@@ -333,7 +345,11 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                         org_id=str(user.organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
-                            model,
+                            # The caller's model counts only while the run
+                            # keeps its Jev label.
+                            model
+                            if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                            else None,
                             getattr(result, "model_used", None),
                             evaluator=evaluator,
                         ),
