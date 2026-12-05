@@ -171,7 +171,126 @@ def split_attributes(
             s[k] = v
         else:  # list, dict, other
             extra[k] = v
+    derive_metadata_scalars(s, n, b, extra)
     return s, n, b, extra
+
+
+# ─── Typed metadata derivation ────────────────────────────────────────────────
+# traceAI sends metadata as one JSON string under `metadata`, so a numeric or
+# boolean value is stored only as text. Copy each top-level finite number and
+# boolean into the typed maps as `metadata.<key>` so the existing span-attribute
+# number and boolean filters work on it. The JSON string stays as stored.
+#
+# Must match deriveMetadataScalars in fi-collector/pkg/adapter/metadata.go.
+_METADATA_ATTRIBUTE = "metadata"
+_METADATA_DERIVED_PREFIX = "metadata."
+_MAX_METADATA_JSON_BYTES = 64 * 1024
+_MAX_METADATA_JSON_DEPTH = 64
+_MAX_DERIVED_METADATA_KEYS = 32
+_MAX_METADATA_KEY_LENGTH = 128
+_SAFE_INT = 9_007_199_254_740_992
+_METADATA_KEY_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+)
+
+
+class _JSONObjectPairs(list):
+    """A decoded JSON object as its ordered (key, value) pairs, duplicates kept."""
+
+
+def _reject_json_constant(name: str) -> Any:
+    # NaN / Infinity are not JSON; the Go decoder rejects them too.
+    raise ValueError(name)
+
+
+_UNSAFE_INT = object()
+
+
+def _metadata_int(literal: str) -> Any:
+    # Python refuses to convert integers longer than 4300 digits and would
+    # reject the whole document; Go would only skip that value. Any literal
+    # over 17 characters is outside ±2^53 anyway, so mark it unusable here.
+    return _UNSAFE_INT if len(literal) > 17 else int(literal)
+
+
+def _within_metadata_depth(raw: str) -> bool:
+    depth, in_string, escaped = 0, False, False
+    for c in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+            continue
+        if c == '"':
+            in_string = True
+        elif c in "{[":
+            depth += 1
+            if depth > _MAX_METADATA_JSON_DEPTH:
+                return False
+        elif c in "}]":
+            depth -= 1
+    return True
+
+
+def _eligible_metadata_key(key: str) -> bool:
+    return 0 < len(key) <= _MAX_METADATA_KEY_LENGTH and all(
+        c in _METADATA_KEY_CHARS for c in key
+    )
+
+
+def derive_metadata_scalars(
+    s: dict[str, str], n: dict[str, float], b: dict[str, int], extra: dict[str, Any]
+) -> None:
+    """Derive typed ``metadata.<key>`` attributes from the ``metadata`` JSON string.
+
+    Runs after every explicit attribute is routed: an explicit attribute with
+    the derived name, in any map, always wins. Anything unexpected derives
+    nothing rather than part of the object.
+    """
+    raw = s.get(_METADATA_ATTRIBUTE)
+    if not raw or len(raw.encode("utf-8", "surrogatepass")) > _MAX_METADATA_JSON_BYTES:
+        return
+    if not _within_metadata_depth(raw):
+        return
+    try:
+        pairs = json.loads(
+            raw,
+            object_pairs_hook=_JSONObjectPairs,
+            parse_constant=_reject_json_constant,
+            parse_int=_metadata_int,
+        )
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(pairs, _JSONObjectPairs):
+        return  # top level was not an object
+    picked: list[tuple[str, bool | float]] = []
+    seen: set[str] = set()
+    for key, value in pairs:
+        if not _eligible_metadata_key(key):
+            continue
+        if key in seen:
+            return  # a repeated key has no single value
+        seen.add(key)
+        if len(picked) >= _MAX_DERIVED_METADATA_KEYS:
+            continue
+        if isinstance(value, bool):
+            picked.append((key, value))
+        elif isinstance(value, int):
+            if -_SAFE_INT <= value <= _SAFE_INT:
+                picked.append((key, float(value)))
+        elif isinstance(value, float) and math.isfinite(value):
+            picked.append((key, value))
+    for key, value in picked:
+        name = _METADATA_DERIVED_PREFIX + key
+        if name in s or name in n or name in b or name in extra:
+            continue
+        if isinstance(value, bool):
+            b[name] = 1 if value else 0
+        else:
+            n[name] = value
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────

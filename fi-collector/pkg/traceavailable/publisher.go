@@ -48,14 +48,74 @@ type Event struct {
 	EmittedAt      time.Time `json:"emitted_at"`
 }
 
+const (
+	simOriginKey   = "fi.simulation.origin"
+	simCallIDKey   = "fi.simulator.call_execution_id"
+	zeroUUIDString = "00000000-0000-0000-0000-000000000000"
+)
+
+// IsSimulatedRow reports whether a converted span row carries a canonical simulation mark
+// on either its resource attributes or string span attributes.
+func IsSimulatedRow(row map[string]any) bool {
+	if res, ok := row["resource_attrs"].(map[string]any); ok {
+		if _, marked := res[simOriginKey]; marked {
+			return true
+		}
+	}
+	if attrs, ok := row["attrs_string"].(map[string]string); ok {
+		if _, marked := attrs[simOriginKey]; marked {
+			return true
+		}
+		if _, marked := attrs[simCallIDKey]; marked {
+			return true
+		}
+	}
+	if attrs, ok := row["attrs_string"].(map[string]any); ok {
+		if _, marked := attrs[simOriginKey]; marked {
+			return true
+		}
+		if _, marked := attrs[simCallIDKey]; marked {
+			return true
+		}
+	}
+	return false
+}
+
+// SimulatedTraceIDs returns the set of non-zero trace IDs in rows that carry a
+// canonical simulation mark on any span in the batch.
+func SimulatedTraceIDs(rows []map[string]any) map[string]struct{} {
+	var simTraces map[string]struct{}
+	for _, row := range rows {
+		if !IsSimulatedRow(row) {
+			continue
+		}
+		traceID, _ := row["trace_id"].(string)
+		if traceID == "" || traceID == zeroUUIDString {
+			continue
+		}
+		if simTraces == nil {
+			simTraces = make(map[string]struct{})
+		}
+		simTraces[traceID] = struct{}{}
+	}
+	return simTraces
+}
+
 // ExtractRoots uses authenticated project scope and copies only small metadata.
+// Simulated roots (including roots whose sibling/child span in the batch is
+// marked simulated) are excluded so Error Feed investigations never inspect them.
 // The caller must wait for the corresponding canonical insert before enqueueing.
 func ExtractRoots(rows []map[string]any, org, workspace string, projects map[string]struct{}) []Root {
 	if _, err := uuid.Parse(org); err != nil {
 		return nil
 	}
+	simTraces := SimulatedTraceIDs(rows)
 	roots := make([]Root, 0)
 	for _, row := range rows {
+		trace, _ := row["trace_id"].(string)
+		if _, markedTrace := simTraces[trace]; markedTrace || IsSimulatedRow(row) {
+			continue
+		}
 		parent, ok := row["parent_span_id"].(string)
 		if !ok || parent != "" {
 			continue
@@ -64,7 +124,6 @@ func ExtractRoots(rows []map[string]any, org, workspace string, projects map[str
 		if _, allowed := projects[project]; !allowed {
 			continue
 		}
-		trace, _ := row["trace_id"].(string)
 		span, _ := row["id"].(string)
 		ended, _ := row["end_time"].(string)
 		end, err := time.ParseInLocation("2006-01-02 15:04:05.999999", ended, time.UTC)

@@ -76,6 +76,20 @@ class FixEvidence(BaseModel):
     scenario_keys: list[str]
 
 
+# A caller of an outside attempt's routes that cannot read every case of the run: a
+# coding agent's key, or an MCP sign-in granted only a coding agent's tools.
+CodingAgentReader = Literal["coding_agent_key", "coding_agent_mcp"]
+
+
+class OutsideChangedFile(BaseModel):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them, so its coding agent can tell what it sent from what it tested."""
+
+    path: str
+    added: int
+    removed: int
+
+
 class OutsideCandidate(BaseModel):
     """A fix a person's own coding agent submitted. With it the engine runs verify mode:
     no Diagnose, no proposer and no model calls, only the verdict on the submitted tree."""
@@ -84,6 +98,42 @@ class OutsideCandidate(BaseModel):
     summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
     # This attempt's number among the outside attempts on the source run.
     number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+    # Who sent it, when that caller cannot read every case of the run: only from such a
+    # caller does an attempt hold cases back (CodingAgentReader). None for any other.
+    reader: CodingAgentReader | None = None
+    # The files its change touches, counted when it was submitted.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VerifyChangeSpec(BaseModel):
+    """A user-selected agent version verified without a coding sandbox: one check run
+    on the baseline run's targets, held-back cases, and passing must-pass cases."""
+
+    candidate_agent_version_id: UUID
+    candidate_version_number: int | None = None
+    summary: str = Field(default="", max_length=OUTSIDE_SUMMARY_MAX)
+    number: int = Field(default=1, ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+
+
+class RecheckSpec(BaseModel):
+    """Re-checking an earlier Epoch's winning patch on the environment's newer
+    agent version without a coding sandbox."""
+
+    source_fix_run_id: UUID
+    source_fix_run_number: int | None = None
+    source_candidate_id: UUID
+    target_agent_version_id: UUID
+    target_version_number: int | None = None
+    reused_baseline_run_id: UUID | None = None
+    rebased_candidate_version_id: UUID | None = None
+    rebased_base_commit: str = ""
+
+
+class StoppedAtBudget(BaseModel):
+    """Progress recorded when an Epoch stopped at its credit budget."""
+
+    tried: int = Field(ge=0)
+    of: int = Field(ge=0)
 
 
 class FixRequest(BaseModel):
@@ -139,6 +189,15 @@ class FixRequest(BaseModel):
     evidence: list[FixEvidence] = Field(default_factory=list)
     # Set when the fix verifies a tree a person's own coding agent submitted.
     outside_candidate: OutsideCandidate | None = None
+    # Set when the run verifies a user-selected agent version without an authoring sandbox.
+    verify_change: VerifyChangeSpec | None = None
+    # Set when the run re-checks a previous winner's patch on a newer agent version.
+    recheck: RecheckSpec | None = None
+    # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
+    diagnosis_override: str | None = None
+    # When continued after out_of_budget: previous budget and new total lineage budget (USD).
+    continued_from_budget_usd: float | None = Field(default=None, gt=0)
+    lineage_budget_usd: float | None = Field(default=None, gt=0)
 
 
 class InventoryScenario(BaseModel):
@@ -387,6 +446,8 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
+    # Set when the engine stopped at its budget cap, naming how many candidates ran.
+    stopped_at_budget: StoppedAtBudget | None = None
 
 
 class EngineModels(BaseModel):
@@ -602,3 +663,6 @@ class AttemptVerdict(BaseModel):
     must_pass_regressions: list[str]
     patch_available: bool
     pull_request_url: str
+    # What the attempt changed, file by file, to compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)

@@ -23,17 +23,32 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, OrgApiKey
 from conftest import WorkspaceAwareAPIClient
+from mcp_server.api_executor import (
+    APIExecutionError,
+    DjangoAPIExecutor,
+    MCPRequestContext,
+)
+from mcp_server.generated_registry import registry
+from model_hub.models.ai_model import AIModel
 from simulate.authentication import CODING_AGENT_ROUTES
 from simulate.models import (
     AgentDefinition,
     AgentFixCandidate,
+    AgentFixIssueJob,
     AgentFixRun,
     AgentVersion,
     CallExecution,
+    EvidenceImport,
+    EvidenceImportCase,
     HostedHarnessJob,
+)
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessLockedVersionMember,
 )
 from simulate.pydantic_schemas.agent_fix import (
     EngineReport,
@@ -48,24 +63,38 @@ from simulate.selectors.agent_fix import (
     fix_lineage,
     graded_check_runs,
     outside_attempt_hold_usd,
+    split_held_back,
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
     outside_attempt_request,
+    readable_cases,
 )
 from simulate.selectors.agent_fix_wording import FixNames
+from simulate.selectors.held_back import (
+    CODING_AGENT_TOOL_GROUPS,
+    HELD_BACK_METADATA_KEY,
+    held_back,
+    verify_result,
+)
 from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
 from simulate.services.agent_fix_engine import store_outside_trees
 from simulate.services.agent_fix_outside import submit_outside_attempt
-from simulate.services.agent_fix_runs import (
-    close_fix_run,
-    refuse_outside_the_epoch,
-    split_held_back,
-)
+from simulate.services.agent_fix_runs import close_fix_run, refuse_outside_the_epoch
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
+from simulate.services.evidence_drafts import scenario_key_for
+from simulate.services.evidence_import import (
+    ImportSettings,
+    TranscriptInput,
+    create_evidence_import,
+    create_transcript_import,
+    discard_evidence_import,
+)
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
+from simulate.services.harness_verify import ensure_held_back, start_verify
+from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_fix_api import ENGINE_MODEL, _armed, _engine
@@ -80,6 +109,7 @@ from simulate.tests.test_agent_fix_services import (
     _executions,
     _finished_and_sealed,
     _fix_run,
+    _locked_version,
     _receipts,
     _run,
     _runtime,
@@ -95,12 +125,15 @@ from simulate.tests.test_agent_fix_services import versioning_on as versioning_o
 from simulate.tests.test_agent_overview_api import _environment as _agent_environment
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_agent_versions_api import AGENTS, NUDGE
+from simulate.tests.test_coding_agent_key import _job as _key_job
+from simulate.tests.test_coding_agent_key import _versioned
 from simulate.tests.test_harness_agent_source_api import _archive
 from simulate.tests.test_harness_agent_versions import (
     _environment,
     _passing,
     _preflight,
 )
+from simulate.tests.test_harness_amend_archive import NAMES
 from simulate.tests.test_harness_connected_versions import (
     Trigger,
     _built_from,
@@ -112,6 +145,10 @@ from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from simulate.tests.test_harness_versioning_picks import _second_agent
+from simulate.tests.test_harness_versioning_record import _authoring
+from tracer.models.project import Project
+from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
 pytestmark = pytest.mark.django_db
 
@@ -327,6 +364,8 @@ class TestSubmit:
         assert request.outside_candidate.model_dump() == {
             "summary": "refund before closing",
             "number": 1,
+            "reader": None,
+            "changed_files": [{"path": "agent.py", "added": 1, "removed": 1}],
         }
         assert (request.target_scenario_keys, request.protected_scenario_keys) == (
             [HELD],
@@ -416,6 +455,7 @@ class TestSubmit:
         assert response.json()["request"]["outside_candidate"] == {
             "summary": "",
             "number": 1,
+            "changed_files": [{"path": "agent.py", "added": 1, "removed": 1}],
         }
 
     def test_a_change_already_checked_is_refused_without_using_an_attempt(
@@ -1449,6 +1489,33 @@ class TestLineage:
         ]
         assert read_again == [False, False, True]
 
+    def test_a_baseline_asked_in_another_order_is_read_again_as_the_hold_counted(
+        self, source_run, temporal
+    ):
+        """The next attempt can ask for the same baseline in another order, as when its
+        held-back cases change places with the others. The scenarios are the same, so
+        the run is read again, as the hold counted it, and not run and billed again."""
+        _mapped_eval(source_run)
+        first = _attempt(source_run, 1, state=State.RUNNING)
+        baseline = _check(first, label="baseline-r1", keys=KEYS, repeat=1)
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        AgentFixRun.no_workspace_objects.filter(id=first.id).update(
+            state=State.NO_IMPROVEMENT
+        )
+        second = _attempt(source_run, 2, previous=first, state=State.RUNNING)
+        request = FixRequest.model_validate(second.request)
+        saved = fix_selectors.inventory_size(source_run) * Decimal("0.05")
+        assert (
+            outside_attempt_hold_usd(source_run, request, first)
+            == outside_attempt_hold_usd(source_run, request, None) - saved
+        )
+
+        again = _check(second, label="baseline-r1", keys=KEYS[::-1], repeat=1)
+
+        assert again.id == baseline.id
+
     def test_a_claimed_repeat_is_graded_as_the_attempt_read_it_again(
         self, source_run, settings, temporal
     ):
@@ -1600,11 +1667,11 @@ class TestBrief:
         assert "Held-back cases" not in body["instructions"]
 
     def test_never_names_a_held_back_case_and_says_how_to_submit(
-        self, auth_client, both_failing
+        self, coding_client, both_failing
     ):
         _attempt(both_failing, 1, held=[HELD])
 
-        response = auth_client.get(
+        response = coding_client.get(
             f"{EPOCHS}/coding-agent-brief/",
             {"source_run_id": str(both_failing.test_execution_id)},
         )
@@ -2172,6 +2239,7 @@ class TestScope:
                 summary="",
                 locked_paths=None,
                 budget_credits=100,
+                reader=None,
             ).target_scenario_keys
 
         with patch("simulate.selectors.agent_fix_outside.SCENARIOS_MAX", 1):
@@ -2314,9 +2382,8 @@ class TestNoHeldBackCaseInAnyRead:
                 f"{EPOCHS}/", {"environment_id": attempt.environment_id}
             ),
             "verdict": client.get(f"{EPOCHS}/{attempt.id}/verdict/"),
-            "brief": client.get(
-                f"{EPOCHS}/coding-agent-brief/", {"source_run_id": source}
-            ),
+            # The brief holds back only what its caller cannot read: nothing from these
+            # (TestACallerThatReadsEveryCase); a coding agent's key reads it below.
             "launch-options": client.get(
                 f"{EPOCHS}/launch-options/", {"source_run_id": source}
             ),
@@ -2327,7 +2394,6 @@ class TestNoHeldBackCaseInAnyRead:
         [
             ("get_epoch_launch_options", {"source_run_id": "source"}),
             ("get_epoch", {"id": "attempt"}),
-            ("get_epoch_coding_agent_brief", {"source_run_id": "source"}),
             ("get_epoch_attempt_verdict", {"id": "attempt"}),
         ],
     )
@@ -2388,6 +2454,26 @@ class TestNoHeldBackCaseInAnyRead:
         assert [one["key"] for one in options["scenarios"]] == [SEEN]
         assert options["suggested"]["target_scenario_keys"] == [SEEN]
 
+    def test_a_coding_agent_key_reads_its_loop_without_a_held_back_case(
+        self, coding_client, held_everywhere
+    ):
+        _sent_by_key(held_everywhere)
+        reads = {
+            "brief": _brief(coding_client, held_everywhere.source_run),
+            "verdict": coding_client.get(f"{EPOCHS}/{held_everywhere.id}/verdict/"),
+        }
+
+        name = _read_name(held_everywhere, HELD)
+        assert name
+        held_run = _held_back_check_run(held_everywhere)
+        for read, response in reads.items():
+            assert response.status_code == 200, (read, response.content)
+            text = json.dumps(response.json())
+            assert HELD not in text, read
+            assert HELD_ONLY_SUB_GOAL not in text, read
+            assert name not in text, read
+            assert str(held_run.test_execution_id) not in text, read
+
     def test_a_coding_agent_key_is_refused_the_epoch_read(
         self, api_client, user, held_everywhere
     ):
@@ -2435,6 +2521,2455 @@ class TestNoHeldBackCaseInAnyRead:
         assert set(options["suggested"]["target_scenario_keys"]) == set(KEYS)
 
 
+def _key_holds_back(environment, keys):
+    """The environment's held-back cases, as a coding agent key's first read chooses them:
+    ``keys`` of its default suite."""
+    environment.refresh_from_db()
+    assert environment.suite_version_id
+    metadata = dict(environment.payload.get("metadata") or {})
+    metadata[HELD_BACK_METADATA_KEY] = {
+        "suite_version_id": str(environment.suite_version_id),
+        "scenario_keys": list(keys),
+        "seen_keys": [key for key in KEYS if key not in keys],
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={**environment.payload, "metadata": metadata}
+    )
+
+
+def _coding_key(user, environment):
+    return OrgApiKey.no_workspace_objects.create(
+        name=f"coding agent {uuid4().hex[:6]}",
+        organization=environment.organization,
+        workspace=environment.workspace,
+        type="coding_agent",
+        minted_by=user,
+        simulation_environment_id=environment.id,
+    )
+
+
+def _key_client(key):
+    """The key as `fagi` sends it beside the agent being fixed."""
+    client = APIClient()
+    client.defaults.update(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return client
+
+
+@pytest.fixture
+def coding_key(user, environment):
+    """A coding agent's key on the environment, which holds back HELD from it."""
+    _key_holds_back(environment, [HELD])
+    return _coding_key(user, environment)
+
+
+@pytest.fixture
+def coding_client(coding_key):
+    return _key_client(coding_key)
+
+
+def _sent_by_key(attempt):
+    """``attempt`` as a coding agent key submits it."""
+    AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+        request={
+            **attempt.request,
+            "outside_candidate": {
+                **attempt.request["outside_candidate"],
+                "reader": "coding_agent_key",
+            },
+        }
+    )
+    attempt.refresh_from_db()
+    return attempt
+
+
+def _brief(client, source_run):
+    return client.get(
+        f"{EPOCHS}/coding-agent-brief/",
+        {"source_run_id": str(source_run.test_execution_id)},
+    )
+
+
+class TestCodingAgentKey:
+    """The fix loop on a coding agent's key: the only caller an attempt holds cases back
+    from, since it alone cannot read them."""
+
+    def test_the_loop_routes_take_the_key_and_no_other_epoch_read(self):
+        attempt = uuid4()
+        loop = {
+            (resolve(f"{EPOCHS}/coding-agent-brief/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/coding-agent-attempts/").view_name, "POST"),
+            (resolve(f"{EPOCHS}/{attempt}/verdict/").view_name, "GET"),
+        }
+        reads = {
+            (resolve(f"{EPOCHS}/{attempt}/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/").view_name, "GET"),
+            (resolve(f"{EPOCHS}/launch-options/").view_name, "GET"),
+        }
+
+        assert loop <= set(CODING_AGENT_ROUTES)
+        assert not reads & set(CODING_AGENT_ROUTES)
+
+    def test_brief_submit_and_verdict_hold_back_what_the_key_cannot_read(
+        self, coding_client, both_failing, storage
+    ):
+        brief = _brief(coding_client, both_failing)
+
+        assert brief.status_code == 200, brief.content
+        body = brief.json()
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert HELD_BACK_RULE in body["instructions"]
+
+        submitted = _submit(coding_client, both_failing)
+
+        assert submitted.status_code == 201, submitted.content
+        assert HELD not in json.dumps(submitted.json())
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.reader == "coding_agent_key"
+        assert HELD not in request.protected_scenario_keys
+
+        verdict = coding_client.get(f"{EPOCHS}/{fix_run.id}/verdict/")
+
+        assert verdict.status_code == 200, verdict.content
+        assert HELD not in json.dumps(verdict.json())
+
+    def test_an_attempt_holds_back_only_cases_the_key_cannot_read(
+        self, user, environment, both_failing, storage
+    ):
+        """Both cases failed, and the key reads both: holding one back would check the
+        fix on a case its coding agent was given."""
+        _key_holds_back(environment, [])
+        client = _key_client(_coding_key(user, environment))
+
+        body = _brief(client, both_failing).json()
+        submitted = _submit(client, both_failing)
+
+        assert {one["key"] for one in body["targets"]} == set(KEYS)
+        assert HELD_BACK_RULE not in body["instructions"]
+        assert "This run holds no case back." in body["instructions"]
+        assert submitted.status_code == 201, submitted.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        assert fix_run.request["held_back_scenario_keys"] == []
+
+    def test_a_run_whose_every_failing_case_the_key_cannot_read_is_refused(
+        self, user, environment, both_failing, storage
+    ):
+        _key_holds_back(environment, KEYS)
+        client = _key_client(_coding_key(user, environment))
+
+        body = _brief(client, both_failing).json()
+        submitted = _submit(client, both_failing)
+
+        assert body["blocked"]["code"] == "fix_targets_held_back"
+        assert body["targets"] == body["failures"] == []
+        assert not any(key in json.dumps(body) for key in KEYS)
+        assert submitted.status_code == 422, submitted.content
+        assert submitted.json()["error"] == "fix_targets_held_back"
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_the_key_never_reads_another_callers_verdict(
+        self, coding_client, both_failing
+    ):
+        """Another caller's attempt holds nothing back, so its verdict can name a case
+        the key may not read: it reads as not found."""
+        attempt = _attempt(both_failing, 1, held=[])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(HELD),
+        )
+
+        response = coding_client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        assert response.status_code == 404, response.content
+        assert HELD not in response.content.decode()
+        assert (
+            coding_client.get(
+                f"{EPOCHS}/{_sent_by_key(attempt).id}/verdict/"
+            ).status_code
+            == 200
+        )
+
+    def test_a_passing_case_the_key_cannot_read_stays_out_of_the_loop(
+        self, user, environment, source_run, storage
+    ):
+        """The run's passing case is not one the key reads: it is neither named nor
+        protected, and nothing is held back, since the failing one is readable."""
+        hidden = KEYS[1]
+        _key_holds_back(environment, [hidden])
+        client = _key_client(_coding_key(user, environment))
+
+        brief = _brief(client, source_run)
+        submitted = _submit(client, source_run)
+
+        assert brief.status_code == 200, brief.content
+        assert "This run holds no case back." in brief.json()["instructions"]
+        assert submitted.status_code == 201, submitted.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert (request.held_back_scenario_keys, request.protected_scenario_keys) == (
+            [],
+            [],
+        )
+        verdict = client.get(f"{EPOCHS}/{fix_run.id}/verdict/")
+        assert verdict.status_code == 200, verdict.content
+        for read in (brief, submitted, verdict):
+            assert hidden not in json.dumps(read.json())
+
+    def test_a_verdict_never_names_a_passing_case_the_key_cannot_read(
+        self, user, environment, source_run, storage
+    ):
+        """The engine's must-pass check guards every case of the run, so a candidate that
+        breaks a passing case the key cannot read is named for it, though the attempt
+        holds none back: the verdict keeps only checks on cases the key reads."""
+        hidden, failing = KEYS[1], KEYS[0]
+        _key_holds_back(environment, [hidden])
+        client = _key_client(_coding_key(user, environment))
+        submitted = _submit(client, source_run)
+        assert submitted.status_code == 201, submitted.content
+        attempt = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        assert attempt.request["held_back_scenario_keys"] == []
+        candidate = _add(_running(attempt))
+        AgentFixCandidate.no_workspace_objects.filter(id=candidate.id).update(
+            outcome="rejected",
+            verdict={
+                "accepted": False,
+                "must_pass_regressions": [f"{hidden}: refunded", f"{failing}: greeted"],
+                "tiers": [
+                    {"name": "static", "status": "passed", "detail": "3 checks"},
+                    {
+                        "name": "target",
+                        "status": "passed",
+                        "detail": f"held on {hidden} too",
+                    },
+                    {"name": "must-pass", "status": "failed", "detail": hidden},
+                ],
+            },
+        )
+
+        verdict = client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        assert verdict.status_code == 200, verdict.content
+        body = verdict.json()
+        assert hidden not in json.dumps(body)
+        assert body["must_pass_regressions"] == [f"{failing}: greeted"]
+        assert {tier["name"]: tier["detail"] for tier in body["tiers"]} == {
+            "static": "3 checks",
+            "target": "",
+            "must-pass": "",
+        }
+
+    def test_the_case_the_environment_holds_back_is_the_one_the_attempt_does(
+        self, user, environment, both_failing, storage
+    ):
+        """Nothing planted: the key's first call chooses the environment's held-back set
+        from its suite, and the attempt holds back exactly those of the run's failing
+        cases, so run keys and suite keys name the same cases."""
+        client = _key_client(_coding_key(user, environment))
+
+        body = _brief(client, both_failing).json()
+
+        chosen = held_back(HostedHarnessJob.no_workspace_objects.get(id=environment.id))
+        assert chosen is not None and chosen.scenario_keys
+        shown = {one["key"] for one in body["targets"]}
+        assert shown == set(KEYS) - set(chosen.scenario_keys)
+        assert shown and not shown & set(chosen.scenario_keys)
+        assert HELD_BACK_RULE in body["instructions"]
+
+    def test_an_attempt_another_caller_started_still_hides_the_case_from_the_key(
+        self, coding_client, both_failing
+    ):
+        """A first attempt from a caller that reads every case holds none back; the
+        key's next attempt on the same targets still holds back what it cannot read."""
+        _attempt(both_failing, 1, held=[])
+
+        body = _brief(coding_client, both_failing).json()
+
+        assert [one["key"] for one in body["targets"]] == [SEEN]
+        assert HELD not in json.dumps(body)
+        assert HELD_BACK_RULE in body["instructions"]
+
+    def test_a_held_back_case_call_or_transcript_never_reads(
+        self, coding_client, held_everywhere
+    ):
+        """The source run is a person's, and the run that checked the held-back case is
+        the Epoch's: neither is a run the key started, so their calls read as not found,
+        and the transcript routes are not the key's at all."""
+        source = held_everywhere.source_run
+        [held_call] = [
+            one.call_execution_id
+            for one in _executions(source)
+            if one.source_scenario.scenario_key == HELD
+        ]
+        checked = _held_back_check_run(held_everywhere).test_execution_id
+        missing = [
+            f"/simulate/v3/test-executions/{source.test_execution_id}/calls/",
+            f"/simulate/v3/call-executions/{held_call}/",
+            f"/simulate/v3/test-executions/{checked}/calls/",
+            f"/simulate/test-executions/{source.test_execution_id}/",
+        ]
+        refused = [
+            f"/simulate/call-executions/{held_call}/transcripts/",
+            f"/simulate/test-executions/{source.test_execution_id}/transcripts/",
+        ]
+
+        for path in missing:
+            response = coding_client.get(path)
+            assert response.status_code == 404, (path, response.content)
+            assert HELD not in response.content.decode(), path
+        for path in refused:
+            response = coding_client.get(path)
+            assert response.status_code == 403, (path, response.content)
+            assert response.json()["code"] == "coding_agent_route_refused", path
+
+    def test_a_run_the_key_started_is_no_source(
+        self, coding_client, coding_key, both_failing, storage
+    ):
+        """The key read every call of a run it started: none of its cases is held back."""
+        HostedHarnessJob.no_workspace_objects.filter(id=both_failing.id).update(
+            payload={
+                **both_failing.payload,
+                "metadata": {
+                    **(both_failing.payload.get("metadata") or {}),
+                    "coding_agent_key_id": str(coding_key.id),
+                },
+            }
+        )
+
+        assert _brief(coding_client, both_failing).status_code == 404
+        assert _submit(coding_client, both_failing).status_code == 404
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_another_environment_reads_as_not_found(
+        self, user, workspace, both_failing, storage
+    ):
+        attempt = _attempt(both_failing, 1, held=[HELD])
+        client = _key_client(_coding_key(user, _versioned(_key_job(workspace))))
+
+        assert _brief(client, both_failing).status_code == 404
+        assert _submit(client, both_failing).status_code == 404
+        assert client.get(f"{EPOCHS}/{attempt.id}/verdict/").status_code == 404
+        assert AgentFixRun.no_workspace_objects.count() == 1
+
+
+MCP = DjangoAPIExecutor()
+EPOCH_ONLY = frozenset({"epoch"})
+
+
+def _tool(user, workspace, name, scopes, **arguments):
+    return MCP.execute_sync(
+        registry.get(name),
+        arguments,
+        MCPRequestContext(user, user.organization, workspace, oauth_scopes=scopes),
+    )
+
+
+class TestAnEpochOnlySignIn:
+    """An MCP sign-in granted only a coding agent's tools reads the cases of its
+    environment a coding agent's key reads, and every read it has hides the others: an
+    outside attempt from it holds back the environment's set. A full-scope sign-in holds
+    none back."""
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    def test_its_brief_holds_back_the_environment_s_set_and_a_full_sign_in_none(
+        self, user, workspace, both_failing
+    ):
+        source = str(both_failing.test_execution_id)
+
+        epoch_only = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            EPOCH_ONLY,
+            source_run_id=source,
+        )
+        full = _tool(
+            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+        )
+
+        assert [one["key"] for one in epoch_only["targets"]] == [SEEN]
+        assert HELD not in json.dumps(epoch_only, default=str)
+        assert HELD_BACK_RULE in epoch_only["instructions"]
+        assert {one["key"] for one in full["targets"]} == set(KEYS)
+        assert "This run holds no case back." in full["instructions"]
+
+    def test_its_attempt_holds_back_only_the_environment_s_set(self, both_failing):
+        """An earlier attempt held SEEN back; the environment shows SEEN to a coding
+        agent, so this attempt holds back the environment's set alone."""
+        previous = _attempt(both_failing, 1, held=[SEEN])
+
+        request = outside_attempt_request(
+            both_failing,
+            previous,
+            number=2,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.reader == "coding_agent_mcp"
+
+    def test_it_reads_its_own_kind_of_verdict_and_no_other(
+        self, user, workspace, both_failing
+    ):
+        other = _attempt(both_failing, 1, held=[])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=other,
+            attempt=1,
+            agent_version_id=other.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(HELD),
+        )
+
+        with pytest.raises(APIExecutionError) as refused:
+            _tool(
+                user,
+                workspace,
+                "get_epoch_attempt_verdict",
+                EPOCH_ONLY,
+                id=str(other.id),
+            )
+        AgentFixRun.no_workspace_objects.filter(id=other.id).update(
+            request={
+                **other.request,
+                "held_back_scenario_keys": [HELD],
+                "outside_candidate": {
+                    **other.request["outside_candidate"],
+                    "reader": "coding_agent_mcp",
+                },
+            }
+        )
+        own = _tool(
+            user, workspace, "get_epoch_attempt_verdict", EPOCH_ONLY, id=str(other.id)
+        )
+
+        assert refused.value.status_code == 404
+        assert HELD not in json.dumps(own, default=str)
+
+    def test_its_epoch_reads_hide_the_set_even_on_another_callers_attempt(
+        self, user, workspace, both_failing
+    ):
+        """Another caller's attempt holds nothing back, so its own read would name
+        HELD; this sign-in's reads hide every case its environment holds back."""
+        attempt = _attempt(both_failing, 1, held=[])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(HELD),
+        )
+
+        def reads(scopes):
+            return {
+                "get": _tool(user, workspace, "get_epoch", scopes, id=str(attempt.id)),
+                "list": _tool(
+                    user,
+                    workspace,
+                    "list_epochs",
+                    scopes,
+                    environment_id=str(attempt.environment_id),
+                ),
+            }
+
+        for read, body in reads(EPOCH_ONLY).items():
+            assert HELD not in json.dumps(body, default=str), read
+        # A full sign-in reads the attempt as its own read gives it: HELD is there.
+        assert HELD in json.dumps(reads(None)["get"], default=str)
+
+
+def _send(client, source_run, files, deleted=(), **fields):
+    """An attempt sent as its changed files, as the MCP tool sends it."""
+    return client.post(
+        f"{EPOCHS}/coding-agent-attempts/changes/",
+        {
+            "source_run_id": str(source_run.test_execution_id),
+            "summary": "refund before closing",
+            "base_commit": base_commit(source_run),
+            "files": [{"path": path, "content": text} for path, text in files.items()],
+            "deleted_paths": list(deleted),
+            **fields,
+        },
+        format="json",
+    )
+
+
+REFUND_FIRST = {"agent.py": FIXED["agent.py"].decode()}
+
+
+class TestSubmitChanges:
+    """An outside attempt sent as its changed text files, for a coding agent that can't
+    upload a tree: checked as a submitted tree is, with what it changed counted."""
+
+    def test_changed_files_submit_as_the_tree_would(
+        self, key_client, both_failing, storage
+    ):
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 201, response.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        changed = [one.model_dump() for one in request.outside_candidate.changed_files]
+        assert changed == [{"path": "agent.py", "added": 1, "removed": 1}]
+        assert (
+            response.json()["request"]["outside_candidate"]["changed_files"] == changed
+        )
+        assert request.outside_candidate.reader is None
+        assert request.held_back_scenario_keys == []
+
+    def test_a_deleted_file_is_gone_from_the_change(
+        self, key_client, both_failing, storage
+    ):
+        response = _send(key_client, both_failing, {}, deleted=["prompts/system.md"])
+
+        assert response.status_code == 201, response.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        assert fix_run.request["outside_candidate"]["changed_files"] == [
+            {"path": "prompts/system.md", "added": 0, "removed": 1}
+        ]
+
+    @pytest.mark.parametrize(
+        "files",
+        [{"../escape.py": "x"}, {"/etc/agent.py": "x"}, {"a//b.py": "x"}],
+        ids=["parent", "absolute", "empty-part"],
+    )
+    def test_a_path_a_tree_could_not_hold_is_refused(
+        self, key_client, both_failing, storage, files
+    ):
+        response = _send(key_client, both_failing, files)
+
+        assert (response.status_code, response.json()["error"]) == (
+            400,
+            "fix_tree_invalid",
+        ), response.content
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_deleted_path_that_is_no_file_of_the_agent_is_refused(
+        self, key_client, both_failing, storage
+    ):
+        """A typo would delete nothing, so the coding agent would read a verdict on a
+        change it did not make."""
+        response = _send(
+            key_client, both_failing, REFUND_FIRST, deleted=["prompts/sytem.md"]
+        )
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "fix_deleted_path_unknown"
+        assert "prompts/sytem.md" in response.json()["message"]
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_an_unchanged_file_changes_nothing(self, key_client, both_failing, storage):
+        response = _send(
+            key_client, both_failing, {"agent.py": BASE["agent.py"].decode()}
+        )
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "fix_outside_tree_unchanged"
+
+    def test_too_much_is_refused_before_it_is_read(
+        self, settings, key_client, both_failing
+    ):
+        settings.AGENT_FIX_MAX_CHANGES_BYTES = 64
+
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 413, response.content
+        body = response.json()
+        assert body["error"] == "fix_changes_too_large"
+        assert "fagi epoch submit" in body["message"]
+
+    def test_the_route_is_off_with_the_deployment_setting(
+        self, settings, key_client, both_failing
+    ):
+        settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = False
+
+        response = _send(key_client, both_failing, REFUND_FIRST)
+
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
+
+    def test_a_coding_agent_key_sends_its_changes_and_holds_back_what_it_cannot_read(
+        self, coding_client, both_failing, storage
+    ):
+        response = _send(coding_client, both_failing, REFUND_FIRST)
+
+        assert response.status_code == 201, response.content
+        assert HELD not in json.dumps(response.json())
+        fix_run = AgentFixRun.no_workspace_objects.get(id=response.json()["id"])
+        assert fix_run.request["held_back_scenario_keys"] == [HELD]
+
+
+class TestAnEpochOnlySignInSubmits:
+    """Through the generated MCP tool, an epoch-only sign-in submits its changed files;
+    the attempt holds back the environment's cases it can't read, and its verdict counts
+    what it changed. A full sign-in's attempt holds nothing back."""
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    def _submit(self, user, workspace, source_run, scopes):
+        return _tool(
+            user,
+            workspace,
+            "submit_epoch_attempt",
+            scopes,
+            source_run_id=str(source_run.test_execution_id),
+            summary="refund first",
+            base_commit=base_commit(source_run),
+            files=[
+                {"path": path, "content": text} for path, text in REFUND_FIRST.items()
+            ],
+        )
+
+    def test_its_attempt_holds_back_the_set_and_its_verdict_counts_the_change(
+        self, user, workspace, both_failing, storage
+    ):
+        submitted = self._submit(user, workspace, both_failing, EPOCH_ONLY)
+
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == [HELD]
+        assert request.outside_candidate.reader == "coding_agent_mcp"
+        assert HELD not in json.dumps(submitted, default=str)
+        verdict = _tool(
+            user, workspace, "get_epoch_attempt_verdict", EPOCH_ONLY, id=str(fix_run.id)
+        )
+        assert verdict["changed_files"] == [
+            {"path": "agent.py", "added": 1, "removed": 1}
+        ]
+        assert HELD not in json.dumps(verdict, default=str)
+
+    def test_a_full_sign_in_holds_nothing_back(
+        self, user, workspace, both_failing, storage
+    ):
+        submitted = self._submit(user, workspace, both_failing, None)
+
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted["id"])
+        assert fix_run.request["held_back_scenario_keys"] == []
+
+    def test_its_brief_names_the_mcp_tools_and_no_cli(
+        self, user, workspace, both_failing
+    ):
+        source = str(both_failing.test_execution_id)
+
+        mcp = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            EPOCH_ONLY,
+            source_run_id=source,
+        )["instructions"]
+        cli = _tool(
+            user, workspace, "get_epoch_coding_agent_brief", None, source_run_id=source
+        )["instructions"]
+
+        assert "submit_epoch_attempt" in mcp and "get_epoch_attempt_verdict" in mcp
+        assert "Send the exact files you tested." in mcp
+        assert "fagi epoch brief --run" not in mcp
+        assert "fagi epoch verdict" not in mcp
+        assert "fagi epoch submit --run" in cli
+
+
+def _grant():
+    """The tool groups a coding agent's access token grants, read as MCP reads its claim."""
+    from mcp_server.mcp_app import _parse_oauth_scopes
+
+    return _parse_oauth_scopes(["epoch", "context"])
+
+
+def _added_transcripts(user, environment, label):
+    """A transcript import whose first two conversations were added to the suite as
+    HELD and SEEN, and whose last waits: each one's name and text name its case."""
+    made = create_transcript_import(
+        environment=environment,
+        transcripts=[
+            TranscriptInput(
+                f"{label} about {key}", "text", f"User: {label} {key}\nAgent: on it."
+            )
+            for key in [*KEYS, "waiting"]
+        ],
+        production=True,
+        user=user,
+    )
+    for case, key in zip(made.cases.order_by("position"), KEYS, strict=False):
+        EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=key,
+            scenario_name=f"named {key}",
+        )
+    return made
+
+
+@pytest.fixture
+def coding_agent_world(user, environment, both_failing, storage):
+    """Every place a read of a coding agent's sign-in can name a case, each naming HELD,
+    which the environment holds back: a failing case of the run, another caller's
+    attempt that held none back with a verdict naming it, an evidence import and an
+    Error Feed issue's job with it added."""
+    _key_holds_back(environment, [HELD])
+    attempt = _attempt(both_failing, 1, held=[])
+    AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+        request={
+            **attempt.request,
+            "outside_candidate": {
+                **attempt.request["outside_candidate"],
+                "reader": "coding_agent_mcp",
+            },
+        }
+    )
+    AgentFixCandidate.no_workspace_objects.create(
+        fix_run=attempt,
+        attempt=1,
+        agent_version_id=attempt.base_agent_version_id,
+        patch_object_key="k",
+        outcome="rejected",
+        verdict=_verdict(HELD),
+    )
+    made = _added_transcripts(user, environment, "chat")
+    job = AgentFixIssueJob.no_workspace_objects.create(
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        environment=environment,
+        evidence_import=_added_transcripts(user, environment, "issue chat"),
+    )
+    with patch("simulate.views.agent_fix_issue.check_ee_feature"):
+        yield SimpleNamespace(
+            source=str(both_failing.test_execution_id),
+            environment=str(environment.id),
+            attempt=str(attempt.id),
+            evidence_import=str(made.id),
+            job=str(job.id),
+        )
+
+
+# Each read tool of a coding agent's sign-in, with its arguments on coding_agent_world.
+CHECKED_READS = {
+    "get_epoch_launch_options": lambda world: {"source_run_id": world.source},
+    "list_epochs": lambda world: {"environment_id": world.environment},
+    "get_epoch": lambda world: {"id": world.attempt},
+    "get_epoch_coding_agent_brief": lambda world: {"source_run_id": world.source},
+    "get_epoch_attempt_verdict": lambda world: {"id": world.attempt},
+    "list_evidence_imports": lambda world: {"id": world.environment},
+    "get_evidence_import": lambda world: {
+        "id": world.environment,
+        "import_id": world.evidence_import,
+    },
+    "get_issue_epoch": lambda world: {"id": world.job},
+}
+# The other read tools, and why none reads a case.
+READS_OF_NO_CASE = {
+    "whoami": "the caller's own profile",
+    "list_workspaces": "workspaces",
+    "get_workspace": "one workspace",
+    "get_epoch_candidate_patch": "a candidate's change to the agent's own files",
+    # A sample pick is an Observe trace or session by id (SamplePick); importing one a
+    # held-back case came from makes a case holding its evidence, under the kind the
+    # plan names or another (one trace of a held-back session, imported as a trace),
+    # which the import reads leave out, linked or not
+    # (TestATraceOfAHeldBackSession).
+    "get_issue_epoch_plan": "the issue's sampled traces by id and a count of its cases",
+    "list_issue_epochs": "each job's phase, counts and Epoch state",
+    "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
+}
+
+
+class TestACodingAgentSignInHoldsBackItsEnvironmentsSet:
+    """An MCP sign-in granted only a coding agent's tools holds back what its key would:
+    one set per environment, so every run of it and every read the sign-in has hide the
+    same cases."""
+
+    def test_the_real_grant_reads_as_a_coding_agent(
+        self, user, workspace, environment, both_failing
+    ):
+        _key_holds_back(environment, [HELD])
+
+        brief = _tool(
+            user,
+            workspace,
+            "get_epoch_coding_agent_brief",
+            _grant(),
+            source_run_id=str(both_failing.test_execution_id),
+        )
+
+        assert [one["key"] for one in brief["targets"]] == [SEEN]
+        assert HELD not in json.dumps(brief, default=str)
+        assert HELD_BACK_RULE in brief["instructions"]
+
+    def test_two_runs_of_one_environment_hold_back_the_same_case(
+        self, user, workspace, environment, both_failing
+    ):
+        """Nothing planted: the first read chooses the environment's set, and the next
+        run's reads and attempt hold back the same case."""
+        first = outside_attempt_request(
+            both_failing,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+        second_run = _run(environment, key="second")
+        _receipts(second_run, {HELD: {"refunded": False}, SEEN: {"greeted": False}})
+        source = str(second_run.test_execution_id)
+
+        chosen = held_back(HostedHarnessJob.no_workspace_objects.get(id=environment.id))
+        assert chosen is not None and len(chosen.scenario_keys) == 1
+        assert first.held_back_scenario_keys == list(chosen.scenario_keys)
+        [held] = chosen.scenario_keys
+        for tool in ("get_epoch_coding_agent_brief", "get_epoch_launch_options"):
+            body = _tool(user, workspace, tool, _grant(), source_run_id=source)
+            assert held not in json.dumps(body, default=str), tool
+        second = outside_attempt_request(
+            second_run,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_mcp",
+        )
+        assert second.held_back_scenario_keys == [held]
+
+    @pytest.mark.parametrize("tool", sorted(CHECKED_READS))
+    def test_no_read_tool_names_a_case_held_back(
+        self, user, workspace, coding_agent_world, tool
+    ):
+        body = _tool(
+            user, workspace, tool, _grant(), **CHECKED_READS[tool](coding_agent_world)
+        )
+
+        assert HELD not in json.dumps(body, default=str)
+
+    def test_a_passing_case_held_back_is_in_no_epoch_read(
+        self, user, workspace, environment, source_run
+    ):
+        """The environment's set holds passing cases too. Another caller's Epoch
+        protects one, varies it, cites its evidence and found it flaky, and holds
+        nothing back itself: every read of the sign-in still leaves it out."""
+        hidden = KEYS[1]
+        _key_holds_back(environment, [hidden])
+        epoch = _attempt(source_run, 1, held=[])
+        AgentFixRun.no_workspace_objects.filter(id=epoch.id).update(
+            request={
+                **epoch.request,
+                "target_scenario_keys": [KEYS[0]],
+                "protected_scenario_keys": [hidden],
+                "variation_parents": {f"{hidden}-v1": hidden},
+                "evidence": [
+                    {
+                        "import_id": str(uuid4()),
+                        "source_kind": "session",
+                        "source_ids": [f"trace-of-{hidden}"],
+                        "scenario_keys": [hidden],
+                    }
+                ],
+            },
+            report={
+                "ending": "no_improvement",
+                "summary": "",
+                "winner_candidate_id": None,
+                "flaky_protected": [
+                    {
+                        "key": hidden,
+                        "name": None,
+                        "sub_goal": "refunded",
+                        "passed": 2,
+                        "runs": 3,
+                    }
+                ],
+            },
+        )
+        name = _read_name(epoch, hidden)
+        assert name
+
+        def reads(scopes):
+            return {
+                "get": _tool(user, workspace, "get_epoch", scopes, id=str(epoch.id)),
+                "list": _tool(
+                    user,
+                    workspace,
+                    "list_epochs",
+                    scopes,
+                    environment_id=str(environment.id),
+                ),
+                "launch-options": _tool(
+                    user,
+                    workspace,
+                    "get_epoch_launch_options",
+                    scopes,
+                    source_run_id=str(source_run.test_execution_id),
+                ),
+            }
+
+        for read, body in reads(_grant()).items():
+            text = json.dumps(body, default=str)
+            assert hidden not in text, read
+            assert name not in text, read
+        full = reads(None)
+        assert hidden in json.dumps(full["get"], default=str)
+        assert name in json.dumps(full["get"]["flaky_protected_text"])
+
+    def test_every_read_tool_is_checked(self):
+        reads = {
+            tool.name
+            for tool in registry.list_by_groups(CODING_AGENT_TOOL_GROUPS)
+            if tool.annotations.get("readOnlyHint")
+        }
+
+        assert reads == set(CHECKED_READS) | set(READS_OF_NO_CASE)
+        assert not set(CHECKED_READS) & set(READS_OF_NO_CASE)
+
+    @pytest.mark.parametrize(
+        "tool", ["get_evidence_import", "list_evidence_imports", "get_issue_epoch"]
+    )
+    def test_an_import_read_leaves_out_only_the_case_held_back(
+        self, user, workspace, coding_agent_world, tool
+    ):
+        arguments = CHECKED_READS[tool](coding_agent_world)
+
+        full = json.dumps(_tool(user, workspace, tool, None, **arguments), default=str)
+        shown = json.dumps(
+            _tool(user, workspace, tool, _grant(), **arguments), default=str
+        )
+
+        # The full read names it: the case is really there to leave out.
+        assert HELD in full
+        assert HELD not in shown
+        assert SEEN in shown
+
+    def test_a_case_added_and_held_back_leaves_its_counts(
+        self, user, workspace, coding_agent_world
+    ):
+        def listed(scopes):
+            [chat] = [
+                one
+                for one in _tool(
+                    user,
+                    workspace,
+                    "list_evidence_imports",
+                    scopes,
+                    id=coding_agent_world.environment,
+                )
+                if one["id"] == coding_agent_world.evidence_import
+            ]
+            return (chat["case_count"], chat["added_count"], chat["source_name"])
+
+        assert listed(None) == (3, 2, f"chat about {HELD}")
+        assert listed(_grant()) == (2, 1, f"chat about {SEEN}")
+
+
+TRANSCRIPT = {
+    "name": "refund call",
+    "format": "text",
+    "text": "User: refund\nAgent: ok",
+}
+
+
+def _imported_by(user, workspace, environment, scopes):
+    """The one case of a transcript import made over MCP with ``scopes``."""
+    made = _tool(
+        user,
+        workspace,
+        "create_evidence_import",
+        scopes,
+        id=str(environment.id),
+        source_kind="transcript",
+        transcripts=[TRANSCRIPT],
+    )
+    return EvidenceImportCase.no_workspace_objects.get(evidence_import_id=made["id"])
+
+
+def _added(user, environment, case):
+    """``case`` drafted and added as add_to_suite leaves it: a new default suite with
+    its scenario, keyed as the builder is told to key it, and the case added."""
+    key = scenario_key_for(case)
+    record_authoring(
+        environment, _authoring(names=[*NAMES[:2], key]), origin="manual", user=user
+    )
+    EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(
+        status=EvidenceImportCase.Status.ADDED, scenario_key=key, scenario_name=key
+    )
+    environment.refresh_from_db()
+    return key
+
+
+class TestACaseACodingAgentReadsBeforeItIsAdded:
+    """An evidence import's case a coding agent's sign-in made or read was read before
+    any suite held it: it joins the cases its environment shows it, so the suite it is
+    added to never holds it back and no attempt's verdict claims a check on it. A
+    person's own import marks nothing, and the same carry can hold its case back."""
+
+    @pytest.fixture(autouse=True)
+    def every_case_seen(self, environment):
+        # None held and both cases seen: the next suite's one new case fills the
+        # share of a third, unless it is seen too.
+        _key_holds_back(environment, [])
+
+    def test_the_suite_it_is_added_to_does_not_hold_it_back(
+        self, user, workspace, environment
+    ):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.suite_version_id == environment.suite_version_id
+        assert key not in chosen.scenario_keys
+        assert key in chosen.seen_keys
+
+    def test_no_attempt_or_verdict_holds_it_back(
+        self, user, workspace, environment, source_run
+    ):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+
+        # What an attempt holds back (_held_from) and its verdict leaves out
+        # (attempt_verdict) are the cases outside this set.
+        readable = readable_cases(source_run, reader="coding_agent_mcp")
+
+        assert key in readable
+
+    def test_a_persons_import_it_reads_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=made.json()["id"],
+        )
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+
+        key = _added(user, environment, case)
+
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_a_persons_import_marks_nothing(self, auth_client, user, environment):
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+
+        assert made.status_code == 201, made.content
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+        # The same carry as the coding agent's case: nobody but the person read it.
+        key = _added(user, environment, case)
+        assert ensure_held_back(environment).scenario_keys == (key,)
+
+    def test_the_case_its_import_repeats_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        """The sign-in imports a conversation a person's pending case holds: its own
+        case repeats theirs, and the person's case, the one added, is the one read."""
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        persons = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+
+        repeat = _imported_by(user, workspace, environment, _grant())
+
+        assert repeat.duplicate_of_id == persons.id
+        key = _added(user, environment, persons)
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_a_repeat_of_a_case_it_read_stays_shown_once_it_takes_its_place(
+        self, auth_client, user, workspace, environment
+    ):
+        """It reads a person's import, and another import of theirs repeats that case.
+        The first import is discarded, so the repeat waits in its place: once added, it
+        is not held back, as the sign-in already read its conversation. The repeat is
+        stored before the read: one stored after it is not marked (import_readable)."""
+        imports = (
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+        )
+        made = []
+        for _ in range(2):
+            response = auth_client.post(
+                imports,
+                {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+                format="json",
+            )
+            assert response.status_code == 201, response.content
+            made.append(response.json()["id"])
+        read, repeating = made
+        repeat = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=repeating
+        )
+        assert repeat.status == EvidenceImportCase.Status.DUPLICATE
+
+        _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=read,
+        )
+        discard_evidence_import(EvidenceImport.no_workspace_objects.get(id=read))
+        repeat.refresh_from_db()
+        assert (repeat.status, repeat.duplicate_of_id) == (
+            EvidenceImportCase.Status.PENDING,
+            None,
+        )
+        key = _added(user, environment, repeat)
+
+        chosen = ensure_held_back(environment)
+        assert key in chosen.seen_keys
+        assert key not in chosen.scenario_keys
+
+    def test_its_verdict_keeps_a_check_on_it(
+        self, user, workspace, environment, source_run
+    ):
+        key = _added(
+            user, environment, _imported_by(user, workspace, environment, _grant())
+        )
+        attempt = _attempt(source_run, 1, held=[])
+        AgentFixRun.no_workspace_objects.filter(id=attempt.id).update(
+            request={
+                **attempt.request,
+                "outside_candidate": {
+                    **attempt.request["outside_candidate"],
+                    "reader": "coding_agent_mcp",
+                },
+            }
+        )
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            outcome="rejected",
+            verdict=_verdict(key),
+        )
+
+        verdict = _tool(
+            user, workspace, "get_epoch_attempt_verdict", _grant(), id=str(attempt.id)
+        )
+
+        # A check on a case it reads is feedback; one on a held-back case is cut.
+        assert f"{key}: refunded" in verdict["must_pass_regressions"]
+
+    def test_an_issue_epoch_read_marks_its_pending_case(
+        self, user, workspace, environment, coding_agent_world
+    ):
+        job = AgentFixIssueJob.no_workspace_objects.get(id=coding_agent_world.job)
+        waiting = job.evidence_import.cases.get(
+            status=EvidenceImportCase.Status.PENDING
+        )
+
+        _tool(user, workspace, "get_issue_epoch", _grant(), id=coding_agent_world.job)
+
+        environment.refresh_from_db()
+        assert scenario_key_for(waiting) in held_back(environment).seen_keys
+
+    def test_without_a_suite_version_nothing_is_imported(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.tests.test_harness_versioning_backfill import _legacy
+
+        settings.HARNESS_VERSIONING_ENABLED = False
+        legacy = _legacy(user, workspace, "no-suite", storage)
+        assert legacy.suite_version_id is None
+
+        with pytest.raises(APIExecutionError) as refused:
+            _imported_by(user, workspace, legacy, _grant())
+
+        assert refused.value.status_code == 409
+        assert "coding_agent_needs_suite_version" in json.dumps(refused.value.data)
+        assert not EvidenceImport.no_workspace_objects.filter(
+            environment=legacy
+        ).exists()
+
+
+def _transcripts(user, environment, names, goal=EvidenceImport.Goal.REPRODUCE):
+    """A person's transcript import with one case for each of ``names``, its text
+    naming it too."""
+    return create_transcript_import(
+        environment=environment,
+        transcripts=[
+            TranscriptInput(name, "text", f"User: {name}\nAgent: ok.") for name in names
+        ],
+        production=True,
+        user=user,
+        settings=ImportSettings(goal=goal),
+    )
+
+
+def _set_case(case, **fields):
+    EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(**fields)
+
+
+def _added_as_held(case):
+    """``case`` added to the suite as HELD, which the environment holds back."""
+    _set_case(
+        case,
+        status=EvidenceImportCase.Status.ADDED,
+        scenario_key=HELD,
+        scenario_name=f"named {HELD}",
+    )
+
+
+def _tied_cases(evidence_import, tied, shown):
+    """An import to read, the ids of its cases tied to HELD and of those not (in
+    review order), and the stored name of its first case not tied to it."""
+    shown = list(shown)
+    return SimpleNamespace(
+        evidence_import=evidence_import,
+        tied={str(case.id) for case in tied},
+        shown={str(case.id) for case in shown},
+        shown_name=shown[0].transcript["name"],
+    )
+
+
+def _a_repeat(user, environment):
+    """Another import's case added as HELD, and a case of this import repeating it."""
+    added = _transcripts(user, environment, [f"chat about {HELD}"]).cases.get()
+    _added_as_held(added)
+    made = _transcripts(user, environment, [f"again about {HELD}", "second waiting"])
+    repeat, waiting = made.cases.order_by("position")
+    _set_case(
+        repeat, status=EvidenceImportCase.Status.DUPLICATE, duplicate_of_id=added.id
+    )
+    return _tied_cases(made, [repeat], [waiting])
+
+
+def _a_merge_chain(user, environment):
+    """A case added as HELD, a case merged into it and a case merged into that one."""
+    made = _transcripts(
+        user,
+        environment,
+        [
+            f"chat about {HELD}",
+            f"merged into {HELD}",
+            f"merged twice into {HELD}",
+            "first waiting",
+        ],
+    )
+    kept, once, twice, waiting = made.cases.order_by("position")
+    _added_as_held(kept)
+    _set_case(once, status=EvidenceImportCase.Status.MERGED, merged_into_id=kept.id)
+    _set_case(twice, status=EvidenceImportCase.Status.MERGED, merged_into_id=once.id)
+    return _tied_cases(made, [kept, once, twice], [waiting])
+
+
+def _variants_of(user, environment, held_variant):
+    """A variants import of two sources: ``held_variant`` of the first added as HELD,
+    its other cases pending, and every case of the second pending."""
+    made = _transcripts(
+        user,
+        environment,
+        [f"chat about {HELD}", "first waiting"],
+        goal=EvidenceImport.Goal.VARIANTS,
+    )
+    _added_as_held(made.cases.get(position=0, variant=held_variant))
+    return _tied_cases(
+        made,
+        made.cases.filter(position=0),
+        made.cases.filter(position=1).order_by("variant"),
+    )
+
+
+def _variants_of_a_held_source(user, environment):
+    return _variants_of(user, environment, held_variant=0)
+
+
+def _source_of_a_held_variant(user, environment):
+    return _variants_of(user, environment, held_variant=1)
+
+
+def _repeated_by_a_held_variants_source(user, environment, *, read_repeated):
+    """A person's waiting case, and another import's source repeating it, whose first
+    variant was added as HELD. Their texts differ, so the waiting case is tied to HELD
+    only through the variant's source, which repeats it. Reads the import of the case
+    repeated, else the variants import."""
+    first = _transcripts(user, environment, [f"repeated by {HELD}", "first waiting"])
+    repeated, waiting = first.cases.order_by("position")
+    variants = _transcripts(
+        user,
+        environment,
+        [f"chat about {HELD}", "second waiting"],
+        goal=EvidenceImport.Goal.VARIANTS,
+    )
+    _set_case(
+        variants.cases.get(position=0, variant=0),
+        status=EvidenceImportCase.Status.DUPLICATE,
+        duplicate_of_id=repeated.id,
+    )
+    _added_as_held(variants.cases.get(position=0, variant=1))
+    if read_repeated:
+        return _tied_cases(first, [repeated], [waiting])
+    return _tied_cases(
+        variants,
+        variants.cases.filter(position=0),
+        variants.cases.filter(position=1).order_by("variant"),
+    )
+
+
+def _a_case_a_held_variants_source_repeats(user, environment):
+    return _repeated_by_a_held_variants_source(user, environment, read_repeated=True)
+
+
+def _a_held_variants_source_repeating_a_case(user, environment):
+    return _repeated_by_a_held_variants_source(user, environment, read_repeated=False)
+
+
+# Each import whose cases hold the same evidence as a case held back, by name.
+TIED_IMPORTS = {
+    "repeat": _a_repeat,
+    "merge-chain": _a_merge_chain,
+    "variants-of-a-held-source": _variants_of_a_held_source,
+    "source-of-a-held-variant": _source_of_a_held_variant,
+    "case-a-held-variants-source-repeats": _a_case_a_held_variants_source_repeats,
+    "held-variants-source-repeating-a-case": _a_held_variants_source_repeating_a_case,
+}
+
+
+class TestADraftAnswersAsTheImportReads:
+    """The answer to a draft of a person's import reads the import as its caller may:
+    an epoch-only sign-in's leaves out the case added as a scenario its environment
+    holds back, with every case holding the same evidence (a repeat, a case merged
+    into it however many steps away, the other cases of its source), and the waiting
+    cases it names join the cases shown to it before it is sent. Its import read and
+    import list leave out the same cases. A person's session reads every case."""
+
+    @pytest.fixture
+    def persons_import(self, user, environment):
+        """A person's transcript import: its first case added to the suite as HELD,
+        which the environment holds back, and the other two waiting."""
+        _key_holds_back(environment, [HELD])
+        made = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput(
+                    f"chat about {key}", "text", f"User: about {key}\nAgent: ok."
+                )
+                for key in [HELD, "first waiting", "second waiting"]
+            ],
+            production=True,
+            user=user,
+        )
+        held = made.cases.order_by("position").first()
+        EvidenceImportCase.no_workspace_objects.filter(id=held.id).update(
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=HELD,
+            scenario_name=f"named {HELD}",
+        )
+        return made
+
+    @pytest.fixture(autouse=True)
+    def no_builder_turn(self):
+        with (
+            patch("simulate.services.evidence_drafts.require_harness_authoring"),
+            patch("simulate.services.evidence_drafts.start_next_batch"),
+        ):
+            yield
+
+    def _draft(self, user, workspace, environment, persons_import):
+        return _tool(
+            user,
+            workspace,
+            "draft_evidence_import",
+            EPOCH_ONLY,
+            id=str(environment.id),
+            import_id=str(persons_import.id),
+            all_pending=True,
+        )
+
+    def test_an_epoch_only_sign_in_reads_no_held_back_case(
+        self, user, workspace, environment, persons_import
+    ):
+        held = persons_import.cases.get(status=EvidenceImportCase.Status.ADDED)
+
+        body = self._draft(user, workspace, environment, persons_import)
+
+        text = json.dumps(body, default=str)
+        assert str(held.id) not in [str(one["id"]) for one in body["cases"]]
+        assert str(held.id) not in text
+        assert HELD not in text
+        assert f"named {HELD}" not in text
+        assert len(body["cases"]) == 2
+        assert body["progress"]["total"] == 2
+        assert body["progress"]["added"] == 0
+
+    def test_the_waiting_cases_it_names_are_shown_to_it(
+        self, user, workspace, environment, persons_import
+    ):
+        waiting = list(
+            persons_import.cases.filter(status=EvidenceImportCase.Status.PENDING)
+        )
+        assert len(waiting) == 2
+        environment.refresh_from_db()
+        before = held_back(environment).seen_keys
+        assert not {scenario_key_for(case) for case in waiting} & set(before)
+
+        body = self._draft(user, workspace, environment, persons_import)
+
+        assert {str(one["id"]) for one in body["cases"]} == {
+            str(case.id) for case in waiting
+        }
+        environment.refresh_from_db()
+        seen = held_back(environment).seen_keys
+        for case in waiting:
+            assert scenario_key_for(case) in seen
+
+    def test_a_persons_session_still_reads_every_case(
+        self, auth_client, environment, persons_import
+    ):
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        drafted = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{persons_import.id}/draft/",
+            {"all_pending": True},
+            format="json",
+        )
+
+        assert drafted.status_code == 202, drafted.content
+        assert {one["id"] for one in drafted.json()["cases"]} == {
+            str(case.id) for case in persons_import.cases.all()
+        }
+        assert len(drafted.json()["cases"]) == 3
+        assert f"named {HELD}" in drafted.content.decode()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+    @pytest.fixture(params=sorted(TIED_IMPORTS))
+    def tied_import(self, request, user, environment):
+        """A person's import with cases holding the same evidence as a case added as
+        HELD, which the environment holds back, each naming HELD, beside waiting
+        cases that hold none of it."""
+        _key_holds_back(environment, [HELD])
+        return TIED_IMPORTS[request.param](user, environment)
+
+    def test_a_draft_leaves_out_every_case_tied_to_a_held_back_case(
+        self, auth_client, user, workspace, environment, tied_import
+    ):
+        persons = auth_client.get(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{tied_import.evidence_import.id}/review/"
+        )
+        # A person's review shows every case and names HELD: each is really there.
+        assert persons.status_code == 200, persons.content
+        assert {str(one["id"]) for one in persons.json()["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in persons.content.decode()
+
+        body = self._draft(user, workspace, environment, tied_import.evidence_import)
+
+        text = json.dumps(body, default=str)
+        assert {str(one["id"]) for one in body["cases"]} == tied_import.shown
+        assert HELD not in text
+        for case_id in tied_import.tied:
+            assert case_id not in text
+        assert body["source_name"] == tied_import.shown_name
+        assert body["progress"]["total"] == len(tied_import.shown)
+        assert body["progress"]["added"] == 0
+        # A tied case is not shown, so it is not marked as shown either: once
+        # added, it stays held back.
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+        tied_keys = {
+            scenario_key_for(case)
+            for case in EvidenceImportCase.no_workspace_objects.filter(
+                id__in=tied_import.tied
+            ).exclude(status=EvidenceImportCase.Status.ADDED)
+        }
+        assert not tied_keys & seen
+
+    def test_an_import_read_leaves_out_every_case_tied_to_a_held_back_case(
+        self, user, workspace, environment, tied_import
+    ):
+        arguments = {
+            "id": str(environment.id),
+            "import_id": str(tied_import.evidence_import.id),
+        }
+
+        full = _tool(user, workspace, "get_evidence_import", None, **arguments)
+        shown = _tool(user, workspace, "get_evidence_import", _grant(), **arguments)
+
+        assert {str(one["id"]) for one in full["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in json.dumps(full, default=str)
+        text = json.dumps(shown, default=str)
+        assert {str(one["id"]) for one in shown["cases"]} == tied_import.shown
+        assert HELD not in text
+        for case_id in tied_import.tied:
+            assert case_id not in text
+
+    def _listed(self, user, workspace, environment, scopes):
+        """The environment's import list as read with ``scopes``, by import id."""
+        body = _tool(
+            user, workspace, "list_evidence_imports", scopes, id=str(environment.id)
+        )
+        return {str(one["id"]): one for one in body}
+
+    def test_the_import_list_counts_only_the_cases_shown_and_names_none_waiting(
+        self, user, workspace, environment, tied_import
+    ):
+        environment.refresh_from_db()
+        before = set(held_back(environment).seen_keys)
+
+        full = self._listed(user, workspace, environment, None)
+        shown = self._listed(user, workspace, environment, _grant())
+
+        # Every import listed has a case shown, so both list the same imports.
+        assert list(shown) == list(full)
+        one = str(tied_import.evidence_import.id)
+        assert full[one]["case_count"] == len(tied_import.tied | tied_import.shown)
+        assert HELD in full[one]["source_name"]
+        assert HELD in json.dumps(full, default=str)
+        assert shown[one]["case_count"] == len(tied_import.shown)
+        assert shown[one]["added_count"] == 0
+        assert shown[one]["drafted_count"] == 0
+        assert shown[one]["queued_count"] == 0
+        assert shown[one]["status"] == "waiting"
+        # Its first case shown is waiting, and the list marks no case as shown.
+        assert shown[one]["source_name"] is None
+        assert tied_import.shown_name not in json.dumps(shown, default=str)
+        assert HELD not in json.dumps(shown, default=str)
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) == before
+
+    def test_an_import_whose_open_cases_are_all_tied_is_not_listed(
+        self, user, workspace, environment
+    ):
+        """A variants import of one source, added as HELD, with one variant drafted
+        and one waiting."""
+        _key_holds_back(environment, [HELD])
+        made = _transcripts(
+            user, environment, [f"chat about {HELD}"], goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=0))
+        _set_case(made.cases.get(variant=1), status=EvidenceImportCase.Status.DRAFTED)
+
+        full = self._listed(user, workspace, environment, None)
+        shown = self._listed(user, workspace, environment, _grant())
+
+        one = full[str(made.id)]
+        assert [one["status"], one["case_count"], one["drafted_count"]] == [
+            "partly_added",
+            3,
+            1,
+        ]
+        assert str(made.id) not in shown
+        assert HELD not in json.dumps(shown, default=str)
+
+    def test_the_list_counts_and_status_leave_out_tied_drafts_and_queued_cases(
+        self, user, workspace, environment
+    ):
+        """A variants import of two sources: the first added as HELD, one of its
+        variants drafted and the other queued; the second source and its variants
+        waiting."""
+        _key_holds_back(environment, [HELD])
+        made = _transcripts(
+            user,
+            environment,
+            [f"chat about {HELD}", "first waiting"],
+            goal=EvidenceImport.Goal.VARIANTS,
+        )
+        _added_as_held(made.cases.get(position=0, variant=0))
+        _set_case(
+            made.cases.get(position=0, variant=1),
+            status=EvidenceImportCase.Status.DRAFTED,
+        )
+        _set_case(
+            made.cases.get(position=0, variant=2),
+            status=EvidenceImportCase.Status.QUEUED,
+        )
+
+        full = self._listed(user, workspace, environment, None)[str(made.id)]
+        shown = self._listed(user, workspace, environment, _grant())[str(made.id)]
+
+        names = ("status", "case_count", "added_count", "drafted_count", "queued_count")
+        assert [full[name] for name in names] == ["drafting", 6, 1, 1, 1]
+        assert [shown[name] for name in names] == ["waiting", 3, 0, 0, 0]
+        assert shown["source_name"] is None
+
+    def test_a_persons_draft_still_reads_every_case_tied_to_a_held_back_case(
+        self, auth_client, environment, tied_import
+    ):
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        drafted = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{tied_import.evidence_import.id}/draft/",
+            {"all_pending": True},
+            format="json",
+        )
+
+        assert drafted.status_code == 202, drafted.content
+        assert {one["id"] for one in drafted.json()["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in drafted.content.decode()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+
+def _session(source_id, said):
+    """What Observe holds for session ``source_id``: one user turn saying ``said``."""
+    return SourceEvidence(
+        source_id=source_id,
+        trace_ids=("t",),
+        started_at=None,
+        ended_at=None,
+        turns=(Turn("user", said, False, "t", None),),
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+
+
+def _observe(found):
+    """Observe holds ``found`` for every read."""
+    return patch(
+        "simulate.selectors.evidence_import.observe_evidence", return_value=found
+    )
+
+
+def _exchanges(source_id, *said):
+    """What Observe holds for ``source_id``: one exchange for each of ``said``, each
+    a trace of its own."""
+    turns = tuple(
+        Turn("user", text, False, f"{source_id}-{number}", None)
+        for number, text in enumerate(said)
+    )
+    return SourceEvidence(
+        source_id=source_id,
+        trace_ids=tuple(turn.trace_id for turn in turns),
+        started_at=None,
+        ended_at=None,
+        turns=turns,
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+
+
+def _in_sessions(sessions):
+    """Observe puts each trace of ``sessions`` (trace id: session id) in its session,
+    and every other trace in none."""
+
+    def lookup(project_id, trace_ids, session_ids):
+        return {
+            (trace, sessions[trace])
+            for trace in trace_ids
+            if sessions.get(trace) in session_ids
+        }
+
+    return patch(
+        "simulate.selectors.evidence_import.traces_in_sessions", side_effect=lookup
+    )
+
+
+def _observe_project(user, workspace, name):
+    return Project.objects.create(
+        name=name,
+        organization=user.organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+class TestAnImportOfTheSourceOfAHeldBackCase:
+    """A case of the same Observe session as a case added as HELD, which the
+    environment holds back, is left out of an epoch-only sign-in's reads even when no
+    stored link ties the two: the session's own case was discarded or rejected, or
+    the session changed since it was added. It is not marked as shown either. A
+    case of a session whose added case the sign-in may read and reads is marked."""
+
+    SAID = "Where is my blue parcel"
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    @pytest.fixture
+    def project(self, user, workspace):
+        return Project.objects.create(
+            name="Support agent",
+            organization=user.organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+    def _persons(self, user, environment, project, found, **settings):
+        """A person's import of the sessions in ``found``."""
+        with _observe(found):
+            made, _ = create_evidence_import(
+                environment=environment,
+                project=project,
+                source_kind="session",
+                source_ids=list(found),
+                user=user,
+                evidence=found,
+                settings=ImportSettings(**settings),
+            )
+        return made
+
+    def _read(self, user, workspace, environment, import_id, scopes, found):
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(import_id),
+            )
+
+    def _signed_in(self, user, workspace, environment, project, found):
+        """The sign-in's import of the sessions in ``found``: its reply."""
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "create_evidence_import",
+                _grant(),
+                id=str(environment.id),
+                project_id=str(project.id),
+                source_kind="session",
+                ids=list(found),
+            )
+
+    def _imported_again_is_left_out(self, user, workspace, environment, project, found):
+        """The sign-in imports the sessions in ``found`` again: the import stores a
+        case with no link to any other, and neither its reply nor a later read shows
+        it."""
+        body = self._signed_in(user, workspace, environment, project, found)
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown = self._read(user, workspace, environment, body["id"], _grant(), found)
+        full = self._read(user, workspace, environment, body["id"], None, found)
+
+        for read in (body, shown):
+            assert read["cases"] == []
+            assert self.SAID not in json.dumps(read, default=str)
+        # A person's read shows it: the case is really there to leave out.
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.SAID in json.dumps(full, default=str)
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    def test_after_the_import_of_its_held_variant_was_discarded(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        found = {source: _session(source, self.SAID)}
+        made = self._persons(
+            user, environment, project, found, goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=1))
+        discard_evidence_import(made)
+        assert set(made.cases.values_list("status", flat=True)) == {
+            EvidenceImportCase.Status.ADDED,
+            EvidenceImportCase.Status.DISCARDED,
+        }
+
+        self._imported_again_is_left_out(user, workspace, environment, project, found)
+
+    def test_after_the_session_changed_since_its_case_was_added(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        _added_as_held(self._persons(user, environment, project, before).cases.get())
+
+        self._imported_again_is_left_out(
+            user,
+            workspace,
+            environment,
+            project,
+            {source: _session(source, self.SAID)},
+        )
+
+    def test_a_rejected_case_of_a_session_imported_again_and_added(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        found = {source: _session(source, self.SAID)}
+        rejected = self._persons(user, environment, project, found)
+        _set_case(rejected.cases.get(), status=EvidenceImportCase.Status.REJECTED)
+        added = self._persons(user, environment, project, found).cases.get()
+        assert added.duplicate_of_id is None
+        _added_as_held(added)
+
+        shown = self._read(user, workspace, environment, rejected.id, _grant(), found)
+        full = self._read(user, workspace, environment, rejected.id, None, found)
+
+        [case] = rejected.cases.all()
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.SAID in json.dumps(full, default=str)
+        assert shown["cases"] == []
+        assert self.SAID not in json.dumps(shown, default=str)
+
+    def test_reading_an_added_case_marks_a_later_unlinked_case_of_its_session(
+        self, user, workspace, environment, project
+    ):
+        """A person's case of a session is added as SEEN, which the sign-in may read,
+        and the session is imported again after it changed, so nothing links the two.
+        A read of the first import shows the added case, and marks the later case of
+        the same session as shown: once added, it is not held back."""
+        source = str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        first = self._persons(user, environment, project, before)
+        added = first.cases.get()
+        _set_case(
+            added,
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=SEEN,
+            scenario_name=f"named {SEEN}",
+        )
+        found = {source: _session(source, self.SAID)}
+        later = self._persons(user, environment, project, found).cases.get()
+        assert later.status == EvidenceImportCase.Status.PENDING
+        assert later.duplicate_of_id is None
+        environment.refresh_from_db()
+        assert scenario_key_for(later) not in held_back(environment).seen_keys
+
+        read = self._read(user, workspace, environment, first.id, _grant(), found)
+
+        assert [str(one["id"]) for one in read["cases"]] == [str(added.id)]
+        environment.refresh_from_db()
+        assert scenario_key_for(later) in held_back(environment).seen_keys
+
+    def test_a_session_merged_into_a_held_back_case_imported_again(
+        self, user, workspace, environment, project
+    ):
+        """A person's import of two sessions: the second case merged into the first,
+        which is added as HELD. A new case of the second session is tied to it one step
+        past the merged case: through that case's session."""
+        kept, merged = str(uuid4()), str(uuid4())
+        made = self._persons(
+            user,
+            environment,
+            project,
+            {
+                kept: _session(kept, "Where is my red parcel"),
+                merged: _session(merged, "Where is my green parcel"),
+            },
+        )
+        first, second = made.cases.order_by("position")
+        _added_as_held(first)
+        _set_case(
+            second, status=EvidenceImportCase.Status.MERGED, merged_into_id=first.id
+        )
+        again = {merged: _session(merged, self.SAID)}
+
+        self._imported_again_is_left_out(user, workspace, environment, project, again)
+
+    def test_a_transcript_imported_again_after_its_held_variant_was_discarded(
+        self, user, workspace, environment
+    ):
+        """A transcript has no source to match: a new import of the same text is tied
+        to the variant added as HELD only through its source's conversation."""
+        name = "chat about a late parcel"
+        made = _transcripts(
+            user, environment, [name], goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=1))
+        discard_evidence_import(made)
+        again = _transcripts(user, environment, [name])
+        case = again.cases.get()
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown, full = (
+            _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(again.id),
+            )
+            for scopes in (_grant(), None)
+        )
+
+        assert shown["cases"] == []
+        assert name not in json.dumps(shown, default=str)
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    def test_only_the_case_of_the_held_back_session_is_left_out(
+        self, user, workspace, environment, project
+    ):
+        """The sign-in imports the held-back session again with another session of
+        the project, and the same session from another project: only the case of
+        the held-back session is left out, and each other case is marked as shown."""
+        source, other = str(uuid4()), str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        _added_as_held(self._persons(user, environment, project, before).cases.get())
+        elsewhere = _observe_project(user, workspace, "Billing agent")
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+
+        found = {
+            source: _session(source, self.SAID),
+            other: _session(other, "Can I change my address"),
+        }
+        again = {source: _session(source, "Where is my yellow parcel")}
+
+        here = self._signed_in(user, workspace, environment, project, found)
+        there = self._signed_in(user, workspace, environment, elsewhere, again)
+
+        held, shown = EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import_id=here["id"]
+        ).order_by("position")
+        moved = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=there["id"]
+        )
+
+        assert held.source_id == source
+        assert [str(one["id"]) for one in here["cases"]] == [str(shown.id)]
+        assert [str(one["id"]) for one in there["cases"]] == [str(moved.id)]
+        assert self.SAID not in json.dumps(here, default=str)
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) - seen == {
+            scenario_key_for(shown),
+            scenario_key_for(moved),
+        }
+
+
+class TestATraceOfAHeldBackSession:
+    """One Observe conversation imported under two kinds: as a session, and one of its
+    traces or calls on its own. Neither names the other's source and their
+    conversations differ, so only Observe can say the trace is in the session. Either
+    case is left out of an epoch-only sign-in's reads, and is not marked as shown,
+    when the other is added as HELD, which the environment holds back. A trace of
+    another session, of none, or of another project stays shown and is marked."""
+
+    FIRST = "Where is my blue parcel"
+    SECOND = "It was due on Monday"
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    @pytest.fixture
+    def project(self, user, workspace):
+        return _observe_project(user, workspace, "Support agent")
+
+    @pytest.fixture
+    def ids(self):
+        return SimpleNamespace(
+            session=str(uuid4()), first=str(uuid4()), second=str(uuid4())
+        )
+
+    def _persons(self, user, environment, project, kind, found):
+        """A person's import of the sources in ``found``, as ``kind``."""
+        with _observe(found):
+            made, _ = create_evidence_import(
+                environment=environment,
+                project=project,
+                source_kind=kind,
+                source_ids=list(found),
+                user=user,
+                evidence=found,
+            )
+        return made
+
+    def _held_session(self, user, environment, project, ids):
+        """A person's case of the session with both exchanges, added as HELD."""
+        found = {ids.session: _exchanges(ids.session, self.FIRST, self.SECOND)}
+        made = self._persons(user, environment, project, "session", found)
+        _added_as_held(made.cases.get())
+
+    def _signed_in(self, user, workspace, environment, project, kind, found):
+        """The sign-in's import of the sources in ``found``, as ``kind``: its reply."""
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "create_evidence_import",
+                _grant(),
+                id=str(environment.id),
+                project_id=str(project.id),
+                source_kind=kind,
+                ids=list(found),
+            )
+
+    def _read(self, user, workspace, environment, import_id, scopes, found):
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(import_id),
+            )
+
+    def _left_out(self, user, workspace, environment, project, kind, found):
+        """The sign-in imports ``found`` as ``kind``: the import stores a case with no
+        link to any other, and neither its reply nor a later read shows it or the
+        exchange the held-back case holds too."""
+        body = self._signed_in(user, workspace, environment, project, kind, found)
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown = self._read(user, workspace, environment, body["id"], _grant(), found)
+        full = self._read(user, workspace, environment, body["id"], None, found)
+
+        for read in (body, shown):
+            assert read["cases"] == []
+            assert self.FIRST not in json.dumps(read, default=str)
+        # A person's read shows it: the case is really there to leave out.
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.FIRST in json.dumps(full, default=str)
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    @pytest.mark.parametrize("kind", ["trace", "call"])
+    def test_a_trace_of_a_held_back_session_imported_on_its_own(
+        self, user, workspace, environment, project, ids, kind
+    ):
+        """The session is added as HELD, and one of its traces is imported by id, as
+        an issue's sample names it."""
+        self._held_session(user, environment, project, ids)
+        found = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with _in_sessions({ids.first: ids.session}):
+            self._left_out(user, workspace, environment, project, kind, found)
+
+    @pytest.mark.parametrize("kind", ["trace", "call"])
+    def test_a_session_holding_a_held_back_trace(
+        self, user, workspace, environment, project, ids, kind
+    ):
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        _added_as_held(
+            self._persons(user, environment, project, kind, trace).cases.get()
+        )
+        found = {ids.session: _exchanges(ids.session, self.FIRST, self.SECOND)}
+
+        with _in_sessions({ids.first: ids.session}):
+            self._left_out(user, workspace, environment, project, "session", found)
+
+    def test_a_trace_of_another_session_or_of_none_stays_shown(
+        self, user, workspace, environment, project, ids
+    ):
+        self._held_session(user, environment, project, ids)
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+        found = {
+            ids.first: _exchanges(ids.first, "Is my green parcel late"),
+            ids.second: _exchanges(ids.second, "Can I change my address"),
+        }
+
+        with _in_sessions({ids.first: str(uuid4())}) as lookup:
+            body = self._signed_in(
+                user, workspace, environment, project, "trace", found
+            )
+
+        cases = EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import_id=body["id"]
+        ).order_by("position")
+        assert [str(one["id"]) for one in body["cases"]] == [
+            str(case.id) for case in cases
+        ]
+        # Observe was asked: the environment holds both kinds of case of the project.
+        assert lookup.called
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) - seen == {
+            scenario_key_for(case) for case in cases
+        }
+
+    def test_a_trace_of_the_held_back_session_in_another_project_stays_shown(
+        self, user, workspace, environment, project, ids
+    ):
+        self._held_session(user, environment, project, ids)
+        elsewhere = _observe_project(user, workspace, "Billing agent")
+        found = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with _in_sessions({ids.first: ids.session}) as lookup:
+            body = self._signed_in(
+                user, workspace, environment, elsewhere, "trace", found
+            )
+
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert [str(one["id"]) for one in body["cases"]] == [str(case.id)]
+        # No session's case of that project: Observe is not asked.
+        lookup.assert_not_called()
+        environment.refresh_from_db()
+        assert scenario_key_for(case) in held_back(environment).seen_keys
+
+    def test_a_read_is_refused_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """Which session a trace is in cannot be read: the read is refused, rather
+        than shown without the cases that tie would hide, and marks nothing."""
+        self._held_session(user, environment, project, ids)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        made = self._persons(user, environment, project, "trace", trace)
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        with (
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ),
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            self._read(user, workspace, environment, made.id, _grant(), trace)
+
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+    def test_an_import_is_refused_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """The sign-in's import of a trace of a project holding a session's case: the
+        import is refused, rather than stored and shown without the cases that tie
+        would hide, and stores nothing and marks nothing."""
+        self._held_session(user, environment, project, ids)
+        imports = EvidenceImport.no_workspace_objects.filter(environment=environment)
+        count = imports.count()
+        environment.refresh_from_db()
+        before = held_back(environment)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with (
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ),
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            self._signed_in(user, workspace, environment, project, "trace", trace)
+
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        assert imports.count() == count
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+    def test_an_issue_epoch_stops_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """A stop reads nothing of Observe, so the sign-in's stop takes effect while
+        Observe cannot say which session a trace is in: the job ends and its import
+        is discarded. Only the reply is refused, and it marks nothing."""
+        self._held_session(user, environment, project, ids)
+        # A person's trace of the project that the stop keeps: the reply still asks.
+        kept = {ids.second: _exchanges(ids.second, self.SECOND)}
+        self._persons(user, environment, project, "trace", kept)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        job = AgentFixIssueJob.no_workspace_objects.create(
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            environment=environment,
+            evidence_import=self._persons(user, environment, project, "trace", trace),
+        )
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        with (
+            patch("simulate.views.agent_fix_issue.check_ee_feature"),
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ) as lookup,
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            _tool(user, workspace, "stop_issue_epoch", _grant(), id=str(job.id))
+
+        assert lookup.called
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        job.refresh_from_db()
+        assert job.ending["code"] == "stopped"
+        assert EvidenceImport.all_objects.get(id=job.evidence_import_id).deleted
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+
+def _lock(environment, *, test, train):
+    """A lock of the environment's default pair with ``test`` and ``train`` splits."""
+    environment.refresh_from_db()
+    return _locked_version(
+        SimpleNamespace(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+        ),
+        test=test,
+        train=train,
+    )
+
+
+def _verify(environment):
+    with patch("simulate.services.harness_verify.require_harness_call_usage"):
+        return start_verify(
+            environment, agent_version_id=_second_agent(environment).id, trials=1
+        )
+
+
+class TestALockNeverHoldsBackACaseACodingAgentRead:
+    """A case a coding agent read before its pair was locked stays readable when the
+    lock tests it: no attempt holds it back, and a verify leaves it out and counts it,
+    never naming it. A person's own verify holds back the whole test split."""
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    def _read_by_key(self, user, environment):
+        """A coding agent key reads the environment, which names SEEN; its client."""
+        client = _key_client(_coding_key(user, environment))
+        read = client.get(f"/simulate/api/harness-environments/{environment.id}/")
+        assert read.status_code == 200, read.content
+        assert SEEN in read.content.decode()
+        return client
+
+    def test_a_case_its_key_read_is_not_held_back_by_a_lock_that_tests_it(
+        self, user, environment, both_failing
+    ):
+        self._read_by_key(user, environment)
+        _lock(environment, test=[SEEN], train=[HELD])
+
+        chosen = ensure_held_back(environment)
+        request = outside_attempt_request(
+            both_failing,
+            None,
+            number=1,
+            summary="",
+            locked_paths=None,
+            budget_credits=None,
+            reader="coding_agent_key",
+        )
+
+        assert chosen.scenario_keys == ()
+        assert SEEN in readable_cases(both_failing, reader="coding_agent_key")
+        assert request.held_back_scenario_keys == []
+        # Its only test case was read, so a verify has nothing held back to run.
+        with pytest.raises(HostedHarnessError) as refused:
+            _verify(environment)
+        assert refused.value.code == "held_back_empty"
+
+    def test_an_unlock_and_a_relock_still_do_not_hold_it_back(self, user, environment):
+        self._read_by_key(user, environment)
+        first = _lock(environment, test=[SEEN], train=[HELD])
+        ensure_held_back(environment)
+        now = timezone.now()
+        HarnessLockedVersion.no_workspace_objects.filter(id=first.id).update(
+            unlocked_at=now
+        )
+        assert SEEN not in ensure_held_back(environment).scenario_keys
+
+        # Locking the same versions again: a new lock with the same splits.
+        second = HarnessLockedVersion.no_workspace_objects.create(
+            environment=environment,
+            environment_version_id=environment.environment_version_id,
+            suite_version_id=environment.suite_version_id,
+            label="2026.11.2",
+            locked_at=now,
+            train_count=1,
+            test_count=1,
+        )
+        for member in HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=first
+        ):
+            HarnessLockedVersionMember.no_workspace_objects.create(
+                locked_version=second,
+                scenario_id=member.scenario_id,
+                split=member.split,
+            )
+        chosen = ensure_held_back(environment)
+
+        assert chosen.locked_version_id == second.id
+        assert SEEN not in chosen.scenario_keys
+        assert SEEN in chosen.seen_keys
+
+    def test_a_case_an_epoch_only_sign_in_read_in_launch_options_stays_readable(
+        self, user, workspace, environment, both_failing
+    ):
+        options = _tool(
+            user,
+            workspace,
+            "get_epoch_launch_options",
+            _grant(),
+            source_run_id=str(both_failing.test_execution_id),
+        )
+        assert SEEN in json.dumps(options, default=str)
+        _lock(environment, test=[SEEN], train=[HELD])
+
+        assert SEEN not in ensure_held_back(environment).scenario_keys
+        assert SEEN in readable_cases(both_failing, reader="coding_agent_mcp")
+
+    def test_an_import_read_before_the_lock_is_applied_stays_shown(
+        self, auth_client, user, workspace, environment
+    ):
+        """A person's import, then a lock, then a coding agent's first read: the one
+        read applies the lock and marks the case it serves."""
+        _key_holds_back(environment, [])
+        made = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/",
+            {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+            format="json",
+        )
+        assert made.status_code == 201, made.content
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=made.json()["id"]
+        )
+        lock = _lock(environment, test=[], train=list(KEYS))
+
+        read = _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=made.json()["id"],
+        )
+        environment.refresh_from_db()
+        stored = held_back(environment)
+
+        assert str(case.id) in json.dumps(read, default=str)
+        assert stored.locked_version_id == lock.id
+        assert scenario_key_for(case) in stored.seen_keys
+        key = _added(user, environment, case)
+        assert key not in ensure_held_back(environment).scenario_keys
+
+    def test_a_verify_leaves_out_the_test_cases_read_and_counts_them(
+        self, user, environment
+    ):
+        client = self._read_by_key(user, environment)
+        _lock(environment, test=[HELD, SEEN], train=[])
+
+        run = _verify(environment)
+        read = client.get(
+            f"/simulate/api/harness-environments/{environment.id}/verify/{run.id}/"
+        )
+
+        assert run.payload["metadata"]["selected_scenario_keys"] == [HELD]
+        assert verify_result(run)["read_cases_left_out"] == 1
+        assert read.status_code == 200, read.content
+        assert read.json()["read_cases_left_out"] == 1
+        assert read.json()["held_back_by"] == "lock"
+        assert SEEN not in read.content.decode()
+
+    def test_a_persons_verify_before_the_lock_holds_back_the_whole_test_split(
+        self, environment
+    ):
+        before = _verify(environment)
+        assert before.payload["metadata"]["selected_scenario_keys"] == [HELD]
+        _lock(environment, test=[HELD, SEEN], train=[])
+
+        chosen = ensure_held_back(environment)
+
+        assert chosen.scenario_keys == (HELD, SEEN)
+        assert chosen.seen_keys == ()
+
+
+class TestACallerThatReadsEveryCase:
+    """An API key that is not a coding agent's, or MCP, can read every call of the run:
+    an attempt holds none back from it, and the brief says so plainly."""
+
+    FAILING = [f"case-{n:02d}" for n in range(15)]
+
+    @pytest.mark.parametrize(
+        "client", ["key_client", "auth_client"], ids=["api-key", "mcp"]
+    )
+    def test_is_told_no_case_is_held_back(self, request, source_run, client):
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in self.FAILING
+        ]
+        # Enough failing cases that an Epoch's split would hold some back.
+        assert split_held_back(
+            str(source_run.id), {key: ["refunded"] for key in self.FAILING}
+        )
+        with (
+            patch("simulate.selectors.agent_fix.scenario_results", return_value=ran),
+            patch(
+                "simulate.selectors.agent_fix_outside.scenario_results",
+                return_value=ran,
+            ),
+        ):
+            body = _brief(request.getfixturevalue(client), source_run).json()
+
+        assert {one["key"] for one in body["targets"]} == set(self.FAILING)
+        assert HELD_BACK_RULE not in body["instructions"]
+        assert "This run holds no case back." in body["instructions"]
+
+    def test_its_attempt_holds_none_back(self, key_client, both_failing, storage):
+        submitted = _submit(key_client, both_failing)
+
+        assert submitted.status_code == 201, submitted.content
+        fix_run = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        request = FixRequest.model_validate(fix_run.request)
+        assert request.held_back_scenario_keys == []
+        assert request.outside_candidate.reader is None
+
+
 class TestLaunchOptionsHoldBack:
     """Launch options read before any attempt still leave out the cases the first one
     would hold back: the split is seeded by the run, so a caller could read them ahead."""
@@ -2452,9 +4987,10 @@ class TestLaunchOptionsHoldBack:
             for key in self.FAILING
         ]
 
-    def _options(self, client, source_run):
+    def _options(self, client, source_run, ran=None):
         with patch(
-            "simulate.selectors.agent_fix.scenario_results", return_value=self._ran()
+            "simulate.selectors.agent_fix.scenario_results",
+            return_value=self._ran() if ran is None else ran,
         ):
             response = client.get(
                 f"{EPOCHS}/launch-options/",
@@ -2466,7 +5002,7 @@ class TestLaunchOptionsHoldBack:
     def _split(self, source_run):
         return set(
             split_held_back(
-                str(source_run.id),
+                str(source_run.environment_id),
                 {key: ["refunded", "greeted"] for key in self.FAILING},
             )
         )
@@ -2488,6 +5024,57 @@ class TestLaunchOptionsHoldBack:
         assert options["held_back_scenario_keys"] == []
         text = json.dumps(options)
         assert [key for key in held if f'"{key}"' in text] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
+    def test_a_caller_that_is_not_a_session_never_reads_an_earlier_lock_s_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair has no lock now, but an earlier one put KEYS[0] in test: a
+        # launch holds it back, however few cases fail, though no sample would.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == {KEYS[1]}
+        assert options["suggested"]["target_scenario_keys"] == [KEYS[1]]
+        assert options["held_back_scenario_keys"] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
+    def test_a_caller_that_is_not_a_session_still_reads_a_lock_s_failing_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair is locked with KEYS[0] in test. Only the sample is left out,
+        # none below twelve, so the test case stays listed: a caller that names it
+        # gets it held back, as a launch on a lock holds back each test case named.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == set(KEYS)
+        assert set(options["suggested"]["target_scenario_keys"]) == set(KEYS)
+        assert options["held_back_scenario_keys"] == []
 
     @pytest.mark.parametrize(
         "client", ["auth_client", "key_client"], ids=["mcp", "key"]

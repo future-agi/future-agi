@@ -245,6 +245,13 @@ def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
     return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
 
 
+def store_candidate_patch(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    """Persist a digest-bound candidate patch and return its object key."""
+    key = _patch_key(fix_run, attempt, patch)
+    _put(key, patch, "text/x-diff")
+    return key
+
+
 def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
     return candidate.patch_object_key == _object_key(
         candidate.fix_run, f"candidate-{candidate.attempt}.patch"
@@ -564,7 +571,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
     executions = len(request.scenario_keys) * request.trials
     if not replay:
         # Before the usage check, which counts against the organization's quota.
-        _require_budget(fix_run, executions, request.label)
+        _require_budget(fix_run, executions)
         require_harness_call_usage(environment)
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
@@ -582,16 +589,15 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
                 and adopted_by != locked.id
                 and graded_at is None
             ):
-                # This retry's winner grades it: its evals are new spend, held against
-                # this fix's limit as its own graded runs' are.
-                _require_budget(locked, executions, request.label, read_again=True)
+                # Reusing a finished baseline costs no simulation; if this retry wins,
+                # _grade_winner caps its evals to what remains of this fix's budget.
                 HostedHarnessJob.no_workspace_objects.filter(id=finished.id).update(
                     graded_for=locked
                 )
                 finished.graded_for = locked
             return finished
         if not replay:
-            _require_budget(locked, executions, request.label)
+            _require_budget(locked, executions)
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=request.scenario_keys,
@@ -687,16 +693,9 @@ def _fail_unscheduled(run: HostedHarnessJob) -> None:
             )
 
 
-def _require_budget(
-    fix_run: AgentFixRun, executions: int, label: str, *, read_again: bool = False
-) -> None:
+def _require_budget(fix_run: AgentFixRun, executions: int) -> None:
     budget = Decimal(str(fix_run.request["budget_usd"]))
-    worst = worst_case_usd_per_execution(fix_run, graded=is_graded_label(label))
-    if read_again:
-        # A run read again from the failed fix: that fix paid its simulation.
-        worst -= worst_case_usd_per_execution(fix_run, graded=False)
-        if worst <= 0:
-            return
+    worst = worst_case_usd_per_execution()
     needed = committed_usd(fix_run) + executions * worst
     if needed > budget:
         raise HostedHarnessError(
@@ -715,24 +714,35 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
             "created_at", "id"
         )
     )
-    if not configs:
-        return
-    winner = AgentFixCandidate.no_workspace_objects.get(fix_run=fix_run, id=winner_id)
-    base, final = graded_check_runs(fix_run, winner)
-    # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
-    # It is queued and priced again only where a finished call lacks a verdict of a
-    # current eval: a grading that failed or never reached it, or an eval added since.
-    # The queue skips every sealed verdict, so that top-up grades only what is missing.
-    claimed = [
-        run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
-    ]
-    lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
-    runs = [
-        run
-        for run in (*base, *final)
-        if fix_run.id in (run.fix_run_id, run.graded_for_id) or run.id in lacking
-    ]
-    configs = _evals_within_budget(fix_run, configs, runs)
+    if configs:
+        winner = AgentFixCandidate.no_workspace_objects.get(
+            fix_run=fix_run, id=winner_id
+        )
+        base, final = graded_check_runs(fix_run, winner)
+        # A baseline an earlier winner claimed stays that winner's, in its read and its bill.
+        # It is queued and priced again only where a finished call lacks a verdict of a
+        # current eval: a grading that failed or never reached it, or an eval added since.
+        # The queue skips every sealed verdict, so that top-up grades only what is missing.
+        claimed = [
+            run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
+        ]
+        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        runs = [
+            run
+            for run in (*base, *final)
+            if fix_run.id in (run.fix_run_id, run.graded_for_id) or run.id in lacking
+        ]
+        configs = _evals_within_budget(fix_run, configs, runs)
+    else:
+        runs = []
+    # Persist the exact count of queued evals (including 0) inside the report transaction so
+    # committed_usd holds only what was actually queued — even if a run is still in CSAT
+    # EVALUATING or another eval is added to the environment mid-grading.
+    fix_run.engine_notes = {
+        **(fix_run.engine_notes or {}),
+        "grading_eval_count": len(configs),
+    }
+    fix_run.save(update_fields=["engine_notes", "updated_at"])
     if not configs:
         return
     for run in runs:
@@ -786,9 +796,9 @@ def _evals_within_budget(
     runs: list[HostedHarnessJob],
 ) -> list[SimulateEvalConfig]:
     """The evals a winner's grading may queue on ``runs`` within the fix's limit: the
-    oldest first, as many as fit at their worst case on every execution graded. Each check
-    run held the evals the environment had when it was admitted; one added since was held
-    by none, so it is graded only if what is left of the limit covers it."""
+    oldest first, as many as fit at their worst case on every execution graded. Evals are
+    not held while a fix has no winner, so grading runs only the configs that fit within
+    what remains of the budget."""
     executions = sum(run.scenario_count for run in runs if run.test_execution_id)
     per_eval = executions * Decimal(settings.AGENT_FIX_WORST_CASE_USD_PER_EVAL)
     if per_eval <= 0:
@@ -824,17 +834,17 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         if report.lost_models or report.last_error:
             locked.engine_notes = _engine_notes(locked.engine_notes, report)
         if report.ending is not None:
-            locked.report = report.model_dump(
-                mode="json",
-                exclude={
-                    "candidates",
-                    "step",
-                    "plan",
-                    "diagnosis",
-                    "lost_models",
-                    "last_error",
-                },
-            )
+            exclude = {
+                "candidates",
+                "step",
+                "plan",
+                "diagnosis",
+                "lost_models",
+                "last_error",
+            }
+            if report.stopped_at_budget is None:
+                exclude.add("stopped_at_budget")
+            locked.report = report.model_dump(mode="json", exclude=exclude)
         locked.save(
             update_fields=[
                 "stage",

@@ -18,7 +18,9 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import tarfile
+import tempfile
 import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -40,6 +42,7 @@ from simulate.models import (
     AgentDefinition,
     AgentVersion,
     HarnessAgentBinding,
+    HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
     HarnessSuiteRelease,
@@ -67,19 +70,28 @@ BINDING_PROOF_SCHEMA = "futureagi.binding-proof.v1"
 RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
+# A release's world snapshot, and the table its configurable policy lives in (contract §2.1).
+WORLD = "world"
+POLICY_TABLE = "environment_policy"
 # What `compose` builds (contract §6); anything else would fail inside the sandbox.
 HOSTED_AGENT = "hosted_agent"
+# A connected code agent, adapted as ALK's declared agent and run from its own code
+# (`harness_code_agents`); `metadata.code_agent` says how its run starts it.
+MCP_CLIENT = "mcp_client"
+CODE_AGENT = "code_agent"
 COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
     (HOSTED_AGENT, None),
+    (MCP_CLIENT, None),
 }
 MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
     HOSTED_AGENT: "text",
+    MCP_CLIENT: "text",
 }
 # Contract §2.4: a normalized binding always carries every field.
 BINDING_FIELDS = frozenset(
@@ -101,6 +113,8 @@ BINDING_FIELDS = frozenset(
 RELEASES_ROOT = "/work/releases"
 BINDING_PATH = "/work/binding.json"
 RUN_MANIFEST_PATH = "/work/run-manifest.json"
+# Where every run unpacks its job's source; a code agent's run starts the agent from here.
+CODE_SOURCE_PATH = "/work/source"
 BINDING_PROOF_PATH = "/work/binding-proof.json"
 
 
@@ -213,6 +227,21 @@ def _upload(object_key: str, body: bytes) -> None:
     )
 
 
+def upload_release_archive(object_key: str, body: bytes) -> None:
+    """Upload a sealed release `.tar.gz` archive to object storage."""
+    _upload(object_key, body)
+
+
+def download_release_archive(object_key: str) -> bytes:
+    """Download a sealed release `.tar.gz` archive from object storage."""
+    return _download(object_key)
+
+
+def release_manifest_digest(manifest: dict[str, Any]) -> str:
+    """Compute ALK's canonical release digest over a manifest and its listed files."""
+    return _release_digest(manifest)
+
+
 def _remove(object_key: str) -> None:
     """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
     try:
@@ -232,7 +261,7 @@ def _download(object_key: str) -> bytes:
         if exc.code != "NoSuchKey":
             raise
         raise _error(
-            "release_archive_missing", f"release archive {object_key} is missing", 422
+            "release_archive_missing", "The release archive is missing.", 422
         ) from exc
     finally:
         if response is not None:
@@ -249,7 +278,7 @@ def _key(organization, kind: str, digest: str) -> str:
 
 
 @contextmanager
-def _owned_by(organization):
+def owned_by_organization(organization):
     """Write rows owned by exactly `organization`, `None` meaning a system release.
 
     The tenant-context save hooks (`tfc/utils/signals.py`, `BaseModel.save`) fill a missing
@@ -268,6 +297,10 @@ def _owned_by(organization):
         yield
     finally:
         set_workspace_context(workspace=previous[0], organization=previous[1])
+
+
+# Backwards-compatible alias used by harness_composition_edits and tests.
+_owned_by = owned_by_organization
 
 
 def _visible(model, organization, digest: str):
@@ -296,16 +329,27 @@ def visible_suite(organization, suite_id) -> HarnessSuiteRelease:
     return suite
 
 
-def organization_agent_version(organization, workspace, version_id) -> AgentVersion:
-    """A version of an agent in `workspace`, as the Agents page lists them: the default
-    workspace also holds the organization's agents that name none."""
+def _discarded_agent_version(version: AgentVersion) -> bool:
+    runtime = getattr(version, "harness_runtime", None)
+    return (
+        runtime is not None
+        and runtime.preflight_status
+        == HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+    )
+
+
+def organization_agent_version(
+    organization, workspace, version_id, *, for_adaptation: bool = False
+) -> AgentVersion:
+    """Find the version in its workspace. Discarded versions remain readable in historical
+    designs but cannot be selected for a new adaptation."""
     where = Q(agent_definition__workspace=workspace)
     if workspace is None or workspace.is_default:
         where |= Q(agent_definition__workspace__isnull=True)
     version = AgentVersion.no_workspace_objects.filter(
         where, id=version_id, organization=organization, deleted=False
     ).first()
-    if version is None:
+    if version is None or (for_adaptation and _discarded_agent_version(version)):
         raise _error("agent_version_not_found", "agent version not found", 404)
     return version
 
@@ -329,13 +373,20 @@ def list_releases(organization) -> list[dict[str, Any]]:
     """The environment releases `organization` may compose (contract §7.6): system releases and
     its own, each with the suites it may use. A release sealed again under its name replaces the
     earlier one in the list; what was made from the earlier one still finds it by digest."""
-    newest = {
-        (release.organization_id, release.name): release
-        for release in _usable(HarnessEnvironmentRelease, organization)
+    usable = list(
+        _usable(HarnessEnvironmentRelease, organization)
         .select_related("parent")
         .order_by("name", "created_at", "id")
-    }
-    environments = list(newest.values())
+    )
+    newest = {(release.organization_id, release.name): release for release in usable}
+    # A design published as a prebuilt environment is the same content as the organization's
+    # own release; the prebuilt one is listed in its place.
+    published = {one.digest for one in newest.values() if one.organization_id is None}
+    environments = [
+        one
+        for one in newest.values()
+        if one.organization_id is None or one.digest not in published
+    ]
     suites: dict[Any, list[HarnessSuiteRelease]] = {}
     for suite in (
         _usable(HarnessSuiteRelease, organization)
@@ -343,9 +394,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.public_benchmarks import (
+        benchmark_release_summary_for_release,
+    )
+
     results = []
     for environment in environments:
         rules = (environment.policy or {}).get("rules") or []
+        manifest = environment.manifest or {}
         results.append(
             {
                 "id": str(environment.id),
@@ -359,6 +415,9 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     }
                     if environment.parent_id
                     else None
+                ),
+                "provenance": list(
+                    (manifest.get("metadata") or {}).get("provenance") or []
                 ),
                 "tools": [
                     {
@@ -393,6 +452,7 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "benchmark_release": benchmark_release_summary_for_release(environment),
             }
         )
     return results
@@ -463,14 +523,30 @@ def _checked_suite(
             "release_invalid", "the suite was proved against another environment"
         )
     _check_entries(suite)
-    runtime = _read_object(suite_dir, "proofs.json").get("runtime") or {}
-    proved = runtime.get("scenarios") or {}
-    if runtime.get("engine") != RUNTIME_ENGINE or not all(
-        (proved.get(entry["key"]) or {}).get("holds") for entry in suite["scenarios"]
-    ):
-        raise _error(
-            "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
-        )
+    proofs_doc = _read_object(suite_dir, "proofs.json")
+    if suite.get("source") == "public_benchmark":
+        parity_proof = proofs_doc.get("parity_proof") or {}
+        fixture_digest = str(parity_proof.get("fixture_digest") or "")
+        if not (
+            parity_proof.get("engine") == "benchmark_grader"
+            and parity_proof.get("parity_matched") is True
+            and parity_proof.get("known_failure_matched") is True
+            and _DIGEST.fullmatch(fixture_digest)
+        ):
+            raise _error(
+                "suite_runtime_unproved",
+                f"{suite['name']} has no passing benchmark grader parity proof",
+            )
+    else:
+        runtime = proofs_doc.get("runtime") or {}
+        proved = runtime.get("scenarios") or {}
+        if runtime.get("engine") != RUNTIME_ENGINE or not all(
+            (proved.get(entry["key"]) or {}).get("holds")
+            for entry in suite["scenarios"]
+        ):
+            raise _error(
+                "suite_runtime_unproved", f"{suite['name']} has no PostgreSQL proof"
+            )
     personas = _read_object(suite_dir, "provision.json").get("personas") or []
     if [persona.get("scenario_key") for persona in personas] != [
         entry["key"] for entry in suite["scenarios"]
@@ -488,7 +564,7 @@ def _store_suite(
     personas: list[dict[str, Any]],
     environment: HarnessEnvironmentRelease,
 ) -> HarnessSuiteRelease:
-    """Insert the suite row unless it exists; the caller holds `_owned_by(organization)`."""
+    """Insert the suite row unless it exists; the caller holds `owned_by_organization(organization)`."""
     existing = HarnessSuiteRelease.no_workspace_objects.filter(
         organization=organization, digest=suite["digest"]
     ).first()
@@ -546,7 +622,7 @@ def scenario_documents(
 
 
 def register_release(
-    environment_dir: Path, suite_dir: Path, *, organization=None
+    environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
     """Store one sealed environment release and a suite proved against it.
 
@@ -560,6 +636,22 @@ def register_release(
     if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
         raise _error("release_invalid", "release.json is not an environment release")
     suite, personas = _checked_suite(suite_dir, release["digest"])
+    if expected_design is not None:
+        if (release["digest"], suite["digest"]) != expected_design["digests"]:
+            raise _error(
+                "design_result_invalid",
+                "The result identifies different sealed releases.",
+            )
+        if any(
+            (item.get("metadata") or {}).get("reviewed_source")
+            != expected_design["source"]
+            for item in (release, suite)
+        ):
+            raise _error(
+                "source_snapshot_changed",
+                "The sealed releases do not match the approved source review.",
+                409,
+            )
     parent = None
     if release.get("extends"):
         parent = _visible(
@@ -568,7 +660,7 @@ def register_release(
         if parent is None:
             raise _error("release_parent_missing", "register the parent release first")
 
-    with _owned_by(organization), transaction.atomic():
+    with owned_by_organization(organization), transaction.atomic():
         environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
             organization=organization, digest=release["digest"]
         ).first()
@@ -708,8 +800,13 @@ def _check_modality(agent_version: AgentVersion, connector: str) -> None:
 
 
 def _chain(suite: HarnessSuiteRelease) -> list[HarnessEnvironmentRelease]:
-    environment = suite.environment
-    parent = environment.parent
+    return _environment_chain(suite.environment)
+
+
+def _environment_chain(
+    environment: HarnessEnvironmentRelease,
+) -> list[HarnessEnvironmentRelease]:
+    parent = environment.parent if environment.parent_id else None
     return [parent, environment] if parent is not None else [environment]
 
 
@@ -755,8 +852,16 @@ def create_composition(
     binding_proof: dict[str, Any] | None = None,
     trajectories: dict[str, Any] | None = None,
     parallelism: int | None = None,
+    request_digest: str | None = None,
+    onto: str | None = None,
+    source: dict[str, Any] | None = None,
+    code_agent: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
-    """A completed environment that runs `agent` against `suite` and its environment.
+    """A completed environment that runs `agent` against `suite` and its environment. With
+    `onto`, that environment's id, the agent is composed onto it in place of a new one: a
+    Build from scratch environment keeps its row and runs, and a later agent replaces this one.
+    `idempotency_key` and `request_digest` don't apply then: the adaptation that connects it is
+    settled once, under its own lock (`complete_adaptation`).
 
     `agent` is the same connection a hosted job carries (connector, mode, config, secret refs).
     `agent_version` is the platform identity results are attributed to. `binding` is the sealed
@@ -771,6 +876,9 @@ def create_composition(
         provision_alk_sim_run_test,
     )
     from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_versioning.release_versions import (
+        land_release_pair,
+    )
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
@@ -787,6 +895,8 @@ def create_composition(
             "scenario_count": len(personas),
             "metadata": {"name": name},
             **({"runtime": {"parallelism": parallelism}} if parallelism else {}),
+            # A code agent's runs start its own code.
+            **({"source": source} if source else {}),
         },
         # Our hosted agent runs only on an environment it is composed with.
         context={"composition": True},
@@ -801,9 +911,16 @@ def create_composition(
         raise _error(
             "compose_unsupported",
             f"{connector} agents are not composed; retell_chat, retell and vapi agents "
-            "in provider_import mode and our hosted agent are",
+            "in provider_import mode, code agents and our hosted agent are",
         )
     _check_modality(agent_version, connector)
+    if connector == MCP_CLIENT:
+        if not code_agent or not source:
+            raise _error(
+                "compose_unsupported",
+                "a code agent is composed with its source and how its code starts",
+            )
+        payload["metadata"][CODE_AGENT] = code_agent
     chain = _chain(suite)
     config = payload["agent"].get("config") or {}
     target_key = "assistant_id" if connector == "vapi" else "agent_id"
@@ -850,14 +967,19 @@ def create_composition(
         "binding_proof": binding_proof,
         "trajectories": trajectories or {},
     }
-    job, created = create_hosted_job(
-        organization,
-        json.loads(json.dumps(payload, default=str)),
-        idempotency_key=idempotency_key,
-        workspace=workspace,
-    )
-    if not created:
-        return job
+    document = json.loads(json.dumps(payload, default=str))
+    if onto:
+        job = _compose_onto(onto, suite, document)
+    else:
+        job, created = create_hosted_job(
+            organization,
+            document,
+            idempotency_key=idempotency_key,
+            request_digest=request_digest,
+            workspace=workspace,
+        )
+        if not created:
+            return job
     try:
         run_test, scenarios, _definition = provision_alk_sim_run_test(
             organization,
@@ -874,19 +996,31 @@ def create_composition(
         )
     except ALKSimulateIngestionError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    dataset = scenarios[0].dataset
+    dataset = scenarios[0].dataset if len(scenarios) == 1 else None
     rows = (
         list(dataset.row_set.filter(deleted=False).order_by("order", "id"))
         if dataset is not None
         else []
     )
-    if len(scenarios) != 1 or len(rows) != len(personas):
+    if dataset is None or len(rows) != len(personas):
         raise _error(
             "scenario_provision_count_mismatch", "scenario rows were not created", 500
         )
     run_test.agent_version = agent_version
     run_test.save(update_fields=["agent_version", "updated_at"])
     with transaction.atomic():
+        # A reconnected environment keeps its scenario rows, which past runs point at, and
+        # moves them to the new agent's run test.
+        # A soft-deleted row still holds its key; `index_scenarios` restores it.
+        kept = {
+            row.scenario_key: row
+            for row in HostedHarnessScenario._base_manager.filter(job=job)
+        }
+        for persona, row in zip(personas, rows, strict=True):
+            if scenario_row := kept.get(persona["scenario_key"]):
+                scenario_row.scenario = scenarios[0]
+                scenario_row.dataset_row = row
+                scenario_row.save(update_fields=["scenario", "dataset_row"])
         HostedHarnessScenario.no_workspace_objects.bulk_create(
             [
                 HostedHarnessScenario(
@@ -896,6 +1030,7 @@ def create_composition(
                     dataset_row=row,
                 )
                 for persona, row in zip(personas, rows, strict=True)
+                if persona["scenario_key"] not in kept
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
@@ -904,12 +1039,16 @@ def create_composition(
             job,
             scenario_documents(suite.manifest, files.__getitem__),
             strict_keys=True,
+            # A reconnect to an edited suite drops the scenarios the new one doesn't have.
+            prune=bool(onto),
         )
+        # Its releases as versions, so it can be locked; never its default pointers.
+        land_release_pair(job)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
         job.current_stage = "completed"
-        job.terminal_at = now
+        job.terminal_at = job.terminal_at or now
         job.content_updated_at = now
         job.save(
             update_fields=[
@@ -921,6 +1060,55 @@ def create_composition(
                 "updated_at",
             ]
         )
+    return job
+
+
+# What a composition writes onto the environment it is connected to, at the top of its payload
+# and in its metadata; an earlier agent's is replaced, never kept.
+_COMPOSED_FIELDS = ("agent", "source", "runtime", "artifacts", "scenario_count")
+_COMPOSED_METADATA = ("release_composition", CODE_AGENT)
+
+
+def _compose_onto(
+    target_id: str, suite: HarnessSuiteRelease, composed: dict[str, Any]
+) -> HostedHarnessJob:
+    """Write a composition's agent and releases onto the environment it was connected to,
+    inside `create_composition`'s transaction. The environment keeps its name and design; its
+    runs copy the agent from here."""
+    job = (
+        HostedHarnessJob._base_manager.select_for_update()
+        .filter(id=target_id, deleted=False)
+        .first()
+    )
+    if job is None:
+        raise _error("environment_not_found", "environment not found", 404)
+    if connect_target(job).digest != suite.digest:
+        raise _error(
+            "environment_suite_mismatch",
+            "the environment's suite changed while the agent was connected",
+            409,
+        )
+    payload = dict(job.payload)
+    for field in _COMPOSED_FIELDS:
+        payload[field] = composed[field]
+    metadata = {
+        key: value
+        for key, value in (payload.get("metadata") or {}).items()
+        if key not in _COMPOSED_METADATA
+    }
+    payload["metadata"] = {
+        **metadata,
+        **{
+            key: composed["metadata"][key]
+            for key in _COMPOSED_METADATA
+            if key in composed["metadata"]
+        },
+    }
+    job.payload = payload
+    job.scenario_count = composed["scenario_count"]
+    # An earlier agent's pin would outrank the version this one's binding was sealed for.
+    job.agent_version = None
+    job.save(update_fields=["payload", "scenario_count", "agent_version", "updated_at"])
     return job
 
 
@@ -965,24 +1153,31 @@ def create_hosted_agent_composition(
     """Our own agent (a new text agent definition and version holding its spec) composed with
     `suite` through the binding the platform builds for it."""
     config = {"name": name, "instructions": instructions, "model": model}
-    existing = HostedHarnessJob.no_workspace_objects.filter(
-        organization=organization, idempotency_key=idempotency_key
-    ).first()
+    # The expanded job payload holds generated IDs and can change after a suite edit.
+    # Compare the submitted request instead, before creating an agent or version.
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+    from simulate.services.hosted_harness import (
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    request = {
+        "connector": HOSTED_AGENT,
+        "suite_id": str(suite.id),
+        "config": config,
+        "parallelism": parallelism,
+    }
+    request_digest = canonical_digest(request)
+    advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+    existing = find_replayed_job(
+        organization,
+        request,
+        idempotency_key=idempotency_key,
+        workspace=workspace,
+        lock=True,
+        request_digest=request_digest,
+    )
     if existing is not None:
-        payload = existing.payload or {}
-        if (
-            existing.workspace_id != getattr(workspace, "id", None)
-            or (payload.get("agent") or {}).get("config") != config
-            or (
-                parallelism
-                and (payload.get("runtime") or {}).get("parallelism") != parallelism
-            )
-        ):
-            raise _error(
-                "idempotency_conflict",
-                "the idempotency key was already used for a different request",
-                409,
-            )
         return existing
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
@@ -1014,6 +1209,7 @@ def create_hosted_agent_composition(
         name=name,
         idempotency_key=idempotency_key,
         parallelism=parallelism,
+        request_digest=request_digest,
         binding=hosted_agent_binding(version, config, chain[-1].digest),
         # It calls the environment's tools by their own names (attached servers' tools too).
         alignment={
@@ -1275,6 +1471,8 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
     )
     uploads.append((BINDING_PATH, json.dumps(composition["binding"]).encode()))
     uploads.append((RUN_MANIFEST_PATH, json.dumps(manifest).encode()))
+    # A code agent starts from its own code, which the run unpacks as any source run does.
+    runs_code = isinstance(metadata.get(CODE_AGENT), dict)
     # Compose runs a tool-routed binding only on the subset its proof proved, and needs the proof.
     proof = composition.get("binding_proof")
     if proof:
@@ -1287,6 +1485,7 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
             f"--releases {RELEASES_ROOT} --binding {BINDING_PATH} "
             f"--manifest {RUN_MANIFEST_PATH} --job /work/job.json --output /work/bundle"
             + (f" --binding-proof {BINDING_PROOF_PATH}" if proof else "")
+            + (f" --source {CODE_SOURCE_PATH}" if runs_code else "")
         ),
         simulator=manifest["simulator"],
         runtime=manifest["runtime"],
@@ -1413,6 +1612,72 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
         )
 
 
+def connect_target(
+    job: HostedHarnessJob | None, suite_id: uuid.UUID | str | None = None
+) -> HarnessSuiteRelease:
+    """The suite an agent connected onto `job` is adapted to: the one it runs now. Only a
+    finished Build from scratch environment takes an agent in place, again once one is
+    connected; a copy is made of the rest."""
+    if job is None or job.environment_id is not None:
+        raise _error("environment_not_found", "environment not found", 404)
+    metadata = (job.payload or {}).get("metadata") or {}
+    # Not `is_design`: a connected one is an environment now, and still built from scratch.
+    built = isinstance(metadata.get("design"), dict) and not metadata.get(
+        "customization"
+    )
+    if not built or job.state != HostedHarnessJob.State.COMPLETED:
+        raise _error(
+            "environment_not_connectable",
+            "only a finished Build from scratch environment takes an agent in place",
+            409,
+        )
+    # A run in flight reports against the scenarios it was given; connecting moves them.
+    if (
+        HostedHarnessJob.no_workspace_objects.filter(environment=job)
+        .exclude(state__in=_TERMINAL_STATES)
+        .exists()
+    ):
+        raise _error(
+            "environment_run_in_progress",
+            "wait for this environment's run to finish before connecting an agent",
+            409,
+        )
+    # A connected one may have edited its suite since; the agent is adapted to what runs now.
+    current = (metadata.get("release_composition") or {}).get("suite") or {}
+    suite = (
+        _visible(HarnessSuiteRelease, job.organization, current["digest"])
+        if current.get("digest")
+        else visible_suite(job.organization, metadata["design_result"]["suite"]["id"])
+    )
+    if suite is None or (suite_id and str(suite.id) != str(suite_id)):
+        raise _error(
+            "environment_suite_mismatch",
+            "suite_id is not the suite this environment runs",
+            409,
+        )
+    return suite
+
+
+def _check_target_type(target: HostedHarnessJob, agent_version: AgentVersion) -> None:
+    """A Build from scratch environment takes agents of its type, and none until it is decided."""
+    from simulate.constants.harness_environment import AGENT_TYPE_CHAT
+    from simulate.models.agent_definition import AgentTypeChoices
+    from simulate.services.harness_environment import agent_type
+
+    decided = agent_type(target)
+    if not decided:
+        raise _error(
+            "agent_type_undecided",
+            "this environment's agent type is not decided yet, so no agent can be connected",
+            409,
+        )
+    wanted = AgentTypeChoices.TEXT if decided == AGENT_TYPE_CHAT else decided
+    if agent_version.agent_definition.agent_type != wanted:
+        raise _error(
+            "agent_type_mismatch", f"this environment tests {decided} agents", 409
+        )
+
+
 def adaptation_payload(
     organization,
     *,
@@ -1424,19 +1689,27 @@ def adaptation_payload(
     pairing: dict[str, str | None] | None = None,
     mode: str = "review",
     secret_values: dict[str, str] | None = None,
+    target: HostedHarnessJob | None = None,
+    source: dict[str, Any] | None = None,
+    code_agent: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The validated hosted job payload of an adaptation of `agent` to `suite`. `parallelism` is
     the composition's, kept until adaptation completes (unset: what the deployment admits).
     `pairing` is the tool pairing the person reviewed. `mode` "review" waits for the person to
     approve the design; "run" drafts and checks the binding without a session and runs the
     measurable cases once it is sealed. `secret_values` are the agent's own keys, taken out of
-    the payload before a job is made (`HostedHarnessProvider._submit`)."""
+    the payload before a job is made (`HostedHarnessProvider._submit`). A code agent
+    (`harness_code_agents`) also carries its `source` and `code_agent`, which its composition
+    keeps for its runs. With `target`, the agent is composed onto that environment instead of
+    a new one (`connect_target`)."""
     from simulate.serializers.harness_job import HarnessJobCreateSerializer
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
     if agent_version.organization_id != organization.id:
         raise _error("agent_version_not_found", "agent version not found", 404)
+    if target is not None:
+        _check_target_type(target, agent_version)
     serializer = HarnessJobCreateSerializer(
         data={
             "agent": agent,
@@ -1444,7 +1717,9 @@ def adaptation_payload(
             "scenario_count": len(suite.personas),
             "metadata": {"name": name},
             **({"credential_values": secret_values} if secret_values else {}),
-        }
+            **({"source": source} if source else {}),
+        },
+        context={"adaptation": True},
     )
     if not serializer.is_valid():
         raise _error("adaptation_invalid", json.dumps(serializer.errors, default=str))
@@ -1454,9 +1729,16 @@ def adaptation_payload(
         raise _error(
             "compose_unsupported",
             f"{connector} agents are not adapted; retell_chat, retell and vapi agents "
-            "in provider_import mode are",
+            "in provider_import mode and code agents are",
         )
     _check_modality(agent_version, connector)
+    if connector == MCP_CLIENT:
+        if not code_agent or not source:
+            raise _error(
+                "adaptation_invalid",
+                "a code agent is adapted with its source and how its code starts",
+            )
+        payload["metadata"][CODE_AGENT] = code_agent
     payload["metadata"]["adaptation"] = {
         "environment": [
             {
@@ -1479,6 +1761,7 @@ def adaptation_payload(
         # The complete pairing (`harness_fit.resolved_pairing`), every world tool in it.
         **({"pairing": pairing} if pairing else {}),
         "mode": mode,
+        **({"target_id": str(target.id)} if target is not None else {}),
     }
     document: dict[str, Any] = json.loads(json.dumps(payload, default=str))
     return document
@@ -1520,6 +1803,31 @@ _TERMINAL_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+
+
+def connects(environment: HostedHarnessJob):
+    """The adaptations that connect an agent onto `environment`, ended or not."""
+    return HostedHarnessJob._base_manager.filter(
+        organization_id=environment.organization_id,
+        environment__isnull=True,
+        created_at__gte=environment.created_at,
+        deleted=False,
+        payload__metadata__adaptation__target_id=str(environment.id),
+    )
+
+
+def refuse_pending_connect(environment: HostedHarnessJob) -> None:
+    """Refuse a second agent while another is still being connected onto `environment`.
+
+    shortcut: checked, not locked, so two requests at the same instant can both pass; the
+    one that lands last replaces the other (`_compose_onto` locks the row). Lock the
+    environment around the check and the create if that ever matters."""
+    if connects(environment).exclude(state__in=_TERMINAL_STATES).exists():
+        raise _error(
+            "environment_connect_in_progress",
+            "another agent is being connected to this environment; finish or cancel it first",
+            409,
+        )
 
 
 def adaptation_settled(job: HostedHarnessJob) -> bool:
@@ -1625,7 +1933,7 @@ def _adapt(
     agent_version = AgentVersion.no_workspace_objects.filter(
         id=adaptation["agent_version_id"], organization=organization, deleted=False
     ).first()
-    if base is None or agent_version is None:
+    if base is None or agent_version is None or _discarded_agent_version(agent_version):
         raise _error(
             "adaptation_inputs_missing",
             "the base suite or agent version of this adaptation no longer exists",
@@ -1700,7 +2008,12 @@ def _adapt(
         agent_version=agent_version,
         name=str((job.payload.get("metadata") or {}).get("name") or suite.name),
         idempotency_key=f"adaptation:{job.id}",
+        onto=adaptation.get("target_id"),
         parallelism=adaptation.get("parallelism"),
+        source=job.payload.get("source")
+        if job.payload["agent"].get("connector") == MCP_CLIENT
+        else None,
+        code_agent=(job.payload.get("metadata") or {}).get(CODE_AGENT),
         binding=binding,
         alignment=alignment,
         binding_proof=binding_proof,
@@ -1880,6 +2193,239 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
     return locked
 
 
+# A world table shown on an environment's page: its first rows, enough to see what it holds.
+_WORLD_SAMPLE_ROWS = 5
+_INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
+
+
+def template_source_columns(
+    release: HarnessEnvironmentRelease,
+) -> dict[str, list[tuple[str, str, int]]]:
+    """Read only column declarations from the SQLite file pinned by this registered release."""
+    manifest = release.manifest
+    if _release_digest(manifest) != release.digest:
+        raise _error("release_invalid", "The template manifest changed.")
+    name = f"{WORLD}/world.sqlite"
+    record = next((f for f in manifest["files"] if f["path"] == name), None)
+    if record is None:
+        return {}
+    from simulate.services.harness_versioning import archives
+
+    body = archives.read_members(
+        _download(release.object_key), {name}, max_size=record["size"]
+    ).get(name)
+    if (
+        body is None
+        or len(body) != record["size"]
+        or hashlib.sha256(body).hexdigest() != record["sha256"]
+    ):
+        raise _error(
+            "release_invalid",
+            "The template database does not match its sealed release.",
+        )
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(body)
+        file.flush()
+        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
+        try:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            return {
+                table: list(
+                    connection.execute(
+                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
+                        (table,),
+                    )
+                )
+                for (table,) in connection.execute(
+                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
+                )
+                if table not in _INTERNAL_TABLES
+            }
+        finally:
+            connection.close()
+
+
+def _world_tables(world: bytes) -> list[dict[str, Any]]:
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+        file.write(world)
+        file.flush()
+        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
+        try:
+            tables = []
+            for (name,) in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ):
+                if name in _INTERNAL_TABLES:
+                    continue
+                cursor = connection.execute(
+                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                )
+                types = {
+                    row[1]: row[2] or "TEXT"
+                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                }
+                tables.append(
+                    {
+                        "name": name,
+                        "columns": [column[0] for column in cursor.description],
+                        "types": types,
+                        "rows": connection.execute(
+                            f'SELECT count(*) FROM "{name}"'
+                        ).fetchone()[0],
+                        "sample": [list(row) for row in cursor.fetchall()],
+                    }
+                )
+            return tables
+        finally:
+            connection.close()
+
+
+def _world_outputs(
+    chain: list[HarnessEnvironmentRelease],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A released environment's world as stage outputs (its tables with row counts and first
+    rows, and the workspace's `stores` view of them), and the tables themselves."""
+    environment = chain[-1]
+    rules = (environment.policy or {}).get("rules") or []
+    world: dict[str, Any] = {}
+    for release in reversed(chain):
+        files = archive_files(_download(release.object_key))
+        if f"{WORLD}/world.sqlite" in files:
+            world = files
+            break
+    tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    counts = [{"name": table["name"], "rows": table["rows"]} for table in tables]
+    return [
+        {
+            "id": "release-environment",
+            "kind": "environment",
+            "title": "Environment",
+            "summary": environment.name,
+            "data": {
+                "kind": "world",
+                "project": environment.name,
+                "managed": True,
+                "release": {"digest": environment.digest, "name": environment.name},
+                "tables": tables,
+                # The workspace's World section reads the seeded tables from here.
+                "seed": {"tables": counts},
+                "rules": [
+                    {
+                        "id": rule["id"],
+                        "class": rule.get("class"),
+                        "text": rule.get("text"),
+                    }
+                    for rule in rules
+                ],
+            },
+        },
+        {
+            "id": "release-stores",
+            "kind": "stores",
+            "title": "Stores",
+            "summary": environment.name,
+            "data": [{"capability": "world", "engine": "postgres", "tables": counts}],
+        },
+    ], tables
+
+
+def design_world_outputs(
+    environment: HarnessEnvironmentRelease,
+) -> list[dict[str, Any]]:
+    """What a sealed design adds to its own stage outputs: the world it sealed. Its contract,
+    scenarios and sub-goals are already there from the session's checkpoints."""
+    outputs, _tables = _world_outputs(_environment_chain(environment))
+    return outputs
+
+
+def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
+    """What a composition's Contract and Environment tabs show (contract §7.3). A composition
+    authored nothing, so it has no stage outputs of its own; these describe the agent it runs
+    and the released world it runs in, read from the releases themselves."""
+    composition = ((job.payload or {}).get("metadata") or {}).get("release_composition")
+    if not composition:
+        return []
+    chain = []
+    for entry in composition["environment"]:
+        release = HarnessEnvironmentRelease.no_workspace_objects.filter(
+            digest=entry["digest"], object_key=entry["object_key"]
+        ).first()
+        if release is None:
+            return []
+        chain.append(release)
+    if not chain:
+        return []
+    environment = chain[-1]
+    agent = (job.payload or {}).get("agent") or {}
+    connector = str(agent.get("connector") or "")
+    config = agent.get("config") or {}
+    reference = (composition.get("binding") or {}).get("agent") or {}
+    definition_id = reference.get("agent_definition_id")
+    definition = (
+        AgentDefinition.objects.filter(id=definition_id).first()
+        if definition_id
+        else None
+    )
+    if connector == HOSTED_AGENT:
+        label = f"Our agent ({config.get('model')})"
+    else:
+        label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
+    rules = (environment.policy or {}).get("rules") or []
+    world, tables = _world_outputs(chain)
+    return [
+        {
+            "id": "release-contract",
+            "kind": "contract",
+            "title": "Contract",
+            "summary": label,
+            "data": {
+                "agent": label,
+                "agent_definition_id": str(definition.id) if definition else None,
+                "instructions": config.get("instructions")
+                if connector == HOSTED_AGENT
+                else None,
+                "one_liner": f"{label} on the {environment.name} environment",
+                "modality": MODALITY.get(connector, ""),
+                "runtime": "our hosted agent"
+                if connector == HOSTED_AGENT
+                else f"your {connector} agent",
+                "tools": [
+                    {
+                        "name": (
+                            tool.get("name")
+                            or (
+                                tool.get("function", {}).get("name")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                        "description": (
+                            tool.get("description")
+                            or (
+                                tool.get("function", {}).get("description")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                    }
+                    for tool in (environment.tools or [])
+                    if isinstance(tool, dict)
+                ],
+                "hard_constraints": [
+                    rule.get("text") or rule["id"]
+                    for rule in rules
+                    if rule.get("class") == "agent_policy"
+                ],
+                "data_schema": {table["name"]: table["types"] for table in tables},
+            },
+        },
+        *world,
+    ]
+
+
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
@@ -1915,6 +2461,15 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             idempotency_key=run_idempotency_key(environment, key),
         ).first()
         if run is None:
+            # An agent connected onto the environment since isn't the one this run is owed for.
+            connected = (adaptation_of(job) or {}).get("target_id")
+            owed = job.payload["metadata"]["adaptation_result"].get("binding_digest")
+            if connected and (composition.get("binding") or {}).get("digest") != owed:
+                raise _error(
+                    "composition_replaced",
+                    "another agent was connected to this environment; run it to test that one",
+                    409,
+                )
             require_harness_call_usage(environment)
             run, _created = create_selected_harness_run(
                 environment,
@@ -2297,15 +2852,15 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
 ) -> HostedHarnessJob:
-    """Finish a copy from its `design-output`: a completed design registers the sealed
-    environment and suite as the organization's own releases and records them in
-    `metadata.customization_result`; anything else fails the job with the reason."""
+    """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
+    registers the sealed environment and suite as the organization's own releases and records
+    them in `metadata.customization_result`; anything else fails the job with the reason."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if not customization_settled(locked):
-            _settle_customization(locked, output)
+            _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 
 
@@ -2329,7 +2884,7 @@ def _check_copy_lineage(output: Path, source: dict[str, Any]) -> None:
 
 
 def _customized(
-    job: HostedHarnessJob, output: Path
+    job: HostedHarnessJob, output: Path, attempt_id: Any
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The copy's registered releases, or why there are none."""
     result = _read_object(output, "result.json")
@@ -2339,6 +2894,11 @@ def _customized(
         return {}, _customization_failure(
             str(failure.get("code") or "design_failed"),
             str(failure.get("message") or "the design did not finish"),
+        )
+    if result.get("attempt_id") != str(attempt_id):
+        # Only the design this attempt ran is registered as the copy.
+        return {}, _customization_failure(
+            "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
     environment, suite = register_release(
@@ -2358,9 +2918,10 @@ def _settle_customization(
     output: Path | None,
     *,
     failure: dict[str, Any] | None = None,
+    attempt_id: Any = None,
 ) -> None:
-    """Record the outcome of a copy, or the `failure` it already has; the caller holds its row
-    lock."""
+    """Record the outcome of a copy from attempt `attempt_id`'s `output`, or the `failure` it
+    already has; the caller holds its row lock."""
     from simulate.models import HostedHarnessConversation
 
     result: dict[str, Any] = {}
@@ -2374,7 +2935,7 @@ def _settle_customization(
             )
         else:
             try:
-                result, failure = _customized(job, Path(output))
+                result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
     now = timezone.now()

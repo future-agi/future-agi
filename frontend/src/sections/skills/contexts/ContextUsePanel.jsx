@@ -97,7 +97,7 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
         </Stack>
         <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}><Typography variant="m3" component="h3">3. Preview the changes</Typography>{!hasKey && canCreateKey && <StatusBadge status="unknown" label="Create a key first" />}</Stack>
         {problem ? <Alert severity="warning">{problem}</Alert> : <>
-          <Typography variant="s3" color="text.secondary">API: {new URL(origin).host}</Typography>
+          <Typography variant="s3" color="text.secondary">API: {(({ host, pathname }) => `${host}${pathname.replace(/\/+$/, '')}`)(new URL(origin))}</Typography>
           {isViewer && <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}>
             <ActionReason id={`${noun}-copy-reason`} reason={viewerReason} sx={{ flexBasis: 'auto' }} />
             <Button variant="outlined" size="small" disabled={copyBusy} onClick={() => copyCommand(adminRequest)}>Copy request for admin</Button>

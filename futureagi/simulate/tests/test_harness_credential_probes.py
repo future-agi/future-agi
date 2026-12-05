@@ -6,6 +6,7 @@ import jwt
 import pytest
 import requests
 from google.protobuf import json_format
+from structlog.testing import capture_logs
 
 from simulate.services.harness_credential_probes import (
     LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
@@ -176,6 +177,9 @@ def test_livekit_target_probe_passes_once_the_dispatched_agent_joins(sleep, came
     assert calls[-1][1] == {"room": room}
 
 
+PAST_THE_JOIN_DEADLINE = [0.0, 0.0, LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS + 1.0]
+
+
 def _probe_until_deadline(post, ticks):
     with (
         patch("simulate.services.harness_credential_probes.requests.post", post),
@@ -191,7 +195,7 @@ def _probe_until_deadline(post, ticks):
 def test_livekit_target_probe_ignores_an_unrelated_agent_while_unassigned():
     post, calls = _livekit_server(participants=[[UNRELATED_AGENT]])
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert "ListParticipants" not in [method for method, _ in calls]
@@ -202,7 +206,7 @@ def test_livekit_target_probe_waits_for_the_assigned_identity_to_join():
         jobs=[[TARGET_IDENTITY]], participants=[[UNRELATED_AGENT]]
     )
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert [method for method, _ in calls].count("ListParticipants") == 1
@@ -230,7 +234,12 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
-            side_effect=[0.0, 0.0, 4.0, 8.0],
+            side_effect=[
+                0.0,
+                0.0,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS / 2,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
+            ],
         ),
     ):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
@@ -240,8 +249,10 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
     assert result.message == (
         "No agent named 'returns-agent' joined a test room within "
         f"{LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS}s; check the agent name and that "
-        "the agent is running on this LiveKit project"
+        "the agent is running on this LiveKit project, or try again if it just "
+        "started"
     )
+    assert result.retryable is True
     assert [method for method, _ in calls].count("ListDispatch") == 2
     assert calls[-1][0] == "DeleteRoom"
 
@@ -257,6 +268,8 @@ def test_livekit_target_probe_reports_rejected_credentials(status):
     assert result.message == (
         f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})"
     )
+    assert result.retryable is False
+    assert "retryable" not in result.as_dict()
     assert [method for method, _ in calls] == ["CreateRoom"]
 
 
@@ -270,6 +283,7 @@ def test_livekit_target_probe_reports_other_http_errors():
     assert result.message == (
         "LiveKit returned HTTP 500 while checking agent 'returns-agent'"
     )
+    assert result.retryable is True
 
 
 def test_livekit_target_probe_reports_an_unreachable_server():
@@ -279,8 +293,58 @@ def test_livekit_target_probe_reports_an_unreachable_server():
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
 
     assert result is not None and result.ok is False
+    assert result.message == "Couldn't reach LiveKit (ConnectionError); try again"
+    assert result.as_dict()["retryable"] is True
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectTimeout("cold connect"),
+        requests.ConnectionError("Name or service not known"),
+        requests.exceptions.SSLError("handshake"),
+    ],
+)
+@patch("simulate.services.harness_credential_probes.requests.request")
+def test_livekit_credential_probe_reports_a_network_error_as_retryable(request, error):
+    request.side_effect = error
+
+    result = probe("livekit", LIVEKIT_VALUES)
+
+    assert result.ok is False
+    assert result.retryable is True
     assert result.message == (
-        "LiveKit is unreachable (ConnectionError); retry Preflight"
+        f"Couldn't reach LiveKit ({type(error).__name__}); try again"
+    )
+    assert "LIVEKIT_API_KEY" not in result.message
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503])
+@patch("simulate.services.harness_credential_probes.requests.request")
+def test_livekit_credential_probe_reports_a_server_error_as_retryable(request, status):
+    request.return_value = Mock(status_code=status)
+
+    result = probe("livekit", LIVEKIT_VALUES)
+
+    assert result.ok is False
+    assert result.retryable is True
+    assert result.message == f"LiveKit returned HTTP {status}; try again"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@patch("simulate.services.harness_credential_probes.requests.request")
+def test_livekit_credential_probe_reports_rejected_keys_as_not_retryable(
+    request, status
+):
+    request.return_value = Mock(status_code=status)
+
+    result = probe("livekit", LIVEKIT_VALUES)
+
+    assert result.ok is False
+    assert result.retryable is False
+    assert result.message == (
+        "LiveKit rejected LIVEKIT_URL + LIVEKIT_API_KEY + LIVEKIT_API_SECRET "
+        f"(HTTP {status})"
     )
 
 
@@ -530,6 +594,25 @@ def test_an_unreachable_gateway_names_the_base_variable(provider_request):
     assert result.message == (
         "Anthropic is unreachable at ANTHROPIC_BASE_URL (ConnectionError); check ANTHROPIC_BASE_URL"
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("Authorization: Bearer sk-leak-0123456789"),
+        RuntimeError("Authorization: Bearer sk-leak-0123456789"),
+    ],
+)
+def test_a_probe_failure_never_logs_the_submitted_key(provider_request, error):
+    provider_request.side_effect = error
+
+    with capture_logs() as logs:
+        result = probe("openai", {"OPENAI_API_KEY": "sk-leak-0123456789"})
+
+    assert result.ok is False
+    assert logs
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert "sk-leak-0123456789" not in repr(logs)
 
 
 @pytest.mark.usefixtures("gateway_dns")
@@ -1073,7 +1156,8 @@ def test_routing_probe_reports_an_unreachable_server():
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
-    assert result.message == "LiveKit is unreachable (ConnectionError); retry Preflight"
+    assert result.message == "Couldn't reach LiveKit (ConnectionError); try again"
+    assert result.retryable is True
 
 
 @patch(

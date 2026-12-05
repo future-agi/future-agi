@@ -3,18 +3,22 @@ epoch, and the links between an issue, its imports and its epochs."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Mapping
 from typing import Any
 from uuid import UUID
 
+import structlog
 from django.conf import settings
 from django.db.models import Q, QuerySet
 
 from simulate.models import (
+    AgentDefinition,
     AgentFixIssueJob,
     AgentFixRun,
     EvidenceImport,
     EvidenceImportCase,
+    HarnessAgentVersionRuntime,
     HarnessSuiteMember,
     HostedHarnessJob,
 )
@@ -34,6 +38,7 @@ from simulate.pydantic_schemas.agent_fix_issue import (
     SamplePick,
     SampleUnit,
 )
+from simulate.selectors.agent_environments import owned_by_any
 from simulate.selectors.agent_fix import (
     DEFAULT_BUDGET_CREDITS,
     agent_blocker,
@@ -46,16 +51,26 @@ from simulate.selectors.agent_fix import (
     limited_validation,
     unsaved_changes,
 )
-from simulate.selectors.evidence_import import import_bundle
-from simulate.services.agent_fix_agents import agent_kind, pickable_environments
-from simulate.services.harness_environment import environment_name
+from simulate.selectors.environment_documents import version_contract
+from simulate.selectors.evidence_import import SessionTraces, import_bundle
+from simulate.services.agent_fix_agents import (
+    VersionedSourceAgent,
+    agent_kind,
+    pickable_environments,
+)
+from simulate.services.harness_environment import agent_type, environment_name
 from simulate.services.harness_versioning import drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
-from tracer.queries.feed import _current_memberships
+from tracer.queries.feed import _current_memberships, is_voice_project
 from tracer.queries.grouping_redirect import resolve_issue_redirect
+
+logger = structlog.get_logger(__name__)
+
+# Explicit tool-call syntax (`foo_bar(`) referenced in diagnosis text.
+_TOOL_NAME_RE = re.compile(r"\b([a-z][a-z0-9]*_[a-z0-9_]+)\s*\(")
 
 # Rows of the issue's newest members read to fill the pool: one trace can hold several.
 _RECENT_ROWS = SAMPLE_POOL * 5
@@ -436,6 +451,21 @@ def open_job(issue: TraceErrorGroup) -> AgentFixIssueJob | None:
     )
 
 
+def import_open_job(evidence_import: EvidenceImport) -> AgentFixIssueJob | None:
+    """The import's open job, if it has one: an ended job leaves the import free to
+    run Epoch again."""
+    return next(
+        (
+            job
+            for job in AgentFixIssueJob.no_workspace_objects.filter(
+                evidence_import=evidence_import
+            ).select_related("evidence_import", "fix_run")
+            if is_open(job)
+        ),
+        None,
+    )
+
+
 def can_open(job: AgentFixIssueJob, environments: QuerySet[HostedHarnessJob]) -> bool:
     """Whether ``job`` runs in one of the caller's ``environments``: only then is its id
     named to the caller."""
@@ -566,9 +596,18 @@ def launch_defaults(environment: HostedHarnessJob | None) -> dict[str, Any]:
     }
 
 
-def issue_job_view(job: AgentFixIssueJob, *, detail: bool = False) -> dict[str, Any]:
+def issue_job_view(
+    job: AgentFixIssueJob,
+    *,
+    detail: bool = False,
+    readable: frozenset[str] | None = None,
+    traces: SessionTraces | None = None,
+) -> dict[str, Any]:
     """The job as the issue page and the CLI read it: its phase, its issue as the feed
-    shows it now, its sample, and its baseline and newest epoch once it has them."""
+    shows it now, its sample, and its baseline and newest epoch once it has them.
+    ``readable``: for a coding agent, the environment's cases it may read; its import
+    leaves out the others (import_bundle, with what Observe said this request,
+    ``traces``)."""
     baseline = job.baseline_run
     epoch = job_epoch(job)
     view: dict[str, Any] = {
@@ -594,17 +633,213 @@ def issue_job_view(job: AgentFixIssueJob, *, detail: bool = False) -> dict[str, 
         "created_at": job.created_at,
     }
     if detail:
-        view["evidence_import"] = import_bundle(job.evidence_import)
+        view["evidence_import"] = import_bundle(
+            job.evidence_import, readable=readable, traces=traces
+        )
         view["defaults"] = launch_defaults(job.environment)
+        raw_override = (
+            job.launch.get("diagnosis_override")
+            if isinstance(job.launch, Mapping)
+            else None
+        )
+        view["diagnosis_override"] = (
+            str(raw_override).strip() or None if raw_override is not None else None
+        )
     return view
+
+
+def _project_agent_filter(project: Project) -> Q:
+    return Q(production_project_id=project.id) | Q(
+        observability_provider__project_id=project.id,
+        observability_provider__enabled=True,
+        observability_provider__deleted=False,
+    )
+
+
+def linked_agent_for_project(project: Project) -> dict[str, Any] | None:
+    """The AgentDefinition linked to ``project`` (via production_project or active
+    observability_provider), with its source_kind and whether Epoch can edit it."""
+    agent = (
+        AgentDefinition.no_workspace_objects.filter(
+            _project_agent_filter(project), deleted=False
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if agent is None:
+        return None
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=agent.id, deleted=False
+        )
+        .exclude(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED)
+        .order_by("-created_at")
+        .only("source_kind")
+        .first()
+    )
+    if runtime is not None:
+        source_kind = str(runtime.source_kind)
+        editable = runtime.source_kind in VersionedSourceAgent.EDITABLE
+    else:
+        source_kind = str(agent.provider or "")
+        editable = False
+    return {
+        "id": agent.id,
+        "name": agent.agent_name,
+        "source_kind": source_kind,
+        "editable": editable,
+    }
+
+
+def issue_mechanism(issue: TraceErrorGroup) -> Mapping[str, Any]:
+    """The Omega grouping mechanism dict for ``issue``, or empty dict if absent."""
+    state = (
+        TraceGroupingIssueState.objects.filter(cluster=issue).only("mechanism").first()
+    )
+    return state.mechanism if state and isinstance(state.mechanism, Mapping) else {}
+
+
+def issue_diagnosis(
+    issue: TraceErrorGroup,
+    *,
+    mechanism: Mapping[str, Any] | None = None,
+) -> dict[str, str | None] | None:
+    """Diagnosis summary for an Error Feed issue from its description and Omega grouping
+    mechanism; ``None`` when all fields are empty."""
+    mech = issue_mechanism(issue) if mechanism is None else mechanism
+    description = (
+        (issue.combined_description or "").strip()
+        or str(mech.get("mechanism") or "").strip()
+        or None
+    )
+    fix_hypothesis = str(mech.get("fix_hypothesis") or "").strip() or None
+    falsifier = str(mech.get("falsifier") or "").strip() or None
+    if description is None and fix_hypothesis is None and falsifier is None:
+        return None
+    return {
+        "description": description,
+        "fix_hypothesis": fix_hypothesis,
+        "falsifier": falsifier,
+    }
+
+
+def issue_fit_warnings(
+    issue: TraceErrorGroup,
+    environment: HostedHarnessJob | None,
+    sample: IssueSample,
+    *,
+    mechanism: Mapping[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Non-blocking fit warnings comparing ``issue``/``sample`` against ``environment``.
+    Always fails open so plan generation never breaks on incomplete metadata."""
+    if environment is None:
+        return []
+    warnings: list[dict[str, str]] = []
+    try:
+        env_modality = agent_type(environment)
+        voice_issue = sample.unit == "call" or is_voice_project(issue.project_id)
+        if voice_issue and env_modality != "voice":
+            warnings.append(
+                {
+                    "code": "modality_mismatch",
+                    "message": (
+                        "This issue comes from voice calls, but the selected"
+                        " environment tests a chat agent."
+                    ),
+                }
+            )
+        elif (
+            sample.unit in ("session", "trace")
+            and not voice_issue
+            and env_modality == "voice"
+        ):
+            warnings.append(
+                {
+                    "code": "modality_mismatch",
+                    "message": (
+                        "This issue comes from text traces, but the selected"
+                        " environment tests a voice agent."
+                    ),
+                }
+            )
+    except Exception:
+        logger.warning("issue_fit_modality_check_failed", exc_info=True)
+
+    try:
+        contract = version_contract(environment)
+        raw_tools = contract.get("tools") if isinstance(contract, Mapping) else None
+        env_tools: set[str] = set()
+        if isinstance(raw_tools, list):
+            for entry in raw_tools:
+                if isinstance(entry, Mapping) and entry.get("name"):
+                    env_tools.add(str(entry["name"]).strip().lower())
+                elif isinstance(entry, str) and entry.strip():
+                    env_tools.add(entry.strip().lower())
+        if env_tools:
+            mech = issue_mechanism(issue) if mechanism is None else mechanism
+            mentioned: list[str] = []
+            for key in ("tools", "tool_names"):
+                raw = mech.get(key)
+                if isinstance(raw, list):
+                    for item in raw:
+                        if isinstance(item, str) and item.strip():
+                            mentioned.append(item.strip())
+            texts = [
+                str(mech.get("mechanism") or ""),
+                str(mech.get("fix_hypothesis") or ""),
+                str(mech.get("falsifier") or ""),
+                str(issue.combined_description or ""),
+            ]
+            for text in texts:
+                for name in _TOOL_NAME_RE.findall(text):
+                    if name:
+                        mentioned.append(name)
+            missing = list(
+                dict.fromkeys(
+                    name for name in mentioned if name.lower() not in env_tools
+                )
+            )
+            if missing:
+                warnings.append(
+                    {
+                        "code": "missing_tools",
+                        "message": (
+                            "This issue references tool(s) not declared in this"
+                            f" environment: {', '.join(missing[:5])}."
+                        ),
+                    }
+                )
+    except Exception:
+        logger.warning("issue_fit_tools_check_failed", exc_info=True)
+
+    return warnings
 
 
 def default_environment(
     project: Project, environments: QuerySet[HostedHarnessJob]
 ) -> HostedHarnessJob | None:
-    """The environment the project's last Run Epoch from an issue used, among
-    ``environments`` (the caller's), while it still exists: the developer picks one
-    once, and it is offered after."""
+    """Resolve the default environment for ``project`` among ``environments``:
+    first an environment owned by an AgentDefinition linked to the project (preferring
+    newest ready pickable, then newest ready), falling back to the project's last
+    Run Epoch from an issue."""
+    agent_ids = list(
+        AgentDefinition.no_workspace_objects.filter(
+            _project_agent_filter(project), deleted=False
+        ).values_list("id", flat=True)
+    )
+    if agent_ids:
+        ready = environments.filter(
+            deleted=False,
+            environment__isnull=True,
+            state=HostedHarnessJob.State.COMPLETED,
+        ).filter(owned_by_any(agent_ids))
+        picked = pickable_environments(ready).order_by("-created_at", "-id").first()
+        if picked is not None:
+            return picked
+        fallback_ready = ready.order_by("-created_at", "-id").first()
+        if fallback_ready is not None:
+            return fallback_ready
+
     last = (
         EvidenceImport.no_workspace_objects.filter(
             project=project,

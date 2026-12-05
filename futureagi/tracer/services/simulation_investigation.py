@@ -1,5 +1,7 @@
 import json
+import logging
 import uuid
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Prefetch, Q
@@ -15,6 +17,10 @@ from simulate.selectors.debug_failures import (
 from simulate.services.harness_scenarios import authored_scenarios_for_calls
 from simulate.services.run_results_v3 import build_evaluation_catalog, eval_rows
 from tfc.utils.api_errors import ApiErrorCode
+from tracer.ee_boundary import (
+    TraceInvestigationUsagePricing,
+    price_trace_investigation_usage,
+)
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_investigation import (
@@ -27,6 +33,15 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
 )
 from tracer.services.simulation_diagnosis import build_diagnosis
+
+logger = logging.getLogger(__name__)
+
+# Typical raw LLM cost (USD) of one Omega simulation-call investigation
+# (2-5 reader turns). Multiplied by readable_call_count and converted via
+# price_trace_investigation_usage so markup and OSS/non-cloud gating match
+# actual billing.
+_ESTIMATED_CALL_COST_USD_LOW = Decimal("0.005")
+_ESTIMATED_CALL_COST_USD_HIGH = Decimal("0.015")
 
 
 class SimulationInvestigationConflict(Exception):
@@ -86,6 +101,22 @@ FINISHED_RUN_STATUSES = (
 )
 
 
+def _readable_calls_queryset(
+    execution: TestExecution, hidden_calls: frozenset = frozenset()
+):
+    """Calls in ``execution`` that Debug failures will read (and charge for)."""
+    # A cancel closes the calls it stopped before they began. One that never
+    # connected has nothing to read, so it gets no paid read. A chat connects
+    # only when it completes, so a chat the cancel closed mid-run loses its
+    # read on purpose; a voice call that ran for any time keeps it.
+    qs = CallExecution.objects.filter(
+        test_execution_id=execution.id, deleted=False
+    ).exclude(Q(status=CallExecution.CallStatus.CANCELLED) & ~CONNECTED)
+    if hidden_calls:
+        qs = qs.exclude(id__in=hidden_calls)
+    return qs
+
+
 def ensure_simulation_investigation(
     execution: TestExecution,
 ) -> list[TraceInvestigationJob]:
@@ -101,9 +132,6 @@ def ensure_simulation_investigation(
             TestExecution.objects.select_for_update()
             .select_related("run_test")
             .get(pk=execution.pk)
-        )
-        calls = CallExecution.objects.filter(
-            test_execution_id=execution.id, deleted=False
         )
         earlier = list(
             TraceInvestigationJob.objects.select_for_update(of=("self",))
@@ -127,13 +155,7 @@ def ensure_simulation_investigation(
             for job in earlier
             if job.project_id == project.id
         }
-        # A cancel closes the calls it stopped before they began. One that never
-        # connected has nothing to read, so it gets no paid read. A chat connects
-        # only when it completes, so a chat the cancel closed mid-run loses its
-        # read on purpose; a voice call that ran for any time keeps it.
-        readable = calls.exclude(
-            Q(status=CallExecution.CallStatus.CANCELLED) & ~CONNECTED
-        )
+        readable = _readable_calls_queryset(execution)
         now = timezone.now()
         jobs = []
         for call_id in readable.order_by("created_at", "id").values_list(
@@ -268,19 +290,149 @@ def _finding_payload(finding, clusters: dict, goals: set[str]) -> dict:
     }
 
 
-_EMPTY_DIAGNOSIS = {"summary": None, "goals": [], "one_offs": []}
+_EMPTY_DIAGNOSIS = {
+    "summary": None,
+    "goals": [],
+    "one_offs": [],
+    "scoring_warning": None,
+}
 
 
-def debug_analysis_state(execution: TestExecution) -> dict:
-    """The run's analysis: every call's current report rolled up into one view."""
-    jobs = list(
-        TraceInvestigationJob.objects.filter(
+def _safe_price_usage(raw_cost_usd: Decimal) -> TraceInvestigationUsagePricing:
+    try:
+        return price_trace_investigation_usage(raw_cost_usd)
+    except Exception:
+        logger.warning("debug_analysis_cost_pricing_failed", exc_info=True)
+        return TraceInvestigationUsagePricing(False, None, "pricing_error")
+
+
+def _estimated_cost_payload(calls_count: int, *, already_run: bool) -> dict:
+    if calls_count <= 0:
+        probe = _safe_price_usage(Decimal("0.01"))
+        if not probe.applicable:
+            return {
+                "status": "unavailable",
+                "credits": None,
+                "credits_max": None,
+                "calls_count": 0,
+                "already_run": already_run,
+            }
+        return {
+            "status": "estimated",
+            "credits": 0.0,
+            "credits_max": 0.0,
+            "calls_count": 0,
+            "already_run": already_run,
+        }
+    low = _safe_price_usage(_ESTIMATED_CALL_COST_USD_LOW * calls_count)
+    high = _safe_price_usage(_ESTIMATED_CALL_COST_USD_HIGH * calls_count)
+    if (
+        not low.applicable
+        or not high.applicable
+        or low.credit_amount is None
+        or high.credit_amount is None
+    ):
+        return {
+            "status": "unavailable",
+            "credits": None,
+            "credits_max": None,
+            "calls_count": calls_count,
+            "already_run": already_run,
+        }
+    return {
+        "status": "estimated",
+        "credits": round(float(low.credit_amount), 2),
+        "credits_max": round(float(high.credit_amount), 2),
+        "calls_count": calls_count,
+        "already_run": already_run,
+    }
+
+
+def _debug_analysis_cost(
+    execution: TestExecution,
+    *,
+    status: str,
+    jobs: list[TraceInvestigationJob],
+    reports: list[TraceInvestigationReport],
+    hidden_calls: frozenset = frozenset(),
+) -> dict:
+    """Read-only credit estimate or settled spend for Debug failures.
+
+    Never creates investigation jobs or emits billing events. Uses the run's
+    readable call count (same predicate as ``ensure_simulation_investigation``),
+    never ``failing_call_count``.
+    """
+    if status == "completed":
+        priced_costs = [
+            report.cost_usd for report in reports if report.cost_usd is not None
+        ]
+        calls_count = len(jobs)
+        if not priced_costs:
+            return {
+                "status": "unavailable",
+                "credits": None,
+                "credits_max": None,
+                "calls_count": calls_count,
+                "already_run": True,
+            }
+        total_usd = sum(priced_costs, Decimal("0"))
+        if total_usd <= 0:
+            probe = _safe_price_usage(Decimal("0.01"))
+            if not probe.applicable:
+                return {
+                    "status": "unavailable",
+                    "credits": None,
+                    "credits_max": None,
+                    "calls_count": calls_count,
+                    "already_run": True,
+                }
+            return {
+                "status": "actual",
+                "credits": 0.0,
+                "credits_max": None,
+                "calls_count": calls_count,
+                "already_run": True,
+            }
+        pricing = _safe_price_usage(total_usd)
+        if not pricing.applicable or pricing.credit_amount is None:
+            return {
+                "status": "unavailable",
+                "credits": None,
+                "credits_max": None,
+                "calls_count": calls_count,
+                "already_run": True,
+            }
+        return {
+            "status": "actual",
+            "credits": round(float(pricing.credit_amount), 2),
+            "credits_max": None,
+            "calls_count": calls_count,
+            "already_run": True,
+        }
+    if status in ("pending", "running"):
+        return _estimated_cost_payload(len(jobs), already_run=True)
+    readable_count = _readable_calls_queryset(execution, hidden_calls).count()
+    return _estimated_cost_payload(readable_count, already_run=False)
+
+
+def debug_analysis_state(
+    execution: TestExecution, hidden_calls: frozenset = frozenset()
+) -> dict:
+    """The run's analysis: every call's current report rolled up into one view.
+
+    ``hidden_calls`` are left out as if the run never had them: their analysis, their
+    verdicts, and any cluster that also groups one of them, whose title can describe
+    it."""
+    jobs = [
+        job
+        for job in TraceInvestigationJob.objects.filter(
             test_execution=execution,
             workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
         )
         .select_related("current_report", "call_execution")
         .order_by("call_execution__created_at", "call_execution_id")
-    )
+        if job.call_execution_id not in hidden_calls
+    ]
     if not jobs:
         return {
             "test_execution_id": str(execution.id),
@@ -290,6 +442,13 @@ def debug_analysis_state(execution: TestExecution) -> dict:
             "error_message": None,
             "report": None,
             "findings": [],
+            "cost": _debug_analysis_cost(
+                execution,
+                status="not_requested",
+                jobs=[],
+                reports=[],
+                hidden_calls=hidden_calls,
+            ),
             **_EMPTY_DIAGNOSIS,
         }
     reports = [job.current_report for job in jobs if job.current_report is not None]
@@ -325,10 +484,20 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         ),
         key=lambda finding: (order[finding.report_id], finding.ordinal),
     )
+    shared = (
+        set(
+            TraceInvestigationFinding.objects.filter(
+                cluster_id__in={f.cluster_id for f in findings if f.cluster_id},
+                report__job__call_execution_id__in=hidden_calls,
+            ).values_list("cluster_id", flat=True)
+        )
+        if hidden_calls
+        else set()
+    )
     clusters = {
         group.id: group
         for group in TraceErrorGroup.objects.filter(
-            id__in={f.cluster_id for f in findings if f.cluster_id},
+            id__in={f.cluster_id for f in findings if f.cluster_id} - shared,
             target_type="simulation",
             test_execution=execution,
             deleted=False,
@@ -357,7 +526,12 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         if job not in in_flight and job.current_report not in succeeded
     }
     diagnosis = build_diagnosis(
-        execution, findings, finding_goal, clusters, unanalyzed=unanalyzed
+        execution,
+        findings,
+        finding_goal,
+        clusters,
+        unanalyzed=unanalyzed,
+        hidden_calls=hidden_calls,
     )
     grouping = {report.grouping_status for report in succeeded}
     latest = max(reports, key=lambda report: report.recorded_at) if reports else None
@@ -403,6 +577,13 @@ def debug_analysis_state(execution: TestExecution) -> dict:
             _finding_payload(finding, clusters, goals_by_report[finding.report_id])
             for finding in findings
         ],
+        "cost": _debug_analysis_cost(
+            execution,
+            status=status,
+            jobs=jobs,
+            reports=reports,
+            hidden_calls=hidden_calls,
+        ),
         **diagnosis,
     }
 

@@ -1,6 +1,12 @@
+import { visibleScenarioTest } from "./reviewedScenarioText";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { isScenarioSampleMode } from "./scenariosSampleMode";
+import {
+  designNotSaved,
+  designScenarioRowsOf,
+  isDesignEnvId,
+} from "./designEnvironment";
 
 // Dev sample mode (?scnSample=1): serve the in-repo captured 20-row suite from
 // the fixtures emulator instead of the live endpoints. Dynamically imported so
@@ -51,6 +57,10 @@ export const serializeScenarioParams = (params = {}) => {
 };
 
 export const listScenarios = async (jobId, params = {}) => {
+  if (isDesignEnvId(jobId)) {
+    const { queryScenarioFixture } = await sampleEmulator();
+    return queryScenarioFixture(params, designScenarioRowsOf(jobId));
+  }
   if (isScenarioSampleMode()) {
     const { queryScenarioFixture } = await sampleEmulator();
     return withSampleLatency(queryScenarioFixture(params));
@@ -67,6 +77,7 @@ export const listScenarios = async (jobId, params = {}) => {
 // delete (drop). The body is { rework, changes:[...] }; the response is
 // { receipts:[{ scenario, outcome, why }] }. There is no create route.
 export const amendScenarios = async (jobId, body) => {
+  if (isDesignEnvId(jobId)) throw designNotSaved();
   if (isScenarioSampleMode()) {
     const { amendScenarioFixture } = await sampleEmulator();
     return withSampleLatency(amendScenarioFixture(body));
@@ -78,6 +89,10 @@ export const amendScenarios = async (jobId, body) => {
 // does not change with the page but does change with the filter. Takes the same
 // search + object-style filters as the list, plus row_axis / col_axis.
 export const scenarioCoverage = async (jobId, params = {}) => {
+  if (isDesignEnvId(jobId)) {
+    const { coverageScenarioFixture } = await sampleEmulator();
+    return coverageScenarioFixture(params, designScenarioRowsOf(jobId));
+  }
   if (isScenarioSampleMode()) {
     const { coverageScenarioFixture } = await sampleEmulator();
     return withSampleLatency(coverageScenarioFixture(params));
@@ -117,10 +132,29 @@ const sourceChangesPath = (envId, versionId) =>
     { id: envId, version_id: versionId },
   );
 
+const bulkArchivePath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/scenarios/archive/", {
+    id: envId,
+  });
+
 // The archive note the server keeps is at most 255 characters.
 export const ARCHIVE_REASON_MAX = 255;
 // The server validates at most this many named scenarios at once.
 export const VALIDATE_KEYS_MAX = 50;
+// The server bulk-archives at most this many scenarios at once.
+export const ARCHIVE_KEYS_MAX = 50;
+
+export const VALIDATION_RESPONSE_STATE = Object.freeze({
+  READY: "ready",
+  UNAVAILABLE: "unavailable",
+  VALIDATING: "validating",
+});
+
+export const DRAFT_CHANGE_KIND = Object.freeze({
+  ADDED: "added",
+  CHANGED: "changed",
+  UNCHANGED: "unchanged",
+});
 
 // Prove the default pair's scenarios: those with no current proof, only `keys`, or all with `reprove_all`.
 // 200 answers `ready` (nothing to prove) or `unavailable`; 202 a running job to poll.
@@ -151,6 +185,19 @@ export const archiveScenario = async (envId, key, reason = "") => {
   ).data;
 };
 
+export const bulkArchiveScenarios = async (
+  envId,
+  { scenarioKeys = [], reason = "" } = {},
+) => {
+  const trimmed = reason.trim().slice(0, ARCHIVE_REASON_MAX);
+  return (
+    await axios.post(bulkArchivePath(envId), {
+      scenario_keys: scenarioKeys,
+      ...(trimmed ? { reason: trimmed } : {}),
+    })
+  ).data;
+};
+
 export const restoreScenario = async (envId, key) =>
   (await axios.post(restorePath(envId, key), {})).data;
 
@@ -163,17 +210,20 @@ export const getSourceChanges = async (envId, versionId) =>
 // untouched.
 export const scenarioFromApi = (row = {}) => {
   const persona = row.persona || null;
+  const expected = visibleScenarioTest(row.tests);
   return {
     id: row.id,
     scenarioId: row.scenario_id ?? null,
     scenarioKey: row.scenario_key,
+    tags: Array.isArray(row.tags) ? row.tags : [],
     number: row.number,
     name: row.name,
     useCase: row.use_case,
     situation: row.instruction,
     task: row.instruction,
-    expected: row.tests,
-    outcome: row.tests,
+    expected,
+    outcome: expected,
+    sourceCitations: row.source_citations,
     conversationBranch: row.branch,
     branchCategory: row.branch,
     subTasks: Array.isArray(row.sub_goals) ? row.sub_goals : [],
@@ -206,9 +256,20 @@ export const scenarioFromApi = (row = {}) => {
     draftChange: row.draft_change ?? null,
     // Draft, Validated, Active or Archived on the versions in view, with why; null when unversioned.
     lifecycle: row.lifecycle ?? null,
+    suite: row.suite ?? "",
     // A must-pass case: a failure here blocks the release.
     critical: row.lifecycle?.must_pass === true,
     sources: Array.isArray(row.lifecycle?.sources) ? row.lifecycle.sources : [],
+    negativeControls: Array.isArray(row.lifecycle?.negative_controls)
+      ? row.lifecycle.negative_controls
+      : [],
+    recentRuns: Array.isArray(row.recent_runs) ? row.recent_runs : [],
+    provenanceSource: row.provenance_source ?? null,
+    addedBy: row.added_by ?? null,
+    addedAt: row.added_at ?? null,
+    batch: row.batch ?? null,
+    namedSuites: Array.isArray(row.named_suites) ? row.named_suites : [],
+    qualityReview: row.quality_review ?? null,
     _raw: row,
   };
 };

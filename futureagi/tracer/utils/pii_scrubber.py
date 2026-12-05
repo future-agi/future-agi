@@ -153,7 +153,35 @@ def _get_operator_config() -> dict:
 # Content-key heuristic — only scan attribute values that are likely to
 # contain user content (messages, input/output values).  Skip structural
 # keys like model names, span kinds, roles, etc.
+#
+# Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
+# ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
+# ``response`` are where the adapters copy the last user message and the first
+# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes, and its
+# tool-call arguments and result and its system instructions are model or user
+# text too.  All of them are matched by their whole name in any letter case
+# (the set holds lower-case names), before the other rules, so no structural
+# suffix can exclude them and siblings such as ``fi.llm.input_messages`` keep
+# the handling the rules below give them.
+#
+# A tool call's ``.function.arguments`` hold model or user text, so they are
+# content under any prefix, including one with no other content marker, and
+# are not among the structural suffixes; ``.function.name`` is.
 # ---------------------------------------------------------------------------
+_CONTENT_KEYS_EXACT = frozenset(
+    {
+        "fi.llm.input",
+        "fi.llm.output",
+        "raw.input",
+        "raw.output",
+        "query",
+        "response",
+        "gen_ai.tool.call.arguments",
+        "gen_ai.tool.call.result",
+        "gen_ai.system_instructions",
+    }
+)
+
 _CONTENT_KEY_SUBSTRINGS = (
     "input.value",
     "output.value",
@@ -164,6 +192,7 @@ _CONTENT_KEY_SUBSTRINGS = (
     "user.query",
     "completion",
     "prompt",
+    "function.arguments",
 )
 
 _STRUCTURAL_KEY_SUFFIXES = (
@@ -176,7 +205,6 @@ _STRUCTURAL_KEY_SUFFIXES = (
     ".finish_reason",
     ".tool_call_id",
     ".function.name",
-    ".function.arguments",
     ".embedding.model",
 )
 
@@ -184,6 +212,8 @@ _STRUCTURAL_KEY_SUFFIXES = (
 def _is_content_key(key: str) -> bool:
     """Return True if *key* is likely to contain user-generated text."""
     lower = key.lower()
+    if lower in _CONTENT_KEYS_EXACT:
+        return True
     # Fast reject — structural keys never contain PII worth scanning.
     if any(lower.endswith(suffix) for suffix in _STRUCTURAL_KEY_SUFFIXES):
         return False
@@ -409,33 +439,135 @@ _MEDIA_PREFIXES = (
 )
 
 
-def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
-    """Recursively scrub PII from *value*.
+# ---------------------------------------------------------------------------
+# Integer leaves.  A phone or card number can arrive as a JSON number, for
+# example in tool-call arguments, so an integer is scanned as its decimal text
+# when it could be one.  The scan sees bare digits with no context words, so
+# the guards below keep ordinary numbers away from it:
+#
+# * 11 to 19 digits only.  A phone number with its country code and a card
+#   number (13 to 19 digits) are at least that long.  Shorter integers (counts,
+#   sizes, most database ids) are never scanned: the US SSN recogniser reports
+#   a bare 9-digit number, and the phone recogniser, which checks several
+#   regions (India and North America among them), accepts most bare 10-digit
+#   numbers, for example every one from 9000000000 to 9999999999, each at a
+#   low score that redaction still acts on.
+# * Not a likely epoch timestamp: a value that, read as seconds, milliseconds,
+#   microseconds or nanoseconds, falls between 2000-01-01 and 2**31 seconds
+#   (2038-01-19, the largest signed 32-bit time and a common "never expires"
+#   value).  The phone recogniser accepts many such values, and a microsecond
+#   timestamp can have a card prefix and pass the card checksum.
+# * Never bool, never negative; floats (costs, scores, latencies) are never
+#   scanned.
+#
+# What these guards cost, in both directions:
+# * Missed: any integer under 11 digits, so a phone number without its
+#   country code and a 9-digit SSN; and any integer inside an epoch window,
+#   which includes every 12-digit value from 946684800000 (so a number with a
+#   country code from 95 to 99 and 9 or 10 more digits) and a 16-digit card
+#   number starting 1000 to 2147 (no major card scheme issues those).
+# * Redacted although not PII: an 11- to 19-digit integer outside the epoch
+#   windows is replaced whenever the phone recogniser accepts it (for example
+#   1 and a valid North American number, or 91 and an Indian mobile number) or
+#   it has a card prefix and passes the checksum.  A numeric id of that length
+#   can therefore become a token; the value alone cannot tell it from a phone
+#   or card number.
+#
+# A token string replaces the integer only when the scan changes its text;
+# otherwise the integer is kept, with its type.
+# ---------------------------------------------------------------------------
+_SCANNED_NUMBER_MIN = 10**10  # the smallest 11-digit integer
+_SCANNED_NUMBER_LIMIT = 10**19  # the smallest 20-digit integer
+_EPOCH_START = 946_684_800  # 2000-01-01T00:00:00Z in seconds
+_EPOCH_END = 2**31  # 2038-01-19T03:14:08Z in seconds
+_EPOCH_SCALES = (1, 10**3, 10**6, 10**9)  # s, ms, us, ns
 
-    Handles str (including JSON-encoded strings), dict, list.
-    Skips binary/media data (base64 images, audio, video).
-    *strict* is passed to ``scrub_pii_in_string``.
-    """
+
+def _may_be_pii_number(number: int) -> bool:
+    """True if *number* is long enough to be a phone or card number and is not
+    a likely epoch timestamp (see the guards above)."""
+    if not _SCANNED_NUMBER_MIN <= number < _SCANNED_NUMBER_LIMIT:
+        return False
+    return not any(
+        _EPOCH_START * scale <= number < _EPOCH_END * scale for scale in _EPOCH_SCALES
+    )
+
+
+# Scrub results of one batch: (text, strict) to the scrubbed text.
+_ScrubCache = dict[tuple[str, bool], str]
+
+
+def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
+    """``scrub_pii_in_string`` for *text*, taken from *cache* when the same text
+    was already scrubbed with the same *strict*. A failure is never cached."""
+    if cache is None:
+        return scrub_pii_in_string(text, strict=strict)
+    key = (text, strict)
+    if key not in cache:
+        cache[key] = scrub_pii_in_string(text, strict=strict)
+    return cache[key]
+
+
+def _loads_json(text: str) -> tuple[Any, bool]:
+    """*text* parsed as JSON, and whether any object in it repeats a key.
+
+    Parsing keeps only the last value of a repeated key, so the text can hold
+    values the parsed object does not."""
+    repeated = False
+
+    def to_dict(pairs: list[tuple[str, Any]]) -> dict:
+        nonlocal repeated
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            repeated = True
+        return result
+
+    parsed = json.loads(text, object_pairs_hook=to_dict)
+    return parsed, repeated
+
+
+def _dumps_json(value: Any) -> str:
+    """*value* as JSON text with non-ASCII characters kept as they are, or
+    escaped when one cannot be encoded as UTF-8 (a lone surrogate)."""
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value)
+    return text
+
+
+def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
         # Skip base64-encoded media data
         if value.startswith(_MEDIA_PREFIXES):
             return value
         # Attempt JSON parse — attribute values are often JSON-encoded.
         try:
-            parsed = json.loads(value)
+            parsed, repeated_keys = _loads_json(value)
             if isinstance(parsed, (dict, list)):
-                scrubbed = scrub_pii_in_value(parsed, strict=strict)
-                return json.dumps(scrubbed)
+                scrubbed = _scrub_value(parsed, strict, cache)
+                if scrubbed == parsed and not repeated_keys:
+                    # Nothing redacted: keep the text exactly as it came.
+                    return value
+                return _dumps_json(scrubbed)
         except (json.JSONDecodeError, TypeError):
-            pass
-        return scrub_pii_in_string(value, strict=strict)
+            pass  # not JSON: scan it as text
+        except (ValueError, RecursionError):
+            # JSON the parser refuses (an integer past the digit limit, nesting
+            # past the recursion limit). Its leaves cannot be read, and a text
+            # scan misses values written with JSON escapes, so a strict scrub
+            # keeps none of it; a best-effort one scans the text.
+            if strict:
+                return UNSCANNABLE_VALUE
+        return _scrub_text(value, strict, cache)
     if isinstance(value, dict):
         scrubbed = {}
         next_suffix: dict[str, int] = {}
         for key, item in value.items():
             name = key
             if isinstance(key, str):
-                base = scrub_pii_in_string(key, strict=strict)
+                base = _scrub_text(key, strict, cache)
                 name = base
                 if base != key:
                     # Reserve original names even if their turn comes later.
@@ -444,21 +576,69 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
                         name = f"{base}_{suffix}"
                         suffix += 1
                     next_suffix[base] = suffix
-            scrubbed[name] = scrub_pii_in_value(item, strict=strict)
+            scrubbed[name] = _scrub_value(item, strict, cache)
         return scrubbed
     if isinstance(value, list):
-        return [scrub_pii_in_value(item, strict=strict) for item in value]
+        return [_scrub_value(item, strict, cache) for item in value]
+    if isinstance(value, int) and not isinstance(value, bool):
+        if not _may_be_pii_number(value):
+            return value
+        digits = str(int(value))
+        redacted = _scrub_text(digits, strict, cache)
+        return value if redacted == digits else redacted
     return value
+
+
+def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
+    """Recursively scrub PII from *value*.
+
+    Handles str (including JSON-encoded strings), dict, list, and integers
+    that could be a phone or card number (see ``_may_be_pii_number``).
+    Skips binary/media data (base64 images, audio, video). A JSON-encoded
+    string with nothing to redact is returned as the same object; one with
+    something redacted is encoded again, keeping non-ASCII characters.
+    *strict* is passed to ``scrub_pii_in_string``.
+    """
+    return _scrub_value(value, strict, None)
+
+
+def _scrub_attributes(
+    attributes: dict, strict: bool, cache: _ScrubCache | None
+) -> dict:
+    scrubbed = {}
+    for key, value in attributes.items():
+        if _is_content_key(key):
+            scrubbed[key] = _scrub_value(value, strict, cache)
+        else:
+            scrubbed[key] = value
+    return scrubbed
 
 
 def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
     """Walk *attributes* dict and scrub content-bearing keys."""
-    scrubbed = {}
-    for key, value in attributes.items():
-        if _is_content_key(key):
-            scrubbed[key] = scrub_pii_in_value(value, strict=strict)
-        else:
-            scrubbed[key] = value
+    return _scrub_attributes(attributes, strict, None)
+
+
+def _scrub_events(events: list, cache: _ScrubCache) -> list:
+    """*events* with every attribute value of each event scrubbed, strictly.
+
+    Span events carry prompt and completion text (``gen_ai.*`` message and
+    choice events) and free-text exception messages and stack traces, and their
+    attribute names are not a fixed set, so every value is scanned, not only the
+    values of content keys. Attribute names, the event's name (a label such as
+    ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
+    dropped count) are kept as sent, as are the list's order, an event that is
+    not a dict and attributes that are not a dict.
+    """
+    scrubbed = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("attributes"), dict):
+            attributes = {
+                key: _scrub_value(value, True, cache)
+                for key, value in event["attributes"].items()
+            }
+            event = {**event, "attributes": attributes}
+        scrubbed.append(event)
     return scrubbed
 
 
@@ -485,17 +665,29 @@ def scrub_pii_in_span_batch(
             "Rebuild the backend image with EXTRAS=pii."
         )
 
+    # Scrub results for this call only, one table per project: identical text
+    # is scanned once and always gets the same result, and different text never
+    # shares one. Nothing outlives the call.
+    caches: dict[str, _ScrubCache] = {}
     for span_data in otel_data_list:
         project_name = span_data.get("project_name")
         if not project_name or not project_pii_settings.get(project_name, False):
             continue
+        cache = caches.setdefault(project_name, {})
         # Scrub attributes
         attrs = span_data.get("attributes")
         if isinstance(attrs, dict):
-            span_data["attributes"] = scrub_span_attributes(attrs, strict=True)
-        # Scrub resource attributes (may also contain content)
+            span_data["attributes"] = _scrub_attributes(attrs, True, cache)
+        # Scrub resource attributes (may also contain content). The OTLP parser
+        # keeps them under "resource"; the flat key is scrubbed for other callers.
+        resource = span_data.get("resource")
+        if isinstance(resource, dict) and isinstance(resource.get("attributes"), dict):
+            scrubbed = _scrub_attributes(resource["attributes"], True, cache)
+            span_data["resource"] = {**resource, "attributes": scrubbed}
         res_attrs = span_data.get("resource_attributes")
         if isinstance(res_attrs, dict):
-            span_data["resource_attributes"] = scrub_span_attributes(
-                res_attrs, strict=True
-            )
+            span_data["resource_attributes"] = _scrub_attributes(res_attrs, True, cache)
+        # Scrub span events, which conversion stores as the span's events.
+        events = span_data.get("events")
+        if isinstance(events, list):
+            span_data["events"] = _scrub_events(events, cache)

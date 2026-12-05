@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	ipaclplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -226,6 +228,33 @@ func (h *Handlers) resultNetworkAdmission(r *http.Request, caller *asyncCallerIn
 		rc.Metadata[tenant.MetadataKeyOrgID] = caller.orgID
 	}
 	return ipaclplugin.New(h.resultIPACL, h.tenantStore).ProcessRequest(r.Context(), rc).Error
+}
+
+// queuedOrgProvider resolves the provider for a queued chat job whose key is
+// limited to its org's own providers, by the rules the queuing request passed:
+// the provider resolveLockedProvider gives an accepted provider lock, or else
+// the org's provider for the model. It returns the provider and the model name
+// to send it. Only a managed key's lock may resolve to a provider from the
+// gateway config; the job's credits are checked when the worker runs it
+// through the pipeline. rc carries the job's metadata, which the server wrote
+// when the job was queued.
+func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
+	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if rc.Metadata["provider_locked"] == "true" {
+		lockTarget := rc.Metadata["provider_lock_target"]
+		p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
+		if err != nil {
+			return nil, "", err
+		}
+		rc.Provider = lockTarget
+		return p, model, nil
+	}
+	// The queuing request already rewrote the model to the provider's own name;
+	// resolve the name the caller sent so the same provider is chosen.
+	if match := rc.Metadata["org_provider_model_match"]; match != "" {
+		model = match
+	}
+	return h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, model)
 }
 
 func copyMetadata(m map[string]string) map[string]string {

@@ -9,6 +9,7 @@ from django.db import models
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from tfc.utils.base_model import BaseModel
 
@@ -332,9 +333,11 @@ class HostedHarnessAttempt(BaseModel):
 
 
 class HostedHarnessScenario(BaseModel):
-    # Set only on the unsaved rows a draft lists, never stored: the change the draft makes and what the case cites.
+    # Set only on the unsaved rows a draft lists, never stored: draft overlay metadata.
     draft_change: str | None
     draft_sources: list[Any]
+    draft_must_pass: bool
+    draft_negative_controls: list[dict[str, Any]]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(
@@ -398,9 +401,34 @@ class HostedHarnessScenario(BaseModel):
     archive_reason = models.CharField(
         max_length=255, blank=True, default="", db_default=""
     )
+    reviewed_source_locations = models.JSONField(null=True, editable=False)
     archived_content = models.JSONField(null=True, blank=True)
     # The document's sources, plus each file source's stored resolution and matched digest.
     sources = models.JSONField(null=True, blank=True)
+    batch = models.ForeignKey(
+        "simulate.HarnessScenarioBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scenarios",
+        db_index=False,
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=False,
+    )
+    added_at = models.DateTimeField(null=True, blank=True)
+    provenance_source = models.CharField(
+        max_length=24,
+        choices=ScenarioSource.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
 
     class Meta:
         db_table = "simulate_hosted_harness_scenario"
@@ -414,6 +442,7 @@ class HostedHarnessScenario(BaseModel):
             models.Index(
                 fields=["job", "archived_at"], name="idx_harness_scenario_archived"
             ),
+            models.Index(fields=["batch"], name="idx_hscenario_batch"),
             GinIndex(fields=["persona"], name="idx_harness_scenario_persona"),
             GinIndex(fields=["coverage"], name="idx_harness_scenario_coverage"),
             GinIndex(fields=["keywords"], name="idx_harness_scenario_keywords"),

@@ -1,18 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.adapters";
 
 // Released environments, adaptation and run reports (environment-releases.md §7.5-§7.7).
 
 export const listHarnessReleases = async () =>
   (await axios.get(apiPath("/simulate/api/harness-releases/"))).data;
 
-// Takes `{suite_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
+// Takes `{suite_id | environment_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
 // hosted job it started; a completed adaptation creates the composed environment.
 export const createHarnessAdaptation = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-adaptations/"), payload))
     .data;
+
+// Connects an agent version onto a Build from scratch environment in place: the same adaptation
+// sent with `environment_id`, whose composition, once approved, is that environment.
+export function useConnectAgentInPlace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createHarnessAdaptation,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] }),
+    meta: { errorHandled: true },
+  });
+}
 
 // Takes `{suite_id, name, change, idempotency_key}` (no agent) and answers 202 with the
 // job that builds a private copy of the ready world with the change; the builder starts from it.
@@ -42,6 +55,49 @@ export const createHarnessHostedAgent = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-hosted-agents/"), payload))
     .data;
 
+// Takes `{name, requirements, modality, template_suite_id?, document_ids?, idempotency_key}` and
+// answers 202 with the design job (§7.9): its builder designs and seals the environment.
+export const createHarnessDesign = async (payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-environment-designs/"),
+      payload,
+    )
+  ).data;
+
+// One document for a design: answers 201 `{id, name, content_type, sha256, size}`.
+export const uploadHarnessDesignDocument = async (
+  file,
+  { signal, onProgress } = {},
+) => {
+  const form = new FormData();
+  form.append("file", file);
+  return (
+    await axios.post(
+      apiPath("/simulate/api/harness-environment-designs/documents/"),
+      form,
+      {
+        signal,
+        onUploadProgress: ({ loaded, total }) => {
+          if (total)
+            onProgress?.(Math.min(99, Math.round((loaded / total) * 100)));
+        },
+      },
+    )
+  ).data;
+};
+
+// A design that stopped at an unanswered question carries on as a new design job.
+export const continueHarnessDesign = async (id, payload) =>
+  (
+    await axios.post(
+      apiPath("/simulate/api/harness-environment-designs/{id}/continue/", {
+        id,
+      }),
+      payload,
+    )
+  ).data;
+
 export const getHarnessRunReport = async (id, runId, baseline) =>
   (
     await axios.get(
@@ -58,6 +114,13 @@ export const getHarnessRunReport = async (id, runId, baseline) =>
 export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
+
+// A code agent's tools are read from its code a few minutes after it connects; until then the
+// fit refuses with this code, so it's asked again for up to 10 minutes.
+const FIT_READ_POLL_MS = 10000;
+const FIT_READ_POLLS = 60;
+export const fitStillReading = (error, errorCount) =>
+  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
 
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
   return useQuery({
@@ -77,6 +140,10 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
+    refetchInterval: ({ state }) =>
+      fitStillReading(state.error, state.errorUpdateCount)
+        ? FIT_READ_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }
@@ -145,6 +212,15 @@ export function useHarnessRunReport(
   return useQuery({
     queryKey: harnessRunReportKey(envId, runId, baseline),
     queryFn: () => getHarnessRunReport(envId, runId, baseline),
+    select: (data) =>
+      data
+        ? {
+            ...data,
+            officialBenchmarkScore: officialBenchmarkScoreFromApi(
+              data.official_benchmark_score,
+            ),
+          }
+        : data,
     enabled: Boolean(envId && runId),
     // Trials land while the run is live; the report has no push channel of its own.
     refetchInterval: live ? 5000 : false,

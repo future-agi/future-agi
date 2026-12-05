@@ -449,6 +449,8 @@ routing:
 #     o1-mini: 180s
 #     claude-3-opus-20240229: 120s
 #   mirror:                                 # Traffic mirroring for shadow testing
+#     # Mirror targets are configured providers, so requests from byok and
+#     # managed keys are not mirrored.
 #     enabled: true
 #     max_concurrent: 64                    # In-flight mirrors; beyond this, mirrors are dropped (default 64)
 #     rules:

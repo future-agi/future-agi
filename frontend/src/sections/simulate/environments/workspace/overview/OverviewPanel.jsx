@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, Stack, Typography, Grid } from "@mui/material";
+import { Box, Collapse, Stack, Tooltip, Typography, Grid } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { getSurface } from "src/api/simulate-environments/_fixtures/surfaces";
 import { contractFor } from "src/api/simulate-environments/_fixtures/contract";
@@ -21,16 +22,34 @@ import {
   degradeReasonCopy,
 } from "../../parallelism.constants";
 import SideDrawer from "../../components/SideDrawer";
-import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
+import {
+  AGENT_VERSIONS_PARAM,
+  CONNECT_PARAM,
+} from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
+import ConnectAgentDrawer from "../agents/ConnectAgentDrawer";
+import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
+import {
+  CountsSkeleton,
+  FactSkeleton,
+  MapSkeleton,
+  UseCasesSkeleton,
+  WorldSkeleton,
+} from "./OverviewSkeletons";
+import { isCodeSource } from "./agentLine";
 import SourceReadCard from "./SourceReadCard";
+import SourceToSandboxMap from "./SourceToSandboxMap";
 import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
+import BenchmarkReleaseCard from "./BenchmarkReleaseCard";
 import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
-import { DependsOnCard, SeededDataCard } from "./WorldCards";
+import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
+import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
+import { hasNoWorld, isConnectOnly } from "../world/world.constants";
+import useApprovedDesign from "./useApprovedDesign";
 
 /**
  * What this environment is.
@@ -58,17 +77,29 @@ const dependsFromContract = (dependencies) =>
   }));
 
 export default function OverviewPanel({
-  env,
+  env: builtEnv,
   envState,
   onGo,
   agentConnected,
   locked = false,
   buildMode,
-  counts,
-  latestRun,
+  counts: builtCounts,
   backedWorld,
+  waits = {},
 }) {
+  const { env, fromDesign: fromReview } = useApprovedDesign(builtEnv);
+  const counts = fromReview
+    ? { ...builtCounts, hardRules: env.rules.length }
+    : builtCounts;
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const reduce = usePrefersReducedMotion();
+  // An environment built from a design connects its agent once it's saved:
+  // the browser-only design stub, or one the builder made on the server.
+  const design = env.designBuild;
+  const fromDesign = Boolean(design || env.fromDesign);
+  // Only one the builder made on the server can take an agent.
+  const canConnect = Boolean(env.fromDesign) && !env.testSubject;
   // Also open while the URL asks for it, so it opens on a mounted Overview too.
   const [params, setParams] = useSearchParams();
   const agentDrawerShown =
@@ -80,20 +111,71 @@ export default function OverviewPanel({
     next.delete(AGENT_VERSIONS_PARAM);
     setParams(next, { replace: true });
   };
+  const connectShown = connectOpen || params.has(CONNECT_PARAM);
+  const closeConnect = () => {
+    setConnectOpen(false);
+    if (!params.has(CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(CONNECT_PARAM);
+    next.delete("github");
+    setParams(next, { replace: true });
+  };
   // Agent versions are managed on real data, so only while versioning is on.
-  const canManageVersions = !locked && Boolean(env.versioning?.enabled);
+  const canManageVersions =
+    !locked && !design && Boolean(env.versioning?.enabled);
   const surface = getSurface(env.surface);
   const contract = contractFor(env);
-  // The real connector for a backed env (envState.agent.typeId = the job poll's
-  // detected connector, e.g. "livekit"). No transports field is served, so this
-  // replaces the old hardcoded transports fact.
-  const connector = envState?.agent?.typeId;
+  const connector = env.connector || envState?.agent?.typeId;
   const connectorLabel = connector
     ? CONNECTOR_LABEL[connector] || connector
-    : "-";
+    : null;
 
   const parallelism = env.parallelism;
   const degradeReasons = parallelism?.degrade_reasons || [];
+
+  const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
+  const startingData =
+    Boolean(backedWorld) && !isConnectOnly(env) && env.baseEnvironment != null;
+
+  const amendments =
+    (backedWorld
+      ? backedWorld.amendments
+      : env.amendments ?? contract.amendments) || [];
+  const showAmendments = !buildMode && amendments.length > 0;
+  const useCaseCount = (env.useCases || []).length;
+  const scenarioTotal = counts?.scenarios;
+  const scenarioPacks =
+    useCaseCount && scenarioTotal != null
+      ? OVERVIEW_COPY.scenarioPacks(useCaseCount, scenarioTotal)
+      : null;
+
+  const useCases = backedWorld
+    ? env.useCases ?? []
+    : env.useCases ?? contract.useCases;
+  const hasUseCases = (useCases?.length || 0) > 0;
+  const showUseCases = Boolean(waits.contract) || hasUseCases;
+
+  const noWorld = Boolean(backedWorld) && hasNoWorld(env);
+  const worldKnown = !waits.world;
+  const dependsOn = backedWorld
+    ? dependsFromContract(backedWorld.dependencies)
+    : contract.dependsOn || [];
+  const runtimeDependsOn = backedWorld
+    ? dependsFromContract(backedWorld.runtimeDependencies)
+    : [];
+  const hasDepends = dependsOn.length + runtimeDependsOn.length > 0;
+  const tablesCard =
+    seeded || !startingData ? (
+      worldTables(env).length > 0 ? (
+        <SeededDataCard env={env} />
+      ) : null
+    ) : (
+      <StartingDataCard baseEnvironment={env.baseEnvironment} />
+    );
+  const hasWorldCards = Boolean(tablesCard) || hasDepends;
+  const showWorld = !worldKnown || noWorld || hasWorldCards;
+  const showWorldKind =
+    worldKnown && Boolean(backedWorld) && !noWorld && hasWorldCards;
 
   const hasDerivedWorld =
     (env.rules?.length || 0) > 0 ||
@@ -102,16 +184,44 @@ export default function OverviewPanel({
 
   return (
     <Box sx={{ p: 2 }}>
+      {/* Getting-started checklist for envs that haven't been seeded yet. A
+          scratch env arrives carrying a derived world, so the same checklist
+          would render every step pre-complete — skip it there. A design's
+          environment only has the agent left to connect. It leads the tab so
+          it's seen on landing. */}
+      <Collapse
+        in={fromDesign ? !env.testSubject : !agentConnected && !hasDerivedWorld}
+        timeout={reduce ? 0 : undefined}
+        unmountOnExit
+      >
+        <NextStepsChecklist
+          env={env}
+          envState={envState}
+          onGo={onGo}
+          scenarioCount={counts?.scenarios}
+          connect={
+            canConnect ? { onClick: () => setConnectOpen(true) } : undefined
+          }
+        />
+      </Collapse>
       <Stack
         direction={{ xs: "column", sm: "row" }}
         alignItems={{ sm: "flex-start" }}
         spacing={2}
       >
-        <Typography
-          sx={{ typography: "m3", color: "text.secondary", maxWidth: 820 }}
-        >
-          {env.description}
-        </Typography>
+        <OverflowTooltip title={env.description || ""}>
+          <Typography
+            noWrap
+            sx={{
+              typography: "s1",
+              color: "text.secondary",
+              minWidth: 0,
+              flex: 1,
+            }}
+          >
+            {env.description}
+          </Typography>
+        </OverflowTooltip>
       </Stack>
 
       {/* Labels, not content — a strip rather than a column of its own. */}
@@ -126,16 +236,23 @@ export default function OverviewPanel({
           border: "1px solid",
           borderColor: "divider",
           borderRadius: "8px",
+          bgcolor: "background.paper",
           rowGap: 1,
-          width: "fit-content",
-          maxWidth: "100%",
         }}
       >
         <Fact
           label={OVERVIEW_COPY.facts.channel}
-          value={surface?.label ?? "-"}
+          value={
+            !surface && waits.contract && !waits.contract.stopped ? (
+              <FactSkeleton />
+            ) : (
+              surface?.label ?? (fromDesign ? "Not decided yet" : "-")
+            )
+          }
         />
-        <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
+        {connectorLabel && !isCodeSource(env.source) && (
+          <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
+        )}
         {/* Domain, direction, source and mode are real §6 fields; a client-only
             env (template, fork) carries sample values for them, so they show
             for a backed env only. */}
@@ -159,6 +276,12 @@ export default function OverviewPanel({
           <Fact
             label={OVERVIEW_COPY.facts.mode}
             value={MODE_LABEL[env.agentMode] || env.agentMode}
+          />
+        ) : null}
+        {backedWorld && scenarioPacks ? (
+          <Fact
+            label={OVERVIEW_COPY.facts.scenarioPacks}
+            value={scenarioPacks}
           />
         ) : null}
         {parallelism?.requested ? (
@@ -200,6 +323,12 @@ export default function OverviewPanel({
 
       <AgentSummarySection
         subject={env.testSubject}
+        source={env.source}
+        connector={connector}
+        policy={env.agentPolicy}
+        noWorld={worldKnown ? noWorld : null}
+        systemPrompt={env.systemPrompt}
+        systemPromptOrigin={env.systemPromptOrigin}
         onManageVersions={
           canManageVersions ? () => setAgentDrawerOpen(true) : undefined
         }
@@ -208,88 +337,153 @@ export default function OverviewPanel({
       {/* State-of-the-env summary tiles + latest run — the "how's this env doing
           right now?" answer. Each tile jumps to the tab it summarises. For a
           backed env the numbers come from §6 (summaryCounts). */}
-      <StateSummary
-        env={env}
-        envState={envState}
-        counts={counts}
-        latestRun={latestRun}
-        onGo={onGo}
-      />
+      {waits.scenarios ? (
+        <CountsSkeleton wait={waits.scenarios} />
+      ) : (
+        <StateSummary
+          env={env}
+          envState={envState}
+          counts={counts}
+          onGo={onGo}
+        />
+      )}
+
+      {/* Locked public benchmark release card (T26, Screen 8): shows frozen
+          release metadata and explicit Test-only / RL state. */}
+      {env.benchmarkRelease && (
+        <BenchmarkReleaseCard release={env.benchmarkRelease} />
+      )}
 
       {/* The locked-version card: lock the default versions so scores on
           them stay comparable. Real data only, so only while versioning is
           on, and not while the environment builds (Vel's placement: after
-          the summary). */}
-      {canManageVersions && !buildMode && (
+          the summary). Skipped for locked public benchmarks whose release is
+          already immutable. */}
+      {canManageVersions && !buildMode && !env.benchmarkRelease?.isLocked && (
         <LockedVersionCard envId={env.id} onGo={onGo} />
       )}
 
-      {/* Getting-started checklist for envs that haven't been seeded yet. A
-          scratch env arrives carrying a derived world, so the same checklist
-          would render every step pre-complete — skip it there. */}
-      {!agentConnected && !hasDerivedWorld && (
-        <NextStepsChecklist
-          env={env}
-          envState={envState}
-          onGo={onGo}
-          scenarioCount={counts?.scenarios}
-        />
-      )}
-
-      {/* CapabilityGraph moved to the Contract tab — that's where the shape of
-          the environment belongs. Overview keeps the summary, not the definition. */}
       <GroupHeading>{OVERVIEW_COPY.capabilities}</GroupHeading>
 
-      <SourceReadCard tools={env.tools} rules={env.rules} />
+      {waits.world ? (
+        <MapSkeleton wait={waits.world} />
+      ) : backedWorld ? (
+        <SourceToSandboxMap
+          env={env}
+          envState={envState}
+          stores={env.stores || []}
+          backed
+        />
+      ) : (
+        <SourceReadCard tools={env.tools} rules={env.rules} />
+      )}
 
-      {/* Tools and Hard rules cards were here — removed as duplicates of the
-          Contract tab, which owns the tool inventory and the hard-rule list. */}
-      <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
-        <Grid item xs={12} md={7}>
-          {/* A backed env reads only the real §6 fields; a use case the build
-              didn't write stays empty rather than being made up. The fixture
-              derivation is for client-only envs (templates, forks). */}
-          <UseCasesCard
-            useCases={
-              backedWorld
-                ? env.useCases ?? []
-                : env.useCases ?? contract.useCases
-            }
-          />
-        </Grid>
-        <Grid item xs={12} md={5}>
-          {!buildMode && (
-            <AmendmentsCard
-              amendments={
-                backedWorld
-                  ? backedWorld.amendments
-                  : env.amendments ?? contract.amendments
-              }
-            />
+      {(showUseCases || showAmendments) && (
+        <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
+          {showUseCases && (
+            <Grid item xs={12} md={showAmendments ? 7 : 12}>
+              {waits.contract ? (
+                <UseCasesSkeleton wait={waits.contract} />
+              ) : (
+                <UseCasesCard useCases={useCases} />
+              )}
+            </Grid>
+          )}
+          {showAmendments && (
+            <Grid item xs={12} md={showUseCases ? 5 : 12}>
+              <AmendmentsCard amendments={amendments} />
+            </Grid>
           )}
         </Grid>
-      </Grid>
+      )}
 
-      {/* The world the agent works in: the seeded tables (real §6
-          world.stores, shown only when there are any) and what it depends on
-          (real §6 contract.dependencies). */}
-      <GroupHeading>{OVERVIEW_COPY.world}</GroupHeading>
-      <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
-        <Grid item xs={12} md={7}>
-          <DependsOnCard
-            dependsOn={
-              backedWorld
-                ? dependsFromContract(backedWorld.dependencies)
-                : contract.dependsOn
-            }
+      {showWorld && <GroupHeading>{OVERVIEW_COPY.world}</GroupHeading>}
+      {showWorldKind && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ px: 0.5, mb: 2 }}
+        >
+          <Iconify
+            icon="solar:lock-keyhole-minimalistic-linear"
+            width={14}
+            sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
-        </Grid>
-        {backedWorld && worldTables(env).length > 0 && (
-          <Grid item xs={12} md={5}>
-            <SeededDataCard env={env} />
+          <Typography
+            sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+          >
+            <Box
+              component="span"
+              sx={{ fontWeight: 600, color: "text.primary" }}
+            >
+              {OVERVIEW_COPY.worldKind.label}
+            </Box>
+            {OVERVIEW_COPY.worldKind.short}
+          </Typography>
+          <Tooltip arrow title={OVERVIEW_COPY.worldKind.tip}>
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", flexShrink: 0 }}
+            >
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={14}
+                sx={{ color: "text.disabled" }}
+              />
+            </Box>
+          </Tooltip>
+        </Stack>
+      )}
+      {waits.world ? (
+        <WorldSkeleton wait={waits.world} />
+      ) : noWorld ? (
+        <Stack spacing={2} sx={{ mb: 3 }}>
+          <ConnectOnlyWorld env={env} />
+          <DependsOnCard
+            dependsOn={dependsOn}
+            runtimeDependsOn={runtimeDependsOn}
+          />
+          {startingData && (
+            <StartingDataCard baseEnvironment={env.baseEnvironment} />
+          )}
+        </Stack>
+      ) : (
+        hasWorldCards && (
+          <Grid container spacing={2} alignItems="flex-start" sx={{ mb: 3 }}>
+            {tablesCard && (
+              <Grid item xs={12} md={hasDepends ? 7 : 12}>
+                {tablesCard}
+              </Grid>
+            )}
+            {hasDepends && (
+              <Grid item xs={12} md={tablesCard ? 5 : 12}>
+                <DependsOnCard
+                  dependsOn={dependsOn}
+                  runtimeDependsOn={runtimeDependsOn}
+                />
+              </Grid>
+            )}
+            {seeded && startingData && (
+              <Grid item xs={12}>
+                <StartingDataCard
+                  baseEnvironment={env.baseEnvironment}
+                  title={OVERVIEW_COPY.startingTitle}
+                />
+              </Grid>
+            )}
           </Grid>
-        )}
-      </Grid>
+        )
+      )}
+
+      {env.fromDesign && (
+        <ConnectAgentDrawer
+          open={connectShown && canConnect}
+          env={env}
+          resumeWay={params.get(CONNECT_PARAM)}
+          onClose={closeConnect}
+        />
+      )}
 
       {/* Agent version-management drawer, overlaid on Overview so the user
           never leaves the tab. Not kept mounted while closed. */}
@@ -341,6 +535,7 @@ export default function OverviewPanel({
 }
 
 OverviewPanel.propTypes = {
+  waits: PropTypes.objectOf(PropTypes.object),
   env: ENV_SHAPE.isRequired,
   envState: ENV_STATE_SHAPE,
   onGo: PropTypes.func,
@@ -351,12 +546,12 @@ OverviewPanel.propTypes = {
   // client-store fallback in StateSummary covers non-backed envs.
   counts: PropTypes.object,
   // The newest run from the executions list, for the latest-run card.
-  latestRun: PropTypes.object,
   // Real §6 world content for a backed env: { stores, amendments, dependencies }.
   // Undefined for a non-backed env (keeps the client/fixture source).
   backedWorld: PropTypes.shape({
     stores: PropTypes.array,
     amendments: PropTypes.array,
     dependencies: PropTypes.array,
+    runtimeDependencies: PropTypes.array,
   }),
 };

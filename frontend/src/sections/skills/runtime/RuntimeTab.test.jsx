@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import RuntimeTab from './RuntimeTab';
+import { ERROR_TYPE_DETAIL, errorTypeName, failedLoadChip, viaName } from './runtimeCopy';
 import { setSkillTracesOverride } from './skillTracesFlag';
 import { MOVE, NOW, RUNTIME, SKILL, failure, pending, renderRuntime, success } from './__tests__/fixtures';
 
@@ -94,6 +95,16 @@ describe('RuntimeTab', () => {
     expect(document.querySelector('[data-line="lead"]')).toBeNull();
   });
 
+  it('names the selected window in the fetch diagnosis', () => {
+    hooks.runtime.mockReturnValue(success({ ...RUNTIME, rows: [], failedLoads: null, mismatch: null, diagnosis: { state: 'sdk_cannot_record', minSdkVersion: '1.4.0', consumers: [{ label: 'k', channel: 'sdk', sdkVersion: '0.9.2', tracingMode: 'on', canRecord: false }] } }));
+    show();
+    expect(screen.getByText('1 consumer fetched this skill in the last 7 days. None can record loads: they use an SDK older than 1.4.0.')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Window' }));
+    fireEvent.click(screen.getByRole('option', { name: '30 days' }));
+    expect(screen.getByText('1 consumer fetched this skill in the last 30 days. None can record loads: they use an SDK older than 1.4.0.')).toBeInTheDocument();
+    expect(screen.queryByText(/in the last 7 days/)).not.toBeInTheDocument();
+  });
+
   it('opens the agent panel from an agent row', () => {
     show();
     fireEvent.click(screen.getByText('refund-agent').closest('tr'));
@@ -104,6 +115,24 @@ describe('RuntimeTab', () => {
   it('reports unreadable projects as a count only', () => {
     show();
     expect(screen.getByText("1 project you can't open isn't included.")).toBeInTheDocument();
+  });
+
+  it('names loads whose installed files changed on disk in the failed-loads line', () => {
+    hooks.runtime.mockReturnValue(success({ ...RUNTIME, failedLoads: { ...RUNTIME.failedLoads, total: 17, byErrorType: { integrity: 12, local_modification: 3, authorization: 2 } } }));
+    show();
+    expect(document.querySelector('[data-line="failed-loads"]'))
+      .toHaveTextContent('17 loads of refund-policy failed in the last 7 days (12 integrity, 3 changed on disk, 2 authorization).');
+  });
+
+  it('has copy for the local_modification error type and the host via values', () => {
+    expect(errorTypeName('local_modification')).toBe('changed on disk');
+    expect(ERROR_TYPE_DETAIL.local_modification).toBe('changed on disk');
+    expect(failedLoadChip('refund-policy', 'local_modification')).toBe('refund-policy · load failed · changed on disk');
+    expect(errorTypeName('something_new')).toBe('other');
+    expect(failedLoadChip('refund-policy', 'something_new')).toBe('refund-policy · load failed · other error');
+    expect(viaName('host.claude-code')).toBe('Claude Code');
+    expect(viaName('host.codex')).toBe('Codex');
+    expect(viaName('sdk.read_file')).toBe('sdk.read_file');
   });
 
   it.each([

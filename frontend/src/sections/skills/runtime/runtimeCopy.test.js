@@ -47,6 +47,7 @@ const DIAGNOSES = [
   { state: 'no_tracing_project', consumers: [] },
   { state: 'no_readable_projects', consumers: [] },
   { state: 'never_fetched', consumers: [] },
+  { state: 'not_fetched_in_window', consumers: [] },
   { state: 'sdk_cannot_record', consumers: [{ label: 'k', channel: 'sdk', sdkVersion: '0.9.2', tracingMode: 'on', canRecord: false }] },
   { state: 'tracing_unavailable', consumers: [{ label: 'k', channel: 'sdk', sdkVersion: '1.4.0', tracingMode: 'off', canRecord: false }, { label: 'j', channel: 'sdk', sdkVersion: '1.4.0', tracingMode: 'no_otel', canRecord: false }] },
   { state: 'non_sdk_fetches', fetches: 4, consumers: [{ label: 'm', channel: 'mcp', canRecord: false }] },
@@ -81,8 +82,9 @@ describe('runtime copy (§2.1, UX-06)', () => {
       ...Object.values(copy.TRACING_FIX), ...Object.values(copy.VERDICT_TEXT),
       ...Object.values(copy.DIAGNOSIS).filter((value) => typeof value === 'string'),
       copy.DIAGNOSIS.neverFetched('skill'),
-      copy.DIAGNOSIS.olderSdk({ count: 3, kind: 'skill', days: 7, minVersion: '1.4.0' }),
-      copy.DIAGNOSIS.tracingUnavailable({ count: 3, kind: 'skill', days: 7, off: 2, noOtel: 1 }),
+      copy.DIAGNOSIS.notFetchedInWindow({ kind: 'skill', windowValue: '30d' }),
+      copy.DIAGNOSIS.olderSdk({ count: 3, kind: 'skill', windowValue: '7d', minVersion: '1.4.0' }),
+      copy.DIAGNOSIS.tracingUnavailable({ count: 3, kind: 'skill', windowValue: '7d', off: 2, noOtel: 1 }),
       copy.DIAGNOSIS.nonSdk({ fetches: 212, channels: 'MCP and download' }),
       copy.DIAGNOSIS.partial({ agents: 2, others: 3, kind: 'skill' }),
       copy.leadSentence({ subject: 'v4', agents: 6, projects: 3, compare: { agents: 5, metric: 'failed_requests', aText: '2.1%', bText: '0.8%', versionA: 4, versionB: 3 } }),
@@ -170,5 +172,30 @@ describe('runtime copy (§2.1, UX-06)', () => {
   it('no runtime component opens a new tab', () => {
     renderRuntime(cases[0][1](), { route: cases[0][2] });
     document.querySelectorAll('a').forEach((anchor) => expect(anchor).not.toHaveAttribute('target'));
+  });
+});
+
+describe('display names for producer-reported values', () => {
+  const inherited = ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf'];
+
+  it('reads only own keys, so inherited names fall back', () => {
+    for (const value of inherited) {
+      expect(copy.viaName(value)).toBe(value);
+      expect(copy.errorTypeName(value)).toBe('other');
+      expect(copy.failedLoadChip('refund-policy', value)).toBe('refund-policy · load failed · other error');
+      expect(copy.consumerLine({ label: 'app', channel: value })).toBe(`app · ${value}`);
+      expect(copy.ownName(copy.EVIDENCE, value, value)).toBe(value);
+      expect(copy.ownName(copy.EVIDENCE, value, null)).toBeNull();
+    }
+  });
+
+  it('still names known values and passes unknown ones through', () => {
+    expect(copy.viaName('host.codex')).toBe('Codex');
+    expect(copy.viaName('sdk.read_file')).toBe('sdk.read_file');
+    expect(copy.errorTypeName('local_modification')).toBe('changed on disk');
+    expect(copy.consumerLine({ label: 'app', channel: 'mcp' })).toBe('app · MCP');
+    expect(copy.ownName(copy.EVIDENCE, 'agent_read')).toBe('Read by the agent');
+    expect(copy.ownName(copy.EVIDENCE, undefined, 'fallback')).toBe('fallback');
+    expect(copy.ownName(copy.EVIDENCE, 42, 'fallback')).toBe('fallback');
   });
 });

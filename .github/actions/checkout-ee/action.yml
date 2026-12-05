@@ -71,9 +71,16 @@ runs:
           # take the commit that pull request merged into main (not main's tip,
           # which later commits move): exactly one merged pull request from the
           # pointer into main, or fail.
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "::error::${EE_RELEASE_POINTER} is not in EE, and jq, which reads EE's pull requests, is not installed on this runner"
+            exit 1
+          fi
           query="state=closed&base=main&head=future-agi:${EE_RELEASE_POINTER}&per_page=100"
-          if ! pulls=$(curl -fsS --retry 3 --max-time 60 \
-              -H "Authorization: Bearer ${EE_API_TOKEN}" -H "Accept: application/vnd.github+json" \
+          # The token goes to curl on stdin (-H @-), never on its command line,
+          # where other processes on the runner could read it. printf is a
+          # shell builtin, so the token is not in any process's arguments.
+          if ! pulls=$(printf 'Authorization: Bearer %s\n' "${EE_API_TOKEN}" | curl -fsS --retry 3 --max-time 60 \
+              -H @- -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/future-agi/ee/pulls?${query}"); then
             echo "::error::${EE_RELEASE_POINTER} is not in EE and its pull requests could not be read (the token needs pull-requests: read)"
             exit 1

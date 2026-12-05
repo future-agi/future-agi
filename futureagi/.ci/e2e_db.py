@@ -18,8 +18,10 @@ migrations read and nothing the receivers read. It is a public artifact.
 """
 
 import argparse
+import ast
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -72,6 +74,14 @@ STACKS = {
     ),
 }
 RECORD = ("dump.sql.gz", "preseed", "recipe")
+# The repository variable that turns restoring on, per stack: a comma list of
+# stack names. Unset, empty or naming no stack: every leg migrates from zero.
+SWITCH = "E2E_DB_REUSE"
+# A run restores only with a leg that still boots from zero (shard 2) and one
+# that compares the dump with a fresh migrate (shard 3).
+ZERO_SHARD = 2
+CONTROL_SHARD = 3
+SAFE_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
 SKIP_DIRS = frozenset({"node_modules", "site-packages", "__pycache__"})
 # What a plain dump of one database, taken without owners and privileges,
 # does not carry.
@@ -218,6 +228,249 @@ def not_carried(root):
     return found
 
 
+CONNECT = re.compile(r"\bpost_migrate\s*\.\s*connect\(\s*([\w.]+)")
+DECORATED = re.compile(
+    r"@receiver\(\s*(?:[\w.]+\.)?post_migrate\b[^)]*\)\s*\n\s*def\s+(\w+)"
+)
+
+
+def post_migrate_receivers(root):
+    """(file, receiver) for each post_migrate receiver this repository connects.
+
+    The dump stops before post_migrate, so a restoring leg gets these rows
+    only from its own boot's migrate, which applies nothing. A receiver must
+    do its work then too. Test files are not searched.
+    """
+    root = Path(root)
+    found = set()
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if not d.startswith(".") and d not in SKIP_DIRS and d != "tests"
+        )
+        for name in files:
+            if not name.endswith(".py") or name.startswith("test_"):
+                continue
+            path = Path(folder) / name
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for match in (*CONNECT.finditer(text), *DECORATED.finditer(text)):
+                found.add((path.relative_to(root).as_posix(), match.group(1)))
+    return sorted(found)
+
+
+def read_switch(value):
+    """(the stacks the switch names, the other names in it), each once, in order."""
+    named, unknown = [], []
+    for name in (value or "").split(","):
+        name = name.strip()
+        if not name:
+            continue
+        target = named if name in STACKS else unknown
+        if name not in target:
+            target.append(name)
+    return named, unknown
+
+
+def _shown(name):
+    return repr(name) if SAFE_NAME.fullmatch(name) else "a name with other characters"
+
+
+# Stacks whose restore needs a bridge in e2e-db-restore.sh for an effect a
+# migration makes outside Postgres: the text that is the bridge. Distributed:
+# tracer 0093 registers the eval-task search attributes in Temporal, and the
+# stack refuses that migration's own command outside migrate. Bridged by CI
+# until the stack's start-up registers them; the product change that does it
+# deletes the bridge and this entry.
+BRIDGES = {"distributed": "temporal operator search-attribute"}
+SEARCH_ATTRIBUTES = "tfc/temporal/eval_tasks/search_attributes.py"
+
+
+def search_attributes(path):
+    """The eval-task search attributes a product file defines: [(name, type)].
+
+    Every `SearchAttributeKey.for_<type>("<name>")` call in the file. The
+    bridge can create Keyword attributes only, so anything else, or a name
+    that is not a plain string, is an error, and so is a file with none.
+    """
+    found = []
+    for node in ast.walk(ast.parse(Path(path).read_text(), str(path))):
+        func = node.func if isinstance(node, ast.Call) else None
+        if not (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "SearchAttributeKey"
+        ):
+            continue
+        args = node.args
+        if (
+            func.attr != "for_keyword"
+            or len(args) != 1
+            or node.keywords
+            or not isinstance(args[0], ast.Constant)
+            or not isinstance(args[0].value, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", args[0].value)
+        ):
+            raise ValueError(
+                f"{path}:{node.lineno}: the bridge creates Keyword search "
+                f"attributes named by a plain string only, not SearchAttributeKey.{func.attr}(...)"
+            )
+        found.append((args[0].value, "Keyword"))
+    if not found:
+        raise ValueError(f"{path}: no search attributes found")
+    return found
+
+
+def plan(switch, totals, db, bridged=None):
+    """What each stack's legs do with the saved dump in this run.
+
+    `totals` gives each stack's leg count, `db` each stack's key and whether
+    a saved dump was found, `bridged` the stacks whose bridge (BRIDGES) is in
+    this commit's restore step. Returns (lines to print, {stack: {key, found,
+    restore}}). A stack restores only when the switch names it, a dump was
+    found, it has a zero leg and a control leg, and any bridge it needs is
+    there.
+    """
+    bridged = set(bridged or ())
+    named, unknown = read_switch(switch)
+    if not named and not unknown:
+        lines = [f"{SWITCH} is not set or names nothing: every leg migrates from zero."]
+    elif SAFE_NAME.fullmatch(switch.replace(",", "").replace(" ", "")):
+        lines = [f"{SWITCH} is {switch.strip()!r}."]
+    else:
+        lines = [f"{SWITCH} is set, with characters a stack name never has."]
+    for name in unknown:
+        lines.append(
+            f"::warning title=E2E database reuse::{SWITCH} names {_shown(name)}, "
+            f"which is no E2E stack ({', '.join(STACKS)}). It is ignored."
+        )
+    result = {}
+    for stack, total in totals.items():
+        entry = db.get(stack) or {}
+        found = entry.get("found") is True
+        if stack not in named:
+            restore, why = False, f"migrates from zero: {SWITCH} does not name it"
+        elif not found:
+            restore, why = False, "migrates from zero: no saved dump for this commit"
+        elif stack in BRIDGES and stack not in bridged:
+            restore, why = (
+                False,
+                "migrates from zero: this commit's restore step cannot add "
+                "Temporal's eval-task search attributes (migration tracer 0093)",
+            )
+        elif total < CONTROL_SHARD:
+            restore, why = (
+                False,
+                f"migrates from zero: {total} legs, and restoring needs a zero leg "
+                f"and a control leg (shards {ZERO_SHARD} and {CONTROL_SHARD})",
+            )
+        else:
+            restore, why = (
+                True,
+                f"restores the saved dump on every leg but shard {ZERO_SHARD} "
+                f"(boots from zero); shard {CONTROL_SHARD} compares it with a fresh migrate",
+            )
+        lines.append(f"{stack}: {why}.")
+        result[stack] = {
+            "key": entry.get("key", ""),
+            "found": found,
+            "restore": restore,
+        }
+    return lines, result
+
+
+RESULT_DIR = re.compile(
+    r"db-reuse-(?P<stack>[a-z]+)-(?P<shard>\d+)-attempt-(?P<attempt>\d+)"
+)
+RESULT_FILE = "e2e-db-result"
+
+
+def summary(directory, stack, total):
+    """A table of what each leg of a restoring run did with the saved dump.
+
+    `directory` holds one folder per leg and attempt, as download-artifact
+    writes them (db-reuse-<stack>-<shard>-attempt-<n>/e2e-db-result). The
+    last attempt of each shard counts. The file's first line is the restore
+    step's result; a later `suite: <job status>` line, the leg's outcome.
+    """
+    last = {}
+    for folder in sorted(Path(directory).iterdir()) if Path(directory).is_dir() else []:
+        match = RESULT_DIR.fullmatch(folder.name)
+        if not match or match["stack"] != stack:
+            continue
+        shard, attempt = int(match["shard"]), int(match["attempt"])
+        if attempt >= last.get(shard, (0, ""))[0]:
+            text = (
+                (folder / RESULT_FILE).read_text()
+                if (folder / RESULT_FILE).is_file()
+                else ""
+            )
+            lines_ = text.strip().splitlines()
+            outcome = next(
+                (x.split(":", 1)[1].strip() for x in lines_ if x.startswith("suite:")),
+                "",
+            )
+            last[shard] = (attempt, lines_[0] if lines_ else "", outcome)
+    counts = {kind: [] for kind in ROLES}
+    reasons = []
+    failed = []
+    for shard in range(1, total + 1):
+        _attempt, result, outcome = last.get(shard, (0, "", ""))
+        kind = next(
+            (k for k in ROLES if k != "no result" and result.startswith(k)),
+            "no result",
+        )
+        counts[kind].append(shard)
+        if kind in ("fell back", "could not be undone", "miss"):
+            reasons.append(f"- shard {shard}: {result}")
+        if outcome == "failure":
+            failed.append((shard, kind))
+    lines = [
+        f"### Saved database, {stack}",
+        "",
+        "| Legs | Count | Shards |",
+        "|---|---|---|",
+    ]
+    for kind, shards in counts.items():
+        if shards or kind not in ("no result", "could not be undone"):
+            lines.append(
+                f"| {kind} | {len(shards)} | {', '.join(map(str, shards)) or '-'} |"
+            )
+    lines += [""] + reasons if reasons else []
+    if failed:
+        lines += ["", "Failed legs:"]
+        lines += [f"- shard {shard}: {ROLES[kind](shard)}" for shard, kind in failed]
+    if any(kind == "restored" for _shard, kind in failed):
+        lines += ["", RESTORED_FAILED]
+    return "\n".join(lines)
+
+
+ROLES = {
+    "restored": lambda shard: (
+        "restored the saved dump"
+        + (", and compared it with a fresh migrate" if shard == CONTROL_SHARD else "")
+    ),
+    "fell back": lambda shard: "migrated from zero after its restore fell back",
+    "could not be undone": lambda shard: (
+        "stopped before its boot: its restore could not be undone"
+    ),
+    "miss": lambda shard: "migrated from zero: the dump was not for its Postgres",
+    "zero": lambda shard: "migrated from zero, by design",
+    "no result": lambda shard: (
+        "no database result (it stopped before or during the restore)"
+    ),
+}
+# Not "likely": most legs restore, so an ordinary failure looks the same.
+RESTORED_FAILED = (
+    "A leg that restored the saved dump failed. A restored database that lacks "
+    "something the stack needs is possible: the dump holds only Postgres, and "
+    "the boot's migrate applies nothing on it. To tell: take this stack out of "
+    "the E2E_DB_REUSE repository variable (or clear it), then re-run all jobs "
+    "of this run. Every leg then migrates from zero. If the same tests pass, "
+    "the saved database is the cause; if they fail the same way, it is not."
+)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -236,6 +489,23 @@ def main(argv=None):
     sub = commands.add_parser("record")
     for name in ("out", "dump", "preseed", "recipe"):
         sub.add_argument(name)
+    sub = commands.add_parser("summary")
+    sub.add_argument("directory")
+    sub.add_argument("stack")
+    sub.add_argument("total", type=int)
+    sub = commands.add_parser("named")
+    sub.add_argument("switch")
+    sub = commands.add_parser("plan")
+    sub.add_argument("switch")
+    sub.add_argument("totals", help="JSON: {stack: leg count}")
+    sub.add_argument("db", help="JSON: {stack: {key, found}}")
+    sub.add_argument("out", help="file for the JSON result")
+    sub.add_argument(
+        "--restore-script",
+        help="the restore step the legs run: which stacks' bridges it holds",
+    )
+    sub = commands.add_parser("search-attributes")
+    sub.add_argument("file")
     args = parser.parse_args(argv)
     try:
         if args.command == "key":
@@ -247,9 +517,33 @@ def main(argv=None):
         elif args.command == "differing":
             for name in differing(args.first, args.second):
                 _say(name)
+        elif args.command == "summary":
+            _say(summary(args.directory, args.stack, args.total))
+        elif args.command == "named":
+            _say(" ".join(read_switch(args.switch)[0]))
+        elif args.command == "search-attributes":
+            _say(" ".join(name for name, _type in search_attributes(args.file)))
+        elif args.command == "plan":
+            script = (
+                Path(args.restore_script).read_text() if args.restore_script else ""
+            )
+            bridged = {s for s, text in BRIDGES.items() if text in script}
+            lines, result = plan(
+                args.switch, json.loads(args.totals), json.loads(args.db), bridged
+            )
+            for line in lines:
+                _say(line)
+            Path(args.out).write_text(json.dumps(result, separators=(",", ":")))
         else:
             write_record(args.out, args.dump, args.preseed, args.recipe)
-    except (db_dump.DumpError, OSError, subprocess.CalledProcessError) as exc:
+    except (
+        db_dump.DumpError,
+        OSError,
+        subprocess.CalledProcessError,
+        ValueError,
+        AttributeError,
+        SyntaxError,
+    ) as exc:
         _say(f"::error title=E2E database dump::{exc}")
         return 1
     return 0

@@ -6,7 +6,7 @@ import { endpoints } from './endpoints';
 import { skillsKeys } from './keys';
 import { useSkillV11Scope, useSkillV11Query, useSkillV11Mutation, idempotencyHeaders } from './testing';
 import {
-  mapSkill, mapPage, mapTemplate, mapVersion, mapCompare, mapLabel,
+  mapSkill, mapPage, mapTemplate, mapSkillLimits, mapVersion, mapCompare, mapLabel,
   mapLabelEvent, mapDraft, mapUsage, mapPublish, mapChecks,
   mapImportPreview, mapImportResult,
 } from './mappers';
@@ -36,14 +36,29 @@ function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
   return useSkillV11Query({ parts: ['legacy', ...queryKey.slice(1)], url, mapper, params, enabled });
 }
 
+// Frontmatter params travel only with a key; the server rejects an op or value alone.
+const listParams = ({ frontmatterKey, frontmatterOp, frontmatterValue, ...params } = {}) => ({
+  ...pageParams(params),
+  ...(frontmatterKey ? {
+    frontmatter_key: frontmatterKey,
+    ...(frontmatterOp ? { frontmatter_op: frontmatterOp } : {}),
+    ...(frontmatterValue ? { frontmatter_value: frontmatterValue } : {}),
+  } : {}),
+});
+
 export function useSkillsList(params = {}) {
-  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), pageParams(params));
+  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), listParams(params));
 }
 export function useSkill(id) {
   return useSkillsQuery(skillsKeys.detail(id), () => endpoints.detail(id), mapSkill, undefined, Boolean(id));
 }
 export function useSkillTemplates() {
   return useSkillsQuery(skillsKeys.templates(), endpoints.templates, (data) => data.map(mapTemplate));
+}
+// The server's configured SKILLS_MAX_* bounds. Off until the generated contract has the route,
+// so a server without it leaves every screen on the LIMITS defaults.
+export function useSkillsLimits() {
+  return useSkillsQuery(skillsKeys.limits(), endpoints.limits, mapSkillLimits, undefined, isContractedApiPath('/model-hub/skills/limits/'));
 }
 export function useSkillVersions(id, params = {}) {
   return useSkillsQuery(skillsKeys.versions(id, params), () => endpoints.versions(id), (data) => mapPage(data, mapVersion), pageParams(params), Boolean(id));
@@ -161,14 +176,14 @@ export function useArchiveSkill() {
 export function useSetSkillLabel(id) {
   return useSkillV11Mutation({
     send: async ({ label, version, expectedVersion, note, ...release }, config) => mapLabel(result(await axios.put(endpoints.label(id, label), { version, note, ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}), ...releaseInput(release) }, config))),
-    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }
 export function useRemoveSkillLabel(id) {
   return useSkillV11Mutation({
     send: async ({ label, expectedVersion, expectedReleaseRevision }, config) => { await axios.delete(endpoints.label(id, label), { ...config, data: { ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}), ...releaseInput({ expectedReleaseRevision }) } }); },
-    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }
@@ -180,12 +195,13 @@ export function useSaveSkillDraft(id) {
   });
 }
 export function useDiscardSkillDraft(id) {
-  return useSkillV11Mutation({ send: async (_, config) => { await axios.delete(endpoints.draft(id), config); }, invalidate: () => evidenceParts(id), invalidateLegacy: () => draftKeys(id) });
+  // The revision is the draft compare-and-swap: a stale tab gets draft_conflict instead of erasing newer content.
+  return useSkillV11Mutation({ send: async ({ revision }, config) => { await axios.delete(endpoints.draft(id), { ...config, params: { revision }, data: {} }); }, invalidate: () => evidenceParts(id), invalidateLegacy: () => draftKeys(id) });
 }
 export function usePublishSkillDraft(id) {
   return useSkillV11Mutation({
     send: async ({ note, labels, acknowledgeWarnings, force, revision, ...release }, config) => mapPublish(result(await axios.post(endpoints.publishDraft(id), { note, labels, acknowledge_warnings: acknowledgeWarnings, force, revision, ...releaseInput(release) }, config))),
-    invalidate: () => [...evidenceParts(id), [id, 'source'], [id, 'adoption'], [id, 'protection']], invalidateLegacy: () => releaseKeys(id),
+    invalidate: () => [...evidenceParts(id), [id, 'source'], [id, 'adoption'], [id, 'protection'], [id, 'runtimeComparison']], invalidateLegacy: () => releaseKeys(id),
     refreshOnError: refreshReleaseOnError(id),
   });
 }

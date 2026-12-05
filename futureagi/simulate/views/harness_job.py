@@ -23,6 +23,7 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -45,15 +46,30 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
     HarnessJobReadQuerySerializer,
 )
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services.harness_credentials import (
     credential_file_ref,
     request_scope,
     staged_file_key,
     store_credential_file,
 )
-from simulate.services.harness_provider import get_harness_provider
+from simulate.services.harness_provider import _scoped_job, get_harness_provider
+from simulate.services.sandbox_logs import build_job_sandbox_logs
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
+)
 
 
 class HarnessJobViewSet(viewsets.ViewSet):
@@ -69,6 +85,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("create an environment")
     @validated_request(
         request_serializer=HarnessJobCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessJobReadSerializer},
         reject_unknown_fields=True,
     )
@@ -89,17 +106,24 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @swagger_auto_schema(
         manual_parameters=[
             openapi.Parameter(
+                "archive",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=False,
+                description="One source ZIP, instead of files and paths.",
+            ),
+            openapi.Parameter(
                 "files",
                 openapi.IN_FORM,
                 type=openapi.TYPE_FILE,
-                required=True,
+                required=False,
                 description="Repeat this field once for every source file.",
             ),
             openapi.Parameter(
                 "paths",
                 openapi.IN_FORM,
                 type=openapi.TYPE_STRING,
-                required=True,
+                required=False,
                 description="Repeat in file order with each repository-relative path.",
             ),
             openapi.Parameter(
@@ -426,6 +450,39 @@ class HarnessJobViewSet(viewsets.ViewSet):
         """The builder chat's messages or events just before a sequence, oldest first, for reading back past the
         window a job read carries."""
         return get_harness_provider().conversation_history(request, pk)
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized sandbox logs for one harness job (build or run)."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = _scoped_job(request, pk)
+        if job is None or job.deleted or job.verify_of_id is not None:
+            return Response(
+                build_error_envelope(
+                    "Hosted harness job not found",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(job, filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"harness-job-{job.id}",
+        )
 
     @action(detail=False, methods=["get"])
     def health(self, request):

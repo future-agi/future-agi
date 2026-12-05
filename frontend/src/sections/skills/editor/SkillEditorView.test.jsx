@@ -13,6 +13,7 @@ vi.mock("src/api/skills", () => ({
   useSkillFile: (...args) => api.file(...args),
   useSaveSkillDraft: () => ({ mutateAsync: api.save }),
   useDiscardSkillDraft: () => ({ mutateAsync: api.discard }),
+  useSkillsLimits: () => ({ data: undefined }),
   getSkillErrorCode: (error) => error.code,
 }));
 vi.mock("../utils/access", () => ({ useSkillsAccess: () => api.access }));
@@ -267,8 +268,25 @@ describe("skill editor", () => {
     expect(api.discard).not.toHaveBeenCalled();
     const buttons = screen.getAllByRole("button", { name: "Discard draft", exact: true });
     await act(async () => fireEvent.click(buttons[buttons.length - 1]));
-    expect(api.discard).toHaveBeenCalledOnce();
+    expect(api.discard).toHaveBeenCalledExactlyOnceWith({ revision: 4 });
     expect(screen.getByText("Skill detail")).toBeInTheDocument();
+  });
+
+  it("keeps the draft and opens conflict recovery when another tab saved first", async () => {
+    api.discard.mockRejectedValueOnce({ code: "draft_conflict", detail: { revision: 9 } });
+    mount();
+    await screen.findByLabelText("File content");
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft", exact: true }));
+    const buttons = screen.getAllByRole("button", { name: "Discard draft", exact: true });
+    await act(async () => fireEvent.click(buttons[buttons.length - 1]));
+    expect(api.discard).toHaveBeenCalledExactlyOnceWith({ revision: 4 });
+    expect(await screen.findByText("Another tab saved a newer draft, so nothing was discarded. Reload the server draft, or replace it with your files using its current revision.")).toBeInTheDocument();
+    expect(screen.queryByText("Skill detail")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("File content")).toHaveValue("Saved instructions");
+    fireEvent.click(screen.getByRole("button", { name: "Reload theirs" }));
+    await waitFor(() => expect(screen.getByLabelText("File content")).toHaveValue("Other tab"));
+    expect(api.refetch).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Skill detail")).not.toBeInTheDocument();
   });
 
   it("saves an unsaved stale draft before navigating to compare", async () => {

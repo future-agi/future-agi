@@ -38,11 +38,11 @@ class ListApiKeysTool(BaseTool):
 
         org = context.organization
 
-        # Sandbox ingest keys belong to the platform, so they are never listed,
-        # whatever ``key_type`` asks for.
+        # Sandbox ingest keys and the platform's own emit keys belong to the
+        # platform, so they are never listed, whatever ``key_type`` asks for.
         qs = (
             OrgApiKey.no_workspace_objects.filter(organization=org)
-            .exclude(type="ingest")
+            .exclude(type__in=("ingest", "platform_emit"))
             .order_by("-created_at")
         )
 

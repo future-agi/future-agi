@@ -23,7 +23,13 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
       ],
       total: 1,
     },
@@ -153,7 +159,7 @@ describe("preparing a run", () => {
     expect(navigate.mock.calls[0][0]).toMatch(/env-1.*rt-1.*te-1/);
   });
 
-  it("gives up on a run that never starts and opens the environment instead", async () => {
+  it("keeps checking when a completed adaptation has no run outcome yet", async () => {
     vi.useFakeTimers();
     readJob.mockResolvedValue(jobOf("completed", { composition_id: "env-1" }));
     render();
@@ -163,21 +169,14 @@ describe("preparing a run", () => {
     expect(preparing()).toBeInTheDocument();
     await pass(40000);
 
-    expect(preparing()).toBeNull();
-    expect(
-      screen.getByText(
-        "Your environment is ready, but its run didn't start. Open it to run the cases.",
-      ),
-    ).toBeInTheDocument();
-    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(preparing()).toBeInTheDocument();
+    expect(screen.getByText(/Run status is not confirmed yet/)).toBeVisible();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    expect(run()).toBeDisabled();
     const reads = readJob.mock.calls.length;
     await pass(10000);
-    expect(readJob.mock.calls.length).toBe(reads);
-
-    fireEvent.click(screen.getByRole("button", { name: "Open environment" }));
-    expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/env-1",
-    );
+    expect(readJob.mock.calls.length).toBeGreaterThan(reads);
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("says at once why the run could not be started, and opens the environment", async () => {

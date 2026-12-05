@@ -21,6 +21,9 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -66,6 +69,9 @@ const AIProviders = lazyWithRetry(
 );
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
+);
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
@@ -370,6 +376,9 @@ const SimulatePrebuiltEnvironments = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/PrebuiltEnvironments"),
 );
+const SimulateEnvironmentDesign = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/environments/design"),
+);
 const SimulateEnvironmentWorkspace = lazyWithRetry(
   () =>
     import("src/pages/dashboard/simulate/environments/EnvironmentWorkspace"),
@@ -479,6 +488,13 @@ const ErrorFeedAlerts = lazyWithRetry(
 const ErrorFeedDetail = lazyWithRetry(
   () => import("src/pages/dashboard/error-feed/ErrorFeedDetail"),
 );
+// The Insights hub (behind the insightsHub flag).
+const InsightsHubPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/InsightsHubPage"),
+);
+const InsightsHubPickProject = lazyWithRetry(
+  () => import("src/sections/insights-hub/PickProject"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -568,6 +584,9 @@ const AgentDefinitionTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
 );
+const AgentValuesTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentValuesTab"),
+);
 const AgentVersionsTab = lazyWithRetry(
   () =>
     import("src/sections/agent-playground/connected/detail/AgentVersionsTab"),
@@ -576,6 +595,15 @@ const AgentEnvironmentsTab = lazyWithRetry(
   () =>
     import(
       "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
+    ),
+);
+const AgentEpochsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
     ),
 );
 const AgentPlayground = lazyWithRetry(
@@ -794,6 +822,24 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "developer",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
         </RoleProtection>
       ),
     },
@@ -1445,8 +1491,21 @@ export const dashboardRoutes = (
             { index: true, element: <AgentDetailIndexRedirect /> },
             { path: "overview", element: <AgentOverviewTab /> },
             { path: "definition", element: <AgentDefinitionTab /> },
+            { path: "values", element: <AgentValuesTab /> },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "epochs",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <AgentEpochsTab />
+                </CapabilityGate>
+              ),
+            },
+            { path: "connections", element: <AgentConnectionsTab /> },
           ],
         },
         {
@@ -1519,6 +1578,46 @@ export const dashboardRoutes = (
         },
       ],
     },
+    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    // project. With the insightsHub flag off every path here opens Observe.
+    // The tabs mount the same pages, in the same gates, as the Observe routes.
+    {
+      path: "insights",
+      element: <InsightsHubGate />,
+      children: [
+        { index: true, element: <InsightsHubLanding /> },
+        {
+          path: HUB_TABS.ASK,
+          element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
+        },
+        {
+          path: HUB_TABS.REPORTS,
+          element: <InsightsHubPickProject tab={HUB_TABS.REPORTS} />,
+        },
+        {
+          path: ":observeId",
+          element: <InsightsHubPage />,
+          children: [
+            {
+              path: HUB_TABS.ASK,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                  <AskPage />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: HUB_TABS.REPORTS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <InsightsView />
+                </CapabilityGate>
+              ),
+            },
+          ],
+        },
+      ],
+    },
     {
       path: "huggingface",
       element: <HuggingFacePage />,
@@ -1563,6 +1662,10 @@ export const dashboardRoutes = (
               replace
             />
           ),
+        },
+        {
+          path: "environments/design/:draftId",
+          element: <SimulateEnvironmentDesign />,
         },
         {
           path: "environments/:envId",

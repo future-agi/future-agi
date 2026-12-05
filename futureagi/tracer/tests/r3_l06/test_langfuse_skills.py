@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.adapters.langfuse_skills import (
     external_trace_link,
     hub_runtime_metadata,
@@ -81,3 +82,52 @@ def test_metadata_bounds_and_flattened_fields():
     assert (
         result["fi.external.langfuse.skills"]["fi.context.version_id"] == "synthetic-id"
     )
+
+
+@pytest.mark.parametrize("flattened", [False, True])
+def test_langfuse_skill_metadata_never_becomes_a_skill_load(flattened):
+    # Adapter level only: usage loads and verdict cohorts are ClickHouse reads.
+    # They need a skill.load name and a top-level fi.skill.version_id, and this
+    # path produces neither.
+    metadata = {
+        "available_skills": [{"name": "refund-policy", "version": 4}],
+        "loaded_skills": [{"name": "refund-policy", "version": 4}],
+        "skills": ["refund-policy"],
+        "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+        "fi.skill.load.via": "host.claude-code",
+    }
+    attributes = {
+        "langfuse.observation.type": "span",
+        "langfuse.project.id": "project-a",
+        "langfuse.trace.id": "trace-a",
+        "langfuse.observation.id": "observation-a",
+        "langfuse.skills.available": ["refund-policy"],
+    }
+    if flattened:
+        # Flattened metadata carries non-string values as JSON strings.
+        sent = {
+            key: value if isinstance(value, str) else json.dumps(value)
+            for key, value in metadata.items()
+        }
+        for key, value in sent.items():
+            attributes[f"langfuse.observation.metadata.{key}"] = value
+    else:
+        sent = metadata
+        attributes["langfuse.observation.metadata"] = json.dumps(metadata)
+    span = {"name": "agent-turn", "attributes": attributes}
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert span["name"] == "agent-turn"
+    assert [
+        key
+        for key in attrs
+        if key.startswith(("fi.skill.", "fi.skills.", "fi.context.", "langfuse."))
+    ] == []
+    assert attrs["fi.external.langfuse.skills_status"] == "retained"
+    retained = attrs["fi.external.langfuse.skills"]
+    for key, value in sent.items():
+        assert retained[key] == value
+    assert retained["langfuse.skills.available"] == ["refund-policy"]
+    assert retained["langfuse.trace.id"] == "trace-a"

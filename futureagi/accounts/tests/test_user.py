@@ -187,6 +187,28 @@ class TestGetUserInfoAPI:
         assert "email" in data
         assert data["email"] == user.email
 
+    @pytest.mark.parametrize(
+        "stored_goals, expected_goals, completed",
+        [
+            pytest.param(None, [], False, id="unset"),
+            pytest.param([], [], False, id="empty"),
+            pytest.param(["Run evaluations"], ["Run evaluations"], True, id="saved"),
+        ],
+    )
+    def test_get_user_info_goals(
+        self, auth_client, user, stored_goals, expected_goals, completed
+    ):
+        user.role = "developer"
+        user.goals = stored_goals
+        user.save(update_fields=["role", "goals"])
+
+        response = auth_client.get("/accounts/user-info/")
+
+        assert response.status_code == status.HTTP_200_OK
+        data = response.json()
+        assert data["goals"] == expected_goals
+        assert data["onboarding_completed"] is completed
+
     def test_get_user_info_unauthenticated(self, api_client):
         """Unauthenticated request fails."""
         response = api_client.get("/accounts/user-info/")

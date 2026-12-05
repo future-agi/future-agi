@@ -145,25 +145,42 @@ function Cell({ children }) {
 
 Cell.propTypes = { children: PropTypes.node };
 
-function Comparability({ comparability }) {
+function onlyTrialCountDiffers(comparability) {
+  const differing = comparability?.differing;
+  return differing?.length === 1 && differing[0] === "selection.trials";
+}
+
+function Comparability({ comparability, trials }) {
   if (!comparability) return null;
+  const counts = `Trials per scenario (this run: ${trials}, baseline: ${comparability.baseline_trials}).`;
+  if (onlyTrialCountDiffers(comparability)) {
+    return (
+      <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
+        {counts} Only pass^1 is comparable. Pass^k requires the same number of
+        trials.
+      </Alert>
+    );
+  }
   if (comparability.comparable) {
     return (
       <Alert severity="success" variant="outlined" sx={{ mt: 1.5 }}>
         Directly comparable with the baseline: same environment, suite,
-        scenarios, simulator, scorer and runtime.
+        scenarios, simulator, scorer and runtime. {counts}
       </Alert>
     );
   }
   return (
     <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
       Not a direct comparison. The runs differ in:{" "}
-      {(comparability.differing || []).map(displayText).join(", ")}.
+      {(comparability.differing || []).map(displayText).join(", ")}. {counts}
     </Alert>
   );
 }
 
-Comparability.propTypes = { comparability: PropTypes.object };
+Comparability.propTypes = {
+  comparability: PropTypes.object,
+  trials: PropTypes.number,
+};
 
 export default function RunReport({ env, executionId, live = false }) {
   const [baseline, setBaseline] = useState(null);
@@ -191,10 +208,12 @@ export default function RunReport({ env, executionId, live = false }) {
     live: live && !compared.data,
   });
   const error = (baselineId ? compared : report).error;
-  const comparable = compared.data?.comparability?.comparable === true;
+  const comparability = compared.data?.comparability;
+  const comparePassK = comparability?.comparable === true;
+  const comparePass1 = comparePassK || onlyTrialCountDiffers(comparability);
   // The report route checks environment membership; suggestions are only one page.
   const baselineReport = useHarnessRunReport(
-    comparable ? env.id : null,
+    comparePass1 ? env.id : null,
     baselineId,
   );
 
@@ -216,7 +235,7 @@ export default function RunReport({ env, executionId, live = false }) {
   const data = loaded || {};
   const coverage = data.coverage || {};
   const manifest = data.manifest || {};
-  const before = comparable ? baselineReport.data : null;
+  const before = comparePass1 ? baselineReport.data : null;
   const beforeUseCase = new Map(
     (before?.use_cases || []).map((row) => [row.use_case, row]),
   );
@@ -269,7 +288,10 @@ export default function RunReport({ env, executionId, live = false }) {
               {errorMessage(error)}
             </Alert>
           )}
-          <Comparability comparability={data.comparability} />
+          <Comparability
+            comparability={data.comparability}
+            trials={manifest.selection?.trials}
+          />
         </Box>
       </SectionCard>
 
@@ -331,7 +353,11 @@ export default function RunReport({ env, executionId, live = false }) {
               <Cell>
                 <Rate
                   value={row.pass_k}
-                  baseline={beforeUseCase.get(row.use_case)?.pass_k}
+                  baseline={
+                    comparePassK
+                      ? beforeUseCase.get(row.use_case)?.pass_k
+                      : undefined
+                  }
                 />
               </Cell>
             </Box>

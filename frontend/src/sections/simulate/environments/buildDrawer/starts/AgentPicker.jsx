@@ -10,7 +10,15 @@ import { agentIconOf, agentMetaOf, uiOnlyToast } from "./startUtils";
 
 const AGENTS_LIMIT = 100;
 
-function AgentRow({ agent, divider, selected, disabled, onClick }) {
+// `meta` replaces the line under the name.
+export function AgentRow({
+  agent,
+  divider,
+  selected,
+  disabled,
+  onClick,
+  meta,
+}) {
   return (
     <ButtonBase
       role="radio"
@@ -53,7 +61,7 @@ function AgentRow({ agent, divider, selected, disabled, onClick }) {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {agentMetaOf(agent)}
+          {meta ?? agentMetaOf(agent)}
         </Typography>
       </Box>
       <Iconify
@@ -69,6 +77,7 @@ function AgentRow({ agent, divider, selected, disabled, onClick }) {
 }
 AgentRow.propTypes = {
   agent: PropTypes.object.isRequired,
+  meta: PropTypes.string,
   divider: PropTypes.bool,
   selected: PropTypes.bool,
   disabled: PropTypes.bool,
@@ -112,6 +121,7 @@ export default function AgentPicker({
   title = "Agent",
   subtitle = null,
   connectHref = null,
+  onConnect = null,
   modality = null,
   disabled = false,
 }) {
@@ -158,7 +168,7 @@ export default function AgentPicker({
                 target: "_blank",
                 rel: "noopener noreferrer",
               }
-            : { onClick: connectAgent })}
+            : { onClick: onConnect || connectAgent })}
           startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
@@ -212,6 +222,7 @@ AgentPicker.propTypes = {
   title: PropTypes.string,
   subtitle: PropTypes.string,
   connectHref: PropTypes.string,
+  onConnect: PropTypes.func,
   modality: PropTypes.oneOf(["voice", "text"]),
   disabled: PropTypes.bool,
 };

@@ -1,6 +1,6 @@
 """Shared usage and comparison HTTP contracts against real ClickHouse."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,7 +9,7 @@ from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from model_hub.models.skills_hub import HubSkillLabelEvent
+from model_hub.models.skills_hub import HubSkillLabelEvent, HubSkillUsageDaily
 from model_hub.services.skills_hub import runtime_api
 from model_hub.tests.skills_hub.test_runtime_usage import END, START, span
 from model_hub.tests.skills_hub.test_runtime_usage import (
@@ -97,6 +97,72 @@ def test_empty_usage(
         "denominator": 0,
     }
     assert result["diagnosis"]["state"] == "never_fetched"
+
+
+def fetch_bucket(skill, version, key, day, last_at):
+    return HubSkillUsageDaily.objects.create(
+        skill=skill,
+        version=version,
+        day=day,
+        channel="sdk",
+        consumer_key=f"credential:{key}",
+        consumer_label=f"{key} credential",
+        sdk_version="0.7.9",
+        sdk_language="python",
+        tracing_mode="on",
+        count=1,
+        last_at=last_at,
+    )
+
+
+def test_diagnosis_counts_only_fetches_inside_the_window(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    version = publish_skill(hub_skill).version
+    newer = publish_skill(
+        hub_skill,
+        files=make_skill_files(hub_skill.name, body="Second published contents."),
+    ).version
+    for key, row_version, day, last_at in (
+        ("inside", version, END.date(), END),
+        # The same consumer on another version is still one consumer.
+        ("inside", newer, END.date(), END - timedelta(minutes=5)),
+        # Same day as the window start, but every fetch came before it.
+        ("before-start", version, START.date(), START - timedelta(minutes=30)),
+        ("outside", version, START.date() - timedelta(days=30), END),
+    ):
+        fetch_bucket(hub_skill, row_version, key, day, last_at)
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "sdk_cannot_record"
+    assert len(diagnosis["consumers"]) == 1
+
+
+def test_fetches_only_before_the_window_are_not_never_fetched(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    version = publish_skill(hub_skill).version
+    day = START.date() - timedelta(days=10)
+    fetch_bucket(
+        hub_skill,
+        version,
+        "old-sdk",
+        day,
+        datetime.combine(day, time(9), tzinfo=UTC),
+    )
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "not_fetched_in_window"
+    assert diagnosis["consumers"] == []
 
 
 def test_live_usage_dedup_roots_and_costs(
@@ -293,6 +359,84 @@ def test_move_comparison_same_agent_adoption(
     assert result["adoption"][0]["not_moved_reason"] == "got_new"
     assert result["verdict"] == "not_enough_data"
     assert all(row["delta"] is None for row in result["same_agents"]["metrics"])
+
+
+def test_usage_and_comparison_exclude_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+    settings,
+):
+    from accounts.models.workspace import Workspace
+
+    v1 = publish_skill(hub_skill).version
+    v2 = publish_skill(
+        hub_skill,
+        files=make_skill_files(
+            hub_skill.name, body="Updated instructions for the second version."
+        ),
+    ).version
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    rows = [
+        load(project, v1, start_time=START - timedelta(minutes=5)),
+        load(project, v2),
+        # An old version after the move, reported only by the denied host.
+        load(project, v1),
+    ]
+    for row, via in zip(
+        rows, ["sdk.read_file", "sdk.read_file", "host.claude-code"], strict=True
+    ):
+        row["span_attributes"]["fi.skill.load.via"] = via
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    other_workspace = Workspace.objects.create(
+        organization=organization,
+        created_by=workspace.created_by,
+        name="other-runtime-via-workspace",
+    )
+
+    def observed():
+        usage = get(user, organization, workspace, params(hub_skill))
+        assert usage.status_code == 200, usage.data
+        comparison = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(hub_skill.pk),
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert comparison.status_code == 200, comparison.data
+        result = comparison.data["result"]
+        (adoption,) = result["adoption"]
+        return (
+            usage.data["result"]["summary"]["loads"],
+            result["same_agents"]["agents"],
+            adoption["share"],
+            adoption["not_moved_reason"],
+        )
+
+    allowed = (2, 1, 0.5, "got_old_after_move")
+    denied = (1, 1, 1.0, "got_new")
+    for denylist, expected in (
+        ({}, allowed),
+        ({str(workspace.pk): ["host.claude-code"]}, denied),
+        ({"*": ["host.claude-code"]}, denied),
+        ({str(other_workspace.pk): ["host.claude-code"]}, allowed),
+        ({str(workspace.pk): ["host.codex"]}, allowed),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert observed() == expected, denylist
 
 
 def test_comparison_rejects_foreign_event_and_bad_windows(
@@ -617,6 +761,147 @@ def test_context_usage_and_closure_comparison(
             "change": "added",
         }
     ]
+
+
+def test_context_comparison_excludes_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    project,
+    live_service,
+    settings,
+):
+    from model_hub.models.skills_hub import HubSkill, HubSkillVersion
+    from model_hub.models.skills_hub_v12 import HubSkillContextDependency
+
+    leaf = publish_skill(hub_skill).version
+    context = HubSkill.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="qa-via-context",
+        kind="agent_context",
+    )
+    _one, two = [
+        HubSkillVersion.objects.create(
+            skill=context,
+            number=n,
+            digest="sha256:" + str(n) * 64,
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+        for n in (1, 2)
+    ]
+    HubSkillContextDependency.objects.create(
+        organization=organization,
+        workspace=workspace,
+        parent_version=two,
+        child_version=leaf,
+        child_skill=hub_skill,
+        mount="skills/help-desk",
+        requested_selector={"version": 1},
+    )
+    context_attrs = {
+        "fi.context.id": str(context.pk),
+        "fi.context.version_id": str(two.pk),
+        "fi.context.digest": two.digest,
+    }
+    rows = [load(project, leaf), load(project, leaf)]
+    for row, via in zip(rows, ["sdk.read_file", "host.claude-code"], strict=True):
+        row["span_attributes"].update(context_attrs)
+        row["span_attributes"]["fi.skill.load.via"] = via
+    # context.load carries no via (''), which is never denied.
+    rows.append(
+        span(
+            str(project.pk),
+            str(uuid4()),
+            name="context.load",
+            span_attributes=context_attrs,
+        )
+    )
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    event = HubSkillLabelEvent.objects.create(
+        skill=context, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+
+    def after_traces():
+        compared = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(context.pk),
+                "kind": "agent_context",
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert compared.status_code == 200, compared.data
+        traces = next(
+            row
+            for row in compared.data["result"]["all_agents"]["metrics"]
+            if row["metric"] == "traces"
+        )
+        return traces["after"]
+
+    # Cohort members: both leaf loads and the context.load, unless denied.
+    for denylist, expected in (
+        ({}, 3),
+        ({str(workspace.pk): ["host.claude-code"]}, 2),
+        ({"*": ["host.claude-code"]}, 2),
+        ({str(workspace.pk): ["host.codex"]}, 3),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert after_traces() == expected, denylist
+
+
+def test_context_comparison_fallback_links_are_empty_cohorts():
+    from django.core.cache import cache
+
+    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+
+    project, second = str(uuid4()), str(uuid4())
+    facts = SimpleNamespace(
+        query={"_context_comparison": True},
+        resource=SimpleNamespace(pk=uuid4(), kind="agent_context"),
+        start=START,
+        end=END,
+        projects={project: "First", second: "Second"},
+        configs={},
+        evals=[],
+        metrics=lambda rows: {"traces": len(rows), "failed_requests": None},
+        root_failed=lambda project_id, trace_id: False,
+    )
+    latency = [_unix_microseconds(START), _unix_microseconds(END)]
+
+    def cohort(link):
+        (item,) = link["filters"]
+        assert item["column_id"] == "skill.trace_cohort"
+        return cache.get(f"runtime-cohort:{item['filter_config']['filter_value']}")
+
+    loads = [
+        {"project_id": project, "trace_id": str(uuid4())},
+        {"project_id": second, "trace_id": str(uuid4())},
+    ]
+    # No members, and the multi-project wrapper: neither may fall back to a
+    # raw fi.context.id filter, which the B7 denylist does not judge.
+    for rows in ([], loads):
+        links = runtime_api.RuntimeFacts.links(facts, rows)
+        assert links["project_id"] is None
+        for kind in ("all", "failed", "slowest"):
+            value = cohort(links[kind])
+            expected = latency if kind == "slowest" else None
+            assert value["traces"] == [] and value.get("latency_window") == expected
+    # Each project still gets its own members.
+    assert {
+        option["projectId"]: cohort(option["link"])["traces"]
+        for option in links["all"]["projects"]
+    } == {row["project_id"]: [row["trace_id"]] for row in loads}
 
 
 def landing_ids(client, link, candidates):

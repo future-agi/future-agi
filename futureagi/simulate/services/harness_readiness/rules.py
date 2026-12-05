@@ -35,6 +35,7 @@ from simulate.services.harness_readiness.findings import (
     agent_findings,
     preflight_findings,
     structural_findings,
+    watched_in_run,
 )
 from simulate.services.harness_versioning import assembly
 from simulate.services.harness_versioning.read import _label as version_label
@@ -124,10 +125,7 @@ def rows(
     preflight = preflight_findings(pairing.runtime)
     named = failed_actions(bundle)
     stale = _stale(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing)
     gap = _agent_gap(pairing, agent_tools)
     rows: list[RowView] = []
     statuses: dict[str, Status] = {}
@@ -757,6 +755,43 @@ def consequence(
     return text.format(target=target)
 
 
+def _pair_recheck(pairing: Pairing) -> FixRecheck:
+    return {
+        "scope": "pair",
+        "method": "POST",
+        "path": f"{_BASE_PATH}/{pairing.environment.id}/capabilities/recheck/",
+    }
+
+
+def pair_failed_fix(pairing: Pairing, *, recheckable: bool) -> Fix:
+    """What to do about a failed check that names no row: it holds every case, and no
+    row can say so. It asks for a re-check only where one can start, and for a rebuild
+    only from an agent version that starts."""
+    if recheckable:
+        steps = (
+            "Re-check these versions. If it fails again, rebuild this environment from"
+            " this agent version, or pick the versions that last passed."
+        )
+    elif preflight_findings(pairing.runtime) is not None:
+        steps = (
+            "Get the agent's start-up check to pass first, or pick the versions that"
+            " last passed."
+        )
+    else:
+        steps = (
+            "Rebuild this environment from this agent version, or pick the versions"
+            " that last passed."
+        )
+    return {
+        "type": "pair_failed",
+        "category": None,
+        "target": None,
+        "action": f"The check did not name what to change. {steps}",
+        "would": "These versions pass their check together and runs go ahead",
+        "recheck": _pair_recheck(pairing) if recheckable else None,
+    }
+
+
 def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
     """What to change for a measured row that is Blocked, Stale or Untested, and the
     re-check that reads it again.
@@ -771,15 +806,7 @@ def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
         # Proved by stopping a run, never by checking the pairing again.
         return None
     environment_id = pairing.environment.id
-    pair: FixRecheck | None = (
-        None
-        if certified
-        else {
-            "scope": "pair",
-            "method": "POST",
-            "path": f"{_BASE_PATH}/{environment_id}/capabilities/recheck/",
-        }
-    )
+    pair = None if certified else _pair_recheck(pairing)
     code = row["reason_code"]
     if (
         code in ("preflight_failed", "preflight_pending")
@@ -812,11 +839,7 @@ def _fix(pairing: Pairing, row: RowView, *, certified: bool) -> Fix | None:
             "target": None,
             "action": "Re-check to read this agent's tools",
             "would": "This agent's tools are compared with the environment's",
-            "recheck": {
-                "scope": "pair",
-                "method": "POST",
-                "path": f"{_BASE_PATH}/{environment_id}/capabilities/recheck/",
-            },
+            "recheck": _pair_recheck(pairing),
         }
     if code in _AGENT_GAP_FIXES:
         kind = "agent_tool" if code == "tool_not_in_world" else "tool"
@@ -930,14 +953,22 @@ def answer(
     }
 
 
+def _structural(pairing: Pairing) -> Any:
+    """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
+    run excused; None when nothing does."""
+    documents = pairing.environment_version.documents or {}
+    contract = documents.get("contract")
+    return structural_findings(
+        contract if isinstance(contract, Mapping) else None,
+        watched_in_run(documents),
+    )
+
+
 def _measured(pairing: Pairing, evidence: Evidence) -> dict[str, Reading]:
     """Each measured row's reading; the contract's finding outranks the certificate's
     on tool routing."""
     found = readings(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing)
     if structural is not None:
         found["tool_routing"] = Reading(
             "failed",

@@ -68,6 +68,47 @@ def claimed_prompt_chat(monkeypatch):
 
     monkeypatch.setattr(call, "save", Mock(wraps=save))
     monkeypatch.setattr(call, "refresh_from_db", refresh_from_db)
+
+    class CallRows:
+        """This call's stored row, as a conditional UPDATE (the task's start
+        claim) sees it. Any other query on CallExecution fails the test."""
+
+        lookups = {"id", "status", "started_at", "started_at__isnull"}
+
+        def __init__(self, predicates):
+            self.predicates = predicates
+
+        def filter(self, *args, **kwargs):
+            if args or not kwargs.keys() <= self.lookups:
+                pytest.fail(f"Unexpected CallExecution filter: {args} {kwargs}")
+            return CallRows([*self.predicates, *kwargs.items()])
+
+        def matches(self):
+            for key, value in self.predicates:
+                if key == "id":
+                    held = str(value) == str(call.id)
+                elif key == "started_at__isnull":
+                    held = (stored["started_at"] is None) == value
+                else:
+                    held = stored[key] == value
+                if not held:
+                    return False
+            return True
+
+        def update(self, **fields):
+            if "id" not in dict(self.predicates):
+                pytest.fail(f"Unscoped CallExecution update: {self.predicates}")
+            if not self.matches():
+                return 0
+            for field, value in fields.items():
+                stored[field] = deepcopy(value)
+                setattr(call, field, deepcopy(value))
+            return 1
+
+    monkeypatch.setattr(
+        CallExecution.objects, "filter", lambda *a, **kw: CallRows([]).filter(*a, **kw)
+    )
+    monkeypatch.setattr(CallExecution.objects, "get", lambda *, id: by_id[str(id)])
     messages = []
 
     def create_message(**fields):
@@ -75,11 +116,41 @@ def claimed_prompt_chat(monkeypatch):
         messages.append(row)
         return row
 
+    message_lookups = {
+        "created_at__gte": lambda row, value: row.created_at >= value,
+        "created_at__lte": lambda row, value: row.created_at <= value,
+        "role": lambda row, value: row.role == value,
+    }
+
+    class MessageRows:
+        """The call's stored messages, as the task's usage totals read them."""
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *args, **kwargs):
+            if args or not kwargs.keys() <= message_lookups.keys():
+                pytest.fail(f"Unexpected ChatMessageModel filter: {args} {kwargs}")
+            return MessageRows(
+                [
+                    row
+                    for row in self.rows
+                    if all(message_lookups[k](row, v) for k, v in kwargs.items())
+                ]
+            )
+
+        def count(self):
+            return len(self.rows)
+
+        def order_by(self, key):
+            return sorted(self.rows, key=lambda row: getattr(row, key))
+
+        def aggregate(self, **kwargs):
+            return {name: sum(row.tokens or 0 for row in self.rows) for name in kwargs}
+
     def filter_messages(*, call_execution):
-        rows = [m for m in messages if m.call_execution_id == call_execution.id]
-        return SimpleNamespace(
-            order_by=lambda key: sorted(rows, key=lambda row: getattr(row, key)),
-            aggregate=lambda **kwargs: {"total": sum(row.tokens for row in rows)},
+        return MessageRows(
+            [m for m in messages if m.call_execution_id == call_execution.id]
         )
 
     monkeypatch.setattr(ChatMessageModel.objects, "create", create_message)
@@ -110,7 +181,8 @@ def claimed_prompt_chat(monkeypatch):
     # catalog sees no custom rows and one synthetic workspace credential.
     no_custom_models = CustomAIModel.objects.none()
     monkeypatch.setattr(CustomAIModel.objects, "get_queryset", lambda: no_custom_models)
-    key = SimpleNamespace(key="fixture", actual_key="fixture")
+    # Shaped like a saved ApiKey row, including the provider it was saved for.
+    key = SimpleNamespace(provider="openai", key="fixture", actual_key="fixture")
 
     def workspace_key(*, organization_id, workspace_id, provider):
         assert organization_id == str(organization.id)

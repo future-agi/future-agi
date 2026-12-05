@@ -1,3 +1,4 @@
+import useSimulationAccess from "../../hooks/useSimulationAccess";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
@@ -24,10 +25,10 @@ import {
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import { PARALLELISM_COPY } from "../../parallelism.constants";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
+import BuildSourceFields from "./shared/BuildSourceFields";
 import {
   BTN_SX,
   INPUT_SX,
-  OUTLINED_BTN_SX,
   ROW_BOX_SX,
   T12,
   chipSx,
@@ -605,10 +606,11 @@ export function PreflightRow({
         </Typography>
         <Button
           size="small"
-          variant="outlined"
+          variant="contained"
+          color="primary"
           disabled={!canRun || running}
           onClick={onRun}
-          sx={OUTLINED_BTN_SX}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Run preflight
         </Button>
@@ -841,29 +843,40 @@ export function FormCard({
   uiOnly = false,
 }) {
   const connect = useConnectMode();
+  // An environment's Connect agent (UI only) finishes with a sample agent.
+  const sampleConnect = connect?.sample ? connect : null;
   const sample = useUiOnlyBuild(
-    connect
-      ? [{ label: connect.item.name, detail: "Reached with these details" }]
+    sampleConnect
+      ? [
+          {
+            label: sampleConnect.item.name,
+            detail: "Reached with these details",
+          },
+        ]
       : [],
   );
-  const shown = connect ? sample : build;
+  const { canEdit } = useSimulationAccess();
+  const supported = !connect && !uiOnly;
+  const reviewingSources = Boolean(build.sources?.selection);
   useEffect(() => {
-    onBusyChange?.(shown.committing);
-  }, [shown.committing, onBusyChange]);
+    onBusyChange?.(build.committing);
+  }, [build.committing, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const countOk = isValidScenarioCount(scenarioCount);
-  const footerHint = connect
+  const footerHint = sampleConnect
     ? hint || null
-    : hint ||
-      (!countOk
-        ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
-        : !build.readyToSubmit
-          ? build.status === "done" || build.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
-          : null);
-  const disabled = !!footerHint;
+    : !supported
+      ? "This setup is unavailable."
+      : hint ||
+        (!countOk
+          ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
+          : !build.readyToSubmit
+            ? build.status === "done" || build.status === "error"
+              ? "Fix what preflight found, then run it again"
+              : "Run preflight first"
+            : null);
+  const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
   return (
     <Box
@@ -888,24 +901,38 @@ export function FormCard({
         )}
         <Stack spacing={1.75}>{children}</Stack>
         <Stack spacing={1.25} sx={{ mt: 1.75 }}>
-          {!connect && (
+          {sampleConnect && (
+            <PreflightRow
+              build={sample}
+              canRun={canRun && canEdit}
+              blockedReason={blockedReason}
+              onRun={sample.runPreflight}
+              readyTitle="Ready to connect"
+            />
+          )}
+          {supported && (
             <>
               <ScenarioRow value={scenarioCount} onChange={onScenarioCount} />
               <ParallelRow build={build} />
+              {canEdit && build.sources && (
+                <BuildSourceFields
+                  sources={build.sources}
+                  disabled={build.committing}
+                />
+              )}
+              <PreflightRow
+                build={build}
+                canRun={canRun && canEdit}
+                blockedReason={blockedReason}
+                onRun={onRun}
+              />
+              <CreditExhaustionBanner
+                error={build.creditExhaustion.error}
+                onUpgrade={build.creditExhaustion.onUpgrade}
+                onDismiss={build.creditExhaustion.onDismiss}
+              />
             </>
           )}
-          <PreflightRow
-            build={shown}
-            canRun={canRun}
-            blockedReason={blockedReason}
-            onRun={connect ? sample.runPreflight : onRun}
-            readyTitle={connect ? "Ready to connect" : undefined}
-          />
-          <CreditExhaustionBanner
-            error={shown.creditExhaustion.error}
-            onUpgrade={shown.creditExhaustion.onUpgrade}
-            onDismiss={shown.creditExhaustion.onDismiss}
-          />
         </Stack>
       </Box>
       <Stack
@@ -924,7 +951,7 @@ export function FormCard({
         }}
       >
         <Box flex={1} />
-        {shown.committing ? (
+        {build.committing ? (
           <Stack direction="row" alignItems="center" spacing={1}>
             <CircularProgress
               size={13}
@@ -932,7 +959,9 @@ export function FormCard({
               sx={{ color: "text.secondary" }}
             />
             <Typography sx={{ ...T12, color: "text.secondary" }}>
-              Building the environment…
+              {reviewingSources
+                ? "Preparing source review…"
+                : "Building the environment…"}
             </Typography>
           </Stack>
         ) : (
@@ -946,19 +975,23 @@ export function FormCard({
           size="medium"
           variant="contained"
           color="primary"
-          disabled={disabled || shown.committing}
+          disabled={disabled || build.committing}
           onClick={
-            connect
+            sampleConnect
               ? () =>
-                  connect.onConnected(
-                    sampleAgentFor(connect.item, connect.modality),
+                  sampleConnect.onConnected(
+                    sampleAgentFor(sampleConnect.item, sampleConnect.modality),
                   )
               : build.commitBuild
           }
           startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
-          {connect ? "Connect agent" : "Connect and build environment"}
+          {sampleConnect
+            ? "Connect agent"
+            : reviewingSources
+              ? "Review sources"
+              : "Connect and build environment"}
         </Button>
       </Stack>
     </Box>
