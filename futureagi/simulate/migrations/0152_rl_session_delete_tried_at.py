@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0150_rl_session_ready_release"),
+        ("simulate", "0151_rl_session_ready_release"),
     ]
 
     operations = [
