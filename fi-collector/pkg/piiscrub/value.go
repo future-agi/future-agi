@@ -25,7 +25,6 @@ var (
 
 type valueScanner interface {
 	ScanText(text string, strict bool) (string, error)
-	maskIfExhausted() bool
 }
 
 // ScrubValue scrubs one attribute value in place. Text (including UTF-8
@@ -76,33 +75,44 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 	return valueScrubSelected(v, s, "")
 }
 
-// Admit the selected value before applying any key or type shortcuts. If a
-// container is masked whole, do not also count masks in its discarded contents.
+// Work limits apply to scanned leaves, not to a container, type or key
+// shortcut. If the traversal itself fails, count the one surviving marker,
+// not the markers in the discarded subtree.
 func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
+	c, _ := s.(*Cache)
+	var beforeBudget, beforeCap int
+	if c != nil {
+		beforeBudget, beforeCap = c.byBudget, c.byCap
+	}
+	failed := false
 	defer func() {
-		if recover() != nil {
-			v.SetStr(UnscannableValue)
-			if !wasMasked {
-				masked = 1
+		if recover() == nil && !failed {
+			return
+		}
+		v.SetStr(UnscannableValue)
+		if !wasMasked {
+			masked = 1
+		}
+		if c != nil {
+			// Preserve visibility of a work refusal if it preceded the
+			// traversal error. Never count one root twice across reasons.
+			budget, cap := c.byBudget > beforeBudget, c.byCap > beforeCap
+			c.byBudget, c.byCap = beforeBudget, beforeCap
+			if budget {
+				c.byBudget += masked
+			} else if cap {
+				c.byCap += masked
 			}
 		}
 	}()
-	if !s.maskIfExhausted() {
-		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
-			v.SetStr("<PHONE_NUMBER>")
-			return 0
-		}
-		w := valueWalk{scanner: s}
-		if err := w.scrub(v); err == nil {
-			return w.masked
-		}
-	}
-	if wasMasked {
+	if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
+		v.SetStr("<PHONE_NUMBER>")
 		return 0
 	}
-	v.SetStr(UnscannableValue)
-	return 1
+	w := valueWalk{scanner: s}
+	failed = w.scrub(v) != nil
+	return w.masked
 }
 
 type valueWalk struct {

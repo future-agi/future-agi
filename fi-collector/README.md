@@ -240,6 +240,30 @@ restart the age clock.
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
 
+**Redaction work limits.** The default 16 MiB body cap bounds the bytes to
+search, not the number of distinct strings. Separately, the collector admits
+up to 80,000 candidate findings per request and 10,000 per text value, before
+deduplication. At 16 MiB that is about one candidate per 210 bytes. The
+near-limit coding-batch regression fixture needs 65,536 candidates just for
+namespace separators and phone-shaped numeric log fields, before any contact
+details. Denser batches can still hit the limit even without personal data.
+Only candidates submitted for validation or anonymization cost a unit. A
+candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+even after exhaustion. This includes the marker for an identical value that
+already exceeded the per-value cap; each occurrence still counts as masked.
+Each redacting project reserves an equal share of the request limit, rounded
+down; only the division remainder is shared. All resource groups for a project
+use the same share and cache. Unused reserved shares cannot be spent by an
+earlier project. If authentication restarts within an export, the collector
+discards the old caches and divides only the remaining budget among the
+newly authorized projects that require redaction.
+
+If another candidate would exceed either limit, its value is replaced with
+`[REDACTED: could not be scanned]`, not stored partially scanned. Both HTTP and
+gRPC return an OTLP `partial_success.error_message`. The warning adds zero to
+`rejected_spans`: the masked spans were accepted and should not be retried.
+The collector logs at most one work-limit warning per minute, without content.
+
 Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
 Prometheus server's `rule_files`.
 `FiCollectorPIIStaleRedacts` alerts on each increase in
@@ -450,7 +474,7 @@ HTTP gzip is supported and budgeted.
 
 The admin listener (`:9464` by default) also serves `/metrics` in the
 Prometheus text format, always with HTTP 200, even while `/healthz` answers
-503. Process-wide series have no labels:
+503. The following process-wide series have no labels:
 
 | Series | Type | When |
 |---|---|---|
@@ -469,6 +493,9 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 Redaction counters use the `fi_collector_pii_` prefix. `scrubbed_spans_total`,
 `dropped_spans_total` and `unscannable_values_total` count spans scanned,
 spans rejected through partial success and values masked on scan failure.
+`fi_collector_pii_masked_values_total` breaks that last count down by `reason`:
+`budget` (project's request allowance), `value_cap` (per-text candidate cap),
+or `other` (all other unscannable values). No scanned text is used as a label.
 `grace_passes_total` and `stale_redacts_total` count accepted project decisions,
 not spans. `refusals_total` counts whole requests refused on either transport;
 `never_read_refusals_total` counts the settings-related subset. When a batch has

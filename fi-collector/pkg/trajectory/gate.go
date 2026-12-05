@@ -211,11 +211,11 @@ func (g *Gate) ReportItemsFailure(err error) {
 	until := g.cfg.Now().Add(g.cfg.BreakerHold)
 	g.breakerUntil.Store(until.UnixNano())
 	g.cfg.Log.Warn("trajectory dedup paused after a trajectory_items insert failure",
-		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "reason", itemsFailureReason(err))
 }
 
 // ReportSpansSchemaError closes the gate for SchemaErrorHold.
-func (g *Gate) ReportSpansSchemaError(err error) {
+func (g *Gate) ReportSpansSchemaError(_ error) {
 	if g == nil {
 		return
 	}
@@ -223,7 +223,7 @@ func (g *Gate) ReportSpansSchemaError(err error) {
 	g.schemaErrUntil.Store(until.UnixNano())
 	g.cfg.Log.Error("trajectory dedup closed: ClickHouse refused pointer columns on the spans insert",
 		"event", "trajectory_dedup_gate_closed", "reason", "spans_schema_error",
-		"until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"until", until.UTC().Format(time.RFC3339))
 }
 
 // Run checks at once, then every Interval (UnknownInterval while no check
@@ -382,11 +382,17 @@ func ItemsInsertSettingsFor(quorum string, attemptTimeout time.Duration) url.Val
 	}
 }
 
-func errString(err error) string {
-	if err == nil {
-		return ""
+// An insert error may quote a row. Classify typed failures without using their text.
+func itemsFailureReason(err error) string {
+	var diagnostic interface{ ClickHouseStatus() (int, int) }
+	switch {
+	case errors.As(err, &diagnostic):
+		return "clickhouse_error"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "context_ended"
+	default:
+		return "items_insert_failed"
 	}
-	return err.Error()
 }
 
 // FixedGate returns a gate that is always open or always closed, for tests

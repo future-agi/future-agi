@@ -246,15 +246,20 @@ func TestTrajectoryWriteDiagnostics(t *testing.T) {
 			if strings.Contains(out, decodeEchoCanary) {
 				t.Fatal("database response text in logs")
 			}
-			events := []string{"trajectory_dedup_gate_closed"}
+			event, reason := "trajectory_dedup_gate_closed", "spans_schema_error"
 			if target == "items" {
-				events = []string{"trajectory_items_fallback_inline", "trajectory_breaker_open"}
-			}
-			for _, event := range events {
-				lines := logEvents(t, out, event)
+				lines := logEvents(t, out, "trajectory_items_fallback_inline")
 				if len(lines) != 1 || lines[0]["err"] != "clickhouse_error [status 400 code 117]" {
-					t.Errorf("missing classified diagnostic for %s", event)
+					t.Error("missing classified diagnostic for inline fallback")
 				}
+				event, reason = "trajectory_breaker_open", "items_insert_failed"
+			}
+			lines := logEvents(t, out, event)
+			if len(lines) != 1 || lines[0]["reason"] != reason {
+				t.Fatalf("missing gate reason for %s", event)
+			}
+			if _, ok := lines[0]["err"]; ok {
+				t.Errorf("unexpected error field on %s", event)
 			}
 		})
 	}

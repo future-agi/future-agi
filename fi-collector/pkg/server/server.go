@@ -727,8 +727,8 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 // auth.ProjectNameHeader).
 //
 // Success is HTTP 200 with an ExportTraceServiceResponse in the request's
-// media type. It reports permanent drops in partial_success even when no
-// rows remain to store.
+// media type. Partial success counts permanent drops even when no rows remain,
+// and reports redaction work-limit masks without rejecting the affected spans.
 func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ingestContext(r.Context())
 	defer cancel()
@@ -878,22 +878,25 @@ func writeExportResponse(w http.ResponseWriter, ct string, resp ptraceotlp.Expor
 }
 
 // acceptedExportResponse commits the final attempt's PII counts and reports
-// all permanent drops, whether rows were enqueued or nothing remained.
+// all permanent drops and work-limit masks. A masked value is not a rejected span.
 func (s *Server) acceptedExportResponse(p *preparedExport) ptraceotlp.ExportResponse {
-	s.recordPIIOutcome(p.pii)
 	resp := ptraceotlp.NewExportResponse()
 	if n := p.routed.DroppedSpans(); n > 0 {
-		addRejectedSpans(resp, int64(n), "simulation routing dropped "+strconv.Itoa(n)+" spans: "+p.routed.Summary())
+		addPartialSuccess(resp, int64(n), "simulation routing dropped "+strconv.Itoa(n)+" spans: "+p.routed.Summary())
 	}
-	addRejectedSpans(resp, p.rejectedSpans, "spans rejected: project could not be resolved after a permanent value constraint failure")
-	addRejectedSpans(resp, p.pii.rejectedSpans, piiPartialMessage)
+	if p.rejectedSpans > 0 {
+		addPartialSuccess(resp, p.rejectedSpans, "spans rejected: project could not be resolved after a permanent value constraint failure")
+	}
+	if p.pii.rejectedSpans > 0 {
+		addPartialSuccess(resp, p.pii.rejectedSpans, piiPartialMessage)
+	}
+	if s.recordPIIOutcome(p.pii) {
+		addPartialSuccess(resp, 0, piiWorkLimitNotice)
+	}
 	return resp
 }
 
-func addRejectedSpans(resp ptraceotlp.ExportResponse, rejected int64, message string) {
-	if rejected <= 0 {
-		return
-	}
+func addPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64, message string) {
 	partial := resp.PartialSuccess()
 	partial.SetRejectedSpans(partial.RejectedSpans() + rejected)
 	if prev := partial.ErrorMessage(); prev != "" {

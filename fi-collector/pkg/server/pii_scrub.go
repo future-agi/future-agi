@@ -60,6 +60,7 @@ const (
 	piiNoProject       = "none"
 	piiProjectIDAttr   = "fi.project_id"
 	piiPartialMessage  = "spans rejected: the PII redaction setting of their project could not be read, or the project no longer exists; nothing of them was stored"
+	piiWorkLimitNotice = "some values were stored as unscannable because the request exceeded the redaction work limit"
 )
 
 const piiSettingsRetrySeconds = 5
@@ -139,7 +140,7 @@ func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
 
 // scrubPII runs after routing and stamping, before the final price. A panic or
 // error in the walk refuses the entire attempt; none of its pdata may be used.
-func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces) (out piiOutcome, err error) {
+func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces, budget *piiscrub.RequestBudget) (out piiOutcome, err error) {
 	if s.pii.cfg.Mode != PIIScrubEnforce || result == nil || td.ResourceSpans().Len() == 0 {
 		return piiOutcome{}, nil
 	}
@@ -192,7 +193,7 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 		return piiOutcome{}, rejectPIIUnresolved
 	}
 	if walk {
-		if err := s.applyPII(td, actions, &out); err != nil {
+		if err := s.applyPII(td, actions, &out, budget); err != nil {
 			s.recordPIIWalkFailure()
 			return piiOutcome{}, rejectPIIScrub
 		}
@@ -200,13 +201,21 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 	return out, nil
 }
 
-func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *piiOutcome) error {
+func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *piiOutcome, budget *piiscrub.RequestBudget) error {
 	walk := s.pii.walk
 	if walk == nil {
 		walk = piiscrub.ScrubResourceSpansWithStats
 	}
-	var budget piiscrub.RequestBudget
-	caches := make(map[string]*piiscrub.Cache)
+	// Only distinct projects whose content will be scanned need a share.
+	// Several ResourceSpans for one project reuse both its cache and its share.
+	redacting := 0
+	for _, action := range actions {
+		if action == piiRedact || action == piiStaleRedact {
+			redacting++
+		}
+	}
+	budget.ReserveProjects(redacting)
+	caches := make(map[string]*piiscrub.Cache, redacting)
 	var walkErr error
 	td.ResourceSpans().RemoveIf(func(rs ptrace.ResourceSpans) bool {
 		if walkErr != nil {
@@ -224,7 +233,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		}
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewCacheWithBudget(&budget)
+			c = piiscrub.NewCacheWithBudget(budget)
 			caches[id] = c
 		}
 		st, err := walk(rs, c)
@@ -237,7 +246,16 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		d.UnscannableValues += int64(st.Unscannable)
 		return false
 	})
-	return walkErr
+	if walkErr != nil {
+		return walkErr
+	}
+	// Cache counts are cumulative across this project's resource groups.
+	for id, c := range caches {
+		d := out.project(id)
+		d.BudgetMasks = int64(c.MaskedByBudget())
+		d.ValueCapMasks = int64(c.MaskedByCap())
+	}
+	return nil
 }
 
 func piiProjectID(rs ptrace.ResourceSpans) string {
@@ -280,10 +298,13 @@ type PIIScrubStats struct {
 }
 
 // PIIScrubProjectStats counts spans, values, project decisions and refusals.
+// BudgetMasks and ValueCapMasks are disjoint subsets of UnscannableValues.
 type PIIScrubProjectStats struct {
 	ScrubbedSpans     int64 `json:"scrubbed_spans"`
 	DroppedSpans      int64 `json:"dropped_spans"`
 	UnscannableValues int64 `json:"unscannable_values"`
+	BudgetMasks       int64 `json:"budget_masks"`
+	ValueCapMasks     int64 `json:"value_cap_masks"`
 	StaleRedacts      int64 `json:"stale_redacts"`
 	GracePasses       int64 `json:"grace_passes"`
 	Refusals          int64 `json:"refusals"`
@@ -293,6 +314,8 @@ func (p *PIIScrubProjectStats) add(d *PIIScrubProjectStats) {
 	p.ScrubbedSpans += d.ScrubbedSpans
 	p.DroppedSpans += d.DroppedSpans
 	p.UnscannableValues += d.UnscannableValues
+	p.BudgetMasks += d.BudgetMasks
+	p.ValueCapMasks += d.ValueCapMasks
 	p.StaleRedacts += d.StaleRedacts
 	p.GracePasses += d.GracePasses
 }
@@ -323,18 +346,30 @@ func (p *piiStats) projectLocked(id string) *PIIScrubProjectStats {
 }
 
 // recordPIIOutcome publishes a final accepted attempt, including permanent
-// drops when no resources remain to enqueue.
-func (s *Server) recordPIIOutcome(o piiOutcome) {
+// drops when no resources remain to enqueue. It reports whether to warn the
+// sender about work-limit masks; log sampling never suppresses the response.
+func (s *Server) recordPIIOutcome(o piiOutcome) bool {
 	if len(o.projects) == 0 {
-		return
+		return false
 	}
+	var budget, valueCap int64
 	p := &s.pii.stats
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	for id, d := range o.projects {
 		p.projectLocked(id).add(d)
 		p.totals.add(d)
+		budget += d.BudgetMasks
+		valueCap += d.ValueCapMasks
 	}
+	p.mu.Unlock()
+	if budget == 0 && valueCap == 0 {
+		return false
+	}
+	const event = "pii_redaction_work_limit"
+	if s.log != nil && s.refusalLog.Allow(event, time.Now()) {
+		s.log.Warn(piiWorkLimitNotice, "event", event, "budget_masks", budget, "value_cap_masks", valueCap)
+	}
+	return true
 }
 
 func (s *Server) recordPIIRefusal(actions map[string]piiAction) {

@@ -66,6 +66,7 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
+	"golang.org/x/sys/unix"
 )
 
 // Config is what the operator supplies via YAML or env. Field tags map to
@@ -90,6 +91,8 @@ type Config struct {
 	// because our own batching is the primary backpressure mechanism — see
 	// PLAN_V2_NO_CDC.md §3.4. Operators can flip on for emergency relief.
 	AsyncInsert bool `yaml:"async_insert"`
+	// Logger receives startup permission warnings and write diagnostics. Nil uses slog.Default().
+	Logger *slog.Logger `yaml:"-"`
 }
 
 // Stats tracks lifetime numbers a sidecar metrics exporter can scrape. We
@@ -258,9 +261,9 @@ func (w *Writer) SetMaxConcurrentInserts(n int) {
 	}
 }
 
-// New constructs a Writer and validates the config. The file path of the
-// dead-letter sink is created (parent dir mkdir-p'd) but the file itself
-// opens lazily on first failed batch so happy-path runs leave no artifacts.
+// New constructs a Writer and validates the config. It prepares the dead-letter
+// directory and restricts permissions on existing sinks. The sink files are
+// created lazily on the first failed batch.
 func New(cfg Config) (*Writer, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("chwriter: URL is required")
@@ -291,8 +294,6 @@ func New(cfg Config) (*Writer, error) {
 	if cfg.DeadLetterFile == "" {
 		cfg.DeadLetterFile = "/var/lib/fi-collector/dead_letter.jsonl"
 	}
-	// Restrict directories we create; an existing parent can be shared and
-	// remains under the operator's permission policy.
 	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o700); err != nil {
 		return nil, fmt.Errorf("chwriter: prepare dead-letter dir: %w", err)
 	}
@@ -308,13 +309,64 @@ func New(cfg Config) (*Writer, error) {
 		q += "&async_insert=0"
 	}
 
-	return &Writer{
+	w := &Writer{
 		cfg:       cfg,
+		log:       cfg.Logger,
 		client:    &http.Client{Timeout: cfg.RequestTimeout},
 		url:       cfg.URL + q,
 		strictURL: cfg.URL + q + "&input_format_skip_unknown_fields=0",
 		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
-	}, nil
+	}
+	w.restrictDeadLetterModes()
+	return w, nil
+}
+
+// MkdirAll and OpenFile don't change pre-existing modes. Restrict the owned
+// directory and the two named sinks on upgrade, without following symlinks at
+// those entries, scanning the volume, or creating either sink early.
+func (w *Writer) restrictDeadLetterModes() {
+	dir := filepath.Dir(w.cfg.DeadLetterFile)
+	dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		w.logger().Warn("chwriter: could not open dead-letter directory to restrict permissions")
+		return
+	}
+	defer unix.Close(dfd)
+
+	// A bare filename, filesystem root, or shared temp directory doesn't
+	// designate a collector data directory.
+	if dir != "." && dir != ".." && dir != "/" && dir != filepath.Clean(os.TempDir()) {
+		if err := restrictOwnedMode(dfd, unix.S_IFDIR, 0o700); err != nil {
+			w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+		}
+	}
+	for _, path := range []string{w.cfg.DeadLetterFile, w.curatedDeadLetterFile()} {
+		fd, err := unix.Openat(dfd, filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) {
+			continue // still opened lazily on the first failed insert
+		}
+		if err == nil {
+			err = restrictOwnedMode(fd, unix.S_IFREG, 0o600)
+			unix.Close(fd)
+		}
+		if err != nil {
+			w.logger().Warn("chwriter: could not restrict existing dead-letter file permissions")
+		}
+	}
+}
+
+// Check the same inode we chmod. Even a privileged collector must leave
+// foreign owners, sticky shared directories and multiply-linked files alone.
+func restrictOwnedMode(fd int, kind, mode uint32) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if int(st.Uid) != os.Geteuid() || uint32(st.Mode)&unix.S_IFMT != kind ||
+		(kind == unix.S_IFDIR && st.Mode&unix.S_ISVTX != 0) || (kind == unix.S_IFREG && st.Nlink != 1) {
+		return os.ErrPermission
+	}
+	return unix.Fchmod(fd, mode)
 }
 
 // Insert serialises `rows` to JSONEachRow request bodies (one, or several of
@@ -1270,8 +1322,7 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 		// losing dead-letter rows would be worse than a looser mode, so the
 		// write goes ahead and the operator is told.
 		if err := f.Chmod(0o600); err != nil {
-			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway",
-				"path", path, "error_class", fmt.Sprintf("%T", err))
+			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway")
 		}
 		*dl = f
 	}

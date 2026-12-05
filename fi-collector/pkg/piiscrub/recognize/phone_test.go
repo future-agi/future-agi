@@ -1,6 +1,21 @@
 package recognize
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+// Check the streaming collector against the unbudgeted recognizer, including
+// range offsets, other-entity precedence and extension coverage.
+func checkPhoneCollectors(t *testing.T, text string, other []Finding) []Finding {
+	t.Helper()
+	want := findPhones(text, append([]Finding(nil), other...))
+	got, ok := collectPhones(text, append([]Finding(nil), other...), func() bool { return true })
+	if !ok || !reflect.DeepEqual(sortedFindings(got), sortedFindings(want)) {
+		t.Fatal("streaming and unbudgeted phone findings differ")
+	}
+	return got
+}
 
 // Regional examples exercise shapes, not number allocation. UK and FE are the
 // reference's region arguments, not substitutions of ISO country codes. Its
@@ -20,7 +35,7 @@ func TestPhoneRegionShapes(t *testing.T) {
 			const prefix = "☎ "
 			text := prefix + tc.number + "."
 			want := Finding{Entity: EntityPhone, Start: len(prefix), End: len(text) - 1, Score: 0.4}
-			if got := findPhones(text, nil); len(got) != 1 || got[0] != want {
+			if got := checkPhoneCollectors(t, text, nil); len(got) != 1 || got[0] != want {
 				t.Fatal("expected one complete phone finding at the base score")
 			}
 		})
@@ -59,7 +74,7 @@ func TestPhoneExtensionsAndBounds(t *testing.T) {
 		{"long identifier between numbers", "2125550123/2026120507001234/2125550124", "<PHONE_NUMBER>/2026120507001234/<PHONE_NUMBER>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Anonymize(tc.text, findPhones(tc.text, nil)); got != tc.want {
+			if got := Anonymize(tc.text, checkPhoneCollectors(t, tc.text, nil)); got != tc.want {
 				t.Fatal("unexpected phone replacement")
 			}
 		})
@@ -81,7 +96,7 @@ func TestPhoneOtherEntityPriority(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := Finding{Entity: EntitySSN, Start: tc.start, End: tc.end, Score: 0.05}
-			if got := Anonymize(text, findPhones(text, []Finding{f})); got != tc.want {
+			if got := Anonymize(text, checkPhoneCollectors(t, text, []Finding{f})); got != tc.want {
 				t.Fatal("overlap did not preserve both the other entity and the remaining phone range")
 			}
 		})
@@ -97,7 +112,8 @@ func TestPhoneOtherEntityPriority(t *testing.T) {
 		{"ssn then phone", "900-43-2378/2125550123", "<SSN><PHONE_NUMBER>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := scrub(tc.text); got != tc.want {
+			got, reason := new(FindingBudget).Redact(tc.text)
+			if reason != WithinLimits || got != tc.want || scrub(tc.text) != got {
 				t.Fatal("unexpected adjacent or overlapping entity replacement")
 			}
 		})

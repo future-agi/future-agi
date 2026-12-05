@@ -3,6 +3,8 @@ package piiscrub
 import (
 	"strings"
 	"testing"
+
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 )
 
 func TestScanTextEmpty(t *testing.T) {
@@ -44,11 +46,10 @@ func TestScanTextLengthCap(t *testing.T) {
 			}
 		}
 		text := strings.Repeat(filler, ScanTextMaxRunes+1)
-		if got, _ := (*Cache)(nil).ScanText(text, true); got != UnscannableValue {
-			t.Errorf("%d runes of %q: strict ScanText = %.40q, want UnscannableValue", ScanTextMaxRunes+1, filler, got)
-		}
-		if got, _ := (*Cache)(nil).ScanText(text, false); got != text {
-			t.Errorf("%d runes of %q: best-effort ScanText changed the text", ScanTextMaxRunes+1, filler)
+		for _, strict := range []bool{true, false} {
+			if got, _ := (*Cache)(nil).ScanText(text, strict); got != UnscannableValue {
+				t.Errorf("over-length text was not masked (strict=%t)", strict)
+			}
 		}
 	}
 }
@@ -79,6 +80,55 @@ func TestScanTextCache(t *testing.T) {
 	var zero Cache
 	if got, _ := zero.ScanText("abc", true); got != "scanned" {
 		t.Errorf("zero Cache: ScanText = %q", got)
+	}
+}
+
+func TestScanTextCacheAfterExhaustion(t *testing.T) {
+	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings)) // one reserved unit
+	check := func(in, want string, strict bool) {
+		t.Helper()
+		if got, err := c.ScanText(in, strict); err != nil || got != want {
+			t.Fatal("incorrect cached result or work-limit refusal")
+		}
+	}
+	check("clean", "clean", true)
+	check("\xff", UnscannableValue, true)
+	check("one@example.com", "<EMAIL_ADDRESS>", true)
+	check("two@example.com", UnscannableValue, true)
+	check("two@example.com", UnscannableValue, true) // request-budget refusals are not cached
+	check("two@example.com", UnscannableValue, false)
+	check("another clean leaf", "another clean leaf", true)
+	check("clean", "clean", true)
+	check("\xff", UnscannableValue, true)
+	check("one@example.com", "<EMAIL_ADDRESS>", true)
+	if len(c.results) != 4 || c.MaskedByBudget() != 3 || c.MaskedByCap() != 0 {
+		t.Fatal("cache hits, clean misses and work refusals must be accounted separately")
+	}
+}
+
+func TestScanTextReusesValueCapMarker(t *testing.T) {
+	// Two per-value allowances. Revalidating even one duplicate would leave
+	// no budget for the contact details in the next leaf.
+	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings / 20_000))
+	s := strings.Repeat("::,", 10_001)
+	checkCap := func(strict bool) {
+		t.Helper()
+		if got, err := c.ScanText(s, strict); err != nil || got != UnscannableValue {
+			t.Fatal("per-value refusal did not mask the whole leaf")
+		}
+	}
+	checkCap(false)
+	checkCap(true)
+	checkCap(false)
+	if got, err := c.ScanText("contact qa@example.org or call 2025550142", true); err != nil || got != "contact <EMAIL_ADDRESS> or call <PHONE_NUMBER>" {
+		t.Fatal("repeated cap refusal spent the budget needed for another leaf")
+	}
+	if got, err := c.ScanText(strings.Repeat("::,", 10_000), true); err != nil || got != UnscannableValue {
+		t.Fatal("the initial capped scan must still charge the candidates it admitted")
+	}
+	checkCap(true) // cached reason survives request exhaustion
+	if c.MaskedByCap() != 4 || c.MaskedByBudget() != 1 {
+		t.Fatal("work-limit counts must reflect masked occurrences, not cache misses")
 	}
 }
 

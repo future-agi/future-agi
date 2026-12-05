@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -35,7 +36,10 @@ func runScrubCases(t *testing.T, cases []scrubCase) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := scrub(c.in); got != c.want {
-				t.Errorf("scrub(%q) = %q, want %q", c.in, got, c.want)
+				t.Fatal("unexpected analysis or anonymization")
+			}
+			if got, reason := new(FindingBudget).Redact(c.in); got != c.want || reason != WithinLimits {
+				t.Fatal("bounded scan differs from expected anonymization")
 			}
 		})
 	}
@@ -143,6 +147,64 @@ func TestAnalyzeOffsetsAreBytes(t *testing.T) {
 	want := []Finding{{Entity: EntityEmail, Start: 9, End: 25, Score: 1}}
 	if got := Analyze(text); !reflect.DeepEqual(got, want) {
 		t.Errorf("Analyze = %v, want %v", got, want)
+	}
+}
+
+func TestCandidateCollectionStopsAtLimit(t *testing.T) {
+	// Count candidate visits at the collection boundary, not output tokens
+	// after de-duplication. One overflow probe is needed for an inclusive cap.
+	for _, tc := range []struct {
+		name, field string
+		limit       int
+	}{
+		{"literal", "::,", maxValueFindings},
+		{"email", "a@example.com,", 8},
+		{"invalid domain", "a@example.invalid,", 8},
+		{"phone", "5550123,", 8},
+		{"crypto shape", "1" + strings.Repeat("z", 26) + ",", 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			visits := 0
+			found, ok := collectCandidates(strings.Repeat(tc.field, 8*tc.limit), func() bool {
+				visits++
+				return visits <= tc.limit
+			})
+			if ok || found != nil || visits != tc.limit+1 {
+				t.Fatalf("did not stop and discard partial scan at cap: %d visits", visits)
+			}
+		})
+	}
+}
+
+func TestDoubleColonUsesOneCandidateWhenCovered(t *testing.T) {
+	const n = maxValueFindings/2 + 1
+	var b FindingBudget
+	out, reason := b.Redact(strings.Repeat("std::vector,", n))
+	if reason != WithinLimits || b.used != n || out != strings.Repeat("std<IP_ADDRESS>vector,", n) {
+		t.Fatal("a literal already covered by the IPv6 recognizer must not be admitted twice")
+	}
+}
+
+func TestProjectSharesProtectLaterProjects(t *testing.T) {
+	const projects = 3
+	r := NewRequestBudget(projects)
+	for i := range projects {
+		p := r.Project()
+		n := MaxRequestFindings / projects
+		if i == 0 {
+			n += MaxRequestFindings % projects
+		}
+		for range n {
+			if p.admit(0) != WithinLimits {
+				t.Fatalf("project %d lost its reserved share", i)
+			}
+		}
+		if p.admit(0) != RequestLimit {
+			t.Fatalf("project %d exceeded its share and the common pool", i)
+		}
+	}
+	if r.Project().admit(0) != RequestLimit {
+		t.Fatal("an extra cache must not create new budget")
 	}
 }
 

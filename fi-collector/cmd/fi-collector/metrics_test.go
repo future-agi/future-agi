@@ -29,20 +29,20 @@ type parsedMetric struct {
 }
 
 // parseExposition reads the subset of the Prometheus text format /metrics
-// writes: per series a HELP line, the TYPE line for the same name, and one
-// unlabelled sample, in that order, each line ending in a line feed.
+// writes for process totals: HELP and TYPE per family, then its samples.
+// Only the mask counter may use labels, drawn from its three fixed reasons.
 func parseExposition(t *testing.T, text string) (map[string]parsedMetric, []string) {
 	t.Helper()
 	if !strings.HasSuffix(text, "\n") {
 		t.Fatalf("exposition does not end in a line feed: %q", text)
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines)%3 != 0 {
-		t.Fatalf("%d lines, want HELP, TYPE and sample per series:\n%s", len(lines), text)
-	}
 	metrics := map[string]parsedMetric{}
 	var order []string
-	for i := 0; i < len(lines); i += 3 {
+	for i := 0; i < len(lines); {
+		if i+2 >= len(lines) {
+			t.Fatalf("incomplete metric family at line %d", i+1)
+		}
 		rest, ok := strings.CutPrefix(lines[i], "# HELP ")
 		if !ok {
 			t.Fatalf("line %d is not a HELP line: %q", i+1, lines[i])
@@ -58,19 +58,30 @@ func parseExposition(t *testing.T, text string) (map[string]parsedMetric, []stri
 		if (kind == "counter") != strings.HasSuffix(name, "_total") {
 			t.Fatalf("%s: a counter name, and only a counter name, ends in _total (TYPE %s)", name, kind)
 		}
-		sample, raw, ok := strings.Cut(lines[i+2], " ")
-		if !ok || sample != name || strings.ContainsAny(lines[i+2], "{}") || strings.Contains(raw, " ") {
-			t.Fatalf("line %d: want one unlabelled %s sample, got %q", i+3, name, lines[i+2])
+		i += 2
+		labels := []string{""}
+		if name == "fi_collector_pii_masked_values_total" {
+			labels = []string{`{reason="budget"}`, `{reason="value_cap"}`, `{reason="other"}`}
 		}
-		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil {
-			t.Fatalf("line %d: sample value %q: %v", i+3, raw, err)
+		for _, label := range labels {
+			if i == len(lines) {
+				t.Fatalf("missing sample for %s", name)
+			}
+			sample, raw, ok := strings.Cut(lines[i], " ")
+			if !ok || sample != name+label {
+				t.Fatalf("line %d: expected %s%s", i+1, name, label)
+			}
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				t.Fatalf("line %d: invalid sample value", i+1)
+			}
+			if _, dup := metrics[sample]; dup {
+				t.Fatalf("%s is written twice", sample)
+			}
+			metrics[sample] = parsedMetric{kind: kind, help: help, value: value}
+			order = append(order, sample)
+			i++
 		}
-		if _, dup := metrics[name]; dup {
-			t.Fatalf("%s is written twice", name)
-		}
-		metrics[name] = parsedMetric{kind: kind, help: help, value: value}
-		order = append(order, name)
 	}
 	return metrics, order
 }
@@ -188,6 +199,8 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
 		"fi_collector_writer_curated_rows_lost_total", "fi_collector_pii_scrubbed_spans_total",
 		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_unscannable_values_total",
+		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
+		`fi_collector_pii_masked_values_total{reason="other"}`,
 		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
 		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
@@ -368,15 +381,20 @@ func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]serv
 func TestMetricsReportPIITotals(t *testing.T) {
 	stub := piiMetricsStub{stats: server.PIIScrubStats{
 		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2,
-			UnscannableValues: 3, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
+			UnscannableValues: 13, BudgetMasks: 7, ValueCapMasks: 2, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
 		NeverReadRefusals: 7,
 	}}
 	rec := httptest.NewRecorder()
 	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics, _ := parseExposition(t, rec.Body.String())
-	for i, name := range []string{"scrubbed_spans", "dropped_spans", "unscannable_values", "refusals", "stale_redacts", "grace_passes", "never_read_refusals"} {
-		if got := metrics["fi_collector_pii_"+name+"_total"]; got.kind != "counter" || got.value != float64(i+1) {
-			t.Errorf("%s = %+v, want counter %d", name, got, i+1)
+	for sample, want := range map[string]float64{
+		"scrubbed_spans_total": 1, "dropped_spans_total": 2, "unscannable_values_total": 13,
+		"refusals_total": 4, "stale_redacts_total": 5, "grace_passes_total": 6, "never_read_refusals_total": 7,
+		`masked_values_total{reason="budget"}`: 7, `masked_values_total{reason="value_cap"}`: 2,
+		`masked_values_total{reason="other"}`: 4,
+	} {
+		if got := metrics["fi_collector_pii_"+sample]; got.kind != "counter" || got.value != want {
+			t.Errorf("%s = %+v, want counter %v", sample, got, want)
 		}
 	}
 }

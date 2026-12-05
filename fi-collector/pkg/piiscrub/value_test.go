@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
@@ -15,8 +16,6 @@ type valueTestScanner struct {
 	scan  func(string) string
 	calls map[string]int
 }
-
-func (*valueTestScanner) maskIfExhausted() bool { return false }
 
 func (s *valueTestScanner) ScanText(text string, strict bool) (string, error) {
 	if !strict {
@@ -51,8 +50,6 @@ func newValueTestScanner() *valueTestScanner {
 
 // valueTestErrScanner fails every scan.
 type valueTestErrScanner struct{}
-
-func (valueTestErrScanner) maskIfExhausted() bool { return false }
 
 func (valueTestErrScanner) ScanText(string, bool) (string, error) {
 	return "", errors.New("scan failed")
@@ -741,6 +738,32 @@ func TestScrubValueFailureMasksOnlyThatValue(t *testing.T) {
 	valueScrubOne(failing, valueTestErrScanner{})
 	if failing.Str() != UnscannableValue {
 		t.Errorf("a scan error must mask the value, got %q", failing.Str())
+	}
+}
+
+func TestScrubValueBudgetExhaustedInsideJSON(t *testing.T) {
+	// Two units in this project's reserved share. Exhaust them inside an
+	// embedded document, then revisit a cached token and a new clean leaf.
+	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings / 2))
+	v := pcommon.NewValueStr(`{"turns":["one@example.com","{\"pair\":[\"two@example.com\",\"three\\u0040example.com\"]}","one@example.com","all clear"]}`)
+	want := `{"turns": ["<EMAIL_ADDRESS>", "{\"pair\": [\"<EMAIL_ADDRESS>\", \"` + UnscannableValue + `\"]}", "<EMAIL_ADDRESS>", "all clear"]}`
+	if masked := valueScrubOne(v, c); masked != 1 || v.Str() != want || c.MaskedByBudget() != 1 || c.MaskedByCap() != 0 {
+		t.Fatal("embedded document lost a safe leaf, retained a refused leaf, or miscounted a work mask")
+	}
+}
+
+func TestValueWholeRefusalCollapsesDiscardedWorkMasks(t *testing.T) {
+	c := NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings))
+	v := pcommon.NewValueSlice()
+	for _, s := range []string{"one@example.com", "two@example.com", "three@example.com"} {
+		v.Slice().AppendEmpty().SetStr(s)
+	}
+	deep := v.Slice()
+	for range valueMaxDepth {
+		deep = deep.AppendEmpty().SetEmptySlice()
+	}
+	if n := valueScrubOne(v, c); n != 1 || v.Type() != pcommon.ValueTypeStr || v.Str() != UnscannableValue || c.MaskedByBudget() != n {
+		t.Fatal("discarded leaves must count as one visible mask, without losing the work-limit signal")
 	}
 }
 

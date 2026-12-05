@@ -270,8 +270,19 @@ func TestAnonymizeFindingWork(t *testing.T) {
 		if out != strings.Repeat("<IP_ADDRESS>,", n) {
 			t.Fatalf("incomplete replacement at %d findings", n)
 		}
-		if bound := n * (8 + 3*bits.Len(uint(n))); work < n || work > bound {
-			t.Errorf("%d findings took %d visits/comparisons, want [%d,%d]", n, work, n, bound)
+		bound := n * (8 + 3*bits.Len(uint(n)))
+		if work < n || work > bound {
+			t.Errorf("%d disjoint findings took %d visits/comparisons, want [%d,%d]", n, work, n, bound)
+		}
+		// Same permutation, but now every interval intersects all the
+		// others. This catches pairwise work on conflicts specifically.
+		for i := range findings {
+			start := findings[i].Start / 2
+			findings[i].Start, findings[i].End = start, start+n
+		}
+		out, work = anonymize(text, findings)
+		if out != "<IP_ADDRESS>," || work < n || work > bound {
+			t.Errorf("incorrect covering or work for %d overlapping findings: %d visits/comparisons", n, work)
 		}
 	}
 }
@@ -282,42 +293,40 @@ func TestFindingBudgetLimits(t *testing.T) {
 	text := strings.Repeat(field, maxValueFindings)
 	want := strings.Repeat("<IP_ADDRESS>,", maxValueFindings)
 	var b FindingBudget
-	for i := 0; i < maxRequestFindings/maxValueFindings; i++ {
+	for i := 0; i < MaxRequestFindings/maxValueFindings; i++ {
 		suffix := strings.Repeat(" ", i)
-		if got, ok := b.Redact(text + suffix); !ok || got != want+suffix {
+		if got, reason := b.Redact(text + suffix); reason != WithinLimits || got != want+suffix {
 			t.Fatalf("value %d at the per-value limit was not fully scanned", i)
 		}
 	}
-	if b.used != maxRequestFindings || b.MaskedValues() != 0 {
-		t.Fatalf("incorrect accounting at request limit: used %d, masked %d", b.used, b.MaskedValues())
+	if b.used != MaxRequestFindings {
+		t.Fatalf("incorrect accounting at request limit: used %d", b.used)
 	}
-	for i, next := range []string{text, "plain", field} {
-		if got, ok := b.Redact(next); ok || got != UnscannableValue || b.MaskedValues() != i+1 {
-			t.Fatalf("value %d after request limit was not masked and counted", i)
-		}
+	if got, reason := b.Redact(text); reason != RequestLimit || got != UnscannableValue {
+		t.Fatal("new candidates after request limit were not refused")
 	}
 
 	var fresh FindingBudget
-	if got, ok := fresh.Redact(text + field); ok || got != UnscannableValue || fresh.MaskedValues() != 1 {
-		t.Fatal("value one over the per-value limit was not masked and counted")
+	if got, reason := fresh.Redact(text + field); reason != ValueLimit || got != UnscannableValue {
+		t.Fatal("value one over the per-value limit was not masked")
 	}
-	if fresh.used != maxValueFindings+1 {
+	if fresh.used != maxValueFindings {
 		t.Fatalf("refused scan charged %d findings", fresh.used)
 	}
-	if got, ok := fresh.Redact(field); !ok || got != "<IP_ADDRESS>," {
+	if got, reason := fresh.Redact(field); reason != WithinLimits || got != "<IP_ADDRESS>," {
 		t.Fatal("per-value refusal exhausted a fresh request")
 	}
 }
 
 func TestFindingBudgetInsufficientRemainder(t *testing.T) {
-	b := FindingBudget{used: maxRequestFindings - 2}
-	if _, ok := b.Redact("plain"); !ok || b.used != maxRequestFindings-1 {
-		t.Fatal("a scan without findings should cost one unit")
+	b := FindingBudget{used: MaxRequestFindings - 1}
+	if got, reason := b.Redact("plain"); reason != WithinLimits || got != "plain" || b.used != MaxRequestFindings-1 {
+		t.Fatal("a scan without candidates should cost no units")
 	}
-	if got, ok := b.Redact("::,::,"); ok || got != UnscannableValue || b.used != maxRequestFindings {
+	if got, reason := b.Redact("::,::,"); reason != RequestLimit || got != UnscannableValue || b.used != MaxRequestFindings {
 		t.Fatal("value crossing the request limit was not masked whole")
 	}
-	if got, ok := b.Redact("plain"); ok || got != UnscannableValue || b.MaskedValues() != 2 {
-		t.Fatal("request accepted work after an insufficient remainder")
+	if got, reason := b.Redact("still plain"); reason != WithinLimits || got != "still plain" || b.used != MaxRequestFindings {
+		t.Fatal("candidate-free value did not pass after exhaustion")
 	}
 }

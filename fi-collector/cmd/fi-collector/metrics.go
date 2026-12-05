@@ -91,6 +91,14 @@ func writePIIMetrics(w io.Writer, p server.PIIScrubStats) {
 	counter("scrubbed_spans", "Accepted spans scanned for redaction.", p.ScrubbedSpans)
 	counter("dropped_spans", "Spans reported through partial success for an unresolved project setting.", p.DroppedSpans)
 	counter("unscannable_values", "Values masked because they could not be scanned.", p.UnscannableValues)
+	const masks = "fi_collector_pii_masked_values_total"
+	_, _ = io.WriteString(w, "# HELP "+masks+" Unscannable values in accepted requests by reason.\n# TYPE "+masks+" counter\n")
+	sample := func(reason string, n int64) {
+		_, _ = io.WriteString(w, masks+`{reason="`+reason+`"} `+strconv.FormatInt(n, 10)+"\n")
+	}
+	sample("budget", p.BudgetMasks)
+	sample("value_cap", p.ValueCapMasks)
+	sample("other", p.UnscannableValues-p.BudgetMasks-p.ValueCapMasks)
 	counter("refusals", "Requests refused because of redaction or unresolved settings.", p.Refusals)
 	counter("stale_redacts", "Project decisions to redact because an off reading was too old.", p.StaleRedacts)
 	counter("grace_passes", "Project decisions to use a known off setting within the failed-read grace interval.", p.GracePasses)

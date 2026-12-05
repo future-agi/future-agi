@@ -6,7 +6,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 )
 
-// UnscannableValue replaces text that could not be scanned in strict mode.
+// UnscannableValue replaces text refused by a scan limit or strict scan failure.
 const UnscannableValue = recognize.UnscannableValue
 
 // ScanTextMaxRunes is the longest text, in code points, that ScanText scans.
@@ -21,35 +21,43 @@ type scanCacheKey struct {
 	strict bool
 }
 
-// RequestBudget is shared only among caches of the same request. Its zero
-// value is ready to use; MaskedValues reports a count without retaining text.
-type RequestBudget = recognize.FindingBudget
+// RequestBudget shares work, never results, among caches in one request.
+// The zero value provides one project share.
+type RequestBudget = recognize.RequestBudget
+
+// NewRequestBudget reserves equal shares for the distinct redacting projects.
+func NewRequestBudget(projects int) *RequestBudget {
+	return recognize.NewRequestBudget(projects)
+}
 
 // Cache holds the ScanText results of one batch for one project, so identical
 // text is scanned once. Never share a Cache across projects or requests. A
 // Cache is not safe for concurrent use. A nil *Cache scans without caching
 // and applies only the per-value limits.
 type Cache struct {
-	results map[scanCacheKey]string
-	budget  *RequestBudget
+	results  map[scanCacheKey]string
+	capped   map[string]struct{} // deterministic ValueLimit in either scan mode
+	budget   *recognize.FindingBudget
+	byBudget int
+	byCap    int
 }
 
 // NewCache returns an empty Cache with its own finding budget.
 func NewCache() *Cache {
-	return NewCacheWithBudget(new(RequestBudget))
+	return NewCacheWithBudget(nil)
 }
 
-// NewCacheWithBudget keeps cached text private to this cache while accounting
-// for work across project walks that belong to the same request.
+// NewCacheWithBudget takes one project's share. Reuse the returned Cache for
+// all resource groups of that project. A nil budget gives it the full cap.
 func NewCacheWithBudget(b *RequestBudget) *Cache {
-	return &Cache{results: make(map[scanCacheKey]string), budget: b}
+	return &Cache{results: make(map[scanCacheKey]string), budget: b.Project()}
 }
 
-// maskIfExhausted admits a selected value before cache lookup or traversal.
-// On refusal the caller must replace the value and stop processing it.
-func (c *Cache) maskIfExhausted() bool {
-	return c != nil && c.budget.MaskIfExhausted()
-}
+// MaskedByBudget counts values masked due to this project's request budget.
+func (c *Cache) MaskedByBudget() int { return c.byBudget }
+
+// MaskedByCap counts values masked due to the per-value candidate cap.
+func (c *Cache) MaskedByCap() int { return c.byCap }
 
 // Tests can replace the scan to inject failures.
 var scanRedact func(text string) string
@@ -57,53 +65,72 @@ var scanRedact func(text string) string
 // ScanText returns text with every detected entity replaced by its token, as
 // the backend's scrub_pii_in_string(text, strict=strict) does.
 //
-//   - When the request's finding budget is exhausted, remaining values become
-//     UnscannableValue, even on a cache hit. A value that exceeds the finding
-//     limits is never returned unscanned and its result is not cached.
-//   - Otherwise empty text is returned as is.
-//   - Text that is not valid UTF-8 (Python: UnicodeError) or longer than
-//     ScanTextMaxRunes code points (Python: spaCy E088) becomes
-//     UnscannableValue when strict, and is returned unchanged otherwise.
+//   - Cache hits reuse the scanned result, including after budget exhaustion.
+//     Empty and candidate-free text needs no finding budget. Any candidate
+//     beyond a finding limit masks the entire leaf. A per-value refusal is
+//     cached; a request-budget refusal depends on remaining work and is not.
+//   - Text longer than ScanTextMaxRunes code points (Python: spaCy E088)
+//     becomes UnscannableValue in either mode. Within that bound, invalid
+//     UTF-8 (Python: UnicodeError) is masked in strict mode only.
 //   - A panic inside the scan is recovered: strict gives UnscannableValue,
 //     best effort gives text unchanged. That result is not cached.
 //
 // The error is reserved and currently always nil. Neither the result of a
 // strict failure nor any log carries the text.
 func (c *Cache) ScanText(text string, strict bool) (string, error) {
-	if c.maskIfExhausted() {
-		return UnscannableValue, nil
-	}
 	if text == "" {
 		return text, nil
 	}
-	var budget *RequestBudget
+	var budget *recognize.FindingBudget
 	key := scanCacheKey{text: text, strict: strict}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
 		}
+		if _, ok := c.capped[text]; ok {
+			c.byCap++ // count masked occurrences, not scans
+			return UnscannableValue, nil
+		}
 		if c.budget == nil {
-			c.budget = new(RequestBudget)
+			c.budget = new(recognize.FindingBudget)
 		}
 		budget = c.budget
 	}
-	out, cacheable := scanTextOnce(text, strict, budget)
-	if c != nil && cacheable {
-		if c.results == nil {
-			c.results = make(map[scanCacheKey]string)
+	out, cacheable, limit := scanTextOnce(text, strict, budget)
+	if c != nil {
+		switch limit {
+		case recognize.RequestLimit:
+			c.byBudget++
+		case recognize.ValueLimit:
+			// Each distinct entry already consumed a full per-value allowance.
+			// Keep this small set rather than a reason field on every clean hit.
+			if c.capped == nil {
+				c.capped = make(map[string]struct{})
+			}
+			c.capped[text] = struct{}{}
+			c.byCap++
 		}
-		c.results[key] = out
+		if cacheable {
+			if c.results == nil {
+				c.results = make(map[scanCacheKey]string)
+			}
+			c.results[key] = out
+		}
 	}
 	return out, nil
 }
 
-// scanTextOnce scans text without caching failures or work refusals.
-func scanTextOnce(text string, strict bool, budget *RequestBudget) (out string, cacheable bool) {
-	if !utf8.ValidString(text) || scanTooLong(text) {
+// scanTextOnce reports whether the result belongs in the mode-specific cache.
+// ScanText handles the mode-independent per-value limit separately.
+func scanTextOnce(text string, strict bool, budget *recognize.FindingBudget) (out string, cacheable bool, limit recognize.Limit) {
+	if scanTooLong(text) {
+		return UnscannableValue, true, recognize.WithinLimits
+	}
+	if !utf8.ValidString(text) {
 		if strict {
-			return UnscannableValue, true
+			return UnscannableValue, true, recognize.WithinLimits
 		}
-		return text, true
+		return text, true, recognize.WithinLimits
 	}
 	defer func() {
 		if recover() != nil {
@@ -116,9 +143,10 @@ func scanTextOnce(text string, strict bool, budget *RequestBudget) (out string, 
 		}
 	}()
 	if scanRedact != nil {
-		return scanRedact(text), true
+		return scanRedact(text), true, recognize.WithinLimits
 	}
-	return budget.Redact(text)
+	out, limit = budget.Redact(text)
+	return out, limit == recognize.WithinLimits, limit
 }
 
 // scanTooLong reports whether text has more than ScanTextMaxRunes code points.

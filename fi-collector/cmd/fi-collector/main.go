@@ -89,12 +89,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	cfg.Writer.Logger = log
 	writer, err := chwriter.New(cfg.Writer)
 	if err != nil {
 		log.Error("chwriter init failed", "err", err)
 		os.Exit(1)
 	}
-	writer.SetLogger(log)
 	defer writer.Close()
 
 	authEnabled := cfg.Auth.IsEnabled()

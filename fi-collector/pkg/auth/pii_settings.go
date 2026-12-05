@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,10 @@ const (
 	// piiActiveWindow is how long a project id stays in the refresh set after
 	// it was last used.
 	piiActiveWindow = 10 * time.Minute
+
+	// maxDormantOff bounds the history of idle OFF settings past their grace
+	// period. Entries still eligible for a grace pass do not compete for it.
+	maxDormantOff = 4096
 
 	// piiReadTimeout bounds the synchronous read that readers wait on.
 	piiReadTimeout = 2 * time.Second
@@ -102,6 +107,7 @@ type piiSetting struct {
 	readAt   time.Time // start of last successful statement; zero: never read
 	failedAt time.Time // start of latest failed refresh, never used to measure grace
 	lastUsed time.Time
+	dormant  *list.Element // position in the store's past-grace OFF history, if any
 }
 
 // needsRead reports whether the entry has no reading that is fresh at now. A
@@ -142,7 +148,8 @@ func (s piiSetting) reading(now time.Time, maxAge time.Duration) PIIReading {
 type piiStore struct {
 	mu         sync.Mutex
 	m          map[string]*piiSetting
-	refreshSet map[string]struct{} // excludes dormant opt-ins, which stay in m
+	sweepSet   map[string]struct{} // active projects and idle OFF entries still within grace
+	dormantOff list.List           // idle OFF ids past grace, oldest admission first
 	flights    map[string]*piiFlight
 }
 
@@ -159,12 +166,15 @@ func (s *piiStore) entryLocked(id string) *piiSetting {
 	if !ok {
 		if s.m == nil {
 			s.m = make(map[string]*piiSetting)
-			s.refreshSet = make(map[string]struct{})
+			s.sweepSet = make(map[string]struct{})
 		}
 		e = &piiSetting{}
 		s.m[id] = e
+	} else if e.dormant != nil {
+		s.dormantOff.Remove(e.dormant)
+		e.dormant = nil
 	}
-	s.refreshSet[id] = struct{}{}
+	s.sweepSet[id] = struct{}{}
 	return e
 }
 
@@ -248,23 +258,34 @@ func (s *piiStore) get(id string) piiSetting {
 	return piiSetting{}
 }
 
-// active returns the recently used ids for refresh. An idle opt-in leaves
-// the refresh set, but its last successful reading still applies if the next
-// primary read fails. Only a newer primary answer can clear that opt-in.
-func (s *piiStore) active(now time.Time) []string {
+// active returns only recently used ids for refresh. An idle opt-in stays
+// known until a newer primary answer clears it. Keep an idle OFF through its
+// grace period, then retain a bounded history so a failed read on return can
+// still redact. If capacity displaces its history, require a new primary read.
+func (s *piiStore) active(now time.Time, grace time.Duration) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]string, 0, len(s.refreshSet))
-	for id := range s.refreshSet {
+	var ids []string
+	for id := range s.sweepSet {
 		e := s.m[id]
 		if now.Sub(e.lastUsed) < piiActiveWindow {
 			ids = append(ids, id)
 			continue
 		}
-		delete(s.refreshSet, id)
-		if !e.enabled {
+		switch {
+		case !e.known:
 			delete(s.m, id)
+		case !e.enabled:
+			if now.Sub(e.readAt) <= grace {
+				continue // revisit for eviction, but do not refresh
+			}
+			e.dormant = s.dormantOff.PushBack(id)
+			if s.dormantOff.Len() > maxDormantOff {
+				oldest := s.dormantOff.Remove(s.dormantOff.Front()).(string)
+				delete(s.m, oldest)
+			}
 		}
+		delete(s.sweepSet, id)
 	}
 	sort.Strings(ids)
 	return ids
@@ -507,7 +528,7 @@ func (a *Authenticator) WatchPIISettings(ctx context.Context) {
 // tick is skipped, and a setting that ages out meanwhile is read
 // synchronously by the next caller that needs it.
 func (a *Authenticator) refreshPIISettings(ctx context.Context) {
-	ids := a.pii.active(a.now())
+	ids := a.pii.active(a.now(), a.cfg.CacheTTL)
 	if len(ids) == 0 {
 		return
 	}

@@ -210,7 +210,8 @@ func piiAcceptedExport(t *testing.T, transport string, td ptrace.Traces, configu
 		s.pii.cfg = piiEnforce
 		configure(s)
 	})
-	ctx, cancel := context.WithTimeout(withKeys(t.Context()), 10*time.Second)
+	// Use the receiver's request deadline for large fixtures under -race.
+	ctx, cancel := ingestContext(withKeys(t.Context()))
 	defer cancel()
 	resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(td))
 	if err != nil {
@@ -908,7 +909,7 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	td := piiTracesWith(piiProjectIDAttr, piiOffProject)
 	var out piiOutcome
-	if err := s.applyPII(td, nil, &out); err != nil {
+	if err := s.applyPII(td, nil, &out, new(piiscrub.RequestBudget)); err != nil {
 		t.Fatal("walk failed")
 	}
 	if out.project(piiOffProject).ScrubbedSpans != 1 || strings.Contains(td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Status().Message(), piiSecret) {
@@ -916,58 +917,192 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 	}
 }
 
+func TestPIIFullSizeBenignBatch(t *testing.T) {
+	const spanCount, turns = 8192, 5
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr(piiProjectIDAttr, piiOnProject)
+	spans := rs.ScopeSpans().AppendEmpty().Spans()
+	spans.EnsureCapacity(spanCount)
+	// Each distinct review includes six namespace separators and two numeric
+	// log fields: 65,536 candidates even before ordinary contact details. The
+	// reference redacts these shapes; none should cause a whole-leaf refusal.
+	const rust = `use std::collections::HashMap;
+use std::sync::Mutex;
+
+pub struct Index {
+    partitions: Mutex<HashMap<String, String>>,
+}
+
+impl Index {
+    pub fn lookup(&self, key: &str) -> Option<String> {
+        let partitions = self.partitions.lock().expect("index lock poisoned");
+        partitions.get(key).cloned()
+    }
+
+    pub fn replace_if_present(&self, key: &str, value: String) -> bool {
+        let mut partitions = self.partitions.lock().expect("index lock poisoned");
+        match partitions.get_mut(key) {
+            Some(slot) => {
+                *slot = value;
+                true
+            }
+            None => false,
+        }
+    }
+}
+`
+	const cpp = `std::optional<std::string> lookup(const Index& index, const Key& key) {
+    auto it = index.find(key);
+    if (it == index.end()) return {};
+    return it->second;
+}
+
+bool replace_if_present(Index& index, const Key& key, const Value& replacement) {
+    // Do not insert a default entry on a miss. Readers distinguish a missing
+    // key from one that was explicitly assigned an empty value.
+    auto it = index.find(key);
+    if (it == index.end()) return false;
+    it->second = replacement;
+    return true;
+}
+`
+	turn := func(i, j int, redacted bool) string {
+		id := strconv.Itoa(i)
+		switch j {
+		case 0:
+			return "Review the indexing change for partition " + id + ". Check the missing-key case and summarize the test coverage."
+		case 1, 2:
+			source := rust
+			if j == 2 {
+				source = cpp
+			}
+			if redacted {
+				source = strings.ReplaceAll(source, "::", "<IP_ADDRESS>")
+			}
+			return "// partition " + id + "\n" + source
+		case 3:
+			read, elapsed := strconv.Itoa(16_000_000+i), strconv.Itoa(32_000_000+i)
+			if redacted {
+				read, elapsed = "<PHONE_NUMBER>", "<PHONE_NUMBER>"
+			}
+			return "partition=" + id + " operation=index bytes_read=" + read + " elapsed_ns=" + elapsed + " status=ok"
+		default:
+			return "The lookup returns an empty result for a missing key. Add a regression test before shipping partition " + id + "."
+		}
+	}
+	// Include a shared system prompt as well as the uncached review turns.
+	const instruction = "Check the implementation against the caller's contract and explain any changes needed. "
+	promptBytes := 1830
+	for j := range turns {
+		promptBytes -= len(turn(0, j, false))
+	}
+	prompt := strings.Repeat(instruction, promptBytes/len(instruction))
+	for i := range spanCount {
+		sp := spans.AppendEmpty()
+		sp.SetName("llm.call")
+		sp.SetSpanID(piiGoldenSpanID(i))
+		sp.SetTraceID(piiGoldenTraceID(i))
+		sp.Attributes().PutStr("prompt", prompt)
+		messages := sp.Attributes().PutEmptySlice("input.value")
+		for j := range turns {
+			text := turn(i, j, false)
+			if i%20 == 0 && j == 0 {
+				text += " contact qa@example.org or call 2025550142"
+			}
+			messages.AppendEmpty().SetStr(text)
+		}
+	}
+	body := piiBody(t, "application/x-protobuf", td)
+	if size := len(body); size < defaultMaxBodyBytes*9/10 || size > defaultMaxBodyBytes {
+		t.Fatalf("expected a near-limit protobuf request, got %d bytes", size)
+	}
+	// Exercise the receiver's real wire-shape and work admission checks, but
+	// keep the scrubbed pdata here to compare every leaf, not just counters.
+	s := New(Config{IngestBudgetMiB: 512}, nil, nil, NoopUsageEmitter{}, NoopMetering{})
+	held, rej := s.leaseWork(t.Context(), body, false)
+	if rej != nil {
+		t.Fatalf("fixture was not admitted: %s", rej.reason)
+	}
+	defer held.work.release()
+	defer held.rows.release()
+	var out piiOutcome
+	if err := s.applyPII(td, map[string]piiAction{piiOnProject: piiRedact}, &out, new(piiscrub.RequestBudget)); err != nil {
+		t.Fatal("walk failed")
+	}
+	if partial := s.acceptedExportResponse(&preparedExport{pii: out}).PartialSuccess(); partial.RejectedSpans() != 0 || partial.ErrorMessage() != "" {
+		t.Fatal("benign batch produced an export warning or rejection")
+	}
+	if st := out.project(piiOnProject); st.ScrubbedSpans != spanCount || st.UnscannableValues != 0 || st.BudgetMasks != 0 || st.ValueCapMasks != 0 {
+		t.Fatalf("unexpected full-batch counts: %+v", st)
+	}
+	for i := range spanCount {
+		attrs := spans.At(i).Attributes()
+		if p, ok := attrs.Get("prompt"); !ok || p.Str() != prompt {
+			t.Fatalf("span %d: clean prompt changed", i)
+		}
+		v, ok := attrs.Get("input.value")
+		if !ok || v.Type() != pcommon.ValueTypeSlice || v.Slice().Len() != turns {
+			t.Fatalf("span %d: message list changed shape", i)
+		}
+		for j := range turns {
+			want := turn(i, j, true)
+			if i%20 == 0 && j == 0 {
+				want += " contact <EMAIL_ADDRESS> or call <PHONE_NUMBER>"
+			}
+			if v.Slice().At(j).Str() != want {
+				t.Fatalf("span %d turn %d: expected text or contact token not retained", i, j)
+			}
+		}
+	}
+}
+
+const piiTestContact = "qa@example.org"
+
+// Append uncached texts with a known number of email candidates, each below
+// the per-value cap. Letter prefixes distinguish blocks without adding PII.
+func piiContactList(attrs pcommon.Map, count int) pcommon.Slice {
+	list := attrs.PutEmptySlice("message.turns")
+	for i := 0; count > 0; i++ {
+		n := min(count, 5000)
+		list.AppendEmpty().SetStr(string(rune('a'+i)) + ";" + strings.Repeat(piiTestContact+";", n))
+		count -= n
+	}
+	return list
+}
+
 func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
 	var s Server
 	td := ptrace.NewTraces()
-	addSpan := func(project string) ptrace.Span {
+	contacts := func(project string, n int) pcommon.Slice {
 		rs := td.ResourceSpans().AppendEmpty()
 		rs.Resource().Attributes().PutStr(piiProjectIDAttr, project)
-		return rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+		sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+		return piiContactList(sp.Attributes(), n)
 	}
-	// Each text has 10,000 candidates. Repeating one within a project is
-	// free, but the same texts in the second project require two new scans.
-	text := strings.Repeat("::,", 10_000)
-	want := strings.Repeat("<IP_ADDRESS>,", 10_000)
-	first := addSpan(piiOnProject)
-	first.Attributes().PutStr("input.value", text)
-	first.Status().SetMessage(text + " ")
-	repeated := addSpan(piiOnProject)
-	repeated.Status().SetMessage(text)
-	second := addSpan(piiOffProject)
-	second.Attributes().PutStr("input.value", text)
-	second.Status().SetMessage(text + " ")
-
-	last := addSpan(piiOnProject)
-	last.Status().SetMessage(text) // already in this project's cache
-	attrs := last.Attributes()
-	attrs.PutEmptyMap("input.value").PutBool("flag", true)
-	attrs.PutStr("output.value", "[1,2]")
-	attrs.PutStr("gen_ai.voice.from_number", "unknown")
-	attrs.PutStr("service.name", "worker")
-	actions := map[string]piiAction{piiOnProject: piiRedact, piiOffProject: piiRedact}
+	first := contacts(piiOnProject, recognize.MaxRequestFindings)
+	second := contacts(piiOffProject, recognize.MaxRequestFindings/2)
+	contacts(piiDeletedProject, 1)
+	actions := map[string]piiAction{piiOnProject: piiRedact, piiOffProject: piiStaleRedact, piiDeletedProject: piiDeleted}
 	var out piiOutcome
-	if err := s.applyPII(td, actions, &out); err != nil {
+	if err := s.applyPII(td, actions, &out, new(piiscrub.RequestBudget)); err != nil {
 		t.Fatal("walk failed")
 	}
-	for _, sp := range []ptrace.Span{first, second} {
-		v, ok := sp.Attributes().Get("input.value")
-		if !ok || v.Str() != want || sp.Status().Message() != want+" " {
-			t.Fatal("an admitted value was not fully scanned")
+	for i := range first.Len() {
+		want := piiscrub.UnscannableValue
+		if i < second.Len() {
+			want = string(rune('a'+i)) + ";" + strings.Repeat("<EMAIL_ADDRESS>;", 5000)
+			if second.At(i).Str() != want {
+				t.Fatal("later redacting project lost its reserved share")
+			}
+		}
+		if first.At(i).Str() != want {
+			t.Fatal("first project did not use exactly its own share")
 		}
 	}
-	if repeated.Status().Message() != want || last.Status().Message() != piiscrub.UnscannableValue {
-		t.Fatal("cached value did not follow request budget admission")
-	}
-	for _, key := range []string{"input.value", "output.value", "gen_ai.voice.from_number"} {
-		if v, ok := attrs.Get(key); !ok || v.Type() != pcommon.ValueTypeStr || v.Str() != piiscrub.UnscannableValue {
-			t.Fatal("selected attribute was not masked whole")
-		}
-	}
-	if v, ok := attrs.Get("service.name"); !ok || v.Str() != "worker" {
-		t.Fatal("unselected attribute changed")
-	}
-	if out.project(piiOnProject).UnscannableValues != 4 || out.project(piiOffProject).UnscannableValues != 0 {
-		t.Fatal("refused values were not counted once for their project")
+	refused := int64(first.Len() - second.Len())
+	if a, b := out.project(piiOnProject), out.project(piiOffProject); a.BudgetMasks != refused || a.UnscannableValues != refused || b.BudgetMasks != 0 || b.UnscannableValues != 0 {
+		t.Fatal("work-limit masks were not attributed to the first project")
 	}
 }
 
@@ -979,7 +1114,7 @@ func TestPIICanceledWaitIsNotASettingsRefusal(t *testing.T) {
 		cancel()
 		return map[string]auth.PIIReading{piiOnProject: {State: auth.PIINeverRead}}
 	}
-	_, err := s.scrubPII(ctx, "", &auth.ResolveResult{}, piiTracesWith(piiProjectIDAttr, piiOnProject))
+	_, err := s.scrubPII(ctx, "", &auth.ResolveResult{}, piiTracesWith(piiProjectIDAttr, piiOnProject), new(piiscrub.RequestBudget))
 	if !errors.Is(err, context.Canceled) || s.PIIScrubStats().Refusals != 0 {
 		t.Fatal("cancellation was classified as a project settings refusal")
 	}
@@ -1014,8 +1149,118 @@ func TestMalformedExportDoesNotReportValues(t *testing.T) {
 	}
 }
 
-// Rows built after the scrub carry tokens wherever they go: the span
-// dead-letter file and the curated (traces) dead-letter file.
+// One candidate in the input and the remaining allowance in message turns.
+// The next resource of the same project sees the exhausted budget and cache.
+func piiBudgetTraces() ptrace.Traces {
+	td := piiTraces("pii-on", "pii-on")
+	first := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	cached := "pk-test-" + strings.Repeat("a", 20)
+	first.Attributes().PutStr("input.value", cached)
+	first.Attributes().PutStr("output.value", "completed")
+	piiContactList(first.Attributes(), recognize.MaxRequestFindings-1)
+	first.Status().SetMessage(cached)
+	first.Events().At(0).Attributes().PutStr("error.type", "completed")
+	last := td.ResourceSpans().At(1).ScopeSpans().At(0).Spans().At(0)
+	last.Attributes().PutStr("output.value", "completed")
+	last.Status().SetMessage(cached)
+	last.Events().At(0).Attributes().PutStr("error.type", "new clean text")
+	return td
+}
+
+func piiCheckBudgetExport(t *testing.T, s *Server, resp ptraceotlp.ExportResponse) {
+	t.Helper()
+	partial := resp.PartialSuccess()
+	if partial.RejectedSpans() != 0 || partial.ErrorMessage() != piiWorkLimitNotice {
+		t.Fatal("expected a fixed work-limit warning with no rejected spans")
+	}
+	totals, projects := s.PIIScrubMetrics()
+	if totals.BudgetMasks != 1 || totals.ValueCapMasks != 0 || totals.UnscannableValues != 1 || projects[piiOnProject].BudgetMasks != 1 {
+		t.Fatal("expected one budget mask in the accepted export metrics")
+	}
+	rows := piiRows(s)[piiOnProject]
+	if len(rows) != 2 {
+		t.Fatal("work-limit warning did not accept both rows")
+	}
+	if rows[0]["input"] != "<API_KEY>" || rows[1]["input"] != piiscrub.UnscannableValue || rows[1]["output"] != "completed" || rows[1]["status_message"] != "<API_KEY>" {
+		t.Fatal("budget mask or cached results did not reach the expected columns")
+	}
+	if event, _ := rows[1]["span_events"].(string); !strings.Contains(event, "new clean text") {
+		t.Fatal("uncached clean event value was not retained after exhaustion")
+	}
+}
+
+func TestPIIValueCapWarningAndSampledLog(t *testing.T) {
+	var logs bytes.Buffer
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	td := piiTraces("pii-on", "pii-deleted")
+	sp := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	overCap := strings.Repeat(piiTestContact+";", 10_001)
+	sp.Attributes().PutStr("output.value", overCap)
+	sp.Status().SetMessage(overCap) // the cached marker is another value_cap mask
+	const ct = "application/json"
+	body := piiBody(t, ct, td)
+	for range 2 {
+		partial := piiDecodeResponse(t, ct, piiPost(s, ct, body)).PartialSuccess()
+		if partial.RejectedSpans() != 1 || partial.ErrorMessage() != piiPartialMessage+"; "+piiWorkLimitNotice {
+			t.Fatal("expected both the settings rejection and the work-limit warning")
+		}
+	}
+	if st := s.PIIScrubStats(); st.ValueCapMasks != 4 || st.BudgetMasks != 0 || st.UnscannableValues != 4 {
+		t.Fatalf("unexpected value-cap counts: %+v", st)
+	}
+	rows := piiRows(s)[piiOnProject]
+	if len(rows) != 2 {
+		t.Fatal("value-cap warning did not accept both redacted rows")
+	}
+	for _, row := range rows {
+		if row["output"] != piiscrub.UnscannableValue || row["status_message"] != piiscrub.UnscannableValue {
+			t.Fatal("value above candidate cap was not masked on every occurrence")
+		}
+	}
+	if strings.Count(logs.String(), "event=pii_redaction_work_limit") != 1 || strings.Contains(logs.String(), piiTestContact) || strings.Contains(logs.String(), piiSecret) {
+		t.Fatal("expected one sampled work-limit log without request values")
+	}
+}
+
+func TestPIIBudgetSurvivesAuthRestart(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	td := piiTraces("pii-on")
+	sp := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0)
+	sp.Attributes().PutStr("input.value", piiTestContact)
+	sp.Status().SetMessage(piiTestContact)
+	sp.Events().At(0).Attributes().PutStr("error.type", piiTestContact)
+	piiContactList(sp.Attributes(), recognize.MaxRequestFindings/2)
+
+	// The first walk uses just over half the budget. Lose its auth generation
+	// before enqueue; the new walk must not reuse its results or its budget.
+	var lastBlockMasked []bool
+	s.pii.walk = func(rs ptrace.ResourceSpans, c *piiscrub.Cache) (piiscrub.ResourceStats, error) {
+		st, err := piiscrub.ScrubResourceSpansWithStats(rs, c)
+		turns, _ := rs.ScopeSpans().At(0).Spans().At(0).Attributes().Get("message.turns")
+		blocks := turns.Slice()
+		lastBlockMasked = append(lastBlockMasked, blocks.At(blocks.Len()-1).Str() == piiscrub.UnscannableValue)
+		if len(lastBlockMasked) == 1 {
+			s.auth.InvalidateKey(auth.CacheKey("k", "s"))
+		}
+		return st, err
+	}
+	const ct = "application/x-protobuf"
+	partial := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td))).PartialSuccess()
+	if !slices.Equal(lastBlockMasked, []bool{false, true}) || partial.ErrorMessage() != piiWorkLimitNotice || partial.RejectedSpans() != 0 {
+		t.Fatal("restarted export did not mask and warn at the original request limit")
+	}
+	if st := s.PIIScrubStats(); st.ScrubbedSpans != 1 || st.UnscannableValues != 1 || st.BudgetMasks != 1 {
+		t.Fatal("only the accepted attempt should publish mask and span counts")
+	}
+}
+
+func TestPIIBudgetWarningGRPC(t *testing.T) {
+	s, resp := piiAcceptedExport(t, "grpc", piiBudgetTraces(), func(*Server) {})
+	piiCheckBudgetExport(t, s, resp)
+}
+
+// The HTTP budget warning also exercises the storage failure path: both
+// canonical and curated dead letters must get the marker rather than input.
 func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
 	ch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -1028,16 +1273,33 @@ func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
 	defer writer.Close()
 	s := New(Config{}, writer, piiTestAuth(t, &piiTestResolver{}), NoopUsageEmitter{}, NoopMetering{}, WithPIIScrub(piiEnforce))
 	ct := "application/x-protobuf"
-	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on"))))
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiBudgetTraces())))
+	piiCheckBudgetExport(t, s, resp)
+	masked := piiRows(s)[piiOnProject][1]
+	spanID, _ := masked["id"].(string)
+	traceID, _ := masked["trace_id"].(string)
 	s.drainNow(context.Background())
 
-	for _, path := range []string{dl, filepath.Join(dir, "curated_dl.jsonl")} {
-		b, err := os.ReadFile(path)
+	for _, tc := range []struct{ path, id string }{{dl, spanID}, {filepath.Join(dir, "curated_dl.jsonl"), traceID}} {
+		b, err := os.ReadFile(tc.path)
 		if err != nil {
-			t.Fatalf("dead-letter file %s: %v", filepath.Base(path), err)
+			t.Fatalf("could not read dead-letter file %s", filepath.Base(tc.path))
 		}
-		if len(b) == 0 || strings.Contains(string(b), piiSecret) || !strings.Contains(string(b), "API_KEY") {
-			t.Fatalf("dead-letter file %s did not contain the redacted row", filepath.Base(path))
+		if bytes.Contains(b, []byte(piiSecret)) || bytes.Contains(b, []byte("pk-test-")) || bytes.Contains(b, []byte(piiTestContact)) || !bytes.Contains(b, []byte("API_KEY")) {
+			t.Fatal("dead letters contained original content or lost the redaction token")
+		}
+		matches := 0
+		for _, line := range bytes.Split(bytes.TrimSpace(b), []byte{'\n'}) {
+			var row struct{ ID, Input string }
+			if err := json.Unmarshal(line, &row); err != nil {
+				t.Fatal("invalid dead-letter row")
+			}
+			if row.ID == tc.id && row.Input == piiscrub.UnscannableValue {
+				matches++
+			}
+		}
+		if tc.id == "" || matches != 1 {
+			t.Fatalf("expected the budget marker in the affected row's input in %s", filepath.Base(tc.path))
 		}
 	}
 }

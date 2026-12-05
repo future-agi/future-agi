@@ -47,70 +47,135 @@ type Finding struct {
 
 // Analyze returns the entities found in text, de-duplicated the way the
 // analyzer de-duplicates them. The order is highest score first, then by
-// start, then longest first, then by entity name.
+// start, then longest first, then by entity name. This inspection API has no
+// refusal result; ingest uses FindingBudget.Redact, not Analyze.
 func Analyze(text string) []Finding {
 	return removeDuplicates(findCandidates(text))
 }
 
-// Limits apply to candidates before de-duplication, not just the tokens that
-// survive conflict resolution. Every uncached scan costs at least one unit.
-const (
-	maxValueFindings   = 10_000
-	maxRequestFindings = 4 * maxValueFindings
-)
+const maxValueFindings = 10_000
+
+// MaxRequestFindings bounds pre-deduplication candidate work across all leaves,
+// projects and auth attempts. The near-16 MiB coding batch in the receiver
+// tests needs over 65,000 candidates for namespace separators and numeric logs
+// alone. Allow roughly one candidate per 210 wire bytes at the default body cap.
+const MaxRequestFindings = 80_000
 
 // UnscannableValue replaces text that cannot be scanned within the limits.
 const UnscannableValue = "[REDACTED: could not be scanned]"
 
-// FindingBudget counts work across scans in one request. The zero value is
-// ready to use. It contains no text and is not safe for concurrent use.
-// A nil budget enforces only the per-value limit.
+// RequestBudget reserves equal shares for the request's redacting projects.
+// The division remainder is a common pool. No text is shared. Use one cache
+// per distinct project, sequentially. The zero value is for a single project.
+type RequestBudget struct {
+	used      int
+	unclaimed int
+	share     int
+	pool      int
+	reserved  bool
+}
+
+// NewRequestBudget sets aside one share per redacting project.
+func NewRequestBudget(projects int) *RequestBudget {
+	r := new(RequestBudget)
+	r.ReserveProjects(projects)
+	return r
+}
+
+// ReserveProjects divides the unspent allowance among an attempt's redacting
+// projects. On an authentication restart, discard all previous project caches
+// before reserving again: work already done counts, but results cannot be reused.
+func (r *RequestBudget) ReserveProjects(projects int) {
+	projects = max(1, projects)
+	left := MaxRequestFindings - r.used
+	r.unclaimed, r.share, r.pool = projects, left/projects, left%projects
+	r.reserved = true
+}
+
+// Project allocates the next project's share. Even an extra cache cannot
+// increase the global cap. A nil request gives a standalone project budget.
+func (r *RequestBudget) Project() *FindingBudget {
+	if r == nil {
+		return new(FindingBudget)
+	}
+	if !r.reserved {
+		r.ReserveProjects(1)
+	}
+	b := &FindingBudget{request: r}
+	if r.unclaimed > 0 {
+		b.remaining = r.share
+		r.unclaimed--
+	}
+	return b
+}
+
+// FindingBudget counts candidate work in one project cache. Its zero value
+// has the full request allowance. A nil budget enforces only the per-value
+// limit. Neither budgets nor their caches are safe for concurrent use.
 type FindingBudget struct {
-	used   int
-	masked int
+	request   *RequestBudget
+	remaining int
+	used      int
 }
 
-// MaskIfExhausted checks admission before looking up or processing a value.
-// Each refusal counts one value, including a value encountered previously.
-func (b *FindingBudget) MaskIfExhausted() bool {
-	if b != nil && b.used == maxRequestFindings {
-		b.masked++
-		return true
+// Limit describes the result without retaining the text or reporting offsets.
+type Limit uint8
+
+const (
+	WithinLimits Limit = iota
+	RequestLimit
+	ValueLimit
+)
+
+// admit charges one candidate immediately before validation or collection.
+// The first candidate beyond either inclusive limit stops the walk without
+// being validated or stored. There is no charge for initiating a scan.
+func (b *FindingBudget) admit(work int) Limit {
+	if work == maxValueFindings {
+		return ValueLimit
 	}
-	return false
-}
-
-// MaskedValues counts refusals under either finding limit in this request.
-func (b *FindingBudget) MaskedValues() int {
 	if b == nil {
-		return 0
+		return WithinLimits
 	}
-	return b.masked
+	switch {
+	case b.request == nil:
+		if b.used >= MaxRequestFindings {
+			return RequestLimit
+		}
+	case b.request.used >= MaxRequestFindings:
+		return RequestLimit
+	case b.remaining > 0:
+		b.remaining--
+	case b.request.pool > 0:
+		b.request.pool--
+	default:
+		return RequestLimit
+	}
+	if b.request != nil {
+		b.request.used++
+	}
+	b.used++
+	return WithinLimits
 }
 
-// Redact analyzes valid, length-checked text and replaces its findings. A
-// refused value returns the strict marker, never a partial scan result.
-func (b *FindingBudget) Redact(text string) (string, bool) {
-	if b.MaskIfExhausted() {
-		return UnscannableValue, false
-	}
-	if b != nil {
-		b.used++
-	}
-	found := findCandidates(text)
-	fits := len(found) <= maxValueFindings
-	if b != nil {
-		additional := max(0, len(found)-1)
-		remaining := maxRequestFindings - b.used
-		b.used += min(additional, remaining)
-		if !fits || additional > remaining {
-			b.masked++
-			return UnscannableValue, false
+// Redact analyzes valid, length-checked text. Refusal discards the entire
+// partial result, even in best-effort mode. The exact-limit case succeeds if
+// there is no further candidate.
+func (b *FindingBudget) Redact(text string) (string, Limit) {
+	work := 0
+	var reason Limit
+	found, ok := collectCandidates(text, func() bool {
+		reason = b.admit(work)
+		if reason != WithinLimits {
+			return false
 		}
-	} else if !fits {
-		return UnscannableValue, false
+		work++
+		return true
+	})
+	if !ok {
+		return UnscannableValue, reason
 	}
-	return Anonymize(text, removeDuplicates(found)), true
+	return Anonymize(text, removeDuplicates(found)), WithinLimits
 }
 
 func findCandidates(text string) []Finding {
@@ -127,6 +192,261 @@ func findCandidates(text string) []Finding {
 	found = findCrypto(text, found)
 	found = findAPIKeys(w, found)
 	return findPhones(text, found)
+}
+
+// collectCandidates is the streaming ingest path. Unlike Analyze, it must
+// be able to stop *before* checking a candidate or growing a result slice.
+// Use the same patterns, validators, match order and body offsets as Analyze.
+func collectCandidates(text string, admit func() bool) ([]Finding, bool) {
+	if text == "" {
+		return nil, true
+	}
+	w := wrap(text)
+	var out []Finding
+	add := func(entity string, start, end int, score float64) {
+		if score > 0 {
+			out = append(out, Finding{Entity: entity, Start: start, End: end, Score: score})
+		}
+	}
+	pattern := func(re *regexp.Regexp, entity string, score func(string) float64) bool {
+		return eachMatch(w, re, false, func(_ []int, start, end int) int {
+			if !admit() {
+				return 0
+			}
+			add(entity, start-1, end-1, score(w[start:end]))
+			return end
+		})
+	}
+	hasDigit := strings.ContainsAny(text, "0123456789")
+	if hasDigit {
+		if !eachMatch(w, creditCardRE, false, func(_ []int, start, end int) int {
+			if creditCardExcluded(w, start) {
+				_, n := utf8.DecodeRuneInString(w[start:])
+				return start + n
+			}
+			if !admit() {
+				return 0
+			}
+			if luhnValid(w[start:end]) {
+				add(EntityCreditCard, start-1, end-1, 1)
+			}
+			return end
+		}) {
+			return nil, false
+		}
+		for _, p := range ssnPatterns {
+			if !pattern(p.re, EntitySSN, func(s string) float64 {
+				if ssnInvalid(s) {
+					return 0
+				}
+				return p.score
+			}) {
+				return nil, false
+			}
+		}
+	}
+	if strings.Contains(text, "@") && !pattern(emailRE, EntityEmail, func(s string) float64 {
+		if emailHasDomain(s) {
+			return 1
+		}
+		return 0
+	}) {
+		return nil, false
+	}
+	if hasDigit && strings.Contains(text, ".") && !pattern(ipv4RE, EntityIP, ipScore(ipv4ScoreI1)) {
+		return nil, false
+	}
+	if strings.Contains(text, ":") {
+		i2 := len(out)
+		if !pattern(ipv6RE, EntityIP, ipScore(ipv6ScoreI2)) {
+			return nil, false
+		}
+		i2End := len(out)
+		// :: itself validates. But if a stronger IPv6 finding already
+		// covers it (including an exact match in source code), its literal
+		// fallback cannot change any result. Both streams are in byte order.
+		for pos := 0; ; {
+			i := strings.Index(text[pos:], "::")
+			if i < 0 {
+				break
+			}
+			start := pos + i
+			pos = start + 2
+			for i2 < i2End && out[i2].End < pos {
+				i2++
+			}
+			if i2 < i2End && out[i2].Start <= start {
+				continue
+			}
+			if !admit() {
+				return nil, false
+			}
+			add(EntityIP, start, pos, ipv6ScoreI3)
+		}
+	}
+	if hasDigit {
+		if !eachMatch(w, ibanRE, true, func(loc []int, start, end int) int {
+			if !admit() {
+				return 0
+			}
+			for g := 3; g >= 1; g-- {
+				e := loc[2*g+1]
+				if e-1 <= 0 {
+					e = end
+				}
+				if e > start {
+					if score := ibanValidate(w[start:e]); score > 0 {
+						add(EntityIBAN, start-1, e-1, score)
+						break
+					}
+				}
+			}
+			return end
+		}) {
+			return nil, false
+		}
+		for pos := 0; pos < len(text); {
+			m := cryptoRE.FindStringIndex(text[pos:])
+			if m == nil {
+				break
+			}
+			if !admit() {
+				return nil, false
+			}
+			start := pos + m[0]
+			pos += m[1]
+			if cryptoValid(text[start:pos]) {
+				add(EntityCrypto, start, pos, 1)
+			}
+		}
+	}
+	if strings.ContainsAny(text, "-_") && !pattern(apiKeyRE, EntityAPIKey, func(string) float64 { return apiKeyScore }) {
+		return nil, false
+	}
+	return collectPhones(text, out, admit)
+}
+
+// collectPhones streams the union of qualifying windows. At each digit group
+// the longest suffix of at most 15 digits covers all shorter qualifying
+// suffixes ending there. A single pending range thus suffices even for a long
+// chain of overlapping windows. Subtract protected ranges as each union range
+// closes; neither a phone list nor a list of its fragments is built up front.
+func collectPhones(text string, other []Finding, admit func() bool) ([]Finding, bool) {
+	digitCount := 0
+	for _, r := range text {
+		if unicode.IsDigit(r) {
+			digitCount++
+			if digitCount == phoneMinDigits {
+				break
+			}
+		}
+	}
+	if digitCount < phoneMinDigits {
+		return other, true
+	}
+	sort.Slice(other, func(i, j int) bool { return other[i].Start < other[j].Start })
+	out := other
+	next := 0
+	var pending Finding
+	emit := func() bool {
+		from := pending.Start
+		add := func(start, end int) bool {
+			if !admit() {
+				return false
+			}
+			out = append(out, Finding{Entity: EntityPhone, Start: start, End: end, Score: 0.4})
+			return true
+		}
+		for next < len(other) && other[next].Start < pending.End {
+			f := other[next]
+			if from < f.Start && (from == pending.Start || strings.TrimFunc(text[from:f.Start], phoneSeparator) != "") {
+				if !add(from, f.Start) {
+					return false
+				}
+			}
+			from = max(from, f.End)
+			if from >= pending.End {
+				break
+			}
+			next++
+		}
+		return from >= pending.End || add(from, pending.End)
+	}
+	type group struct{ start, end, digits int }
+	var window [phoneMaxDigits]group
+	n, digits := 0, 0
+	push := func(g group) bool {
+		if g.digits > phoneMaxDigits {
+			n, digits = 0, 0
+			return true
+		}
+		k := 0
+		for digits+g.digits > phoneMaxDigits {
+			digits -= window[k].digits
+			k++
+		}
+		if k > 0 {
+			n = copy(window[:], window[k:n])
+		}
+		window[n] = g
+		n++
+		digits += g.digits
+		if digits >= phoneMinDigits {
+			start := window[0].start
+			if start >= pending.End {
+				if !emit() {
+					return false
+				}
+				pending.Start = start
+			}
+			pending.End = g.end
+		}
+		return true
+	}
+	for pos := 0; pos < len(text); {
+		loc := phonePartRE.FindStringSubmatchIndex(text[pos:])
+		if loc == nil {
+			break
+		}
+		start, baseEnd, end := pos+loc[0], pos+loc[3], pos+loc[1]
+		pos = end
+		if baseEnd == end && phoneExcluded(text, start, end) {
+			n, digits = 0, 0
+			continue
+		}
+		if n > 0 {
+			gap := text[window[n-1].end:start]
+			if gap == "" || !phoneJoinable(gap) || strings.ContainsAny(text[start:baseEnd], "+＋") {
+				n, digits = 0, 0
+			}
+		}
+		g := group{start: start}
+		for i, r := range text[start:baseEnd] {
+			if !unicode.IsDigit(r) {
+				continue
+			}
+			at := start + i
+			if g.digits > 0 && g.end != at {
+				if !push(g) {
+					return nil, false
+				}
+				g = group{start: at}
+			}
+			g.digits++
+			g.end = at + utf8.RuneLen(r)
+		}
+		g.end = end // include closing bracket and extension
+		if !push(g) {
+			return nil, false
+		}
+		if baseEnd < end {
+			n, digits = 0, 0
+		}
+	}
+	if !emit() {
+		return nil, false
+	}
+	return out, true
 }
 
 // sentinel is the non-word byte placed before and after the text, so that the
@@ -146,8 +466,9 @@ func wrap(text string) string {
 // body) and exactly one rune after it. visit gets the submatch indices (only
 // when sub is set; nil otherwise) and the body bounds, all as offsets in w, and
 // returns the offset in w where the scan resumes: the body end for a normal
-// match, as finditer resumes there.
-func eachMatch(w string, re *regexp.Regexp, sub bool, visit func(loc []int, start, end int) int) {
+// match, as finditer resumes there. Returning zero stops iteration; eachMatch
+// then returns false so the caller can discard an incomplete scan.
+func eachMatch(w string, re *regexp.Regexp, sub bool, visit func(loc []int, start, end int) int) bool {
 	for from := 1; from < len(w); {
 		_, k := utf8.DecodeLastRuneInString(w[:from])
 		base := from - k
@@ -158,7 +479,7 @@ func eachMatch(w string, re *regexp.Regexp, sub bool, visit func(loc []int, star
 			loc = re.FindStringIndex(w[base:])
 		}
 		if loc == nil {
-			return
+			return true
 		}
 		for i, v := range loc {
 			if v >= 0 {
@@ -168,6 +489,9 @@ func eachMatch(w string, re *regexp.Regexp, sub bool, visit func(loc []int, star
 		_, first := utf8.DecodeRuneInString(w[loc[0]:])
 		_, last := utf8.DecodeLastRuneInString(w[:loc[1]])
 		next := visit(loc, loc[0]+first, loc[1]-last)
+		if next == 0 {
+			return false
+		}
 		if next <= from {
 			// Every caller resumes past the start of the body; a stall would
 			// loop forever, so fail loudly instead (the caller masks the value).
@@ -175,6 +499,7 @@ func eachMatch(w string, re *regexp.Regexp, sub bool, visit func(loc []int, star
 		}
 		from = next
 	}
+	return true
 }
 
 // scanPattern runs one wrapped pattern over w and keeps every match that check

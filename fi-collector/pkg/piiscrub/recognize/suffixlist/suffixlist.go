@@ -4,6 +4,7 @@ package suffixlist
 import (
 	_ "embed"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/text/cases"
@@ -14,6 +15,13 @@ import (
 var snapshot string
 
 var icann = parseSnapshot(snapshot)
+
+// Unlike cases.Fold, cases.Lower can be stateful. Reuse casers without
+// sharing one between concurrent lookups; full lowercasing matches str.lower.
+var lowerCasers = sync.Pool{New: func() any {
+	c := cases.Lower(language.Und)
+	return &c
+}}
 
 // A node represents a suffix; children add a label on its left.
 type node struct {
@@ -90,8 +98,9 @@ func SuffixStart(labels []string) int {
 		label := labels[i]
 		child := n.children[label]
 		if child == nil {
-			// Python's str.lower uses full Unicode mappings, not simple folding.
-			child = n.children[cases.Lower(language.Und).String(label)]
+			c := lowerCasers.Get().(*cases.Caser)
+			child = n.children[c.String(label)]
+			lowerCasers.Put(c)
 		}
 		if child == nil {
 			break
