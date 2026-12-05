@@ -1573,6 +1573,7 @@ def test_sweep_times_out_dead_job(run_test, eval_template):
         "timed_out": 1,
         "skipped_cancelled": 0,
         "closed": 0,
+        "restored": 0,
         "settled": 1,
         "errors": 0,
     }
@@ -2428,6 +2429,101 @@ def test_derivation_table(case):
     } == evals
     assert scoring.missing == missing
     assert (scoring.csat_status, scoring.csat_reason) == csat
+
+
+def _settled_cases(count: int):
+    """Random stored shapes, clocked stamps included, from a fixed seed."""
+    import random
+
+    rng = random.Random(7)
+    stamps = [
+        None,
+        _ago(timedelta(days=1)),
+        _ago(timedelta(minutes=5)),
+        (NOW + timedelta(minutes=1)).isoformat(),
+        (NOW + EVAL_QUEUE_STAMP_SKEW + timedelta(minutes=1)).isoformat(),
+        (NOW + timedelta(hours=2)).isoformat(),
+        "not a stamp",
+    ]
+    entry_statuses = [
+        "pending",
+        "completed",
+        "failed",
+        "error",
+        "skipped",
+        "",
+        "running",
+    ]
+    for _ in range(count):
+        entries = {
+            eval_id: {
+                "status": rng.choice(entry_statuses),
+                **({"source": "harness"} if rng.random() < 0.2 else {}),
+            }
+            for eval_id in rng.sample(["a", "b", "c"], rng.randint(0, 3))
+        }
+        queued = {
+            eval_id: rng.choice(stamps[1:])
+            for eval_id in rng.sample(["a", "b", "c"], rng.randint(0, 3))
+        }
+        meta = {
+            "eval_started": rng.choice([None, True]),
+            "eval_completed": rng.choice([None, True, False]),
+            EVAL_QUEUED_KEY: queued,
+            EVAL_PROGRESS_KEY: rng.choice(stamps),
+            "csat_status": rng.choice(
+                [None, "pending", "running", "completed", "failed", "skipped"]
+            ),
+            CSAT_STAMP_KEY: rng.choice(stamps),
+        }
+        meta = {key: value for key, value in meta.items() if value is not None}
+        csat_scored = rng.random() < 0.2
+        yield (
+            _inp(
+                call_status=rng.choice(
+                    ["completed", "completed", "failed", "cancelled", "analyzing"]
+                ),
+                meta=meta,
+                entries=entries,
+                csat_scored=csat_scored,
+                has_csat_value=csat_scored or rng.random() < 0.2,
+                anchor=NOW - rng.choice([timedelta(days=1), timedelta(minutes=3)]),
+            ),
+            set(rng.sample(["a", "b", "c"], rng.randint(0, 3))),
+            set(rng.sample(["a", "b"], rng.randint(0, 2))),
+            rng.choice(["completed", "cancelled", "running"]),
+        )
+
+
+def test_settled_status_holds_at_every_later_time():
+    """A non-pending status ``scoring_settled`` accepts never moves with ``now``:
+    not past the cache window, not when a future stamp comes into range, not
+    a month later."""
+    from simulate.services.scoring_status import derive_call_scoring, scoring_settled
+
+    later = [timedelta(minutes=minutes) for minutes in range(0, 200, 1)] + [
+        timedelta(days=30)
+    ]
+    settled = clocked = 0
+    for inp, visible, runnable, run_status in _settled_cases(4000):
+        kwargs = {
+            "visible_ids": visible,
+            "runnable_ids": runnable,
+            "run_status": run_status,
+        }
+        scoring = derive_call_scoring(inp, now=NOW, **kwargs)
+        statuses = {
+            derive_call_scoring(inp, now=NOW + delta, **kwargs).status
+            for delta in later
+        }
+        if scoring.status != "pending" and scoring_settled(inp, scoring):
+            settled += 1
+            assert statuses == {scoring.status}, (inp, visible, runnable, run_status)
+        elif len(statuses) > 1:
+            clocked += 1
+    # The cases reach both sides: settled calls, and calls a clock moves.
+    assert settled > 500
+    assert clocked > 50
 
 
 @pytest.mark.django_db
@@ -3814,6 +3910,142 @@ def test_csat_failure_ends_scoring_only_on_the_last_attempt(
     assert run.status == run_status
 
 
+def _alk_text_call_with_a_transcript(run_test):
+    """A completed hosted chat call with no recording, scored from its transcript."""
+    from simulate.models.test_execution import CallTranscript
+
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(
+        run,
+        metadata={**CLOSED, "csat_status": "pending"},
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+    )
+    CallTranscript.objects.create(
+        call_execution=call,
+        speaker_role=CallTranscript.SpeakerRole.USER,
+        content="Here is my whole order history.",
+        start_time_ms=0,
+        end_time_ms=1000,
+    )
+    return run, call
+
+
+def _derived_csat(call):
+    from simulate.services.scoring_status import (
+        derive_call_scoring,
+        scoring_input_from_call,
+    )
+
+    scoring = derive_call_scoring(
+        scoring_input_from_call(call),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status=str(call.test_execution.status),
+        now=timezone.now(),
+    )
+    return (scoring.csat_status, scoring.csat_reason)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_transcript_too_large_to_grade_shows_its_own_reason(run_test):
+    """The evaluator refuses a transcript over its first-message limit before
+    any model call. That refusal repeats on every attempt, so the CSAT task
+    records it as a skip with its own reason on the first attempt, settles
+    the run and returns: no retry, no generic failure."""
+    from ee.evals.llm.agent_evaluator.evaluator import (
+        AgentEvaluator,
+        InputTooLargeNotSent,
+    )
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    # The first of three attempts: any error it raised would be retried.
+    info = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", return_value=info),
+        patch.object(
+            AgentEvaluator, "run", side_effect=InputTooLargeNotSent()
+        ) as evaluate,
+    ):
+        alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    from simulate.services.scoring_status import REASON_CSAT_INPUT_TOO_LARGE
+
+    evaluate.assert_called_once()
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "skipped"
+    assert call.call_metadata["csat_error"] == REASON_CSAT_INPUT_TOO_LARGE
+    assert (call.conversation_metrics_data or {}).get("csat_score") is None
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("skipped", REASON_CSAT_INPUT_TOO_LARGE)
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_csat_evaluator_error_that_is_not_the_refusal_still_fails_and_retries(
+    run_test,
+):
+    """Any other evaluator error keeps today's path: no score, a retry while
+    attempts remain, and the generic failure on the last one."""
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from simulate.services.scoring_status import REASON_CSAT_FAILED
+    from simulate.tasks import alk_sim
+
+    run, call = _alk_text_call_with_a_transcript(run_test)
+    first = SimpleNamespace(attempt=1, retry_policy=SimpleNamespace(maximum_attempts=3))
+    last = SimpleNamespace(attempt=3, retry_policy=SimpleNamespace(maximum_attempts=3))
+
+    with (
+        patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "try_activity_info", side_effect=[first, last]),
+        patch.object(AgentEvaluator, "run", side_effect=ValueError("parse failed")),
+    ):
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+        call.refresh_from_db()
+        assert call.call_metadata["csat_status"] == "running"
+
+        with pytest.raises(RuntimeError, match="returned no result"):
+            alk_sim.calculate_alk_voice_csat_score._original_func(str(call.id))
+
+    call.refresh_from_db()
+    run.refresh_from_db()
+    assert call.call_metadata["csat_status"] == "failed"
+    assert "returned no result" in call.call_metadata["csat_error"]
+    assert run.status == TestExecution.ExecutionStatus.COMPLETED
+    assert _derived_csat(call) == ("failed", REASON_CSAT_FAILED)
+
+
+def test_csat_skipped_because_the_transcript_is_too_large_shows_its_own_reason():
+    """The too-large reason is on the shown list: a call skipped for it reads
+    as that reason, not the generic "CSAT was not scored"."""
+    from simulate.services import scoring_status as ss
+
+    scoring = ss.derive_call_scoring(
+        _inp(
+            meta={
+                **CLOSED,
+                "csat_status": "skipped",
+                "csat_error": getattr(ss, "REASON_CSAT_INPUT_TOO_LARGE", None),
+            }
+        ),
+        visible_ids=(),
+        runnable_ids=(),
+        run_status="completed",
+        now=NOW,
+    )
+
+    assert scoring.csat_status == "skipped"
+    assert scoring.csat_reason == (
+        "Not scored: the transcript is too large to grade, so nothing was sent "
+        "to the model."
+    )
+
+
 # --- an add-eval whose jobs never reach the broker ----------------------------
 
 
@@ -4338,3 +4570,50 @@ def test_summary_scoring_follows_search_and_group_key(
     whole_run = auth_client.get(_calls_url(run), {"page_size": 50}).json()["summary"]
     assert whole_run["total"] == 7 > selected
     assert whole_run["scoring"] != expected
+
+
+@pytest.mark.django_db
+def test_sweeper_puts_back_a_harness_result_a_lost_regrade_held(
+    run_test, eval_template
+):
+    """A regrade of a harness result column holds the harness row in its placeholder; when the job is lost and
+    the sweeper closes it, the harness row comes back instead of a timeout."""
+    from simulate.tasks.chat_sim import _sweep_stuck_scoring_pass
+
+    suite_id = str(_config(run_test, eval_template, name="Suite", mapping={}).id)
+    harness_row = {
+        "name": "refund_outcome_communicated",
+        "output": "Passed",
+        "status": "completed",
+        "source": "harness",
+        "kind": "judge",
+    }
+    now = timezone.now()
+    run = _run(run_test, TestExecution.ExecutionStatus.EVALUATING)
+    call = _call(
+        run,
+        metadata={
+            "eval_started": True,
+            "eval_completed": False,
+            EVAL_QUEUED_KEY: {suite_id: (now - _START).isoformat()},
+        },
+        eval_outputs={suite_id: {"status": "pending", "held": harness_row}},
+        completed_at=now - timedelta(hours=2),
+    )
+
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        counts = _sweep_stuck_scoring_pass(now)
+
+    call.refresh_from_db()
+    assert call.eval_outputs[suite_id] == harness_row
+    assert call.call_metadata["eval_completed"] is True
+    assert (counts["timed_out"], counts["restored"]) == (0, 1)
+    events = [line["event"] for line in logs]
+    assert "simulate_scoring_timed_out" not in events
+    assert [
+        line["eval_count"]
+        for line in logs
+        if line["event"] == "simulate_scoring_harness_result_restored"
+    ] == [1]

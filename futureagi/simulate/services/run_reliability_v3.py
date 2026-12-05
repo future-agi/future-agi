@@ -12,7 +12,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce
 from django.db.models.lookups import In
 
-from simulate.services.hosted_harness_ingestion import TRIAL_STATE_KEY
+from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.run_results_v3 import OUTCOME_LABELS
 
 # Fewer scenarios than this give a range too wide to act on; show counts only.
@@ -98,7 +98,7 @@ class TrialPass(TypedDict):
 def trial_pass_from(
     outcomes: Mapping[str, int], excluded_not_comparable: int
 ) -> TrialPass:
-    """The run's trial pass from its comparable trials' outcomes, by the one rule every surface reads."""
+    """The run's trial reliability from its comparable trials' outcomes; the run's pass rate is counted apart."""
     passed, failed = outcomes.get("passed", 0), outcomes.get("failed", 0)
     evaluated = passed + failed
     return {
@@ -126,34 +126,31 @@ def trial_outcomes(queryset: QuerySet) -> tuple[dict[str, int], int]:
 
 
 def trial_passes(executions: Sequence[Any]) -> dict[Any, TrialPass]:
-    """Each listed run's trial pass, read from its calls as the run's own page reads them: one grouped count per
-    run test the runs belong to, however many runs are listed."""
+    """Count all listed runs' trial verdicts in one grouped read across suites."""
     from django.db.models import Count
 
-    from simulate.services.run_results_v3_queries import run_calls_queryset
+    from simulate.services.run_results_v3_queries import trial_calls_queryset
 
-    by_run_test: dict[Any, list[Any]] = defaultdict(list)
+    if not executions:
+        return {}
+    run_ids_by_test: dict[Any, list[Any]] = defaultdict(list)
     for execution in executions:
-        by_run_test[execution.run_test_id].append(execution)
+        run_ids_by_test[execution.run_test_id].append(execution.id)
+    calls = trial_calls_queryset(run_ids_by_test)
     outcomes: dict[Any, dict[str, int]] = defaultdict(dict)
     excluded: dict[Any, int] = defaultdict(int)
-    for runs in by_run_test.values():
-        # Read by its annotations (result_outcome), as every reader in this module reads a run's calls.
-        calls: QuerySet = run_calls_queryset(runs[0], [run.id for run in runs])
-        rows = (
-            calls.order_by()
-            .values_list("test_execution_id", "result_outcome")
-            .annotate(
-                comparable=Count("id", filter=~NOT_COMPARABLE),
-                left_out=Count("id", filter=NOT_COMPARABLE),
-            )
-            .values_list(
-                "test_execution_id", "result_outcome", "comparable", "left_out"
-            )
+    rows = (
+        calls.order_by()
+        .values_list("test_execution_id", "result_outcome")
+        .annotate(
+            comparable=Count("id", filter=~NOT_COMPARABLE),
+            left_out=Count("id", filter=NOT_COMPARABLE),
         )
-        for run_id, outcome, comparable, left_out in rows:
-            outcomes[run_id][outcome] = outcomes[run_id].get(outcome, 0) + comparable
-            excluded[run_id] += left_out
+        .values_list("test_execution_id", "result_outcome", "comparable", "left_out")
+    )
+    for run_id, outcome, comparable, left_out in rows:
+        outcomes[run_id][outcome] = comparable
+        excluded[run_id] += left_out
     return {
         execution.id: trial_pass_from(outcomes[execution.id], excluded[execution.id])
         for execution in executions

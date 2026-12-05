@@ -57,6 +57,7 @@ from ee.voice.services.voice_engine import VoiceServiceBlueprint
 from tfc.utils.slack import send_critical_slack_notification
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
+from tracer.utils.attribute_accessor import vapi_customer
 
 logger = structlog.get_logger(__name__)
 
@@ -137,23 +138,26 @@ class VapiService(VoiceServiceBlueprint):
         response: requests.Response,
         action: str,
         use_provider_message: bool = False,
+        *,
+        log_response: bool = True,
     ) -> None:
         """
         Centralized error handler for VAPI API responses.
 
-        Logs the full response body for debugging, then raises VapiApiError.
+        Optionally logs the response body for debugging, then raises VapiApiError.
         When *use_provider_message* is True (outbound calls), extracts the
         provider's own error message from the JSON body so it is baked into
         str(e) — custom exception attributes like response_body can be lost
         when the exception crosses sync_to_async / thread-pool boundaries.
         """
         response_text = response.text
-        logger.error(
-            "vapi_api_error",
-            action=action,
-            status_code=response.status_code,
-            response_body=response_text,
-        )
+        if log_response:
+            logger.error(
+                "vapi_api_error",
+                action=action,
+                status_code=response.status_code,
+                response_body=response_text,
+            )
         provider_message = None
         if use_provider_message:
             try:
@@ -990,10 +994,12 @@ class VapiService(VoiceServiceBlueprint):
             if response.status_code == 200:
                 return response.json()
             else:
-                self._handle_error_response(response, "get assistant")
+                self._handle_error_response(
+                    response, "get assistant", log_response=False
+                )
 
         except Exception as e:
-            logger.error(f"Error getting assistant: {str(e)}")
+            logger.error("get_assistant_failed", error_type=type(e).__name__)
             raise
 
     def update_assistant(self, assistant_id: str, **kwargs) -> dict[str, Any]:
@@ -1849,9 +1855,7 @@ class VapiService(VoiceServiceBlueprint):
             system_phone_number = str(
                 (call_data.get("phoneNumber") or {}).get("twilioPhoneNumber") or ""
             )
-            customer_phone_number = str(
-                (call_data.get("customer") or {}).get("number") or ""
-            )
+            customer_phone_number = str(vapi_customer(call_data).get("number") or "")
 
             return FAGICallData(
                 call_id=str(call_data.get("id") or ""),
@@ -2263,7 +2267,7 @@ class VapiService(VoiceServiceBlueprint):
                     if isinstance(call_phone_obj, dict)
                     else ""
                 )
-                call_customer_number = call.get("customer", {}).get("number", "")
+                call_customer_number = vapi_customer(call).get("number", "")
 
                 phone_match = False
                 if (

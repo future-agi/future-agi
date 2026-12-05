@@ -1402,6 +1402,18 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
             "(TH-8057)."
         ),
     )
+    scenario_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). "
+            "Null for a native run, whose scenarios are the run's own."
+        ),
+    )
+    started_at = serializers.DateTimeField(
+        read_only=True,
+        help_text="When this run started (not when its run test was made).",
+    )
     avg_score = serializers.FloatField(read_only=True)
     avg_response = serializers.FloatField(read_only=True)
     calls_attempted = serializers.IntegerField(read_only=True)
@@ -1430,6 +1442,32 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
     avg_turn_count = serializers.FloatField(read_only=True)
     avg_csat_score = serializers.FloatField(read_only=True)
     failed_calls = serializers.IntegerField(read_only=True)
+    debug_failures_connected_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Connected calls as Debug failures counts them: per call and live "
+            "calls only. Null until the run finishes. Unlike connected_calls, it "
+            "counts a completed chat on a voice run and skips a deleted call."
+        ),
+    )
+    failing_calls = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Calls whose outcome is failed or error, excluding hosted harness errors "
+            "not attributed to the agent. Null until the run finishes. Unlike "
+            "failed_calls, it counts a completed call that failed its evals."
+        ),
+    )
+    has_debug_failures_analysis = serializers.BooleanField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Whether the run has a Debug failures analysis the optimiser-analysis "
+            "read returns, in any status. Null until the run finishes."
+        ),
+    )
     total_duration = serializers.FloatField(read_only=True)
 
 
@@ -1876,6 +1914,29 @@ class DebugAnalysisSummarySerializer(serializers.Serializer):
     unanalyzed_call_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+class DebugAnalysisCostSerializer(serializers.Serializer):
+    """Read-only credit preview or settled spend for Debug failures."""
+
+    status = serializers.ChoiceField(choices=("estimated", "actual", "unavailable"))
+    credits = serializers.FloatField(allow_null=True)
+    credits_max = serializers.FloatField(allow_null=True)
+    calls_count = serializers.IntegerField(min_value=0)
+    already_run = serializers.BooleanField()
+
+
+class DebugAnalysisScoringWarningSerializer(serializers.Serializer):
+    """Heuristic notice when Omega flags unrecovered issues on calls whose
+    checks passed while tool-call checks are turned off."""
+
+    kind = serializers.ChoiceField(choices=("tool_evaluation_disabled",))
+    affected_call_ids = serializers.ListField(child=serializers.UUIDField())
+    affected_call_count = serializers.IntegerField(min_value=1)
+    affected_goals = serializers.ListField(child=serializers.CharField())
+    message = serializers.CharField()
+    estimated_regrade_credits = serializers.FloatField(allow_null=True)
+    regrade_call_count = serializers.IntegerField(min_value=0)
+
+
 class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField()
     status = serializers.ChoiceField(
@@ -1886,9 +1947,11 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     error_message = serializers.CharField(allow_null=True)
     report = DebugAnalysisReportSerializer(allow_null=True)
     findings = DebugAnalysisFindingSerializer(many=True)
+    cost = DebugAnalysisCostSerializer()
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 
 class TestExecutionDebugAnalysisErrorSerializer(serializers.Serializer):

@@ -160,12 +160,56 @@ class RehearsalDriverTests(unittest.TestCase):
                      'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
+    def test_call_snapshot_dispatches_at_registered_scale(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.seed_call_snapshot_reference=mock.Mock()
+        entry=next(r for r in rehearsal.load_high_volume_registry()
+                   if r.get('table')=='simulate_call_execution_snapshot')
+        driver.seed_reference_table(entry,100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+        for key,value in [('database','clickhouse'),('model','CallExecution'),('table','simulate_call_execution')]:
+            with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
+                driver.seed_reference_table(dict(entry,**{key:value}),100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+
+    def test_test_execution_dispatches_at_registered_scale(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.seed_test_execution_reference=mock.Mock()
+        driver.seed_call_snapshot_reference=mock.Mock()
+        registry=rehearsal.load_high_volume_registry()
+        entry=next(r for r in registry if r['database']=='postgres' and r.get('table')=='simulate_test_execution')
+        driver.seed_reference_table(entry,100000)
+        driver.seed_test_execution_reference.assert_called_once_with(100000)
+        driver.seed_call_snapshot_reference.assert_not_called()
+        for key,value in [('database','clickhouse'),('model','CallExecution'),('table','simulate_call_execution')]:
+            with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
+                driver.seed_reference_table(dict(entry,**{key:value}),100000)
+        driver.seed_test_execution_reference.assert_called_once_with(100000)
+
+    def test_test_execution_waits_for_selected_call_snapshot_family(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        order=mock.Mock()
+        driver.seed_test_execution_reference=order.test_execution
+        driver.seed_call_snapshot_reference=order.call_snapshot
+        registry=rehearsal.load_high_volume_registry()
+        entry=next(r for r in registry if r['database']=='postgres' and r.get('table')=='simulate_test_execution')
+        snapshot=next(r for r in registry if r.get('table')=='simulate_call_execution_snapshot')
+        self.assertLess(registry.index(entry),registry.index(snapshot))
+        driver.reference_registry=(entry,snapshot)
+        driver.seed_reference_table(entry,100000)
+        self.assertEqual(order.mock_calls,[mock.call.call_snapshot(100000),mock.call.test_execution(100000)])
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
         registry=rehearsal.load_high_volume_registry()
-        unavailable=[r for r in registry if r['database']=='clickhouse']
-        self.assertTrue(unavailable)
+        reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
+                  | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
+                  | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
+                  | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution')})
+        unavailable=[r for r in registry if r['database']!='postgres'
+                     or (r.get('app_label'),r.get('model')) not in reviewed]
+        self.assertIn('CallExecution',{r.get('model') for r in unavailable})
         for entry in unavailable:
             with self.subTest(table=entry['table']),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(entry,100000)
@@ -192,6 +236,12 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_eval_task_reference.py'],hashlib.sha256(Path(task_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_usage_reference as usage_reference
         self.assertEqual(inventory['scripts/update_rehearsal_usage_reference.py'],hashlib.sha256(Path(usage_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_investigation_reference as investigation_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_investigation_reference.py'],hashlib.sha256(Path(investigation_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_call_snapshot_reference as snapshot_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_test_execution_reference as execution_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:
@@ -560,6 +610,39 @@ class Wave4cDriverRegressionTests(unittest.TestCase):
         for raw in (b'', b'[]\n\n', b'{"k":1,"k":2}\n', b'[NaN]\n', b'[]\nnot-json\n'):
             with self.subTest(raw=raw), self.assertRaises((ValueError, rehearsal.RehearsalError)):
                 shipping.decode_product_output(raw)
+
+    def _failed_app_operation(self, code, stdout, stderr):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.root = rehearsal.ROOT
+        driver.installation = SimpleNamespace(containers=lambda: [dict(id='app-id', service='app')],
+            docker=['docker'], subprocess_env=lambda: {})
+        driver.runner = mock.Mock(return_value=subprocess.CompletedProcess([], code, stdout, stderr))
+        driver._diagnostic_data = {'product_operations': []}
+        driver._collect_diagnostics = mock.Mock()
+        driver._redact = mock.Mock(return_value='redacted')
+        with self.assertRaises(RuntimeError) as raised:
+            driver.app_python('pass', {})
+        return raised.exception, driver._diagnostic_data['product_operations']
+
+    def test_shutdown_crash_after_complete_output_has_its_own_refusal_code(self):
+        stderr = b'Fatal Python error: PyGILState_Release\nPython runtime state: finalizing'
+        exc, operations = self._failed_app_operation(134, b'startup log\n{"ok":1}\n', stderr)
+        diagnosis = rehearsal.failure_diagnostics(exc)
+        self.assertEqual(diagnosis['refusal_code'], 'shutdown_crash_after_complete_output')
+        self.assertEqual(diagnosis['reason'], 'suite_failed')
+        self.assertIs(diagnosis['eligible'], False)
+        self.assertEqual([entry['exit_code'] for entry in operations], [134])
+
+    def test_shutdown_crash_without_complete_output_stays_suite_failed(self):
+        fatal = 'Fatal Python error: PyGILState_Release'
+        markers = fatal + '\nPython runtime state: finalizing'
+        for code, stdout, stderr in ((134, b'', markers), (134, b'{"a":1,"a":2}', markers),
+                                     (134, b'{}', fatal), (134, b'{}', 'Python runtime state: finalizing'),
+                                     (1, b'{}', markers), (139, b'{}', markers)):
+            with self.subTest(code=code, stdout=stdout, stderr=stderr):
+                exc, _ = self._failed_app_operation(code, stdout, stderr)
+                self.assertEqual(rehearsal.failure_diagnostics(exc)['refusal_code'], 'suite_failed')
+                self.assertEqual(str(exc), 'product witness operation failed')
 
     def test_shipping_app_operation_crosses_real_supervisor_and_sends_json_stdin(self):
         from deploy.update.contracts import AutomationPolicy

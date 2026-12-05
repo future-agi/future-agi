@@ -2,6 +2,7 @@
 
 import os
 import re
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -1565,6 +1566,84 @@ def test_result_reuse_answers_without_a_scan_and_only_for_the_same_person(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_user_sql_mistakes_get_specific_safe_messages(scoped_clickhouse, monkeypatch):
+    """End to end on real PostgreSQL and ClickHouse: a plain SQL mistake is
+    reported as that mistake, not as a resource limit, and the stored error
+    carries none of the compiled query's physical names or organization/project values."""
+    import threading
+
+    from django.test import override_settings
+
+    from tracer.sql_workbench import errors, service, tasks
+    from tracer.sql_workbench.examples import EXAMPLES
+
+    client, scope, _ = scoped_clickhouse
+    actors, project = _live_people(scope, 1)
+    principal, password, statements = _service_principal(client, scope)
+    created = False
+    workers = []
+
+    def dispatch(args, **_):
+        worker = threading.Thread(target=tasks.execute_sql, args=args, daemon=True)
+        workers.append(worker)
+        worker.start()
+
+    # The built-in example with its GROUP BY removed, as seen in production.
+    example = next(e for e in EXAMPLES if e.id == "cost-tokens-by-model").sql
+    assert "GROUP BY model\n" in example
+    no_group_by = example.replace("GROUP BY model\n", "")
+    cases = [
+        (no_group_by, "GROUP BY or inside an aggregate function"),
+        (
+            "SELECT not_a_real_column FROM spans",
+            "unknown column or alias",
+        ),
+    ]
+    forbidden = [
+        scope.database,
+        str(scope.organization_id),
+        str(scope.workspace_id),
+        str(scope.project_id),
+        *(str(config) for config in scope.eval_config_ids),
+        "resource limit",
+    ]
+    try:
+        for statement in statements:
+            client.execute(statement)
+            created = True
+        monkeypatch.setenv("SQL_WORKBENCH_CH_USER", principal)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_PASSWORD", password)
+        monkeypatch.setenv("SQL_WORKBENCH_CH_SECURE", "false")
+        monkeypatch.setattr(tasks.execute_sql, "apply_async", dispatch)
+        with override_settings(
+            CLICKHOUSE_V2=_service_settings(client, scope.database),
+            CH25_EVAL_LOGGER_TABLE=scope.eval_table,
+        ):
+            for sql, expected in cases:
+                job = _until_done(
+                    service.submit(
+                        actors[0],
+                        project_id=project.id,
+                        sql=sql,
+                        start=scope.start,
+                        end=scope.end,
+                    ).id
+                )
+                assert job.state == "failed"
+                assert expected.lower() in job.error.lower(), job.error
+                assert errors.NARROW not in job.error
+                assert errors.GENERIC != job.error
+                for value in forbidden:
+                    assert value not in job.error
+                assert len(job.error) <= 300
+            for worker in workers:
+                worker.join(timeout=15)
+    finally:
+        if created:
+            client.execute(f"DROP USER {principal}")
+
+
+@pytest.mark.django_db(transaction=True)
 def test_capability_matrix_is_regenerated_live(scoped_clickhouse, monkeypatch):
     """Every case of scripts/sql_workbench/capability_check.py through the
     production path on real PostgreSQL and ClickHouse, each status asserted
@@ -1832,3 +1911,116 @@ def test_capability_matrix_is_regenerated_live(scoped_clickhouse, monkeypatch):
             client.execute(f"DROP USER {principal}")
         if estimate_created:
             client.execute(f"DROP USER {estimator}")
+
+
+# The workbench principals hold SELECT on six source tables only. Reading a
+# system table needs a grant because the server keeps
+# access_control_improvements.select_from_system_db_requires_grant = true
+# (pinned in deploy/clickhouse/config.d/zz-access-control.xml, the 25.3
+# default). Each probe and the error codes it may end with; 497 is
+# ACCESS_DENIED. Anything else, a syntax or network error included, fails.
+SYSTEM_TABLE_PROBES = [
+    ("SELECT count() FROM system.query_log", {497}),
+    ("SELECT count() FROM system.processes", {497}),
+    # merge() skips tables the user cannot SHOW (UNKNOWN_TABLE, 60) or checks SELECT
+    # (497); the admin control proves the rows exist, so either code is a denial.
+    ("SELECT count() FROM merge('system', '^query_log')", {497, 60}),
+]
+
+
+@contextmanager
+def _locked_service_reader(client, scope, *, estimate):
+    """A direct native login as a principal built by ``_service_principal``."""
+    from clickhouse_driver import Client
+
+    principal, password, statements = _service_principal(
+        client, scope, estimate=estimate
+    )
+    created = False
+    reader = None
+    try:
+        for statement in statements:
+            client.execute(statement)
+            created = True
+        reader = Client(
+            host=client.connection.host,
+            port=client.connection.port,
+            database=scope.database,
+            user=principal,
+            password=password,
+        )
+        yield reader
+    finally:
+        if reader is not None:
+            reader.disconnect()
+        if created:
+            client.execute(f"DROP USER {principal}")
+
+
+def _assert_privilege_denied(reader, sql, codes):
+    from clickhouse_driver.errors import ServerException
+
+    with pytest.raises(ServerException) as denied:
+        reader.execute(sql)
+    assert denied.value.code in codes, (sql, denied.value.code)
+
+
+def _flushed_query_log(client):
+    """Flush the system logs; prove query_log has rows to read."""
+    client.execute("SYSTEM FLUSH LOGS")
+    assert client.execute("SELECT count() FROM system.query_log")[0][0] > 0
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_service_principal_cannot_read_system_query_log(scoped_clickhouse, estimate):
+    """Neither workbench principal (query or estimate) reads system tables,
+    directly or through merge(). Each probe first runs as the test account,
+    so a denial is not a missing table or an empty result."""
+    client, scope, _ = scoped_clickhouse
+    _flushed_query_log(client)
+    for sql, _ in SYSTEM_TABLE_PROBES:
+        assert client.execute(sql)[0][0] > 0, f"control has no rows: {sql}"
+    with _locked_service_reader(client, scope, estimate=estimate) as reader:
+        # The login works: the denials below are about privileges only.
+        assert reader.execute("SELECT 1") == [(1,)]
+        for sql, codes in SYSTEM_TABLE_PROBES:
+            _assert_privilege_denied(reader, sql, codes)
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_service_principal_cannot_read_system_query_log_across_a_cluster(
+    scoped_clickhouse, estimate
+):
+    """clusterAllReplicas() over a cluster whose replicas are all this server."""
+    client, scope, _ = scoped_clickhouse
+    # Only all-local clusters: the stock config also declares clusters with
+    # unreachable replicas, whose control read would fail on the network.
+    clusters = client.execute(
+        "SELECT cluster FROM system.clusters GROUP BY cluster "
+        "HAVING min(is_local) = 1 ORDER BY cluster LIMIT 1"
+    )
+    if not clusters:
+        pytest.skip("no cluster whose replicas are all this server")
+    _flushed_query_log(client)
+    cluster = clusters[0][0]
+    sql = f"SELECT count() FROM clusterAllReplicas('{cluster}', system.query_log)"
+    assert client.execute(sql)[0][0] > 0, f"control has no rows: {sql}"
+    with _locked_service_reader(client, scope, estimate=estimate) as reader:
+        assert reader.execute("SELECT 1") == [(1,)]
+        # 497 either way: the table function's own privilege (REMOTE or
+        # CREATE TEMPORARY TABLE) may be checked before SELECT on
+        # system.query_log. Unverified on 25.3; the first hosted run confirms it.
+        _assert_privilege_denied(reader, sql, {497})
+
+
+def test_app_user_still_reads_system_tables(scoped_clickhouse):
+    """The pin changes nothing for the application's own account: it still
+    reads the system tables the backend uses (parts and mutations for
+    maintenance, query_log and processes for compaction and cancellation)."""
+    from tracer.services.derived_metrics.compaction_ranges import query_log_available
+
+    client, _, _ = scoped_clickhouse
+    _flushed_query_log(client)
+    for table in ("parts", "query_log", "processes", "mutations"):
+        assert client.execute(f"SELECT count() FROM system.{table}")[0][0] >= 0
+    assert query_log_available(client) is True

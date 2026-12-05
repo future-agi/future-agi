@@ -2,6 +2,7 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -24,6 +25,10 @@ VARIATIONS_PER_CASE = 3
 MARGIN_PCT_DEFAULT = 25
 MARGIN_PCT_MAX = 1000
 ALLOWED_MODELS_MAX = 50
+# Outside attempts a source run takes: its held-back split is seeded by its id, so the cap
+# counts attempts on the run, however they are linked.
+OUTSIDE_ATTEMPTS_MAX = 4
+OUTSIDE_SUMMARY_MAX = 2000
 
 
 class Surface(StrEnum):
@@ -71,6 +76,66 @@ class FixEvidence(BaseModel):
     scenario_keys: list[str]
 
 
+# A caller of an outside attempt's routes that cannot read every case of the run: a
+# coding agent's key, or an MCP sign-in granted only a coding agent's tools.
+CodingAgentReader = Literal["coding_agent_key", "coding_agent_mcp"]
+
+
+class OutsideChangedFile(BaseModel):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them, so its coding agent can tell what it sent from what it tested."""
+
+    path: str
+    added: int
+    removed: int
+
+
+class OutsideCandidate(BaseModel):
+    """A fix a person's own coding agent submitted. With it the engine runs verify mode:
+    no Diagnose, no proposer and no model calls, only the verdict on the submitted tree."""
+
+    # The coding agent's own words for its change, shown on the attempt and the PR.
+    summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
+    # This attempt's number among the outside attempts on the source run.
+    number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+    # Who sent it, when that caller cannot read every case of the run: only from such a
+    # caller does an attempt hold cases back (CodingAgentReader). None for any other.
+    reader: CodingAgentReader | None = None
+    # The files its change touches, counted when it was submitted.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VerifyChangeSpec(BaseModel):
+    """A user-selected agent version verified without a coding sandbox: one check run
+    on the baseline run's targets, held-back cases, and passing must-pass cases."""
+
+    candidate_agent_version_id: UUID
+    candidate_version_number: int | None = None
+    summary: str = Field(default="", max_length=OUTSIDE_SUMMARY_MAX)
+    number: int = Field(default=1, ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+
+
+class RecheckSpec(BaseModel):
+    """Re-checking an earlier Epoch's winning patch on the environment's newer
+    agent version without a coding sandbox."""
+
+    source_fix_run_id: UUID
+    source_fix_run_number: int | None = None
+    source_candidate_id: UUID
+    target_agent_version_id: UUID
+    target_version_number: int | None = None
+    reused_baseline_run_id: UUID | None = None
+    rebased_candidate_version_id: UUID | None = None
+    rebased_base_commit: str = ""
+
+
+class StoppedAtBudget(BaseModel):
+    """Progress recorded when an Epoch stopped at its credit budget."""
+
+    tried: int = Field(ge=0)
+    of: int = Field(ge=0)
+
+
 class FixRequest(BaseModel):
     """What the user asked for. Stored on the run as it was asked."""
 
@@ -95,6 +160,9 @@ class FixRequest(BaseModel):
     # Each variation that became a target, with the failing case it varies: it is held
     # back with that case, and counts as that case toward verified.
     variation_parents: dict[str, str] = Field(default_factory=dict)
+    # The locked version whose test split chose the held-back cases, picked at launch so
+    # an unlock mid-Epoch changes nothing; None when a sample chose them.
+    locked_version_id: UUID | None = None
     # The models the agent may call. Every model call a check run's spans show must name
     # one of them; with no spans, only the candidate's diff is checked.
     allowed_models: list[str] = Field(
@@ -113,9 +181,23 @@ class FixRequest(BaseModel):
     # models and agent cost cannot be read, and those checks read as not verified.
     observes_models: bool = False
     meters_agent_cost: bool = False
+    # Set at launch: the source run's agent names no tracing, so only the sandbox's own
+    # measuring saw its model calls. The fix page and the pull request say so.
+    measured_automatically: bool = False
     # Derived at launch, never asked: the evidence imports that added any target to the suite.
     # Empty when the fix did not start from evidence.
     evidence: list[FixEvidence] = Field(default_factory=list)
+    # Set when the fix verifies a tree a person's own coding agent submitted.
+    outside_candidate: OutsideCandidate | None = None
+    # Set when the run verifies a user-selected agent version without an authoring sandbox.
+    verify_change: VerifyChangeSpec | None = None
+    # Set when the run re-checks a previous winner's patch on a newer agent version.
+    recheck: RecheckSpec | None = None
+    # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
+    diagnosis_override: str | None = None
+    # When continued after out_of_budget: previous budget and new total lineage budget (USD).
+    continued_from_budget_usd: float | None = Field(default=None, gt=0)
+    lineage_budget_usd: float | None = Field(default=None, gt=0)
 
 
 class InventoryScenario(BaseModel):
@@ -364,6 +446,8 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
+    # Set when the engine stopped at its budget cap, naming how many candidates ran.
+    stopped_at_budget: StoppedAtBudget | None = None
 
 
 class EngineModels(BaseModel):
@@ -417,6 +501,8 @@ class LaunchScenario(BaseModel):
     failing_sub_goals: list[str]
     # The evidence import that added this scenario to the suite; None for any other scenario.
     evidence_import_id: str | None = None
+    # Its split in the run's locked version; None off one, or when it can't be scored.
+    split: Literal["train", "test"] | None = None
 
 
 class LaunchSuggested(BaseModel):
@@ -464,6 +550,24 @@ class LaunchLimits(BaseModel):
 class LaunchBlocked(BaseModel):
     code: str
     message: str
+    # The issue whose epoch is starting in the environment, for issue_epoch_measuring.
+    cluster_id: str | None = None
+
+
+class ShipPath(StrEnum):
+    # A GitHub agent's winner ships as a pull request on its repository.
+    PULL_REQUEST = "pull_request"
+    # An uploaded agent's winner ships by becoming the environment's default.
+    MAKE_DEFAULT = "make_default"
+
+
+class ShipReadiness(BaseModel):
+    """How an epoch's winner would ship, known before launch."""
+
+    path: ShipPath
+    # Set when a pull request could not open now, with what to do; the winner's patch
+    # can be downloaded either way.
+    blocked: LaunchBlocked | None = None
 
 
 class LaunchOptions(BaseModel):
@@ -471,7 +575,8 @@ class LaunchOptions(BaseModel):
 
     source_run: LaunchSourceRun
     environment: LaunchEnvironment
-    agent: AgentIdentity
+    # None when neither the run nor its environment has an agent version.
+    agent: AgentIdentity | None
     scenarios: list[LaunchScenario]
     suggested: LaunchSuggested
     surfaces: list[LaunchSurface]
@@ -481,3 +586,83 @@ class LaunchOptions(BaseModel):
     blocked: LaunchBlocked | None = None
     # Set when a launch that writes variations would be refused, with the reason.
     variations_blocked: LaunchBlocked | None = None
+    # The targets' cases the epoch holds back to prove its fix, picked as launch picks
+    # them. On a locked version: the failing ones in its test split. Otherwise: empty
+    # below the fewest it holds any back from, None when the epoch first writes
+    # variations, since the held-back cases are picked with them.
+    held_back_scenario_keys: list[str] | None
+    # None for an agent Epoch can't change.
+    ship: ShipReadiness | None
+    # What chooses the held-back cases: the run's locked version's test split, or a
+    # sample.
+    held_back_from: Literal["locked_version", "sample"] = "sample"
+    # The label of the run's locked version; None off one.
+    locked_version_label: str | None = None
+
+
+class CodingAgentTarget(BaseModel):
+    """A failing case a person's own coding agent is asked to fix. Never a held-back one."""
+
+    key: str
+    name: str
+    failing_sub_goals: list[str]
+
+
+class OutsideAttempts(BaseModel):
+    used: int
+    max: int
+
+
+class CodingAgentBrief(BaseModel):
+    """What a person's own coding agent reads to fix a failed run, then submit its tree.
+    Nothing in it names a held-back case."""
+
+    source_run: LaunchSourceRun
+    environment: LaunchEnvironment
+    # None when neither the run nor its environment has an agent version: launch
+    # options' refusal blocks the brief then.
+    agent: AgentIdentity | None
+    # The commit a GitHub agent's change must build on; "" for an uploaded agent.
+    base_commit: str
+    # The agent's files as the run ran them: the submitted tree holds each it keeps,
+    # changed or not, and may add new ones. One left out is deleted.
+    files: list[str]
+    targets: list[CodingAgentTarget]
+    protected_scenario_keys: list[str]
+    # The paths earlier attempts on the run locked; every later attempt keeps them.
+    locked_paths: list[str]
+    failures: list[CheckRecord]
+    attempts: OutsideAttempts
+    blocked: LaunchBlocked | None = None
+    # The prompt the coding agent follows, in markdown.
+    instructions: str
+
+
+class AttemptTier(BaseModel):
+    name: str
+    status: str
+    # The static and target tiers' only: the others are named, not shown.
+    detail: str = ""
+
+
+class AttemptVerdict(BaseModel):
+    """An outside attempt's verdict as its coding agent reads it: tier statuses, and the
+    detail of the tiers it may learn from. Nothing in it names a held-back case."""
+
+    id: str
+    number: int
+    state: str
+    step: FixStep | None
+    ending: Ending | None
+    failure: LaunchBlocked | None
+    summary: str
+    tiers: list[AttemptTier]
+    # Whether it uses one of the run's attempts: its change got a verdict, or it is still
+    # being checked (selectors.agent_fix_outside.counts_as_attempt).
+    counted: bool
+    must_pass_regressions: list[str]
+    patch_available: bool
+    pull_request_url: str
+    # What the attempt changed, file by file, to compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)

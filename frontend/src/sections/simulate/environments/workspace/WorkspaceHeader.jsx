@@ -1,14 +1,21 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { enqueueSnackbar } from "notistack";
-import { Box, Stack, Typography, Button, IconButton } from "@mui/material";
+import {
+  Box,
+  Chip,
+  Stack,
+  Typography,
+  Button,
+  IconButton,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
+import { frozenSummaryOf } from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
-import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { ENTRY_TAB } from "../environmentOptions";
 import {
   DELETE_DIALOG_COPY,
@@ -17,11 +24,16 @@ import {
 } from "../myEnvironments.constants";
 import CancelBuildControl from "../buildEnvironment/building/CancelBuildControl";
 import LivePill from "./LivePill";
+import EnvVersionPin from "./EnvVersionPin";
+import useWorkspaceTab from "./helpers/useWorkspaceTab";
 import RenameEnvironmentDialog from "./RenameEnvironmentDialog";
 import TrialsPicker from "./scenarios/TrialsPicker";
-import EnvVersionPin from "./EnvVersionPin";
+import { compositionSummary } from "./composition/composition.helpers";
 import ForkMenu from "./ForkMenu";
+import RunSimulationMenu from "./runFromCode/RunSimulationMenu";
 import { WORKSPACE_COPY } from "./workspace.constants";
+import useSimulationAccess from "../hooks/useSimulationAccess";
+import useDeleteRefusal from "../hooks/useDeleteRefusal";
 
 // The environment workspace header: back to the list, the
 // name + status badge + env-version pin, the primary "Run simulation" action, and
@@ -35,13 +47,18 @@ export default function WorkspaceHeader({
   canRun,
   runBlockedReason,
   locked = false,
+  allowBuildRename = false,
   backed = false,
   onFork,
   onStartRun,
+  onOpenBuildLog,
+  buildLogMeta,
   selectionActive = false,
   scenarioCount: serverScenarioCount,
 }) {
+  const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
+  const { canEdit } = useSimulationAccess();
   const [renameOpen, setRenameOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Run configuration: the header's Repeats pill sets k, and Run starts a
@@ -56,19 +73,30 @@ export default function WorkspaceHeader({
     env?.buildStatus === BUILD_STATUS.BUILDING &&
     env?.status !== ENV_STATUS.CANCELLING;
   const deleteEnv = useDeleteEnvironment();
+  const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
+  const benchmarkRelease = env?.benchmarkRelease || null;
+  const benchmarkLocked = Boolean(benchmarkRelease?.isLocked);
+  const lockedRepeats =
+    benchmarkLocked && benchmarkRelease?.repeats > 0
+      ? benchmarkRelease.repeats
+      : null;
+  const effectiveTrials = lockedRepeats ?? headerTrials;
   // Rename (§8) is live for a real backend-backed env. Its response is the §6
   // body, which the mutation writes back into the §6 cache; the workspace
   // overlays that name onto `env`, so the header reflects the new name at once.
   // Gate on `backed` (like Delete) — a forked/template env has no row to PATCH.
-  const canRename = backed && !locked;
+  // Locked public benchmarks freeze identity and disable destructive edits.
+  const canRename = backed && !benchmarkLocked && (!locked || allowBuildRename);
   // Delete (§2) is live today, but only a real backend-backed env has a row to
   // remove — a forked/template env has none, so it is offered only when backed.
-  const canDelete = backed && !locked;
+  const canDelete = backed && !locked && !benchmarkLocked;
   const onDelete = () =>
     deleteEnv.mutate(env.id, {
       onSuccess: () =>
-        navigate(`${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`),
-      onError: (error) => enqueueSnackbar(errorMessage(error), { variant: "error" }),
+        navigate(
+          `${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`,
+        ),
+      onError: (error) => showDeleteRefusal(env.id, error),
     });
 
   return (
@@ -76,14 +104,26 @@ export default function WorkspaceHeader({
       direction="row"
       alignItems="center"
       spacing={2}
-      sx={{ px: 3, py: 2, borderBottom: "1px solid", borderColor: "divider", flexShrink: 0 }}
+      // The back arrow lines up with the chat rail's icons below it.
+      sx={{
+        pl: 1,
+        pr: 3,
+        py: 2,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        flexShrink: 0,
+      }}
     >
       <CustomTooltip show title={WORKSPACE_COPY.back} size="small" arrow>
         <IconButton
           aria-label={WORKSPACE_COPY.back}
           // Back to the environment list on its My Environments tab — the root
           // alone defaults to Build, which dropped you on an empty builder.
-          onClick={() => navigate(`${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`)}
+          onClick={() =>
+            navigate(
+              `${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`,
+            )
+          }
           sx={{ color: "text.subtitle" }}
         >
           <Iconify icon="solar:alt-arrow-left-linear" width={16} />
@@ -96,24 +136,57 @@ export default function WorkspaceHeader({
           <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
             {env.name}
           </Typography>
+          {benchmarkLocked && (
+            <CustomTooltip
+              show
+              title={frozenSummaryOf(benchmarkRelease)}
+              size="small"
+              arrow
+            >
+              <span>
+                <StatusBadge
+                  status="Locked"
+                  label="Locked"
+                  role="info"
+                  variant="badge"
+                  size="sm"
+                  dot={false}
+                  icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                />
+              </span>
+            </CustomTooltip>
+          )}
           <LivePill env={env} />
           {canRename && (
-            <CustomTooltip show title="Rename environment" size="small" arrow>
-              <IconButton
-                aria-label="Rename environment"
-                size="small"
-                onClick={() => setRenameOpen(true)}
-                sx={{ color: "text.subtitle" }}
-              >
-                <Iconify icon="solar:pen-linear" width={15} />
-              </IconButton>
+            <CustomTooltip
+              show
+              title={
+                canEdit ? "Rename environment" : WORKSPACE_COPY.viewer.rename
+              }
+              size="small"
+              arrow
+            >
+              <span>
+                <IconButton
+                  aria-label="Rename environment"
+                  size="small"
+                  disabled={!canEdit}
+                  onClick={() => setRenameOpen(true)}
+                  sx={{ color: "text.subtitle" }}
+                >
+                  <Iconify icon="solar:pen-linear" width={15} />
+                </IconButton>
+              </span>
             </CustomTooltip>
           )}
           {/* The default environment version; hidden while versioning is off. */}
-          <EnvVersionPin env={env} />
+          <EnvVersionPin
+            env={env}
+            onHistory={() => setTab("versions", { kind: "environment" })}
+          />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
-          {env.tagline}
+          {env.composition ? compositionSummary(env.composition) : env.tagline}
         </Typography>
       </Box>
 
@@ -122,38 +195,59 @@ export default function WorkspaceHeader({
           Repeats pill + Run to keep one primary action at a time. */}
       {!selectionActive && (
         <Stack direction="row" alignItems="center" spacing={1}>
-          {canRun && (
-            <TrialsPicker
-              trials={headerTrials}
-              onChange={setHeaderTrials}
-              scenarioCount={scenarioCount}
-            />
-          )}
-          <CustomTooltip show={!canRun} title={runBlockedReason} size="small" arrow>
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
+          {canRun &&
+            (lockedRepeats != null ? (
+              <CustomTooltip
+                show
+                arrow
                 size="small"
-                disabled={!canRun}
-                onClick={() => onStartRun?.(undefined, headerTrials)}
-                startIcon={<Iconify icon="solar:play-bold" width={15} />}
+                title={`Repeats locked at ${lockedRepeats} by benchmark release`}
               >
-                {WORKSPACE_COPY.run}
-              </Button>
-            </span>
-          </CustomTooltip>
+                <span>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    icon={
+                      <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                    }
+                    label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
+                  />
+                </span>
+              </CustomTooltip>
+            ) : (
+              <TrialsPicker
+                trials={headerTrials}
+                onChange={setHeaderTrials}
+                scenarioCount={scenarioCount}
+                composition={env.composition}
+              />
+            ))}
+          <RunSimulationMenu
+            env={env}
+            canRun={Boolean(canRun)}
+            runBlockedReason={runBlockedReason}
+            backed={backed && !locked}
+            trials={effectiveTrials}
+            onRunHere={() => onStartRun?.(undefined, effectiveTrials)}
+          />
         </Stack>
       )}
 
       {/* Cancel build sits to the right of Run simulation while building; it
           self-hides once the build is no longer running. */}
-      <CancelBuildControl envId={env?.id} building={building} />
+      <CancelBuildControl
+        envId={env?.id}
+        building={building}
+        designing={Boolean(env?.beforeDesignApproval)}
+        resumable={Boolean(env?.designApproved)}
+      />
 
-      {!locked && (
+      {!benchmarkLocked && (
         <ForkMenu
-          onFork={onFork}
+          onFork={locked ? undefined : onFork}
           onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
+          onOpenBuildLog={backed ? onOpenBuildLog : undefined}
+          buildLogMeta={buildLogMeta}
         />
       )}
 
@@ -172,7 +266,10 @@ export default function WorkspaceHeader({
           title={DELETE_DIALOG_COPY.title}
           content={
             <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-              <Box component="span" sx={{ fontWeight: 600 }}>{env.name}</Box> {DELETE_DIALOG_COPY.body}
+              <Box component="span" sx={{ fontWeight: 600 }}>
+                {env.name}
+              </Box>{" "}
+              {DELETE_DIALOG_COPY.body}
             </Typography>
           }
           action={
@@ -191,6 +288,7 @@ export default function WorkspaceHeader({
           }
         />
       )}
+      {unlockConfirm}
     </Stack>
   );
 }
@@ -201,13 +299,25 @@ WorkspaceHeader.propTypes = {
     name: PropTypes.string,
     tagline: PropTypes.string,
     surface: PropTypes.string,
+    composition: PropTypes.object,
     status: PropTypes.string,
     buildStatus: PropTypes.string,
+    beforeDesignApproval: PropTypes.bool,
+    designApproved: PropTypes.bool,
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    benchmarkRelease: PropTypes.shape({
+      isLocked: PropTypes.bool,
+      releaseId: PropTypes.string,
+      upstream: PropTypes.string,
+      upstreamRevision: PropTypes.string,
+      graderLabel: PropTypes.string,
+      repeats: PropTypes.number,
+      frozenSummary: PropTypes.string,
+    }),
   }).isRequired,
   envState: PropTypes.shape({
     scenarios: PropTypes.arrayOf(PropTypes.any),
@@ -215,10 +325,13 @@ WorkspaceHeader.propTypes = {
   canRun: PropTypes.bool,
   runBlockedReason: PropTypes.string,
   locked: PropTypes.bool,
+  allowBuildRename: PropTypes.bool,
   backed: PropTypes.bool,
   onFork: PropTypes.func,
   // Starts a run — (ids, trials); the header run-all passes ids = undefined.
   onStartRun: PropTypes.func,
+  onOpenBuildLog: PropTypes.func,
+  buildLogMeta: PropTypes.string,
   // True while a scenario selection owns the primary Run; hides the header's.
   selectionActive: PropTypes.bool,
   scenarioCount: PropTypes.number,

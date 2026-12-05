@@ -45,6 +45,8 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 		}
 	}))
 	t.Cleanup(hook.Close)
+	// The scheduler refuses loopback webhook URLs; this test's hook is local.
+	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 
 	// Created through the store rather than POST /v1/scheduled: that handler
 	// encodes the job after handing it to the scheduler, which the race
@@ -252,6 +254,26 @@ func TestChatCompletionsCarriesAllowedToolsOverResponses(t *testing.T) {
 	if err := json.Unmarshal(upstream.body("/v1/responses"), &sent); err != nil ||
 		string(sent.ToolChoice) != `{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"get_weather"}]}` {
 		t.Errorf("tool_choice = %s (%v)", sent.ToolChoice, err)
+	}
+}
+
+func TestStreamingChatCarriesAllowedToolsOverResponses(t *testing.T) {
+	srv, upstream := newResponsesBridgeServer(t)
+	body := chatToolBody("gpt-5.6-terra", true, `"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"get_weather"}]}},`)
+	w := postBridgeChat(t, srv, body, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	checkToolStream(t, w)
+	checkHits(t, upstream, 0, 1)
+	var sent struct {
+		ToolChoice json.RawMessage `json:"tool_choice"`
+	}
+	if err := json.Unmarshal(upstream.body("/v1/responses"), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name":"get_weather"}]}`; string(sent.ToolChoice) != want {
+		t.Errorf("tool_choice = %s, want %s", sent.ToolChoice, want)
 	}
 }
 

@@ -24,6 +24,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.models.evals_metric import EvalTemplate
+from simulate.constants.hosted_harness import SCENARIO_KEY
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -41,6 +42,10 @@ from simulate.semantics import SupportedProviders
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.scoring_status import (
     CSAT_STAMP_KEY,
     TRANSPORT_RUN_STATUSES,
@@ -51,6 +56,7 @@ from simulate.services.test_executor import (
     TestExecutor,
     _run_simulate_evaluations_task,
 )
+from simulate.types import worker_subject_id
 from simulate.utils.ended_reason import to_canonical_ended_reason
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
 from simulate.utils.test_execution_utils import (
@@ -94,6 +100,12 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        # Server-owned benchmark grading verdicts and artifacts — callers must
+        # never forge official benchmark scores via call_metadata.
+        "benchmark_grader",
+        "benchmark_verdict",
+        "benchmark_trial_artifacts",
+        "hosted_harness_receipt",
     }
 )
 
@@ -294,11 +306,13 @@ def _provision_agent_definition(
         else AgentDefinition.AgentTypeChoices.TEXT
     )
     if agent_definition_id:
+        from simulate.services.voice_binding import workspace_scope_q
+
         try:
             agent_definition = AgentDefinition.no_workspace_objects.get(
+                workspace_scope_q(workspace, organization.id),
                 id=agent_definition_id,
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
         except AgentDefinition.DoesNotExist as exc:
@@ -328,6 +342,7 @@ def provision_alk_sim_run_test(
     personas: list[dict] | None = None,
     scenario_ids: list | None = None,
     agent_definition_id: str | None = None,
+    agent_definition: AgentDefinition | None = None,
     agent_name: str | None = None,
     description: str = "",
     modality: str = "text",
@@ -344,6 +359,11 @@ def provision_alk_sim_run_test(
       supplied personas (see ``_build_persona_scenario_dataset``). This matches
       the platform's native dataset model: a scenario suite is one dataset and
       every conversation case is one datapoint.
+
+    ``agent_definition`` is one the caller has already authorised and checked the
+    modality of; ``agent_definition_id`` is resolved in this workspace's
+    ``workspace_scope_q``, so the default workspace also finds the organization's
+    agents saved with no workspace.
 
     ``enable_tool_evaluation`` starts the run test with the tool-call judge on.
     Defaults to off, since it costs an extra judge per call. A v3 environment
@@ -378,7 +398,7 @@ def provision_alk_sim_run_test(
                     f"scenario(s) not found: {', '.join(missing)}"
                 )
 
-        agent_definition = _provision_agent_definition(
+        agent_definition = agent_definition or _provision_agent_definition(
             organization,
             agent_definition_id,
             agent_name,
@@ -763,9 +783,10 @@ def create_alk_sim_test_execution(
         simulator_agent=simulator_agent or run_test.simulator_agent,
         agent_definition=run_test.agent_definition,
         agent_version=agent_version or resolved_agent_version(run_test),
-        execution_metadata=(
-            {"harness_job_id": str(harness_job_id)} if harness_job_id else {}
-        ),
+        execution_metadata={
+            **({"harness_job_id": str(harness_job_id)} if harness_job_id else {}),
+            GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+        },
     )
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
@@ -951,6 +972,39 @@ def ingest_alk_sim_result(
         )
         _claim_result_digest(call_execution, payload)
         _apply_payload(call_execution, payload)
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    harness_run = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=call_execution.test_execution_id,
+            deleted=False,
+        )
+        .select_related("environment")
+        .first()
+    )
+    if harness_run is not None:
+        benchmark_env = harness_run.environment or harness_run
+        if is_public_benchmark_environment(benchmark_env):
+            benchmark_artifacts = (
+                payload.get("benchmark_artifacts")
+                if isinstance(payload.get("benchmark_artifacts"), dict)
+                else (
+                    payload.get("benchmark_trial_artifacts")
+                    if isinstance(payload.get("benchmark_trial_artifacts"), dict)
+                    else None
+                )
+            )
+            grade_benchmark_trial(
+                benchmark_env,
+                call_execution,
+                artifacts=benchmark_artifacts,
+                trusted_runner_receipt=False,
+            )
 
     eval_dispatched = False
     if call_execution.status == CallExecution.CallStatus.COMPLETED:
@@ -1201,8 +1255,11 @@ def _pinned_agent_prompt(test_execution: TestExecution) -> str:
 
     version = test_execution.agent_version
     job_id = (test_execution.execution_metadata or {}).get("harness_job_id")
+    # Only a job of the run's organization is read; any other is no job.
     payload = (
-        HostedHarnessJob._base_manager.filter(id=job_id)
+        HostedHarnessJob._base_manager.filter(
+            id=job_id, organization_id=test_execution.run_test.organization_id
+        )
         .values_list("payload", flat=True)
         .first()
         if job_id
@@ -1289,7 +1346,7 @@ def _build_manifest_call_executions(
         call.call_metadata.update(
             {
                 "harness_execution_key": entry["execution_key"],
-                "harness_scenario_key": entry["scenario_key"],
+                SCENARIO_KEY: entry["scenario_key"],
                 "harness_trial_index": entry["trial_index"],
             }
         )
@@ -1944,7 +2001,14 @@ def _apply_harness_evaluation_outputs(
         if not name:
             continue
         kind = str(evaluation.get("kind") or "checkpoint").strip()[:50]
-        template = _resolve_harness_eval_template(run_test, evaluation, name)
+        subject = str(evaluation.get("subject") or "")
+        worker = worker_subject_id(subject) or ""
+        # A worker's own check is never the task's column: it gets its own id and no error localizer.
+        template = (
+            None
+            if worker
+            else _resolve_harness_eval_template(run_test, evaluation, name)
+        )
         config = None
         if template is not None:
             config = _get_or_create_harness_eval_config(run_test, template, name)
@@ -1953,7 +2017,9 @@ def _apply_harness_evaluation_outputs(
             output_id = str(
                 uuid.uuid5(
                     _HARNESS_EVAL_NAMESPACE,
-                    f"{run_test.id}:{kind}:{name}",
+                    f"{run_test.id}:{kind}:{subject}:{name}"
+                    if worker
+                    else f"{run_test.id}:{kind}:{name}",
                 )
             )
 
@@ -1980,6 +2046,8 @@ def _apply_harness_evaluation_outputs(
             "output_type": output_type,
             **({"result": evaluation["result"]} if evaluation.get("result") else {}),
             "reason": str(evaluation.get("reason") or "")[:10000],
+            # A worker's own check names its worker by subject; the reader's label is the client's.
+            **({"subject": subject} if worker else {}),
             "status": "completed",
             "source": "harness",
             "kind": kind,

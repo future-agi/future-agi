@@ -3,53 +3,74 @@
 // hold a fix, and it stops at the limit with the best it found.
 import { formatCredits, formatMinutes } from "./fixRunView";
 
-export const HELD_BACK_MINIMUM = 12;
-
-export const heldBackCount = (picked) =>
-  picked >= HELD_BACK_MINIMUM ? Math.floor(picked / 3) : 0;
+// A bordered key-value sheet: the plan's rows read as one block.
+export const sheetSx = {
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  px: 1.5,
+  py: 0.5,
+  "& > *:first-of-type": { pt: 1 },
+};
 
 // Fewer failing cases than a fix needs: it first writes variations of each.
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);
 
-export function countsLine(picked, protectedCount, limits) {
-  const held = heldBackCount(picked);
+// The run's scenarios in its locked version's test split; none off one.
+export const testSplitKeys = (options) =>
+  (options?.scenarios || [])
+    .filter((s) => s.split === "test")
+    .map((s) => s.key);
+
+export function heldBackNote(options) {
+  if (options?.held_back_from !== "locked_version") return null;
+  if (!options.locked_version_label) return null;
+  return `Held back: lock ${options.locked_version_label}'s test split. It learns only from the train split.`;
+}
+
+// `heldBack` is heldBackOf's answer: the cases the server holds back, or why
+// none are known yet.
+export function countsLine(picked, protectedCount, limits, heldBack) {
+  const held = heldBack?.keys?.length ?? 0;
   let failing = `${picked} failing to fix`;
   if (held) {
     failing = `${picked} failing: ${picked - held} to fix, ${held} held back to prove it`;
   } else if (needsVariations(picked, limits)) {
     failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
   }
-  return `${failing} · ${protectedCount} protected`;
+  return `${failing} · ${protectedCount} must-pass`;
+}
+
+// X4: One must-pass number with its breakdown ("Must-pass 9 · 5 re-run with each candidate").
+export function mustPassSummaryLine(summary, protectedCount) {
+  if (!summary || summary.total == null) return null;
+  const rerun =
+    typeof protectedCount === "number"
+      ? protectedCount
+      : summary.rerun_with_candidate;
+  const total = Math.max(summary.total, rerun);
+  if (total <= 0) return null;
+  return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
 // With so few, too few cases can be held back to verify the fix, however well it
-// does: it ends with Limited validation, and a GitHub agent's pull request is a draft.
+// does: it ends with Limited validation at best, and a GitHub agent's pull request
+// is a draft.
 export function variationsNote(picked, limits, agentKind) {
   if (!needsVariations(picked, limits)) return null;
   const note = `An epoch needs ${limits.cases_min} failing cases. It first writes ${limits.variations_per_case} variations of each, then fixes the ones the current version also fails.`;
   if (picked >= limits.verified_cases_min) return note;
   const draft = agentKind === "github" ? " and opens a draft pull request" : "";
-  return `${note} With fewer than ${limits.verified_cases_min} failing cases it can only end with Limited validation${draft}.`;
+  return `${note} With fewer than ${limits.verified_cases_min} failing cases it can end with Limited validation at best${draft}.`;
 }
 
-// Whether Start is disabled only by the environment's unsaved scenario or setup
-// changes, which the variations would be written on top of: the user can save or
-// discard them.
-export function blockedByDraft(options, picked) {
-  return (
-    !options.blocked &&
-    needsVariations(picked, options.limits) &&
-    options.variations_blocked?.code === "fix_draft_open"
-  );
-}
-
-// Why Start is disabled by the platform: the fix itself, or the variations it
-// would write first.
-export function blockedReason(options, picked) {
-  if (options.blocked) return options.blocked.message;
+// The platform's refusal that disables Start, as `{code, message}`: the fix
+// itself, or the variations it would write first.
+export function blockerOf(options, picked) {
+  if (options.blocked) return options.blocked;
   if (needsVariations(picked, options.limits)) {
-    return options.variations_blocked?.message || null;
+    return options.variations_blocked || null;
   }
   return null;
 }
@@ -74,8 +95,8 @@ export function reviewSentence({
     .map((s) => s.label.toLowerCase());
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
-    "protected case",
-    "protected cases",
+    "must-pass case",
+    "must-pass cases",
   )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
@@ -106,8 +127,11 @@ export const marginSteps = (value) => [
 ];
 
 // The models the run's spans show the agent called: the lock a fix starts from.
-export const seesModels = (options) =>
-  options.defaults.allowed_models.length > 0;
+// Fallback for a backend older than dev, which doesn't send allowed_models yet
+// (the current schema requires it). Remove once every environment runs current dev.
+export const seenModelsOf = (options) =>
+  options?.defaults?.allowed_models ?? [];
+export const seesModels = (options) => seenModelsOf(options).length > 0;
 
 // Whether the run exported the agent's model calls at all, named or not.
 export const isTraced = (options) =>
@@ -149,18 +173,38 @@ export function launchError({
   models = [],
   seenModels = [],
   costLimit = "",
+  testKeys = [],
 }) {
   if (!targets.length) return "Pick at least one failing case to fix.";
+  // Every case held back: the epoch would have nothing to learn from.
+  if (testKeys.length && targets.every((key) => testKeys.includes(key))) {
+    const subject =
+      targets.length === 1
+        ? "The only failing case is"
+        : `All ${targets.length} failing cases are`;
+    return `${subject} in the test split. Pick failing cases from the train split.`;
+  }
   if (targets.length < limits.scenarios_min) {
+    // Only for a backend older than dev: the current schema requires cases_min and
+    // variations_per_case. Remove this branch once every environment runs current dev.
+    if (limits.variations_per_case == null || limits.cases_min == null) {
+      return `Needs at least ${limits.scenarios_min} failing cases.`;
+    }
     return `Needs at least ${limits.scenarios_min} failing cases: with ${limits.variations_per_case} variations of each, they can reach the ${limits.cases_min} an epoch needs.`;
   }
   if (targets.length > limits.scenarios_max) {
     return `Pick at most ${limits.scenarios_max} cases to fix.`;
   }
   if (protectedKeys.some((k) => targets.includes(k))) {
-    return "A case can't be both fixed and protected.";
+    return "A case can't be both a target and must-pass.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
+  return guardsError({ models, seenModels, costLimit });
+}
+
+// What's wrong with the model lock or the cost limit: the rows under More
+// settings, which open while one is wrong.
+export function guardsError({ models = [], seenModels = [], costLimit = "" }) {
   if (seenModels.length && !models.length) return "Allow at least one model.";
   // The platform compares models without their provider, as the engine's lock does.
   const keyOf = (name) => name.toLowerCase().split("/").pop();

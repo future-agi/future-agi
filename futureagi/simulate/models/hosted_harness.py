@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
+from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from simulate.models.harness_scenario_batches import ScenarioSource
+from simulate.models.harness_versioning import TaskSplit
 from tfc.utils.base_model import BaseModel
 
 # Ceiling on one hosted run; enforced by the DB constraint below and reused by request validation.
@@ -26,9 +30,30 @@ class HostedHarnessJob(BaseModel):
         FINALIZING = "finalizing", "Finalizing"
         CLEANING_UP = "cleaning_up", "Cleaning up"
         RETRY_WAIT = "retry_wait", "Retry wait"
+        # A copy whose design paused on an unanswered question: its workspace is kept, and
+        # Continue starts it again from there. Not terminal, and no sandbox is running.
+        PARKED = "parked", "Parked"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
         CANCELED = "canceled", "Canceled"
+
+    class CancelConfirmation(models.TextChoices):
+        SANDBOX_ABSENT = "sandbox_absent", "Sandbox absent"
+        PROVIDER_CALL_ENDED = "provider_call_ended", "Provider call ended"
+        CLEANUP_FAILED = "cleanup_failed", "Cleanup failed"
+        PROVIDER_CALL_OPEN = "provider_call_open", "Provider call still open"
+        PROVIDER_UNCHECKED = "provider_unchecked", "Provider calls not checked"
+        UNCHECKED_NO_KEY = "unchecked_no_key", "Not checked: no provider key"
+        UNCHECKED_KEY_REJECTED = (
+            "unchecked_key_rejected",
+            "Not checked: provider rejected the key",
+        )
+        UNCHECKED_NO_TARGET = "unchecked_no_target", "Not checked: no provider agent ID"
+        UNCHECKED_NO_CALLS = "unchecked_no_calls", "Not checked: no calls listed"
+        UNCHECKED_TOO_MANY_CALLS = (
+            "unchecked_too_many_calls",
+            "Not checked: more calls than one page",
+        )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
@@ -73,6 +98,15 @@ class HostedHarnessJob(BaseModel):
     deadline_at = models.DateTimeField()
     cancel_requested_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=32, null=True, blank=True)
+    cancel_confirmed_at = models.DateTimeField(null=True, blank=True)
+    # db_default too: a build from before this column submits jobs without it.
+    cancel_confirmed_by = models.CharField(
+        max_length=32,
+        choices=CancelConfirmation.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
     terminal_at = models.DateTimeField(null=True, blank=True)
     content_updated_at = models.DateTimeField(null=True, blank=True)
     failure = models.JSONField(null=True, blank=True)
@@ -117,6 +151,25 @@ class HostedHarnessJob(BaseModel):
         blank=True,
         related_name="+",
     )
+    # The split a run job ran and the locked version it ran it under; both null for
+    # the scenarios selected. A relock of the same versions is another locked version,
+    # so the run names its own rather than the one its versions match.
+    split = models.CharField(
+        max_length=8, choices=TaskSplit.choices, null=True, blank=True
+    )
+    # RESTRICT, like the locked version's own version pins: a locked version a run
+    # scored is never deleted while the run exists. Django enforces it: a database
+    # foreign key would scan this table under its lock when added. Indexed by
+    # idx_hjob_locked_version, which builds concurrently.
+    locked_version = models.ForeignKey(
+        "simulate.HarnessLockedVersion",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_constraint=False,
+        db_index=False,
+    )
     assembled_bundle = models.ForeignKey(
         "simulate.HarnessAssembledBundle",
         on_delete=models.SET_NULL,
@@ -151,6 +204,8 @@ class HostedHarnessJob(BaseModel):
     fix_cost_usd = models.DecimalField(
         max_digits=10, decimal_places=4, null=True, blank=True
     )
+    # A run's capability report as it was computed when the run was created, kept so the run's view never moves.
+    capability_snapshot = models.JSONField(null=True, blank=True)
     # What the platform's evals of a fix's check run billed, in US dollars, added as each
     # one bills. They run after the run's usage is sealed, so they are kept apart.
     # db_default too: a build from before this column inserts jobs without it.
@@ -166,6 +221,11 @@ class HostedHarnessJob(BaseModel):
         blank=True,
         related_name="adopted_check_runs",
     )
+    # When a fix's winner started grading this check run: its claim. The claiming fix pays
+    # for the run's evals and keeps its read. A later outside attempt that reads the run
+    # again reads that grading, and its winner tops up any finished call that still lacks
+    # a verdict (runs_lacking_verdicts). Whether grading finished is never stored here.
+    graded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_hosted_harness_job"
@@ -198,6 +258,7 @@ class HostedHarnessJob(BaseModel):
             models.Index(
                 fields=["state", "deadline_at"], name="idx_hjob_state_deadline"
             ),
+            models.Index(fields=["locked_version"], name="idx_hjob_locked_version"),
         ]
 
 
@@ -272,6 +333,12 @@ class HostedHarnessAttempt(BaseModel):
 
 
 class HostedHarnessScenario(BaseModel):
+    # Set only on the unsaved rows a draft lists, never stored: draft overlay metadata.
+    draft_change: str | None
+    draft_sources: list[Any]
+    draft_must_pass: bool
+    draft_negative_controls: list[dict[str, Any]]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     job = models.ForeignKey(
         HostedHarnessJob,
@@ -322,6 +389,46 @@ class HostedHarnessScenario(BaseModel):
     keywords = models.JSONField(null=True, blank=True)
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
+    # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    archive_reason = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    reviewed_source_locations = models.JSONField(null=True, editable=False)
+    archived_content = models.JSONField(null=True, blank=True)
+    # The document's sources, plus each file source's stored resolution and matched digest.
+    sources = models.JSONField(null=True, blank=True)
+    batch = models.ForeignKey(
+        "simulate.HarnessScenarioBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="scenarios",
+        db_index=False,
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_index=False,
+    )
+    added_at = models.DateTimeField(null=True, blank=True)
+    provenance_source = models.CharField(
+        max_length=24,
+        choices=ScenarioSource.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
 
     class Meta:
         db_table = "simulate_hosted_harness_scenario"
@@ -332,6 +439,10 @@ class HostedHarnessScenario(BaseModel):
         ]
         indexes = [
             models.Index(fields=["job", "number"], name="idx_harness_scenario_order"),
+            models.Index(
+                fields=["job", "archived_at"], name="idx_harness_scenario_archived"
+            ),
+            models.Index(fields=["batch"], name="idx_hscenario_batch"),
             GinIndex(fields=["persona"], name="idx_harness_scenario_persona"),
             GinIndex(fields=["coverage"], name="idx_harness_scenario_coverage"),
             GinIndex(fields=["keywords"], name="idx_harness_scenario_keywords"),

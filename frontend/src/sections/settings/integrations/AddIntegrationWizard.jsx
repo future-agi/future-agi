@@ -2,6 +2,7 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Drawer,
@@ -30,11 +31,12 @@ const FULL_STEPS = ["Platform", "Credentials", "Project", "Sync Settings"];
 const SHORT_STEPS = ["Platform", "Credentials", "Sync Settings"];
 const MINIMAL_STEPS = ["Platform", "Credentials"];
 
-function WizardContent({ onClose, initialPlatform, onSelectSlack }) {
+function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
   const theme = useTheme();
   const navigate = useNavigate();
   const [activeStep, setActiveStep] = useState(initialPlatform ? 1 : 0);
   const [createdConnectionId, setCreatedConnectionId] = useState(null);
+  const [createdConnection, setCreatedConnection] = useState(null);
   const [wizardData, setWizardData] = useState({
     platform: initialPlatform || "",
     hostUrl: DEFAULT_LANGFUSE_HOST,
@@ -71,12 +73,16 @@ function WizardContent({ onClose, initialPlatform, onSelectSlack }) {
     setWizardData((prev) => ({ ...prev, ...updates }));
 
   const successStep = STEPS.length; // step after the last real step
-  const handleSuccess = (connectionId) => {
+  const handleSuccess = (connectionId, connection = null) => {
     setCreatedConnectionId(connectionId);
+    setCreatedConnection(connection);
     setActiveStep(successStep);
   };
 
   const isSuccess = activeStep === successStep;
+  // The connection is saved even when its initial sync could not be started;
+  // it then comes back in the error state with a message (as on the detail page).
+  const createdWithError = createdConnection?.status === "error";
 
   return (
     <Box
@@ -125,7 +131,7 @@ function WizardContent({ onClose, initialPlatform, onSelectSlack }) {
             data={wizardData}
             onUpdate={updateData}
             onNext={handleNext}
-            onSelectSlack={onSelectSlack}
+            onSelectInstall={onSelectInstall}
           />
         )}
         {activeStep === 1 && (
@@ -170,17 +176,26 @@ function WizardContent({ onClose, initialPlatform, onSelectSlack }) {
             >
               Integration Connected!
             </Typography>
-            <Typography
-              sx={{
-                typography: "s1",
-                color: "text.secondary",
-                mb: theme.spacing(3),
-              }}
-            >
-              {skipSyncSettings
-                ? "Your integration is now active."
-                : "Your integration is now active. Traces will begin syncing shortly."}
-            </Typography>
+            {createdWithError ? (
+              <Alert
+                severity="error"
+                sx={{ mb: theme.spacing(3), textAlign: "left" }}
+              >
+                {createdConnection.status_message}
+              </Alert>
+            ) : (
+              <Typography
+                sx={{
+                  typography: "s1",
+                  color: "text.secondary",
+                  mb: theme.spacing(3),
+                }}
+              >
+                {skipSyncSettings
+                  ? "Your integration is now active."
+                  : "Your integration is now active. Traces will begin syncing shortly."}
+              </Typography>
+            )}
             <Box display="flex" justifyContent="center" gap={theme.spacing(2)}>
               {createdConnectionId && !skipSyncSettings && (
                 <Button
@@ -222,14 +237,14 @@ function WizardContent({ onClose, initialPlatform, onSelectSlack }) {
 WizardContent.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
-  onSelectSlack: PropTypes.func.isRequired,
+  onSelectInstall: PropTypes.func.isRequired,
 };
 
 export default function AddIntegrationWizard({
   open,
   onClose,
   initialPlatform,
-  onSelectSlack,
+  onSelectInstall,
 }) {
   const theme = useTheme();
 
@@ -262,7 +277,7 @@ export default function AddIntegrationWizard({
         },
       }}
     >
-      <WizardContent onClose={onClose} initialPlatform={initialPlatform} onSelectSlack={onSelectSlack} />
+      <WizardContent onClose={onClose} initialPlatform={initialPlatform} onSelectInstall={onSelectInstall} />
     </Drawer>
   );
 }
@@ -271,5 +286,5 @@ AddIntegrationWizard.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
-  onSelectSlack: PropTypes.func.isRequired,
+  onSelectInstall: PropTypes.func.isRequired,
 };

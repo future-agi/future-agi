@@ -4,6 +4,7 @@ import {
   conversationInFlight,
   conversationWaiting,
   conversationStopping,
+  POST_BUILD_CHECK_LINE,
 } from "../conversationProjection";
 
 const msg = (over = {}) => ({
@@ -61,6 +62,20 @@ describe("projectConversation", () => {
       text: "done",
       markdown: true,
     });
+  });
+
+  it("summarizes reviewed source reads without printing source records in chat", () => {
+    const steps = projectConversation({
+      events: [
+        evt({ kind: "tool_started", function_call_id: "read", payload: { tool: "read_source" } }),
+        evt({ kind: "tool_result", function_call_id: "read", payload: { text: '{"id":"src_internal"}' } }),
+        evt({ kind: "tool_result", payload: { tool: "read_source", is_error: true, text: "src_private" } }),
+      ],
+    })[0].steps;
+    expect(steps.map((step) => step.result)).toEqual([
+      "Read reviewed source material.",
+      "Couldn’t read the reviewed source.",
+    ]);
   });
 
   it("joins tool_started and tool_result by function_call_id, keeping is_error", () => {
@@ -273,6 +288,36 @@ describe("projectConversation", () => {
       .filter((s) => s.kind === "ask");
     expect(refused.answerFailed).toEqual({ reason });
     expect(taken.answerFailed).toBeUndefined();
+  });
+
+  it("marks a question the server closed, and keeps an answered one resolved", () => {
+    const reason =
+      "Closed: the turn that asked this ended before it was answered. Send what you want as a new message.";
+    const turns = projectConversation({
+      messages: [
+        msg({
+          message_id: "q1",
+          kind: "confirmation",
+          content: "Confirm this change",
+          payload: { options: ["Yes", "No"], closed_reason: reason },
+          created_at: "2026-09-22T10:00:00Z",
+        }),
+        msg({
+          message_id: "q2",
+          kind: "confirmation",
+          content: "Confirm this other change",
+          payload: { options: ["Yes", "No"] },
+          created_at: "2026-09-22T10:00:05Z",
+        }),
+      ],
+      events: [],
+    });
+    const [closed, open] = turns
+      .flatMap((t) => t.steps)
+      .filter((s) => s.kind === "ask");
+    expect(closed.closed).toEqual({ reason });
+    expect(closed.resolved).toBe(false);
+    expect(open.closed).toBeUndefined();
   });
 
   it("finalizes a lingering running tool once the run is no longer active", () => {
@@ -539,6 +584,36 @@ describe("projectConversation", () => {
     );
   });
 
+  it("opens the post-build check as the builder's line, not a user bubble", () => {
+    const turns = projectConversation({
+      messages: [
+        msg({
+          message_id: "c1",
+          role: "user",
+          kind: "message",
+          content:
+            "The environment is validated and sealed. Check it against the agent.",
+          state: "delivered",
+          payload: { command_kind: "post_build_check", from_platform: true },
+          sequence: 1,
+        }),
+        msg({
+          message_id: "a1",
+          content: "All tools answer.",
+          created_at: "2026-09-22T10:00:03Z",
+          sequence: 2,
+        }),
+      ],
+      events: [],
+    });
+
+    expect(turns.some((turn) => turn.role === "user")).toBe(false);
+    expect(turns[0].steps.map((s) => [s.kind, s.text, s.check])).toEqual([
+      ["nudge-line", POST_BUILD_CHECK_LINE, true],
+      ["note", "All tools answer.", undefined],
+    ]);
+  });
+
   it("gives every turn and step a stable id", () => {
     const turns = projectConversation({
       messages: [msg({ message_id: "a1", content: "x" })],
@@ -549,6 +624,88 @@ describe("projectConversation", () => {
     turns.forEach((t) => {
       expect(t.id).toBeTruthy();
       (t.steps || []).forEach((s) => expect(s.id).toBeTruthy());
+    });
+  });
+});
+
+describe("projectConversation with older events loaded", () => {
+  it("marks where the held events start, after the messages before them", () => {
+    const turns = projectConversation({
+      messages: [msg({ message_id: "u1", role: "user" })],
+      events: [evt({ sequence: 201 })],
+      history: { events: { oldest_sequence: 201, has_older: true } },
+    });
+    expect(turns.map((turn) => turn.role)).toEqual([
+      "user",
+      "history",
+      "builder",
+    ]);
+  });
+
+  it("keeps the id of every later turn", () => {
+    const at = (s) => `2026-09-22T10:00:0${s}Z`;
+    const step = (sequence) =>
+      evt({ event_id: `e${sequence}`, sequence, emitted_at: at(sequence) });
+    const messages = [
+      msg({ message_id: "u1", role: "user", created_at: at(3) }),
+      msg({ message_id: "u2", role: "user", created_at: at(6) }),
+    ];
+    const recent = [step(4), step(7)];
+    const ids = (events) =>
+      projectConversation({ messages, events }).map((turn) => turn.id);
+    const before = ids(recent);
+    expect(ids([step(1), ...recent]).slice(-before.length)).toEqual(before);
+  });
+});
+
+describe("projectConversation with messages read around one far back", () => {
+  const at = (s) => `2026-09-22T10:00:0${s}Z`;
+  const said = (sequence, over) =>
+    msg({
+      message_id: `m${sequence}`,
+      sequence,
+      role: "user",
+      created_at: at(sequence),
+      ...over,
+    });
+  const tool = (sequence, second) =>
+    evt({ event_id: `e${sequence}`, sequence, emitted_at: at(second) });
+  const project = (edge, over) =>
+    projectConversation({
+      around: { messages: [said(1), said(2, edge)], has_older: true },
+      messages: [said(6), said(7)],
+      events: [tool(40, 1), tool(41, 4), tool(42, 8)],
+      history: {
+        messages: { oldest_sequence: 6, has_older: true },
+        events: { oldest_sequence: 40, has_older: true },
+      },
+      ...over,
+    });
+
+  it("draws them apart from the rest, with only the steps the messages held can place", () => {
+    expect(project().map((turn) => turn.id)).toEqual([
+      "older-around",
+      "m1",
+      "m2",
+      "gap",
+      "older-messages",
+      "m6",
+      "m7",
+      "turn-grp-e42",
+    ]);
+  });
+
+  it.each([
+    ["as text, when its answer may not be loaded", undefined, "note"],
+    ["to be answered, when it is the open one", "m2", "ask"],
+  ])("shows a question at the edge %s", (_, message_id, kind) => {
+    const question = { role: "assistant", kind: "question", content: "Which?" };
+    const turns = project(question, {
+      blocking_input: message_id && { message_id },
+    });
+    expect(turns.flatMap((turn) => turn.steps ?? [])[0]).toMatchObject({
+      id: "m2",
+      kind,
     });
   });
 });
@@ -750,5 +907,23 @@ describe("conversationInFlight", () => {
       }),
     ).toBe(false);
     expect(conversationInFlight(null)).toBe(false);
+  });
+
+  it("is false once a later reply has finished, though an answer was left delivered", () => {
+    const answer = { role: "user", state: "delivered", sequence: 17 };
+    const reply = { role: "assistant", state: "completed", sequence: 18 };
+    expect(
+      conversationInFlight({ state: "warm_idle", messages: [answer, reply] }),
+    ).toBe(false);
+    // Still in flight while the reply to it is being written.
+    expect(
+      conversationInFlight({
+        state: "warm_idle",
+        messages: [
+          { role: "assistant", state: "completed", sequence: 16 },
+          answer,
+        ],
+      }),
+    ).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ from simulate.services.harness_tool_reach import (
 # The first sealing release's rules: routes named with `/` read as `.`, POST routes only.
 RULES = actor_rules({})
 
-# A tools service serves refund (behind the world's door); lookup runs inside the agent as a closure; notify reaches
+# A tools service serves refund (behind the test's tool gateway); lookup runs inside the agent as a closure; notify reaches
 # someone else's API; audit has no entrypoint the build could read.
 CONTRACT = {
     "runtime": {"language": "python"},
@@ -238,11 +238,42 @@ def test_an_argument_s_unit_reaches_the_tools_card_as_the_contract_writes_it():
         ]
     }
 
+    unrecorded = {"values": None, "required": None, "min": None, "max": None}
     assert tool_status(contract)[0]["arguments"] == [
-        {"name": "amount", "type": "integer", "unit": "cents, USD"},
-        {"name": "currency", "type": "string", "unit": "ISO 4217 code"},
-        {"name": "reason", "type": None, "unit": None},
+        {"name": "amount", "type": "integer", "unit": "cents, USD", **unrecorded},
+        {
+            "name": "currency",
+            "type": "string",
+            "unit": "ISO 4217 code",
+            **unrecorded,
+        },
+        {"name": "reason", "type": None, "unit": None, **unrecorded},
     ]
+
+
+def test_an_argument_s_allowed_values_requirement_and_limits_reach_the_tools_card():
+    contract = {
+        "tools": [
+            {
+                "name": "order",
+                "args": ["item_id", "quantity", "size"],
+                "arg_values": {"size": ["s", "m", "l"]},
+                "arg_required": ["item_id"],
+                "arg_bounds": {
+                    "quantity": {"min": 1, "max": 10},
+                    "size": {"min": True},
+                },
+            }
+        ]
+    }
+
+    arguments = {one["name"]: one for one in tool_status(contract)[0]["arguments"]}
+
+    assert arguments["item_id"]["required"] is True
+    assert arguments["quantity"]["required"] is False
+    assert (arguments["quantity"]["min"], arguments["quantity"]["max"]) == (1, 10)
+    assert arguments["size"]["values"] == ["s", "m", "l"]
+    assert arguments["size"]["min"] is None
 
 
 def test_the_tables_a_tool_reads_and_changes_are_shown_when_the_contract_declares_them():
@@ -262,4 +293,30 @@ def test_the_tables_a_tool_reads_and_changes_are_shown_when_the_contract_declare
     assert (rows["audit"]["tables"]["recorded"], rows["audit"]["tables"]["read"]) == (
         False,
         [],
+    )
+
+
+def test_an_unsupported_tool_says_why_in_the_words_the_run_refuses_with():
+    from simulate.serializers.harness_environment import (
+        HarnessEnvironmentToolStatusSerializer,
+    )
+
+    rows = _by_tool(tool_status(CONTRACT))
+    assert rows["notify"]["status_reason"] == (
+        "notify reaches production and is blocked in this controlled test: "
+        "serve it from the agent's tools service or remove it."
+    )
+    # A tool a test can run has no reason to give.
+    assert {
+        rows[name]["status_reason"]
+        for name in ("issue_refund", "lookup_order", "audit")
+    } == {None}
+    served = HarnessEnvironmentToolStatusSerializer(rows["notify"]).data
+    assert (
+        served["status_label"]
+        and served["status_reason"] == rows["notify"]["status_reason"]
+    )
+    assert (
+        HarnessEnvironmentToolStatusSerializer(rows["audit"]).data["status_reason"]
+        is None
     )

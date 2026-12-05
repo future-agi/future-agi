@@ -1,4 +1,4 @@
-import type { Request } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
@@ -6,40 +6,52 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
-// - A JSON-messages conversation cell, a row whose cell does not parse, a deleted row or dataset,
-//   the import's size budget, and the org and workspace fence: the backend's
-//   simulate/tests/test_evidence_datasets.py.
-// - Select all and more than 20 rows disabling the action, and an audio column never offered as
-//   the conversation: DevelopDataSelectionActive.evidence.test.jsx and
+// - A JSON-messages conversation cell, a row whose cell does not parse, a plain-text request, a
+//   deleted row or dataset, the import's size budget, and the org and workspace fence: the
+//   backend's simulate/tests/test_evidence_datasets.py.
+// - Select all, more than 20 rows, the 2,000-row cap, a media column never offered a role, and
+//   a role held once: DevelopDataSelectionActive.evidence.test.jsx, DatasetPanel.test.tsx and
 //   CreateEnvironmentTestDialog.test.jsx.
 // - The builder's draft and the add to the suite: as in SIM-E2E-003 and SIM-E2E-004, this stack
-//   starts no sandbox; test_evidence_dispatch.py drafts a dataset import from its expected outcome.
+//   starts no sandbox, so the draft POST is stubbed in the browser (FAKE below);
+//   test_evidence_drafts.py drafts a dataset import. With nothing drafted the drawer's Review
+//   stays disabled, so the review is reached as a person reaches it then: close the drafting
+//   view, Resume the import. The review's own layout: the review flows.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
-// 1. tick the decoy row too: the POST names three rows.
-// 2. seed the second chat as JSON cut short: the POST is unchanged, but its case cannot be
+// 1. tick the decoy row too in the drawer: the POST names three rows.
+// 2. leave intent on Ignore: the stored persona list is empty.
+// 3. seed the second chat as JSON cut short: the POST is unchanged, but its case cannot be
 //    fingerprinted, so it is stored with a blank digest.
-// 3. read the dataset's own cells instead of the import's rows: the first ask is found, which
+// 4. read the dataset's own cells instead of the import's rows: the first ask is found, which
 //    proves the probe reads the text it searches.
-// 4. seed the first chat without the email: the row reads without it and no finding names it.
-// 5. skip the cell edit: the edited row does not read as changed.
-// 6. serve the browser's review a bundle marked as Observe sessions: the API lane is unchanged,
-//    but no card is marked "Dataset row".
+// 5. seed the first chat without the email: the row reads without it and no finding names it.
+// 6. skip the cell edit: the edited row does not read as changed.
+// 7. hand the dialog's Continue a different environment id: the URL leaves the seeded
+//    environment.
 
 // One browser action's first-paint budget (see README "UI_READY").
 const UI_READY = 60_000;
-// Copy, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js.
+// Copy, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js
+// (EVIDENCE_COPY.action, datasetDialogBody, continue) and importCopy.ts (DATASET_COPY.continue,
+// roleFor, ROLE_LABELS, SETTINGS_COPY.create).
 const ACTION = 'Create environment test';
-const DIALOG_BODY = /rows? from this dataset become a draft import/;
-const NOT_PRODUCTION = /Not marked as production, so these become tests, not regression tests/;
-const NOT_EXACT_REPLAY = /A dataset row doesn't hold the seed records/;
-const CHANGED = 'The source changed since it was imported.';
+const DIALOG_BODY = 'Pick the environment these rows test. You set what each column becomes there.';
+const CONTINUE = 'Continue';
+const PICK_ROWS = 'Continue with 2 rows';
+const CREATE = 'Create 2 drafts';
+const roleFor = (column: string) => `What ${column} becomes`;
+// The drawer's subtitle, pinned from AddScenariosDrawer.jsx: on screen while the drawer is open.
+const DRAWER = /Add the ones it couldn't work out from your agent/;
+// The persona role's label note, pinned from simulate/pydantic_schemas/evidence_import.py.
+const PERSONA_NOTE = 'Who the caller is: a fact the simulated caller plays.';
 // Routes, pinned from model_hub/urls.py and simulate/views/harness_environment.py.
 const CREATE_DATASET = '/model-hub/develops/create-empty-dataset/';
 const addColumns = (dataset: string) => `/model-hub/develops/${dataset}/add_columns/`;
 const addRows = (dataset: string) => `/model-hub/develops/${dataset}/add_rows/`;
 const updateCell = (dataset: string) => `/model-hub/develops/${dataset}/update_cell_value/`;
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
+const draft = (env: string, id: string) => `${imports(env)}${id}/draft/`;
 
 interface Case {
   id: string;
@@ -60,52 +72,72 @@ interface Bundle {
     findings: { case_id: string; part: string; value: string; replacement: string }[] };
 }
 
+/** FAKE: this stack starts no sandbox, so the browser's one POST to an import's draft route is
+ * answered here and never reaches the server. Every other request goes to the real backend. */
+async function stubDrafting(page: Page, env: string): Promise<void> {
+  await page.route(
+    (url) => url.pathname.startsWith(imports(env)) && url.pathname.endsWith('/draft/'),
+    (route) => (route.request().method() === 'POST'
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+      : route.continue()),
+  );
+}
+
 test(
-  'SIM-E2E-005: a person picks dataset rows and their columns and reviews them in an environment as evidence read live from the dataset',
+  'SIM-E2E-005: a person picks dataset rows, lands in the environment\'s Add scenarios drawer with them ticked, sets each column\'s role there and drafts them as evidence read live from the dataset',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-005',
       area: 'simulate',
       userGoal:
-        'A person picks rows in a dataset, says which column is the conversation, the labels and the expected outcome, and reviews them in an environment as evidence read live from the dataset',
+        "A person picks rows in a dataset, chooses only the environment, then in that environment's Add scenarios drawer says what each column becomes and drafts the rows as evidence read live from the dataset",
       steps: [
         'seed a built, versioned environment (lib/environment-seed.ts) and a dataset with text columns chat, intent and expected, and three rows',
-        "open the dataset and tick the two rows whose chat holds a minted ask",
-        'choose Create environment test, pick the environment, chat as the conversation, intent as a label and expected as the expected outcome, leave production off and import',
-        "land on the environment's Scenarios tab with the import's review open",
-        "edit one picked row's expected cell through the dataset API and reload the review",
+        'open the dataset and tick the two rows whose chat holds a minted ask',
+        'choose Create environment test, pick the environment and Continue',
+        "land in the environment's Add scenarios drawer on the dataset, with exactly the two rows ticked",
+        "set chat to Caller's request and intent to Persona (expected is guessed as Expected outcome), pick the rows and create 2 drafts (drafting stubbed: no sandbox)",
+        'see the drafting view stay in the drawer with nothing to review yet, and close it',
+        "resume the import from Draft imports: its review opens on the Scenarios tab",
+        "edit one picked row's expected cell through the dataset API and read the import again",
       ],
       backendChecks: [
-        'from the Import click on, the only mutating /simulate/ request is one POST to the environment evidence-imports route, answered 201, naming the dataset, the two ticked rows, the three picked columns and production false',
-        'simulate_evidence_import has one row for the actor org and the seeded environment: source_kind dataset, no project, the seeded dataset, not declared production, with the picked column ids; its two cases are pending, store no transcript and carry a 64-character digest',
+        "from the Create click on, the only mutating /simulate/ requests are one POST to the environment evidence-imports route, answered 201, naming the dataset, the two ticked rows, selected_all_rows false and the three columns' roles, with no goal and no production, then one POST to that import's draft route with all_pending",
+        'simulate_evidence_import has one row for the actor org and the seeded environment: source_kind dataset, no project, the seeded dataset, not declared production, goal reproduce, starting_data synthetic, with the roles stored as conversation chat, persona [intent] and expected expected; its two cases are pending, store no transcript and carry a 64-character digest',
         'no simulate_evidence_import or simulate_evidence_import_case row holds the minted asks, email or expected text',
-        'the bundle read again shows the first row as the dataset holds it now, a transcript finding that replaces the minted email with <EMAIL_ADDRESS>, the intent label on the row, the minted expected text as the expected outcome, and is not production',
+        'the bundle read again shows the first row as the dataset holds it now, a transcript finding that replaces the minted email with <EMAIL_ADDRESS>, the intent cell as a persona label on the row, the minted expected text as the expected outcome, and is not production',
         'after the cell edit the bundle says only the edited row changed since import, and shows its new expected text',
-        'the review shows two cards marked "Dataset row", each with its expected outcome, "2 rows from a dataset" and that they are not marked production; after the reload only the edited card says the source changed',
+        'from the Continue click on, the URL stays on the environment at every step: the drawer never navigates away',
       ],
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // Seeding + seven UI_READY browser steps (grid, two ticks, dialog, import, review, reload).
-    test.setTimeout(420_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    // Seeding + nine UI_READY browser steps (grid, two ticks, dialog, drawer, settings,
+    // drafting, strip, review).
+    test.setTimeout(480_000);
+    // Hex, not base 36 or decimal: the redaction model reads base-36 letter runs as names and
+    // 13-digit runs as phone numbers, which would add findings the assertion below does not expect.
+    const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
     const asks = [`e2e-ask-${suffix}-a`, `e2e-ask-${suffix}-b`];
+    const decoy = `e2e-decoy-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
     const expected = [`e2e-expected-${suffix}-a`, `e2e-expected-${suffix}-b`];
     const edited = `${expected[0]}-edited`;
     const rowIds = [randomUUID(), randomUUID(), randomUUID()];
+    const datasetName = `e2e-sim5-${suffix}`;
 
     const environment = seedEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim5-env-${suffix}`,
     });
     const env = environment.environmentId;
+    await stubDrafting(page, env);
 
     // Bodies pinned from model_hub/serializers/contracts.py: CreateEmptyDatasetRequestSerializer,
     // DatasetAddColumnsRequestSerializer ({name, data_type} read by AddColumnsView) and
     // DatasetAddRowsRequestSerializer (rows keep the id given; cells name their column).
     const created = await actor.api.post<{ result: { dataset_id: string } }>(CREATE_DATASET, {
-      new_dataset_name: `e2e-sim5-${suffix}`, row: 0,
+      new_dataset_name: datasetName, row: 0,
     });
     const datasetId = created.result.dataset_id;
     await actor.api.post(addColumns(datasetId), {
@@ -120,7 +152,7 @@ test(
         'refund', expected[0]),
       row(rowIds[1], `User: ${asks[1]}: where is my parcel?\nAgent: It left the depot today.`, 'delivery', expected[1]),
       // The decoy: never ticked, so it must never be imported.
-      row(rowIds[2], `User: e2e-decoy-${suffix}: hello\nAgent: Hello.`, 'greeting', 'Say hello.'),
+      row(rowIds[2], `User: ${decoy}: hello\nAgent: Hello.`, 'greeting', 'Say hello.'),
     ] });
     const columnRows = await probe.pg<{ id: string; name: string }>(
       'SELECT id::text, name FROM model_hub_column WHERE dataset_id = $1 AND deleted = false', [datasetId]);
@@ -141,55 +173,114 @@ test(
       }
     });
 
+    // Check 6, run after every step from Continue on: the drawer keeps the person on the
+    // environment.
+    const onEnvironment = () => expect(page).toHaveURL(
+      new RegExp(`/simulate/environments/${env}\\?tab=scenarios(&|$)`), { timeout: UI_READY });
+    const drawer = page.getByText(DRAWER);
+
+    await test.step('pick the environment and continue', async () => {
+      await page.getByRole('button', { name: ACTION }).click({ timeout: UI_READY });
+      const dialog = page.getByRole('dialog').filter({ hasText: DIALOG_BODY });
+      await expect(dialog).toBeVisible({ timeout: UI_READY });
+      // The dialog asks for the environment only: the columns are set in the drawer.
+      await expect(dialog.getByRole('combobox')).toHaveCount(1);
+      await dialog.getByRole('combobox', { name: 'Environment' }).click();
+      await page.getByRole('option', { name: environment.name }).click();
+      await dialog.getByRole('button', { name: CONTINUE }).click();
+      await expect(page).toHaveURL(
+        new RegExp(`/simulate/environments/${env}\\?tab=scenarios&add=dataset&dataset=${datasetId}$`),
+        { timeout: UI_READY });
+    });
+
+    const tableRow = (text: string) => page.getByRole('row').filter({ hasText: text });
+    await test.step('land in the drawer on the dataset with the two rows ticked', async () => {
+      await expect(drawer).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByText(datasetName).first()).toBeVisible({ timeout: UI_READY });
+      for (const ask of asks) {
+        await expect(tableRow(ask).getByRole('checkbox')).toBeChecked({ timeout: UI_READY });
+      }
+      await expect(tableRow(decoy).getByRole('checkbox')).not.toBeChecked();
+      await onEnvironment();
+    });
+
+    await test.step('say what each column becomes and pick the rows', async () => {
+      // importCopy.ts guesses from the names: expected is the expected outcome; chat and intent
+      // match no rule, so they start as Ignore.
+      await expect(page.getByRole('combobox', { name: roleFor('expected') })).toHaveText('Expected outcome');
+      await page.getByRole('combobox', { name: roleFor('chat') }).click();
+      await page.getByRole('option', { name: "Caller's request" }).click();
+      await page.getByRole('combobox', { name: roleFor('intent') }).click();
+      await page.getByRole('option', { name: 'Persona' }).click();
+      await page.getByRole('button', { name: PICK_ROWS }).click();
+      await expect(page.getByText(`2 rows from ${datasetName}`)).toBeVisible({ timeout: UI_READY });
+      await expect(drawer).toBeVisible();
+      await onEnvironment();
+    });
+
     // Check 1 records from here: every request the import makes.
     const sent: Request[] = [];
     page.on('request', (request) => sent.push(request));
 
     let bundle!: Bundle;
-    await test.step('pick the environment and the columns, and import', async () => {
-      await page.getByRole('button', { name: ACTION }).click({ timeout: UI_READY });
-      const dialog = page.getByRole('dialog').filter({ hasText: DIALOG_BODY });
-      await expect(dialog).toBeVisible({ timeout: UI_READY });
-      await dialog.getByRole('combobox', { name: 'Environment' }).click();
-      await page.getByRole('option', { name: environment.name }).click();
-      await dialog.getByRole('combobox', { name: 'Conversation column' }).click();
-      await page.getByRole('option', { name: 'chat', exact: true }).click({ timeout: UI_READY });
-      await dialog.getByRole('combobox', { name: /^Label columns/ }).click();
-      await page.getByRole('option', { name: 'intent', exact: true }).click();
-      await page.keyboard.press('Escape');
-      await dialog.getByRole('combobox', { name: /^Expected outcome column/ }).click();
-      await page.getByRole('option', { name: 'expected', exact: true }).click();
+    await test.step('create the drafts', async () => {
       const answered = page.waitForResponse((r) => r.url().endsWith(imports(env))
         && r.request().method() === 'POST', { timeout: UI_READY });
-      await dialog.getByRole('button', { name: ACTION }).click();
+      await page.getByRole('button', { name: CREATE }).click();
       const response = await answered;
       expect(response.status()).toBe(201);
       bundle = await response.json() as Bundle;
+      // The drafting view stays in the drawer; Review waits for a first draft, which this
+      // stack never makes.
+      const drafting = page.getByTestId('drafting-progress');
+      await expect(drafting).toBeVisible({ timeout: UI_READY });
+      await expect(drafting.getByRole('button', { name: 'Review 0 drafts' })).toBeDisabled();
+      await expect(page).not.toHaveURL(/[?&]import=/);
+      await onEnvironment();
+    });
+
+    await test.step('close the drafting view and resume the import', async () => {
+      // The drafting view's own Close, not SideDrawer's X beside it.
+      await page.getByTestId('drafting-progress').getByRole('button', { name: 'Close' }).click();
+      await expect(drawer).toBeHidden({ timeout: UI_READY });
+      // Closing ends the hand-off: add= and dataset= leave the URL.
+      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios$`), { timeout: UI_READY });
+      // Status copy pinned from EVIDENCE_COPY.importStatus in evidence.constants.js.
+      const row = page.getByTestId(`draft-import-${bundle.id}`);
+      await expect(row).toContainText('waiting to be drafted', { timeout: UI_READY });
+      await row.getByRole('button', { name: 'Resume' }).click();
       await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${bundle.id}$`), { timeout: UI_READY });
+      await expect(page.getByTestId('evidence-review')).toBeVisible({ timeout: UI_READY });
     });
     await testInfo.attach('import', { contentType: 'application/json', body: JSON.stringify({ importId: bundle.id }) });
 
     // Check 1.
     const mutating = sent.filter((r) => r.url().startsWith(E2E.apiUrl) && r.url().includes('/simulate/')
       && r.method() !== 'GET');
-    expect(mutating.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual([`POST ${imports(env)}`]);
+    expect(mutating.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(
+      [`POST ${imports(env)}`, `POST ${draft(env, bundle.id)}`]);
     const posted = mutating[0].postDataJSON() as { ids: string[] } & Record<string, unknown>;
     expect([...posted.ids].sort()).toEqual(rowIds.slice(0, 2).sort());
     expect(posted).toEqual({
-      source_kind: 'dataset', dataset_id: datasetId, ids: posted.ids,
-      columns: { conversation: column.chat, labels: [column.intent], expected: column.expected },
-      production: false,
+      source_kind: 'dataset', dataset_id: datasetId, ids: posted.ids, selected_all_rows: false,
+      columns: { roles: { [column.chat]: 'request', [column.intent]: 'persona', [column.expected]: 'expected' } },
+      starting_data: 'synthetic', production: false,
     });
+    expect(mutating[1].postDataJSON()).toEqual({ all_pending: true });
 
-    // Check 2.
+    // Check 2. The roles are stored as DatasetColumns (simulate/pydantic_schemas/evidence_import.py,
+    // columns_from_roles): labels stays empty for a roles body.
     const rows = await probe.pg<{ organization_id: string; project_id: string | null; dataset_id: string;
-      source_kind: string; declared_production: boolean; dataset_columns: string }>(
+      source_kind: string; declared_production: boolean; goal: string; starting_data: string;
+      dataset_columns: string }>(
       `SELECT organization_id::text, project_id::text, dataset_id::text, source_kind, declared_production,
-              dataset_columns::text FROM simulate_evidence_import WHERE environment_id = $1`, [env]);
+              goal, starting_data, dataset_columns::text FROM simulate_evidence_import WHERE environment_id = $1`, [env]);
     expect(rows.map(({ dataset_columns: _, ...rest }) => rest)).toEqual([{ organization_id: actor.organizationId,
-      project_id: null, dataset_id: datasetId, source_kind: 'dataset', declared_production: false }]);
-    expect(JSON.parse(rows[0].dataset_columns)).toEqual(
-      { conversation: column.chat, labels: [column.intent], expected: column.expected });
+      project_id: null, dataset_id: datasetId, source_kind: 'dataset', declared_production: false,
+      goal: 'reproduce', starting_data: 'synthetic' }]);
+    expect(JSON.parse(rows[0].dataset_columns)).toEqual({ conversation: column.chat, labels: [],
+      expected: column.expected, account: [], persona: [column.intent], record: [] });
+    // Drafting is stubbed, so the cases are as create left them.
     const cases = await probe.pg<{ source_id: string; status: string; stored: boolean; digest: number }>(
       `SELECT source_id, status, transcript IS NOT NULL AS stored, length(digest) AS digest
          FROM simulate_evidence_import_case WHERE evidence_import_id = $1 ORDER BY position`, [bundle.id]);
@@ -220,28 +311,10 @@ test(
     ]);
     expect(again.redaction.findings.filter((one) => one.case_id === first.id && one.part === 'transcript')
       .map((one) => [one.value, one.replacement])).toEqual([[email, '<EMAIL_ADDRESS>']]);
-    expect(first.labels.labels).toEqual([{ name: 'intent', kind: 'text', value: 'refund', notes: '', target: 'row' }]);
+    expect(first.labels.labels).toEqual(
+      [{ name: 'intent', kind: 'text', value: 'refund', notes: PERSONA_NOTE, target: 'row' }]);
     expect(first.expected_outcome).toEqual({ status: 'present', reason: '', text: expected[0] });
     expect([again.source_kind, again.dataset_id, again.production]).toEqual(['dataset', datasetId, false]);
-
-    const review = page.getByTestId('evidence-review');
-    const card = (got: Bundle, rowId: string) => review.getByTestId(`evidence-case-${caseOf(got, rowId).id}`);
-    await test.step('read the review', async () => {
-      // Check 6, before the edit.
-      await expect(review.locator('[data-testid^="evidence-case-"]')).toHaveCount(2, { timeout: UI_READY });
-      await expect(review).toContainText('2 rows from a dataset');
-      await expect(review.getByTestId('evidence-dataset')).toContainText(NOT_PRODUCTION);
-      await expect(review).toContainText(NOT_EXACT_REPLAY);
-      for (const [index, rowId] of rowIds.slice(0, 2).entries()) {
-        await expect(card(again, rowId)).toContainText('Dataset row');
-        await expect(card(again, rowId)).not.toContainText('from production');
-        // EvidenceCaseCard.jsx: one "Has:" line, parts in PART_LABELS order.
-        await expect(card(again, rowId)).toContainText('Has: Transcript; Labels; Expected outcome');
-        await expect(card(again, rowId).getByTestId('evidence-expected-outcome')).toHaveText(
-          `Expected outcome: ${expected[index]}`);
-        await expect(card(again, rowId)).not.toContainText(CHANGED);
-      }
-    });
 
     // Body pinned from DatasetUpdateCellValueRequestSerializer: the call the dataset grid makes
     // on a committed edit (catalog-column-lifecycle.spec.ts captures it).
@@ -252,14 +325,5 @@ test(
     expect(caseOf(after, rowIds[0]).changed_since_import).toBe(true);
     expect(caseOf(after, rowIds[0]).expected_outcome.text).toBe(edited);
     expect(caseOf(after, rowIds[1]).changed_since_import).toBe(false);
-
-    await test.step('reload the review', async () => {
-      // Check 6, after the edit.
-      await page.reload();
-      await expect(card(after, rowIds[0])).toContainText(CHANGED, { timeout: UI_READY });
-      await expect(card(after, rowIds[0]).getByTestId('evidence-expected-outcome')).toHaveText(
-        `Expected outcome: ${edited}`);
-      await expect(card(after, rowIds[1])).not.toContainText(CHANGED);
-    });
   },
 );

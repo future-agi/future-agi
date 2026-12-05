@@ -1,5 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -20,14 +26,20 @@ export const toRun = (raw) => ({
   status: raw.status,
   environment: raw.environment ?? null,
   agentVersion: toVersionRef(raw.agent_version),
+  environmentVersion: toVersionRef(raw.environment_version),
+  partial: raw.partial ?? null,
   passed: raw.outcome_passed ?? null,
   failed: raw.outcome_failed ?? null,
   errored: raw.outcome_errored ?? null,
   noScore: raw.outcome_no_score ?? null,
   skipped: raw.outcome_skipped ?? null,
-  // The run's trial pass, as its header and the environment's runs list read it; null when no trial passed or failed.
-  passRate: raw.trial_pass_rate,
-  // The trials behind that rate, and those left out of it.
+  // The run's pass rate, as its run page, compare and the environment's runs list read it (`graded_pass_rate`: calls
+  // passed over calls that passed or failed); null when none did, or when an older server sends no such field.
+  passRate: raw.graded_pass_rate ?? null,
+  // The calls behind that rate: passed, over its base.
+  passPassed: raw.graded_passed,
+  passMeasured: raw.graded_measured,
+  // The run's trial reliability (errors and trials not started from the seed left out), never shown as its pass rate.
   trialsPassed: raw.trials_passed,
   trialsEvaluated: raw.trials_evaluated,
   trialsInconclusive: raw.trials_inconclusive,
@@ -43,22 +55,93 @@ export const toVersion = (v) => ({
   label: v.version_name_display || `v${v.version_number}`,
   isActive: !!v.is_active,
   isLatest: !!v.is_latest,
+  isDraft: v.status === "draft",
   commitMessage: v.commit_message ?? null,
   createdAt: v.created_at ?? null,
+  // From the version's side row; null for a version made before versioning.
+  origin: v.origin ?? null,
+  check: v.preflight_status ?? null,
+  // Where a pending check stands (snapshot, reading, check) and why a failed
+  // one failed.
+  checkStep: v.check_step ?? null,
+  checkStartedAt: v.check_started_at ?? null,
+  checkFailure: v.check_failure
+    ? {
+        code: v.check_failure.code,
+        message: v.check_failure.message ?? "",
+        retryable: !!v.check_failure.retryable,
+        missing: v.check_failure.missing ?? [],
+      }
+    : null,
+  environmentsCount: v.environments_count ?? 0,
+  source: v.source ?? null,
 });
+
+export const CHECK_POLL_MS = 5000;
+
+export const pollWhileChecking = (query) =>
+  (query?.state?.data?.pages ?? []).some((page) =>
+    (page?.results ?? []).some((v) => v.preflight_status === "pending"),
+  )
+    ? CHECK_POLL_MS
+    : false;
+
+export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
 
 export const mapAgentDetail = (raw) => ({
   id: raw.id,
   name: raw.agent_name,
   assistantId: raw.assistant_id || null,
   provider: raw.provider || null,
+  apiKey: raw.api_key || null,
+  websocketUrl: raw.websocket_url || null,
+  livekitUrl: raw.livekit_url || null,
+  livekitAgentName: raw.livekit_agent_name || null,
+  livekitApiKey: raw.livekit_api_key || null,
   createdAt: raw.created_at ?? null,
   activeVersionId: raw.active_version?.id ?? null,
+  activeVersionNumber: raw.active_version?.version_number ?? null,
   versionCount: raw.version_count,
   agentKind: raw.agent_kind ?? null,
   source: raw.source ?? null,
   environmentCount: raw.environment_count,
+  // Whether anything still tests it, listed here or not: the server keeps it if so.
+  testedByEnvironment: !!raw.tested_by_environment,
   observabilityEnabled: raw.observability_enabled,
+  observeProject: raw.observe_project
+    ? {
+        id: raw.observe_project.id,
+        name: raw.observe_project.name,
+        hasTraces:
+          typeof raw.observe_project.has_traces === "boolean"
+            ? raw.observe_project.has_traces
+            : null,
+      }
+    : null,
+  agentType: raw.agent_type ?? null,
+  description: raw.description || null,
+  contactNumber: raw.contact_number || null,
+  inbound: typeof raw.inbound === "boolean" ? raw.inbound : null,
+  targetSpeaksFirst:
+    typeof raw.target_speaks_first === "boolean"
+      ? raw.target_speaks_first
+      : null,
+  languages: raw.languages ?? [],
+  model: raw.model || raw.model_details?.model || null,
+  connected: !!raw.connected,
+  managedBy: raw.managed_by
+    ? { id: raw.managed_by.id, name: raw.managed_by.name }
+    : null,
+  // Whether an environment manages it; the page may not be able to name which.
+  managedByEnvironment: !!raw.managed_by_environment,
+  // An agent connected on its own is built only once what its first reading
+  // found was confirmed.
+  foundCheck: {
+    required: !!raw.found_check?.required,
+    doneAt: raw.found_check?.done_at ?? null,
+  },
+  sourceCheckedAt: raw.source_checked_at ?? null,
+  sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
 });
 
@@ -67,30 +150,32 @@ const toStoredAgent = (d) => ({
   sdkVersion: d.sdk_version,
   storedAt: d.stored_at,
   setupStale: !!d.setup_stale,
+  origin: d.origin ?? "build",
 });
 
 export const mapVersionDetail = (raw) => ({
-  id: raw.id,
-  label: raw.version_name_display || `v${raw.version_number}`,
-  number: raw.version_number,
-  isActive: !!raw.is_active,
-  isLatest: !!raw.is_latest,
+  ...toVersion(raw),
   commitMessage: raw.commit_message || null,
-  createdAt: raw.created_at ?? null,
   agentKind: raw.agent_kind ?? null,
   apiKey: raw.api_key ?? null,
+  source: raw.source ?? null,
   config: raw.configuration_snapshot ?? {},
+  // The workers its newest built environment declares, read-only on the Definition tab.
+  participants: raw.participants,
 });
 
-export function useAgentDetail(agentId) {
+export async function fetchAgentDetailRaw(agentId) {
+  return unwrap(
+    (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
+  );
+}
+
+export function useAgentDetail(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
-    queryFn: async () =>
-      unwrap(
-        (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
-      ),
+    queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -174,35 +259,420 @@ export function useStoredAgent(agentId, versionId, { enabled = true } = {}) {
   });
 }
 
-export function useAgentEnvironments(agentId) {
+// The names of a version's env values, never a value: each with whether the
+// reading lists it as required and whether the test environment makes it
+// itself, and the required names it has no value for.
+export const toVersionValues = (d) => ({
+  names: (d?.names ?? []).map((one) => ({
+    name: one.name,
+    required: !!one.required,
+    madeByEnvironment: !!one.made_by_environment,
+    providerKey: !!one.provider_key,
+  })),
+  missingRequired: d?.missing_required_names ?? [],
+  madeByEnvironment: d?.made_by_environment ?? [],
+});
+
+export function useAgentVersionValues(agentId, versionId) {
+  return useQuery({
+    queryKey: ["agents", "version", agentId, versionId, "values"],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(
+            endpoints.agentDefinitions.versionValues(agentId, versionId),
+          )
+        ).data,
+      ),
+    select: toVersionValues,
+    enabled: !!agentId && !!versionId,
+  });
+}
+
+const ENVIRONMENTS_PAGE = 100;
+
+// Every page, newest first: the tab lists all that the agent's count counts, so a new
+// build never pushes an older one off it. A row a new build pushed onto the next page
+// is kept once.
+const listAgentEnvironments = async (agentId) => {
+  const rows = new Map();
+  for (let page = 1; ; page += 1) {
+    const data = await listHarnessEnvironments({
+      agentDefinitionId: agentId,
+      page,
+      limit: ENVIRONMENTS_PAGE,
+    });
+    const results = data?.results ?? [];
+    for (const row of results) if (!rows.has(row.id)) rows.set(row.id, row);
+    if (!results.length || page >= (data?.total_pages ?? page)) {
+      return { ...data, results: [...rows.values()] };
+    }
+  }
+};
+
+export function useAgentEnvironments(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: ["agents", "environments", agentId],
-    queryFn: () =>
-      listHarnessEnvironments({
-        agentDefinitionId: agentId,
-        page: 1,
-        limit: 100,
-      }),
+    queryFn: () => listAgentEnvironments(agentId),
     select: (d) =>
       (d?.results ?? []).map((e) => ({
         id: e.id,
         name: e.name,
         // Mapped like the My Environments table: a built environment is Ready.
         status: envStatusFor(e.stage, e.status),
+        // The version this environment tests by default: its own pin, not
+        // whatever its last run happened to use.
+        agentVersion: toVersionRef(e.agent_version),
+        // Whether it follows the agent's production version or is pinned.
+        policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
-export function useSetObservability(agentId) {
+const invalidateVersions = (queryClient, agentId) =>
+  Promise.all([
+    queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+    queryClient.invalidateQueries({
+      queryKey: ["agent-definition-versions", agentId],
+    }),
+    queryClient.invalidateQueries({ queryKey: ["agents", "version", agentId] }),
+    queryClient.invalidateQueries({
+      queryKey: ["agents", "build-preflight", agentId],
+    }),
+  ]);
+
+export function useDeleteAgent(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ enabled }) =>
+    mutationFn: () =>
+      axios.delete(endpoints.agentDefinitions.deleteOne(agentId)),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+  });
+}
+
+export function useEditVoiceCredentials(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+export function useEditAgentConnection(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
+  });
+}
+
+export function useSetObservability(agentId, { errorHandled = false } = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
+  });
+}
+
+// Links an agent to the tracing project its production traces land in, or
+// reserves a new empty project; a null projectId clears the link.
+export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(endpoints.agentDefinitions.edit(agentId), body);
+    },
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+      ]),
+  });
+}
+
+const TRACING_PR_TEMPLATE =
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/";
+
+export const isTracingPrAvailable = () =>
+  isContractedApiPath(TRACING_PR_TEMPLATE);
+
+export function useOpenTracingPr(agentId) {
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async () => {
+      if (!isTracingPrAvailable()) {
+        throw new Error("Draft pull request setup is not available yet.");
+      }
+      const url = TRACING_PR_TEMPLATE.replace(
+        "{agent_id}",
+        encodeURIComponent(String(agentId)),
+      );
+      return unwrap((await axios.post(url, {})).data);
+    },
+  });
+}
+
+// The snippets the Observe setup drawer shows: install, keys, telemetry and
+// the instrumentation list, each in Python and TypeScript.
+export function useObserveSetupCode() {
+  return useQuery({
+    queryKey: ["observe-setup-code"],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(endpoints.project.getCodeBlockTracer, {
+            params: { project_type: "observe" },
+          })
+        ).data,
+      ),
+    staleTime: Infinity,
+  });
+}
+
+// One change to the agent by kind: `sync` reads the branch head, `upload` a
+// new archive, `manual` a prompt edit, `credentials` new values. Answers
+// 202 with the new version, or 200 with `up_to_date` and the version that
+// already stands for that content.
+export function useChangeVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.changeVersion(agentId),
+          body,
+        )
+      ).data,
+    // The values sent are not kept once the form is gone.
+    gcTime: 0,
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
+  });
+}
+
+// Makes a checked version the one in production; environments that follow
+// production move to it, pinned ones are offered it.
+export function useSetProduction(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ versionId }) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.productionVersion(agentId, versionId),
+          {},
+        )
+      ).data,
+    onSuccess: () =>
+      Promise.all([
+        invalidateVersions(queryClient, agentId),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "environments", agentId],
+        }),
+      ]),
+  });
+}
+
+export function useRetryVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ versionId }) =>
+      axios.post(
+        endpoints.agentDefinitions.retryVersion(agentId, versionId),
+        {},
+      ),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+export function useDiscardVersion(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ versionId }) =>
+      axios.post(
+        endpoints.agentDefinitions.discardVersion(agentId, versionId),
+        {},
+      ),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
+// Follow the agent's production version, or pin the environment to one.
+export function useSetEnvironmentPolicy(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ environmentId, policy, versionId }) =>
+      axios.post(
+        endpoints.agentDefinitions.environmentAgentPolicy(environmentId),
+        {
+          policy,
+          ...(versionId ? { version_id: versionId } : {}),
+        },
+      ),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "environments", agentId],
+        }),
+        invalidateVersions(queryClient, agentId),
+      ]),
+  });
+}
+
+// What a build from the agent would find: the version, its check, its code.
+export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: ["agents", "build-preflight", agentId, versionId ?? null],
+    queryFn: async () =>
+      (
+        await axios.get(endpoints.agentDefinitions.buildPreflight(agentId), {
+          params: versionId ? { version_id: versionId } : {},
+        })
+      ).data,
+    enabled: !!agentId && enabled,
+  });
+}
+
+// The code of a version, read from its stored archive: the tree, one file,
+// and what changed against another version (the previous one by default).
+// A version with no code answers 404, which reads as null here.
+const nullOn404 = async (request) => {
+  try {
+    return (await request()).data;
+  } catch (e) {
+    if (e?.statusCode === 404 || e?.response?.status === 404) return null;
+    throw e;
+  }
+};
+
+export function useCodeTree(agentId, versionId, { enabled = true } = {}) {
+  return useQuery({
+    queryKey: ["agents", "code", "tree", agentId, versionId],
+    queryFn: () =>
+      nullOn404(() =>
+        axios.get(endpoints.agentDefinitions.codeTree(agentId, versionId)),
+      ),
+    enabled: !!agentId && !!versionId && enabled,
+  });
+}
+
+export function useCodeFile(agentId, versionId, path) {
+  return useQuery({
+    queryKey: ["agents", "code", "file", agentId, versionId, path],
+    queryFn: () =>
+      nullOn404(() =>
+        axios.get(endpoints.agentDefinitions.codeFile(agentId, versionId), {
+          params: { path },
+        }),
+      ),
+    enabled: !!agentId && !!versionId && !!path,
+  });
+}
+
+export function useCodeChanges(
+  agentId,
+  versionId,
+  { against, enabled = true } = {},
+) {
+  return useQuery({
+    queryKey: [
+      "agents",
+      "code",
+      "changes",
+      agentId,
+      versionId,
+      against ?? null,
+    ],
+    queryFn: () =>
+      nullOn404(() =>
+        axios.get(endpoints.agentDefinitions.codeChanges(agentId, versionId), {
+          params: against ? { against } : {},
+        }),
+      ),
+    enabled: !!agentId && !!versionId && enabled,
+  });
+}
+
+export function useCodeCompare(agentId, versionId, against) {
+  return useQuery({
+    queryKey: ["agents", "code", "compare", agentId, versionId, against],
+    queryFn: () =>
+      nullOn404(() =>
+        axios.get(endpoints.agentDefinitions.codeCompare(agentId, versionId), {
+          params: { against },
+        }),
+      ),
+    enabled: !!agentId && !!versionId && !!against,
+    staleTime: Infinity,
+  });
+}
+
+export function useCodePatches(agentId, versionId, against, batches) {
+  return useQueries({
+    queries: batches.map((paths) => ({
+      queryKey: [
+        "agents",
+        "code",
+        "patches",
+        agentId,
+        versionId,
+        against,
+        paths,
+      ],
+      queryFn: async () =>
+        (
+          await axios.get(
+            endpoints.agentDefinitions.codePatches(agentId, versionId),
+            {
+              params: { against, path: paths },
+              paramsSerializer: { indexes: null },
+            },
+          )
+        ).data,
+      staleTime: Infinity,
+    })),
   });
 }

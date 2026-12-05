@@ -13,17 +13,36 @@ identical CSAT rule prompt, so scores are consistent across paths.
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import timedelta
+from uuid import UUID
+
 import structlog
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
+from evaluations.engine.refusals import input_too_large_refusal
 from simulate.constants.csat_score_prompt import CSAT_SCORE_PROMPT
 from simulate.models import CallExecution
+from simulate.services.harness_workers import (
+    FIRST_READ,
+    SECOND_READ,
+    attempt_reset,
+    mark_read,
+)
+from simulate.services.harness_workers import (
+    record_call_workers as record_worker_timeline,
+)
 from simulate.services.scoring_status import (
     CSAT_STAMP_KEY,
+    REASON_CSAT_CALL_ERRORED,
+    REASON_CSAT_INPUT_TOO_LARGE,
     REASON_CSAT_NO_EVIDENCE,
+    REASON_CSAT_NOT_CONNECTED,
+    call_errored,
     settle_run,
 )
+from simulate.types import CallWorkersRead
 from tfc.logging.temporal import try_activity_info
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.storage_client import server_reachable_url
@@ -32,11 +51,61 @@ logger = structlog.get_logger(__name__)
 
 # Retries of the CSAT activity after its first attempt.
 CSAT_MAX_RETRIES = 2
+WORKERS_MAX_RETRIES = 2
 
 _CSAT_RULE_PROMPT = (
     CSAT_SCORE_PROMPT["criteria"] + "\n\n## Inputs\n\n<output>{{output}}</output>"
 )
 _CSAT_CHOICES = list(CSAT_SCORE_PROMPT["choices"])
+
+
+@temporal_activity(time_limit=120, max_retries=WORKERS_MAX_RETRIES, queue="tasks_s")
+def record_call_workers(payload: dict[str, object]) -> None:
+    """Keep which worker did what in one call, and schedule the later read the record says is due."""
+    read = CallWorkersRead.parse(payload)
+    reset = attempt_reset(read.call_execution_id)
+    current = reset.isoformat() if reset is not None else ""
+    # A call rerun since this read was scheduled is the new attempt's to read.
+    if read.attempt is not None and read.attempt != current:
+        return
+    try:
+        timeline = record_worker_timeline(
+            read.call_execution_id, second_read=read.second_read, attempt=reset
+        )
+    except Exception:
+        # Out of retries, the call says its read failed rather than reading as one with no other agents.
+        if _is_last_attempt(WORKERS_MAX_RETRIES):
+            mark_read(read.call_execution_id, failed=True, attempt=reset)
+        raise
+    # The first read found nothing yet, or found a record a later read may change: read once more.
+    if (timeline is None and not read.second_read) or (
+        timeline and timeline.get("next_read_at")
+    ):
+        later = CallWorkersRead(
+            read.call_execution_id, second_read=True, attempt=current
+        )
+        record_call_workers.apply_async(
+            args=(asdict(later),), start_delay=timedelta(seconds=SECOND_READ)
+        )
+
+
+def dispatch_worker_read(call_id: UUID | str) -> None:
+    """Read the call's worker timeline once its spans have had time to arrive."""
+    reset = attempt_reset(call_id)
+    # Tied to this attempt, so a rerun before the read runs leaves the new attempt to its own read.
+    read = CallWorkersRead(
+        str(call_id), attempt=reset.isoformat() if reset is not None else ""
+    )
+    try:
+        record_call_workers.apply_async(
+            args=(asdict(read),), start_delay=timedelta(seconds=FIRST_READ)
+        )
+    except Exception:
+        # Said on the call, not dropped: with no read the call would look like one with no other agents.
+        logger.exception(
+            "call_workers_read_dispatch_failed", call_execution_id=str(call_id)
+        )
+        mark_read(call_id, failed=True, attempt=reset)
 
 
 @temporal_activity(
@@ -63,6 +132,18 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         settle_run(call.test_execution_id)
         return
 
+    if call.status != CallExecution.CallStatus.COMPLETED:
+        _set_csat_state(call, "skipped", REASON_CSAT_NOT_CONNECTED)
+        logger.info("alk_csat_skipped_not_connected", call_execution_id=str(call.id))
+        settle_run(call.test_execution_id)
+        return
+
+    if call_errored(call):
+        _set_csat_state(call, "skipped", REASON_CSAT_CALL_ERRORED)
+        logger.info("alk_csat_skipped_call_errored", call_execution_id=str(call.id))
+        settle_run(call.test_execution_id)
+        return
+
     # Nothing to score is an answer, not a failure: no retry and no generic
     # error for a call with neither a recording nor a transcript.
     if not call.recording_url and not _build_transcript_text(call):
@@ -79,6 +160,15 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         if csat_score is None:
             raise RuntimeError("CSAT scorer returned no result for available evidence")
     except Exception as exc:
+        if input_too_large_refusal(exc) is not None:
+            # Refused before any model call, and every retry would be refused
+            # the same way: an answer with its own reason, not a failure.
+            _set_csat_state(call, "skipped", REASON_CSAT_INPUT_TOO_LARGE)
+            logger.info(
+                "alk_csat_skipped_input_too_large", call_execution_id=str(call.id)
+            )
+            settle_run(call.test_execution_id)
+            return
         logger.exception("alk_csat_failed", call_execution_id=str(call.id))
         if not _is_last_attempt():
             # Temporal runs this again, seconds from now unless its queue is
@@ -109,8 +199,8 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
     )
 
 
-def _is_last_attempt() -> bool:
-    """Whether Temporal will not run the CSAT activity again after this attempt.
+def _is_last_attempt(max_retries: int = CSAT_MAX_RETRIES) -> bool:
+    """Whether Temporal will not run the activity again after this attempt.
 
     Called outside an activity (a direct call, a test) nothing retries it.
     Inside one, the attempt number is compared with the retry policy the
@@ -121,7 +211,7 @@ def _is_last_attempt() -> bool:
     if info is None:
         return True
     policy = info.retry_policy
-    limit = CSAT_MAX_RETRIES + 1 if policy is None else policy.maximum_attempts
+    limit = max_retries + 1 if policy is None else policy.maximum_attempts
     return limit > 0 and info.attempt >= limit
 
 
@@ -174,10 +264,12 @@ def _run_agent_csat(output: str) -> float | None:
         )
         batch_result = evaluator.run(output=output, required_keys=["output"])
         return float(batch_result.eval_results[0]["data"]["result"])
-    except (ValueError, TypeError, IndexError, KeyError):
-        return None
-    except Exception:
-        logger.exception("alk_csat_agent_evaluator_failed")
+    except Exception as exc:
+        if input_too_large_refusal(exc) is not None:
+            # The caller records this refusal as its own reason.
+            raise
+        if not isinstance(exc, (ValueError, TypeError, IndexError, KeyError)):
+            logger.exception("alk_csat_agent_evaluator_failed")
         return None
 
 

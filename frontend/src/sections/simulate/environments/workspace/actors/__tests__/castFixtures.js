@@ -87,6 +87,7 @@ const KIND_LABELS = {
   contacted: "When the agent contacts them",
   after_seconds: "At a set time",
   conditional: "Once a record exists",
+  probability: "By chance",
 };
 const optionsOf = (kinds) =>
   kinds.map((value) => ({ value, label: KIND_LABELS[value] }));
@@ -94,12 +95,13 @@ const optionsOf = (kinds) =>
 // The trigger keys each kind takes.
 export const TRIGGER_FIELDS = {
   always: [],
-  on_tool: ["tool"],
+  on_tool: ["tool", "on_call"],
   on_keyword: ["words"],
   mid_journey: ["turn"],
   contacted: [],
   after_seconds: ["seconds"],
   conditional: ["collection", "where"],
+  probability: ["p"],
 };
 
 const WORLD_KINDS = [
@@ -108,6 +110,7 @@ const WORLD_KINDS = [
   "contacted",
   "after_seconds",
   "conditional",
+  "probability",
 ];
 const SPEAKING_KINDS = [
   "always",
@@ -219,8 +222,8 @@ export const cast = (actors, extra = {}) => ({
   actor_models: [],
   has_caller: actors.some((one) => one.side === "caller"),
   side_defaults: { caller: { channel: "audio_mix" }, world: { channel: null } },
-  // What a new actor starts as, before its side and way of joining.
-  new_actor: typedActor({ id: "", name: "", side: null, when_label: "" }),
+  // What a new actor starts as; the server reads an empty record as in the world.
+  new_actor: typedActor({ id: "", name: "", side: "world", when_label: "" }),
   trigger_fields: TRIGGER_FIELDS,
   record_max_chars: 65536,
   limit_fields: LIMIT_FIELDS,

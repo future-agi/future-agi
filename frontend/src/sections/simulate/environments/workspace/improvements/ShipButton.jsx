@@ -11,13 +11,21 @@ import {
   patchFileName,
   useShipCandidate,
 } from "src/api/simulate-environments/fixRuns";
+import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import { downloadText } from "./downloadText";
-import ShipConfirmDialog from "./ShipConfirmDialog";
-import { gradingNote, isShipped, winnerOf } from "./fixRunView";
+import ShipCandidateDrawer from "./ShipCandidateDrawer";
+import {
+  gradingNote,
+  isReadyToShip,
+  isShipped,
+  isStaleForShip,
+  shipLabel,
+  winnerOf,
+} from "./fixRunView";
 
 const shipHint = (fix, winner) =>
-  fix.agent?.kind === "github"
+  !isVerifyChange(fix) && fix.agent?.kind === "github"
     ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository`
     : `Makes Candidate ${winner.attempt}'s version the environment's default`;
 
@@ -31,7 +39,7 @@ export default function ShipButton({ fix }) {
   const [offerPatch, setOfferPatch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  if (fix.state !== "ready" || !winner) return null;
+  if (!isReadyToShip(fix) || !winner) return null;
 
   if (winner.pull_request_url) {
     return (
@@ -71,11 +79,19 @@ export default function ShipButton({ fix }) {
       </Button>
     );
   }
-  const shipWinner = async () => {
+  const shipWinner = async (overrideReason) => {
     setBusy(true);
     try {
-      await ship.mutateAsync(winner.id);
+      const shipped = await ship.mutateAsync(
+        overrideReason ? { candidateId: winner.id, overrideReason } : winner.id,
+      );
       setConfirming(false);
+      if (shipped?.kind === "validating") {
+        enqueueSnackbar(
+          "It becomes the default once it passes a check with this environment",
+          { variant: "info" },
+        );
+      }
     } catch (error) {
       const parsed = fixErrorOf(error);
       if (parsed.offerPatch) setOfferPatch(true);
@@ -88,6 +104,15 @@ export default function ShipButton({ fix }) {
     }
   };
   const note = gradingNote(fix);
+  const stale = isStaleForShip(fix);
+  const closed = Boolean(fix.closed_as);
+  const shipDisabled =
+    busy || fix.eval_grading === "pending" || stale || closed;
+  const tooltipText = closed
+    ? "Reopen this epoch before shipping"
+    : stale
+      ? "Agent moved on. Re-check the change on the current version before shipping."
+      : shipHint(fix, winner);
   return (
     <>
       <Stack direction="row" alignItems="center" spacing={1}>
@@ -99,22 +124,22 @@ export default function ShipButton({ fix }) {
             {note}
           </Typography>
         )}
-        <CustomTooltip show title={shipHint(fix, winner)} size="small" arrow>
+        <CustomTooltip show title={tooltipText} size="small" arrow>
           <Box component="span">
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={busy || fix.eval_grading === "pending"}
+              disabled={shipDisabled}
               startIcon={<Iconify icon="solar:upload-linear" width={16} />}
               onClick={() => setConfirming(true)}
             >
-              Ship
+              {shipLabel(fix)}
             </Button>
           </Box>
         </CustomTooltip>
       </Stack>
-      <ShipConfirmDialog
+      <ShipCandidateDrawer
         fix={fix}
         winner={winner}
         open={confirming}

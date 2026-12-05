@@ -156,6 +156,7 @@ is only port-forwarded). */ -}}
       "CHANNEL_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 3))
       "WEBSOCKET_ENDPOINT" (printf "http://%s:%v/call-websocket/" $backend $v.backend.service.port)
       "STORAGE_BACKEND" $storage
+      "STORAGE_BUNDLED" (ternary "true" "false" (eq $v.objectStorage.mode "bundled"))
       "MINIO_URL" (include "futureagi.url.objects" $root)
       "UPLOAD_BUCKET_NAME" $v.objectStorage.bucket
       "S3_REGION" $v.objectStorage.region
@@ -344,6 +345,12 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- range $key, $name := dict "ingestBudgetMiB" "FI_INGEST_BUDGET_MIB" "maxBodyMiB" "FI_OTLP_MAX_BODY_MIB" "grpcMaxRecvMiB" "FI_GRPC_MAX_RECV_MIB" "maxConnections" "FI_OTLP_MAX_CONNECTIONS" -}}
 {{- with get $v.fiCollector $key -}}{{- $_ := set $plain $name (toString .) -}}{{- end -}}
 {{- end -}}
+{{- /* The drain deadline at shutdown leaves 15 s of the grace period, after the
+preStop sleep, for dead-letter writes and the Error Feed shutdown; at least 5 s.
+fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
+{{- $grace := $v.fiCollector.terminationGracePeriodSeconds | default 45 | int -}}
+{{- $preStop := $v.fiCollector.preStopSleepSeconds | default 0 | int -}}
+{{- $_ := set $plain "FI_SHUTDOWN_DRAIN_TIMEOUT" (printf "%ds" (max 5 (sub (sub $grace $preStop) 15))) -}}
 {{- if eq $observedMode "direct" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_URL" (get $plain "FI_CH_URL") -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_DATABASE" $v.clickhouse.propertyCatalogDatabase -}}
@@ -412,6 +419,10 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- /* The backend's own BASE_URL: the control plane names it in each
+       organization's Future AGI check, so the gateway connects to it the way
+       it connects for its own checks. */ -}}
+{{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}

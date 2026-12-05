@@ -195,9 +195,18 @@ def temporal_activity(
                 # Wrap in AsyncResult for Celery compatibility (task.id works)
                 return AsyncResult(workflow_id)
             except Exception as e:
-                log.exception(
-                    "apply_async_failed", activity_name=activity_name, error=str(e)
-                )
+                from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+                if is_workflow_already_started(e):
+                    log.info(
+                        "apply_async_already_started",
+                        activity_name=activity_name,
+                        task_id=options.get("task_id"),
+                    )
+                else:
+                    log.exception(
+                        "apply_async_failed", activity_name=activity_name, error=str(e)
+                    )
                 raise
 
         def delay(*args, **kwargs):
@@ -256,7 +265,15 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
             return {"result": result, "status": "completed"}
 
         except Exception as e:
-            activity.logger.error(f"Activity '{activity_name}' FAILED: {str(e)}")
+            # Preserve the local error reason. The Sentry projection reads only
+            # the code-owned fields, not the message or adapter-supplied context.
+            activity.logger.error(
+                f"Activity '{activity_name}' FAILED: {str(e)}",
+                extra={
+                    "tfc_failed_activity": activity_name,
+                    "tfc_error_type": type(e).__name__,
+                },
+            )
             raise
 
     return activity_wrapper

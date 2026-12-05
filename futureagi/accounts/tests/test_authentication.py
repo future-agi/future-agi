@@ -61,7 +61,7 @@ class TestLoginAPI:
         """Login fails with email that doesn't exist and returns LOGIN_INVALID_CREDENTIALS."""
         response = api_client.post(
             "/accounts/token/",
-            # Use futureagi email to bypass recaptcha
+            # reCAPTCHA is disabled in tests (no RECAPTCHA_SECRET_KEY)
             {"email": "nonexistent@futureagi.com", "password": "anypassword"},
             format="json",
         )

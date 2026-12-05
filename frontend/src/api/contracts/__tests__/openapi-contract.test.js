@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  assertContractedResponse,
   findOpenApiEndpoint,
   shouldEnforceApiResponseContracts,
   validateContractedRequestConfig,
@@ -11,6 +12,29 @@ import { OPENAPI_CONTRACT } from "../openapi-contract.generated";
 describe("OpenAPI runtime contract", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it("keeps the metrics rollout capability typed and default-OFF", () => {
+    expect(
+      OPENAPI_CONTRACT.definitions.CapabilitiesResponse.properties
+        .metrics_enabled,
+    ).toMatchObject({ type: "boolean", default: false });
+  });
+
+  it("does not expose the retired comparison route while keeping saved-run reads", () => {
+    const runId = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
+    expect(
+      findOpenApiEndpoint(
+        `/tracer/derived-metric-runs/${runId}/compare/`,
+        "get",
+      ),
+    ).toBeNull();
+    expect(
+      findOpenApiEndpoint(`/tracer/derived-metric-runs/${runId}/`, "get"),
+    ).toMatchObject({
+      template: "/tracer/derived-metric-runs/{id}/",
+      method: "get",
+    });
   });
 
   it("accepts a run seed as the decimal text a run shows, past what a JSON number keeps", () => {
@@ -666,6 +690,139 @@ describe("OpenAPI runtime contract", () => {
     expect(result.error.message).toContain("result");
   });
 
+  it("skips an empty 204 on an endpoint that only declares a 200, in strict mode too", () => {
+    vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "true");
+    const config = {
+      url: "/simulate/v3/call-executions/call-1/workers/",
+      method: "get",
+    };
+    const empty = { config, status: 204, data: "" };
+    expect(assertContractedResponse(empty)).toBe(empty);
+    // A 204 that does carry a body is still checked, as is an empty 200.
+    expect(
+      validateContractedResponse({ config, status: 204, data: { workers: 1 } })
+        .ok,
+    ).toBe(false);
+    expect(
+      validateContractedResponse({ config, status: 200, data: "" }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts a call's worker record with text payloads and the parts it did not see", () => {
+    const call = {
+      seq: 2,
+      type: "tool_call",
+      worker_id: "r/lookup",
+      tool: "get_order",
+      status: "error",
+      input: "order 1042",
+      output: "store unavailable",
+      at: "2026-10-31T11:59:57",
+      attribution: "reported",
+    };
+    const handOff = {
+      seq: 1,
+      type: "delegated",
+      worker_id: "r/lookup",
+      task: "find order 1042",
+      at: "2026-10-31T11:59:56",
+      attribution: "reported",
+    };
+    const record = {
+      workers: [],
+      events: [handOff, call],
+      coordinator: null,
+      collected_at: "2026-10-31T12:00:00Z",
+      project_id: null,
+      steps: [
+        {
+          kind: "handoff",
+          key: 1,
+          parent: null,
+          depth: 1,
+          worker_id: "r/lookup",
+          handoff: handOff,
+          returned: null,
+          turn: 1,
+          order: 1,
+          relationship: "observed",
+        },
+        {
+          kind: "handoff",
+          key: 3,
+          parent: null,
+          depth: 1,
+          worker_id: "r/lookup",
+          handoff: null,
+          returned: null,
+          turn: null,
+          order: 1,
+          relationship: "unknown",
+        },
+        {
+          kind: "tool_call",
+          key: 2,
+          parent: 1,
+          depth: 1,
+          worker_id: "r/lookup",
+          call,
+          turn: 1,
+          order: 2,
+          relationship: "observed",
+        },
+      ],
+      turns: [
+        {
+          turn: 1,
+          request: null,
+          response: null,
+          children: [1],
+          handoffs: [1],
+          calls_outside: 0,
+          expects_messages: true,
+        },
+        {
+          turn: null,
+          request: null,
+          response: null,
+          children: [3],
+          handoffs: [3],
+          calls_outside: 0,
+          expects_messages: false,
+        },
+      ],
+      depth: 1,
+      parallel: 0,
+      asynchronous: 0,
+      overlap_unknown: false,
+      worker_depths: {},
+      counts: {
+        hand_offs: 2,
+        workers: 1,
+        finished: 0,
+        did_not_finish: 2,
+        passed: 0,
+        cut_off: 0,
+      },
+      cut_off: false,
+      beyond_boundary: false,
+      placements: [],
+      stopped_by_user: false,
+      pending: false,
+      state: "recorded",
+    };
+    const result = validateContractedResponse({
+      config: {
+        url: "/simulate/v3/call-executions/call-1/workers/",
+        method: "get",
+      },
+      status: 200,
+      data: record,
+    });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.ok).toBe(true);
+  });
+
   it("validates default error responses instead of falling back to success schemas", () => {
     const response = {
       status: 404,
@@ -749,6 +906,71 @@ describe("OpenAPI runtime contract", () => {
             session_config: [],
             tags: [],
             sampling_rate: 0.1,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: null,
+            has_traces: null,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: {
+              id: "1cc2c8c8-58ee-4369-8f79-547c71de25cb",
+              name: "Billing Agent",
+            },
+            has_traces: true,
           },
         },
       }),
@@ -1102,5 +1324,32 @@ describe("OpenAPI runtime contract", () => {
         queueItemsResponse({ ...unassignedItem, comment_count: "0" }),
       ),
     ).toMatchObject({ ok: false });
+  });
+});
+
+describe("scenario list query contract", () => {
+  const list = (params) =>
+    validateContractedRequestConfig({
+      url: "/simulate/api/harness-jobs/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/scenarios/",
+      method: "get",
+      params,
+    });
+
+  it("sends the filter panel's FIELD and FIELD_not filters with the page and search", () => {
+    expect(
+      list({
+        page: 2,
+        limit: 25,
+        search: "refund",
+        group_by: "goal",
+        "coverage.task": ["cancel order"],
+        "persona.accent_not": ["Scottish", "Welsh"],
+        status_not: ["failed"],
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("still refuses a key the list does not filter on", () => {
+    expect(list({ "persona.shoe_size": ["9"] })).toMatchObject({ ok: false });
   });
 });

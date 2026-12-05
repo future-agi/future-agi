@@ -1,0 +1,44 @@
+# The system packages the backend test jobs need (ffmpeg, ffprobe, xmlsec1,
+# pgbouncer), from one apt cache. Every backend job that needs them uses this
+# action, so no job can fall back to an uncached download: that download is
+# what stalled the evaluator job into exit 124.
+name: Install backend test packages
+description: Installs ffmpeg, xmlsec1 and pgbouncer from the apt cache that matches the runner image.
+runs:
+  using: composite
+  steps:
+    - name: Identify exact runner image for the apt cache
+      id: image
+      shell: bash
+      env:
+        KEY_PREFIX: ${{ inputs.cache-key-prefix }}
+      # GitHub-hosted images export ImageVersion; a missing value still fails
+      # there. Only off-pool shards (non-empty prefix) may derive the image
+      # identity from the OS release and kernel instead, under their own prefix.
+      run: |
+        if [[ -n ${ImageVersion:-} ]]; then
+          echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+        elif [[ -n $KEY_PREFIX ]]; then
+          . /etc/os-release
+          echo "version=offpool-${ID:?}-${VERSION_ID:?}-$(uname -r)" >> "$GITHUB_OUTPUT"
+        else
+          echo "ImageVersion is not set on this runner image" >&2
+          exit 1
+        fi
+
+    - name: Restore Ubuntu test packages and indexes
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        # /tmp is traversable by apt's _apt user; ~/.cache need not be.
+        path: /tmp/futureagi-backend-ci-apt
+        # No prefix restores: package closure must match preinstalled libraries.
+        # cache-key-prefix is empty except on off-pool merge-queue shards.
+        key: ${{ inputs.cache-key-prefix }}backend-ci-apt-ubuntu24-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('futureagi/.ci/install-test-packages.sh') }}
+
+    - name: Install ffmpeg, ffprobe, xmlsec1 and pgbouncer from the bounded Ubuntu cache
+      shell: bash
+      run: bash futureagi/.ci/install-test-packages.sh /tmp/futureagi-backend-ci-apt
+inputs:
+  cache-key-prefix:
+    description: Prefix for the apt cache key (mq-bs- on off-pool merge-queue shards); empty keeps the shared key.
+    default: ""

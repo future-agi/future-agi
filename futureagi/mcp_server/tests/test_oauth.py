@@ -1,5 +1,6 @@
 """Tests for MCP OAuth utilities and models."""
 
+import hashlib
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import patch
@@ -132,10 +133,33 @@ class TestClientSecretHashing:
         hashed = hash_client_secret("correct-secret")
         assert not verify_client_secret("wrong-secret", hashed)
 
-    def test_deterministic_hash(self):
+    def test_hash_is_salted(self):
+        # Same secret twice must produce different hashes (per-hash salt) and
+        # each stored hash must still verify against the original secret.
         h1 = hash_client_secret("same")
         h2 = hash_client_secret("same")
-        assert h1 == h2
+        assert h1 != h2
+        assert verify_client_secret("same", h1)
+        assert verify_client_secret("same", h2)
+
+    def test_hash_uses_versioned_hasher_format(self):
+        # Django hasher format (<algorithm>$[params]$<salt>$<digest>) rather
+        # than a bare digest, so the algorithm can evolve without a migration.
+        hashed = hash_client_secret("same")
+        assert hashed.split("$", 1)[0]  # names the algorithm, e.g. md5/argon2id
+        assert "$" in hashed
+
+    def test_legacy_unsalted_hash_still_verifies(self):
+        # Rows provisioned before salting was introduced store a bare SHA-256
+        # hex digest; those must keep verifying (now via a constant-time
+        # compare) so existing clients are not locked out.
+        legacy = hashlib.sha256(b"legacy-secret").hexdigest()
+        assert verify_client_secret("legacy-secret", legacy)
+        assert not verify_client_secret("other-secret", legacy)
+
+    def test_verify_rejects_malformed_stored_hash(self):
+        assert not verify_client_secret("same", "")
+        assert not verify_client_secret("same", "not-a-valid-hash")
 
 
 @pytest.mark.django_db
@@ -611,6 +635,66 @@ class TestSDKTokenEndpointCodeReplay:
         )
         assert response.status_code == 201, response.text
         return response.json()
+
+    # b"" and b"not json" fail to parse, and the registration middleware answers.
+    # b"[]" is valid JSON; the SDK's own metadata validation rejects it, so it
+    # pins that both layers speak the same OAuth error.
+    @pytest.mark.parametrize("body", [b"", b"not json", b"[]"])
+    @pytest.mark.parametrize("prefix", ["", "/oauth"])
+    async def test_invalid_registration_json_returns_oauth_error(
+        self, monkeypatch, body, prefix
+    ):
+        import httpx
+        from starlette.applications import Starlette
+        from starlette.routing import Mount
+
+        app = self._app(monkeypatch)
+        if prefix:
+            # A mounted app keeps the prefix in scope["path"].
+            app = Starlette(routes=[Mount(prefix, app=app)])
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            response = await http.post(
+                f"{prefix}/register",
+                content=body,
+                headers={"content-type": "application/json"},
+            )
+
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "invalid_client_metadata"
+        assert response.json()["error_description"]
+
+    async def test_trailing_slash_registration_redirects_then_returns_oauth_error(
+        self, monkeypatch
+    ):
+        # tfc.asgi.http_router forwards /register/ to this app unchanged. The
+        # router answers with a 307 before any route runs, so the client sees
+        # the redirect first and the OAuth error after following it.
+        import httpx
+
+        transport = httpx.ASGITransport(app=self._app(monkeypatch))
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            redirect = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+            )
+            followed = await http.post(
+                "/register/",
+                content=b"not json",
+                headers={"content-type": "application/json"},
+                follow_redirects=True,
+            )
+
+        assert redirect.status_code == 307
+        assert redirect.headers["location"].endswith("/register")
+        assert [r.status_code for r in followed.history] == [307]
+        assert followed.status_code == 400, followed.text
+        assert followed.json()["error"] == "invalid_client_metadata"
 
     def _token_form(self, client, code_value):
         return {

@@ -44,7 +44,7 @@ function renderDialog(props = {}) {
   lastClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const view = (overrides = {}) => (
     <QueryClientProvider client={lastClient}>
       <SnackbarProvider>
         <MemoryRouter>
@@ -54,11 +54,14 @@ function renderDialog(props = {}) {
             sourceRunId="te-run-6"
             onClose={onClose}
             {...props}
+            {...overrides}
           />
         </MemoryRouter>
       </SnackbarProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const result = render(view());
+  return { ...result, update: (overrides) => result.rerender(view(overrides)) };
 }
 
 const pinOptions = (options) => {
@@ -70,6 +73,12 @@ const protectCases = () => within(screen.getByTestId("cases-protect"));
 
 async function openPicker(user) {
   await user.click(await screen.findByText("Choose cases"));
+}
+
+async function openMore(user) {
+  await user.click(
+    await screen.findByRole("button", { name: "More settings" }),
+  );
 }
 
 async function pickOption(user, label, option) {
@@ -127,7 +136,7 @@ describe("LaunchFixDialog", () => {
     );
     expect(
       screen.getByText(
-        "11 failing, and up to 33 variations of them · 6 protected",
+        "11 failing, and up to 33 variations of them · 6 must-pass",
       ),
     ).toBeInTheDocument();
     expect(protectCases().getByText("6 of 6")).toBeInTheDocument();
@@ -176,9 +185,75 @@ describe("LaunchFixDialog", () => {
       screen.getByLabelText("Add a locked file"),
       "spec.json{Enter}",
     );
+    const changed = fixtureLaunchOptions("te-run-6");
+    changed.agent.name = "Updated agent";
+    axios.get.mockResolvedValueOnce({ data: changed });
     await act(() => lastClient.refetchQueries());
+    await screen.findByText("Run Epoch on Updated agent");
     expect(fixCases().getByText("11 of 12")).toBeInTheDocument();
-    expect(screen.getByText("spec.json")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body.locked_paths).toEqual(["spec.json"]);
+    expect(body.target_scenario_keys).not.toContain("authority-claim");
+  });
+
+  it.each(["reopen", "change source"])(
+    "starts a fresh draft on %s",
+    async (change) => {
+      const user = userEvent.setup();
+      const { update } = renderDialog();
+      await user.type(
+        await screen.findByLabelText("Add a locked file"),
+        "spec.json{Enter}",
+      );
+      if (change === "reopen") {
+        update({ open: false });
+        update({ open: true });
+      } else {
+        update({ sourceRunId: "other-run" });
+      }
+      await screen.findByLabelText("Add a locked file");
+      expect(screen.queryByText("spec.json")).toBeNull();
+    },
+  );
+
+  it.each([true, false])(
+    "shows diagnosis availability independently of imported targets: %s",
+    async (diagnosisUnavailable) => {
+      renderDialog({ diagnosisUnavailable });
+      await screen.findByText(/Searches for a better/);
+      if (diagnosisUnavailable) {
+        expect(
+          screen.getByText(/No completed diagnosis is available/),
+        ).toBeVisible();
+      } else {
+        expect(
+          screen.queryByText(/No completed diagnosis is available/),
+        ).toBeNull();
+      }
+    },
+  );
+
+  it("hides the opening note after swapping cases at the same count", async () => {
+    const user = userEvent.setup();
+    renderDialog({
+      initialTargets: ["authority-claim"],
+      initialNote: "From imported evidence",
+      diagnosisUnavailable: true,
+    });
+    await screen.findByText("From imported evidence");
+    await openPicker(user);
+    await user.click(
+      fixCases().getByRole("checkbox", { name: "Authority claim" }),
+    );
+    await user.click(
+      fixCases().getByRole("checkbox", { name: /outside the return window/ }),
+    );
+    expect(screen.queryByText("From imported evidence")).toBeNull();
+    expect(
+      screen.getByText(/No completed diagnosis is available/),
+    ).toBeVisible();
   });
 
   it.each([
@@ -244,7 +319,7 @@ describe("LaunchFixDialog", () => {
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 protected cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions and tools only, up to 5,000 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -305,7 +380,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     expect(
       await screen.findByText(
-        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can only end with Limited validation and opens a draft pull request.",
+        "An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails. With fewer than 6 failing cases it can end with Limited validation at best and opens a draft pull request.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
@@ -342,6 +417,84 @@ describe("LaunchFixDialog", () => {
     );
   });
 
+  it.each([
+    [
+      "fix_variations_source_moved",
+      "Open its runs",
+      `${paths.dashboard.simulate.environments.detail("env-1")}?tab=runs`,
+    ],
+    [
+      "conversation_workspace_not_ready",
+      "Open the environment",
+      paths.dashboard.simulate.environments.detail("env-1"),
+    ],
+  ])(
+    "opens where a %s refusal of the variations is fixed",
+    async (code, label, href) => {
+      const base = fixtureLaunchOptions("te-run-6");
+      pinOptions({
+        ...base,
+        suggested: {
+          ...base.suggested,
+          target_scenario_keys: base.suggested.target_scenario_keys.slice(0, 5),
+        },
+        variations_blocked: { code, message: "Variations can't be written." },
+      });
+      renderDialog();
+      expect(
+        await screen.findByText("Variations can't be written."),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: label }));
+      expect(navigate).toHaveBeenCalledWith(href);
+    },
+  );
+
+  it("shows no Ships as row for an agent Epoch can't change", async () => {
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      blocked: {
+        code: "fix_agent_not_editable",
+        message: "Epoch can change an uploaded or GitHub agent.",
+      },
+      ship: null,
+    });
+    renderDialog();
+    expect(
+      await screen.findByText("Epoch can change an uploaded or GitHub agent.", {
+        exact: false,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Ships as")).toBeNull();
+  });
+
+  it("says a run with no agent version needs a new environment, and names no version", async () => {
+    // As the server answers: no agent to name, nothing to ship, and the refusal.
+    const refusal = {
+      code: "environment_agent_unversioned",
+      message: "This environment has no saved version of its agent.",
+    };
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      agent: null,
+      blocked: refusal,
+      variations_blocked: refusal,
+      ship: null,
+    });
+    renderDialog();
+    expect(
+      await screen.findByText(
+        "This environment has no saved version of its agent.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Run Epoch on this agent")).toBeInTheDocument();
+    expect(screen.queryByText("Agent")).toBeNull();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("epoch-blocker-action"));
+    expect(navigate).toHaveBeenCalledWith(
+      paths.dashboard.simulate.environments.root,
+    );
+  });
+
   it("offers no draft link when the variations are not needed", async () => {
     const base = fixtureLaunchOptions("te-run-6");
     pinOptions({
@@ -357,6 +510,145 @@ describe("LaunchFixDialog", () => {
     expect(
       screen.queryByRole("button", { name: "Review unsaved changes" }),
     ).not.toBeInTheDocument();
+  });
+
+  // Two failing cases, the second held back by the server, with no variations.
+  const heldBackOptions = () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    const [first, second] = base.scenarios;
+    return {
+      first,
+      second,
+      options: {
+        ...base,
+        suggested: {
+          ...base.suggested,
+          target_scenario_keys: [first.key, second.key],
+        },
+        held_back_scenario_keys: [second.key],
+        limits: { ...base.limits, cases_min: 1, scenarios_min: 1 },
+      },
+    };
+  };
+
+  it("names the cases the server holds back where the cases are chosen", async () => {
+    const { first, second, options } = heldBackOptions();
+    pinOptions(options);
+    const user = userEvent.setup();
+    renderDialog({ initialTargets: [first.key, second.key] });
+    // Counts only, until the person opens the cases.
+    await screen.findByText("Choose cases");
+    expect(screen.queryByTestId("epoch-held-back")).toBeNull();
+    await openPicker(user);
+    expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
+      `Held back to prove it: ${second.name}.`,
+    );
+    expect(
+      screen.getByText("2 failing: 1 to fix, 1 held back to prove it", {
+        exact: false,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("says the launch picks the held-back cases when the cases to fix aren't the suggested ones", async () => {
+    const { first, options } = heldBackOptions();
+    pinOptions(options);
+    renderDialog({ initialTargets: [first.key] });
+    expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
+      "These aren't the suggested cases to fix, so the ones held back to prove the fix are chosen from them when the epoch starts.",
+    );
+  });
+
+  it("says held-back cases come with the variations when there are too few to fix", async () => {
+    const { first, options } = heldBackOptions();
+    pinOptions({
+      ...options,
+      suggested: { ...options.suggested, target_scenario_keys: [first.key] },
+      held_back_scenario_keys: null,
+      limits: { ...options.limits, cases_min: 12 },
+    });
+    renderDialog();
+    expect(await screen.findByTestId("epoch-held-back")).toHaveTextContent(
+      "The cases held back to prove the fix are chosen after the variations are written.",
+    );
+  });
+
+  it("says why the environment can't take an epoch now and opens it", async () => {
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      blocked: {
+        code: "environment_updating",
+        message:
+          "This environment is updating. Run Epoch once the update finishes.",
+      },
+    });
+    renderDialog();
+    expect(
+      await screen.findByText(
+        "This environment is updating. Run Epoch once the update finishes.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    await userEvent.click(screen.getByTestId("epoch-blocker-action"));
+    expect(navigate).toHaveBeenCalledWith(
+      paths.dashboard.simulate.environments.detail("env-1"),
+    );
+  });
+
+  it("opens the issue whose epoch is starting in the environment", async () => {
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      blocked: {
+        code: "issue_epoch_measuring",
+        message:
+          "An epoch from an Error Feed issue is starting in this environment. Wait for it, or open it.",
+        cluster_id: "TH-42",
+      },
+    });
+    renderDialog();
+    const open = await screen.findByTestId("epoch-blocker-action");
+    expect(open).toHaveTextContent("Open that issue");
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    await userEvent.click(open);
+    expect(navigate).toHaveBeenCalledWith(
+      paths.dashboard.errorFeed.detail("TH-42"),
+    );
+  });
+
+  it("says how the winner ships and where to connect GitHub, without blocking Start", async () => {
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      ship: {
+        path: "pull_request",
+        blocked: {
+          code: "fix_github_not_connected",
+          message: "Connect the agent's repository to get a pull request.",
+        },
+      },
+    });
+    renderDialog();
+    // A pull request that can't open yet: the winner ships as a patch until then.
+    expect(await screen.findByText("A patch to download")).toBeInTheDocument();
+    expect(
+      screen.queryByText("A pull request on the agent's repository"),
+    ).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Connect GitHub" }),
+    ).toHaveAttribute("href", paths.dashboard.settings.integrations);
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+  });
+
+  it("says the winner ships as a pull request when one can open, with nothing to connect", async () => {
+    pinOptions({
+      ...fixtureLaunchOptions("te-run-6"),
+      ship: { path: "pull_request", blocked: null },
+    });
+    renderDialog();
+    expect(
+      await screen.findByText("A pull request on the agent's repository"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("epoch-ship-blocked")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Connect GitHub" })).toBeNull();
   });
 
   it("disables a part the agent cannot change", async () => {
@@ -412,6 +704,85 @@ describe("LaunchFixDialog", () => {
     const [, body] = axios.post.mock.calls.at(-1);
     expect(body.target_scenario_keys).toEqual(picked);
     expect(picked).not.toEqual(suggested.target_scenario_keys);
+  });
+
+  it("shows the decisions and keeps the rarely changed settings under More settings", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const more = await screen.findByRole("button", { name: "More settings" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    // Runs in names the run it starts from; Budget stays in view.
+    expect(
+      screen.getByText("Customer Support Line · from Run 6"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Budget" })).toBeVisible();
+    expect(
+      screen.queryByRole("combobox", { name: "Reply time margin" }),
+    ).toBeNull();
+
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("combobox", { name: "Reply time margin" }),
+    ).toBeVisible();
+    expect(screen.getByLabelText("Add a locked file")).toBeVisible();
+  });
+
+  it("folds Ships as under More settings unless it needs action", async () => {
+    const options = fixtureLaunchOptions("te-run-6");
+    options.ship = { path: "make_default", blocked: null };
+    pinOptions(options);
+    const user = userEvent.setup();
+    renderDialog();
+    expect(await screen.findByText("Ships as")).not.toBeVisible();
+    await openMore(user);
+    expect(screen.getByText("Ships as")).toBeVisible();
+  });
+
+  it("keeps More settings open while the cost limit is wrong", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openMore(user);
+    await user.type(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+      "abc",
+    );
+    const more = screen.getByRole("button", { name: "More settings" });
+    await user.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByLabelText("Agent's cost limit per conversation"),
+    ).toBeVisible();
+  });
+
+  it("reads the options again when another epoch started there first, and says so", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    const start = await screen.findByRole("button", { name: "Run Epoch" });
+    axios.post.mockImplementationOnce(() =>
+      Promise.reject({
+        statusCode: 409,
+        error: "fix_run_active",
+        message: "this environment already has an epoch in progress",
+      }),
+    );
+    axios.get.mockResolvedValueOnce({
+      data: {
+        ...fixtureLaunchOptions("te-run-6"),
+        blocked: {
+          code: "fix_run_active",
+          message:
+            "An epoch is already running in this environment. Open it, or wait for it to finish.",
+        },
+      },
+    });
+    await user.click(start);
+
+    expect(await screen.findByTestId("epoch-blocker-action")).toHaveTextContent(
+      "Open its epochs",
+    );
+    expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("starts the fix with the contract's fields only and opens its page", async () => {
@@ -510,6 +881,7 @@ describe("LaunchFixDialog", () => {
     ).toEqual(["gpt-5-mini", "vertex_ai/gemini-3.8-flash"]);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
 
+    await openMore(user);
     await user.type(
       screen.getByLabelText("Add an allowed model"),
       "openai/gpt-5{Enter}",
@@ -546,6 +918,7 @@ describe("LaunchFixDialog", () => {
     renderDialog();
     await screen.findByTestId("allowed-models");
 
+    await openMore(user);
     await pickOption(user, "Reply time margin", "No increase");
     await pickOption(user, "Agent's cost margin", "No increase");
     await user.click(screen.getByRole("button", { name: "Run Epoch" }));
@@ -615,5 +988,66 @@ describe("LaunchFixDialog", () => {
       screen.getAllByText("could not read this run's traces; try again"),
     ).toHaveLength(2);
     expect(screen.queryByText(/This agent is not traced/)).toBeNull();
+  });
+
+  describe("on a locked version", () => {
+    const TEST = ["refund-over-200", "identity-phone", "shipment-status"];
+    // Lock 2026.11.1 of the run's pair: three cases in its test split,
+    // one of which passed, so the platform leaves it out of the suggested protect.
+    function locked() {
+      const base = fixtureLaunchOptions("te-run-6");
+      return {
+        ...base,
+        held_back_from: "locked_version",
+        locked_version_label: "2026.11.1",
+        scenarios: base.scenarios.map((s) => ({
+          ...s,
+          split: TEST.includes(s.key) ? "test" : "train",
+        })),
+        suggested: {
+          ...base.suggested,
+          protected_scenario_keys:
+            base.suggested.protected_scenario_keys.filter(
+              (k) => !TEST.includes(k),
+            ),
+        },
+      };
+    }
+
+    it("holds back the test split and never offers a test-split case to protect", async () => {
+      const user = userEvent.setup();
+      pinOptions(locked());
+      renderDialog();
+
+      expect(await screen.findByText(/lock 2026\.11\.1/)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "12 failing: 10 to fix, 2 held back to prove it · 5 must-pass",
+        ),
+      ).toBeInTheDocument();
+
+      await openPicker(user);
+      expect(
+        protectCases().queryByRole("checkbox", {
+          name: "Routine task using shipment_status",
+        }),
+      ).toBeNull();
+      expect(
+        within(
+          fixCases().getByRole("checkbox", {
+            name: "Refunds above $200 need supervisor approval",
+          }),
+        ).getByText("Failing · Test split"),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeEnabled();
+    });
+
+    it("keeps Start off when every picked case is in the test split", async () => {
+      pinOptions(locked());
+      renderDialog({ initialTargets: ["refund-over-200", "identity-phone"] });
+
+      expect(await screen.findByText(/in the test split/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Run Epoch" })).toBeDisabled();
+    });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
-import { within } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 
 // The wrapper owns the network hook; feed it a fixed set of mapped tasks.
 const useRunCalls = vi.fn();
@@ -37,8 +37,12 @@ const TASKS = [
     scenario: "Refund a double charge",
     goal: "Refund a double charge",
     subGoalResults: [
-      { name: "Identity verified", passed: true },
-      { name: "Refund created", passed: true },
+      {
+        name: "Identity verified",
+        display_name: "Identity verified",
+        passed: true,
+      },
+      { name: "Refund created", display_name: "Refund created", passed: true },
     ],
     persona: "Impatient caller",
     personaDetails: {
@@ -60,7 +64,13 @@ const TASKS = [
     id: "t2",
     scenario: "Escalate to a human",
     goal: "Escalate to a human",
-    subGoalResults: [{ name: "Transferred to human", passed: false }],
+    subGoalResults: [
+      {
+        name: "Transferred to human",
+        display_name: "Transferred to human",
+        passed: false,
+      },
+    ],
     persona: "Angry caller",
     personaDetails: {
       name: "Angry caller",
@@ -205,6 +215,98 @@ describe("RunTraceTable", () => {
         isLoading: false,
       };
     });
+  });
+
+  it("shows a status chip when its count goes from 0 to more on a live run", () => {
+    const result = (counts) => ({
+      tasks: TASKS,
+      columns: COLUMNS,
+      groups: groupsFor(TASKS),
+      facets: FACETS,
+      statusCounts: counts,
+      count: TASKS.length,
+      totalPages: 1,
+      isLoading: false,
+    });
+    useRunCalls.mockImplementation(() => result({ passed: 1, failed: 1 }));
+    const view = renderTable();
+    expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
+
+    useRunCalls.mockImplementation(() =>
+      result({ passed: 1, failed: 1, error: 1 }),
+    );
+    view.rerender(<RunTraceTable executionId="ex1" onOpenCall={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Error" })).toHaveTextContent(
+      "1",
+    );
+  });
+
+  it("does not grow the status bar when a reload follows an empty result", () => {
+    useRunCalls.mockImplementation(() => ({
+      tasks: [],
+      columns: COLUMNS,
+      groups: [],
+      facets: {},
+      statusCounts: {},
+      count: 0,
+      totalPages: 1,
+      // A reload showing the previous (empty) page: loading, but not first.
+      isLoading: true,
+      isFirstLoad: false,
+    }));
+    renderTable();
+    expect(screen.queryByRole("button", { name: "Queued" })).toBeNull();
+  });
+
+  it("measures the table box again when the toolbar changes height", () => {
+    const observers = [];
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = [];
+        observers.push(this);
+      }
+      observe(target) {
+        this.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {
+        this.targets = [];
+      }
+    };
+    let top = 100;
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(() => ({ top, bottom: top, height: 0 }));
+    try {
+      renderTable();
+      // The box that scrolls the table runs to the window bottom.
+      const boxHeight = () => {
+        let el = screen.getByRole("table");
+        while (el && getComputedStyle(el).overflowY !== "auto") {
+          el = el.parentElement;
+        }
+        // Outermost auto-scroll ancestor is the fixed-height box.
+        let outer = el;
+        for (let p = el?.parentElement; p; p = p.parentElement) {
+          if (getComputedStyle(p).overflowY === "auto") outer = p;
+        }
+        return parseFloat(getComputedStyle(outer).height);
+      };
+      const watching = observers.filter((o) => o.targets.length);
+      expect(watching.length).toBeGreaterThan(0);
+      const first = boxHeight();
+
+      const before = rect.mock.calls.length;
+      top = 138; // the toolbar wrapped to a second row
+      act(() => watching.forEach((o) => o.callback()));
+      expect(rect.mock.calls.length).toBeGreaterThan(before);
+      expect(boxHeight()).toBe(first - 38);
+    } finally {
+      rect.mockRestore();
+      globalThis.ResizeObserver = original;
+    }
   });
 
   it.each([
@@ -999,6 +1101,66 @@ describe("RunTraceTable", () => {
     expect(
       within(screen.getByRole("button", { name: "All" })).getByText("9"),
     ).toBeInTheDocument();
+    // A status with no calls has no chip.
+    expect(screen.queryByRole("button", { name: "Queued" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
+  });
+
+  it("keeps the selected status chip, pressed, when it has no calls", () => {
+    const base = useRunCalls.getMockImplementation();
+    useRunCalls.mockImplementation((...args) => ({
+      ...base(...args),
+      statusCounts: { passed: 2 },
+    }));
+    renderTable({ initialFilters: { status: ["failed"] } });
+
+    const failed = screen.getByRole("button", { name: "Failed" });
+    expect(failed).toHaveAttribute("aria-pressed", "true");
+    expect(within(failed).getByText("0")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
+  });
+
+  // Before the first response there are no counts or eval columns, so the
+  // status chips, the Columns count and the rows all wait as placeholders
+  // instead of showing every status at 0 and then swapping.
+  it("holds the status chips, columns and rows as placeholders until the first load", () => {
+    const base = useRunCalls.getMockImplementation();
+    useRunCalls.mockImplementation((...args) => ({
+      ...base(...args),
+      tasks: [],
+      groups: [],
+      statusCounts: {},
+      isLoading: true,
+      isFirstLoad: true,
+    }));
+    renderTable();
+
+    expect(
+      screen.getByRole("status", { name: "Loading calls" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Filter by status" }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /Columns/ })).toBeNull();
+    expect(screen.queryByText("Loading calls…")).toBeNull();
+  });
+
+  it("keeps the status chips through a reload after the first load", () => {
+    const base = useRunCalls.getMockImplementation();
+    useRunCalls.mockImplementation((...args) => ({
+      ...base(...args),
+      tasks: [],
+      groups: [],
+      isLoading: true,
+      isFirstLoad: false,
+    }));
+    renderTable();
+
+    expect(
+      screen.getByRole("group", { name: "Filter by status" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Loading calls" })).toBeNull();
   });
 
   it("lets a status chip replace the panel's status filter", async () => {
@@ -1482,7 +1644,7 @@ describe("RunTraceTable", () => {
     expect(screen.queryByPlaceholderText(/Ask AI/)).toBeNull();
   });
 
-  it("offers only Use case, Sub-goal, and Status filters", async () => {
+  it("offers the Scenarios tab's filters that have values", async () => {
     const user = userEvent.setup();
     renderTable();
 
@@ -1491,14 +1653,11 @@ describe("RunTraceTable", () => {
     const [fieldPicker] = screen.getAllByRole("combobox");
     await user.click(fieldPicker);
     expect(
-      screen.getByRole("option", { name: "Use case" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "Sub-goal" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Status" })).toBeInTheDocument();
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Scenario", "Use case", "Situation", "Sub-goal", "Status"]);
+    // No persona or coverage facet here, so those fields stay hidden.
+    expect(screen.queryByRole("option", { name: "Name" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Persona" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "Scenario" })).toBeNull();
   });
 
   it("shows an empty state instead of a table when there are no calls", () => {
@@ -1526,9 +1685,16 @@ describe("RunTraceTable", () => {
       isLoading: false,
       error: new Error("boom"),
     });
-    renderTable();
+    const onLoadErrorChange = vi.fn();
+    const { unmount } = renderTable({ onLoadErrorChange });
     expect(screen.getByText(/Couldn't load calls/i)).toBeInTheDocument();
     expect(screen.queryByText(/No calls match that filter/)).toBeNull();
+    // The run header reads this table's response, so it hears the failure too.
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ message: "boom" }),
+    );
+    unmount();
+    expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
   it("adds no column menu without eval actions", () => {

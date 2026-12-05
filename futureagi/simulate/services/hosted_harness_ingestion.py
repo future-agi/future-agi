@@ -11,13 +11,20 @@ from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
+from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.constants.hosted_harness import (
+    SCENARIO_FAILURE_CODES,
+    SCENARIO_KEY,
+    TRIAL_STATE_KEY,
+)
 from simulate.models import (
     AgentDefinition,
     CallExecution,
     CallTranscript,
+    HarnessSuiteValidation,
     HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessEvent,
@@ -28,6 +35,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.services.call_provider import record_harness_target
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -37,10 +45,17 @@ from simulate.services.hosted_harness import (
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
+    jsonb_keys_storable,
     receipt_call_times,
+    storable_jsonb_strings,
     validate_jsonb_strings,
 )
-from simulate.types import CallCallActors
+from simulate.services.public_benchmark_runtime.grading import (
+    _sanitize_verdict_value,
+    sanitize_benchmark_verdict_payload,
+)
+from simulate.tasks.alk_sim import dispatch_worker_read
+from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_object_url, get_storage_client
@@ -81,6 +96,7 @@ _EVENT_TYPES = {
     "world_unhealthy",
     "scenario_started",
     "scenario_retried",
+    "call_connected",
     "log",
     "terminal",
 }
@@ -95,6 +111,11 @@ _DEGRADE_REASONS = {
     "conformance_gate_failed",
 }
 _TERMINAL_STAGES = {"completed", "failed", "canceled"}
+_NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
+_TRIAL_FAILURE_COPY = {
+    "agent_exited_before_ready": "The agent stopped before it was ready.",
+    "target_agent_stalled": "The agent stopped responding during the trial.",
+}
 _ARTIFACT_KINDS = {
     "recording_combined",
     "recording_stereo",
@@ -159,8 +180,16 @@ def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
     # Validate the entire raw batch before digest encoding or any event, watermark
-    # or heartbeat write, matching the conversation event channel.
-    validate_jsonb_strings(events, field="events")
+    # or heartbeat write, matching the conversation event channel. Payload text is
+    # the exception: one NUL, such as in an agent's crash output, must not refuse
+    # the batch, so it is checked per event and stored cleaned (_store_event).
+    validate_jsonb_strings(
+        [
+            {**event, "payload": storable_jsonb_strings(event.get("payload"))}
+            for event in events
+        ],
+        field="events",
+    )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
@@ -322,7 +351,7 @@ def ingest_result_receipt(
             existing.attempt_number = attempt.attempt_number
             existing.digest = supplied_digest
             existing.status = body["status"]
-            existing.body = _json_ready(body)
+            existing.body = _sanitize_receipt_for_storage(body)
             existing.save(
                 update_fields=[
                     "attempt",
@@ -343,7 +372,7 @@ def ingest_result_receipt(
                 attempt_number=attempt.attempt_number,
                 digest=supplied_digest,
                 status=body["status"],
-                body=_json_ready(body),
+                body=_sanitize_receipt_for_storage(body),
             )
         _apply_receipt_to_call(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
@@ -578,6 +607,13 @@ def ingest_manifest(
             body=_json_ready(body),
         )
         attempt.manifest_acked = True
+        if attempt.cleanup_verified_at is not None:
+            # The sandbox is verified gone and cleanup already decided from the results in
+            # then: the Run settled, or its retry was narrowed to the calls without one. A
+            # manifest arriving after that is kept on record and reopens neither, nor does
+            # it mark the missing calls skipped.
+            attempt.save(update_fields=["manifest_acked", "updated_at"])
+            return manifest, True
         attempt.state = HostedHarnessAttempt.State.CLEANING_UP
         attempt.save(update_fields=["manifest_acked", "state", "updated_at"])
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -606,18 +642,39 @@ def _validate_event(
         _assert_body_binding(attempt, event)
     except HostedHarnessError as exc:
         return reject(exc.code, exc.message)
-    if len(canonical_json_bytes(event["payload"])) > 32 * 1024:
+    try:
+        payload_bytes = canonical_json_bytes(event["payload"])
+    except UnicodeEncodeError:
+        # A lone surrogate has no UTF-8 form, so no digest can cover the payload.
+        return reject(
+            "invalid_jsonb_string",
+            "event payload contains an invalid Unicode surrogate",
+        )
+    if len(payload_bytes) > 32 * 1024:
         return reject("event_payload_too_large", "event payload exceeds 32 KB")
     if event["type"] not in _EVENT_TYPES:
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
     if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
+    if event["type"] in ("scenario_started", "call_connected") and (
+        storable_jsonb_strings(event["payload"]) != event["payload"]
+    ):
+        # Keys are looked up and stored as sent; never match a cleaned one.
+        return reject(
+            "event_payload_invalid", "scenario events must contain storable text"
+        )
+    if not jsonb_keys_storable(event["payload"]):
+        # Cleaning a key could merge it with another one the checks below read.
+        return reject(
+            "event_payload_invalid", "event payload keys must contain storable text"
+        )
+    # Check the copy that is stored and acted on (_store_event), not the text sent.
     payload_error = _event_payload_error(
-        event["type"], event["stage"], event["payload"]
+        event["type"], event["stage"], storable_jsonb_strings(event["payload"])
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
-    if event["type"] == "scenario_started":
+    if event["type"] in ("scenario_started", "call_connected"):
         scenario_key = event["payload"]["scenario_key"]
         if not (
             HostedHarnessExecution.no_workspace_objects.filter(
@@ -661,6 +718,10 @@ def _store_event(
         event_id=event["event_id"]
     ).exists():
         return
+    if rejection is None:
+        # The digest was checked against the payload as sent. Store, and act on
+        # (a terminal failure included), a copy JSONB can hold: NUL dropped.
+        event = {**event, "payload": storable_jsonb_strings(event["payload"])}
     HostedHarnessEvent.no_workspace_objects.create(
         event_id=event["event_id"],
         attempt=attempt,
@@ -763,9 +824,12 @@ def _store_event(
         )
     if rejection is None and event["type"] == "terminal":
         payload = event["payload"]
-        attempt.terminal_stage = payload["stage"]
+        from simulate.services.hosted_harness import platform_set_failure
+
+        kept = platform_set_failure(attempt)
+        attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = payload.get("failure")
+        attempt.terminal_failure = kept or payload.get("failure")
         attempt.terminal_event_received = True
         attempt.state = HostedHarnessAttempt.State.FINALIZING
 
@@ -823,6 +887,12 @@ def _event_payload_error(event_type: str, stage: str, payload: object) -> str | 
         key = payload.get("scenario_key")
         if not isinstance(key, str) or not key.strip() or len(key) > 255:
             return "scenario_started requires a nonempty scenario key"
+    elif event_type == "call_connected":
+        if set(payload) != {"scenario_key", "provider_call_id"} or not all(
+            isinstance(value, str) and value.strip() and len(value) <= 255
+            for value in payload.values()
+        ):
+            return "call_connected requires a scenario key and a provider call id"
     elif event_type == "parallelism_degraded":
         if set(payload) != {"requested", "effective", "reason"}:
             return "parallelism_degraded requires requested/effective/reason"
@@ -915,6 +985,28 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
     return result
 
 
+def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
+    """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
+    ready = _json_ready(body)
+    if not isinstance(ready, dict):
+        return ready
+    needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
+        isinstance(ready.get(k), (dict, list, tuple))
+        for k in ("benchmark_artifacts", "benchmark_trial_artifacts")
+    )
+    if not needs_copy:
+        return ready
+    sanitized = dict(ready)
+    if isinstance(sanitized.get("benchmark_verdict"), dict):
+        sanitized["benchmark_verdict"] = sanitize_benchmark_verdict_payload(
+            sanitized["benchmark_verdict"]
+        )
+    for artifacts_key in ("benchmark_artifacts", "benchmark_trial_artifacts"):
+        if isinstance(sanitized.get(artifacts_key), (dict, list, tuple)):
+            sanitized[artifacts_key] = _sanitize_verdict_value(sanitized[artifacts_key])
+    return sanitized
+
+
 def _apply_receipt_to_call(
     allocation: Any,
     body: dict[str, Any],
@@ -942,10 +1034,14 @@ def _apply_receipt_to_call(
     if call_data:
         call.started_at, call.ended_at = receipt_call_times(call_data)
         call.completed_at = call.ended_at
-        call.duration_seconds = round(call_data["duration_ms"] / 1000)
-    elif body["status"] == "skipped":
+        call.duration_seconds = (
+            0 if _call_never_connected(body) else round(call_data["duration_ms"] / 1000)
+        )
+    elif body["status"] == "skipped" or call.completed_at is None:
+        # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
     metadata = dict(call.call_metadata or {})
+    record_harness_target(metadata, call)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
         metadata.pop("hosted_harness_recovered_artifact_ids", None)
@@ -953,10 +1049,19 @@ def _apply_receipt_to_call(
         metadata["hosted_harness_recovered_artifact_ids"] = recovered_artifact_ids
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
-    metadata["hosted_harness_receipt"] = _json_ready(body)
-    metadata["harness_evaluations"] = _receipt_evaluations(body)
-    metadata["harness_outcome_status"] = receipt_outcome_status(body)
-    coverage = _receipt_evaluation_coverage(body)
+    metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
+    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
+    # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
+    metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
+    unverified = unverified_checks(job, metadata[SCENARIO_KEY])
+    if unverified:
+        metadata[UNVERIFIED_KEY] = unverified
+    else:
+        metadata.pop(UNVERIFIED_KEY, None)
+    graded = graded_receipt(body, unverified)
+    metadata["harness_evaluations"] = _receipt_evaluations(graded)
+    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
+    coverage = _receipt_evaluation_coverage(graded)
     metadata["harness_eval_coverage"] = coverage
     if coverage["complete"]:
         metadata["harness_grading_status"] = "completed"
@@ -964,6 +1069,12 @@ def _apply_receipt_to_call(
     else:
         metadata["harness_grading_status"] = "failed"
         failure = body.get("failure") or {}
+        ending = "This is a grading failure, not an agent failure."
+        if failure:
+            ending = "The trial ended before grading could finish."
+            code = failure.get("code")
+            if isinstance(code, str):
+                ending = _TRIAL_FAILURE_COPY.get(code, ending)
         metadata["harness_grading_error"] = (
             "Required evaluation coverage was incomplete "
             f"({coverage['executed']}/{coverage['expected']} executed"
@@ -972,13 +1083,9 @@ def _apply_receipt_to_call(
                 if coverage.get("unmeasured")
                 else ""
             )
-            + "). "
-            + (
-                f"The trial ended with {failure.get('code') or failure.get('message')}."
-                if failure
-                else "This is a grading failure, not an agent failure."
-            )
+            + f"). {ending}"
         )
+    chat_stored = False
     update_fields = [
         "status",
         "simulation_call_type",
@@ -1063,6 +1170,9 @@ def _apply_receipt_to_call(
         base_time = None
         if transcript is not None:
             base_time = _ingest_hosted_transcript(call, transcript, metadata)
+            chat_stored = (
+                call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+            )
             call.transcript_available = True
             update_fields.append("transcript_available")
         if tool_trace is not None:
@@ -1073,6 +1183,48 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
     call.call_metadata = metadata
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    benchmark_env = job.environment if getattr(job, "environment_id", None) else job
+    if (
+        is_public_benchmark_environment(benchmark_env)
+        and body.get("status") != "skipped"
+    ):
+        benchmark_verdict = (
+            body.get("benchmark_verdict")
+            if isinstance(body.get("benchmark_verdict"), dict)
+            else None
+        )
+        benchmark_artifacts = (
+            body.get("benchmark_artifacts")
+            if isinstance(body.get("benchmark_artifacts"), dict)
+            else (
+                body.get("benchmark_trial_artifacts")
+                if isinstance(body.get("benchmark_trial_artifacts"), dict)
+                else None
+            )
+        )
+        verdict = grade_benchmark_trial(
+            benchmark_env,
+            call,
+            verdict=benchmark_verdict,
+            artifacts=benchmark_artifacts,
+            scenario_key=metadata.get(SCENARIO_KEY),
+            save=False,
+            trusted_runner_receipt=True,
+        )
+        if verdict is not None and (
+            body.get("status") in _NEUTRAL_RECEIPT_STATUSES
+            or benchmark_verdict is not None
+        ):
+            metadata = dict(call.call_metadata or {})
+            metadata["harness_outcome_status"] = _authoritative_benchmark_status(
+                verdict
+            )
+            call.call_metadata = metadata
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
         _apply_harness_evaluation_outputs,
@@ -1128,6 +1280,7 @@ def _apply_receipt_to_call(
     _apply_target_metrics(call, (call_data or {}).get("target_metrics"))
     if call.simulation_call_type == CallExecution.SimulationCallType.TEXT:
         _apply_receipt_turn_count(call, call_data)
+        _apply_chat_metrics(call, chat_stored=chat_stored)
     update_fields.extend(
         [
             "customer_call_id",
@@ -1140,6 +1293,9 @@ def _apply_receipt_to_call(
     call.save(update_fields=list(dict.fromkeys(update_fields)))
     if resolved_modality == CallExecution.SimulationCallType.VOICE:
         _ensure_run_agent_is_voice(job)
+    # Every trial that ended, however it ended: a worker's end state is what the trial's ending made it.
+    finished_id = call.id
+    transaction.on_commit(lambda: dispatch_worker_read(finished_id), robust=True)
     if call.status == CallExecution.CallStatus.COMPLETED:
         call_id = call.id
         run_test_id = getattr(call.test_execution, "run_test_id", None)
@@ -1159,6 +1315,8 @@ def _apply_receipt_to_call(
                 # version's and the winner's runs once it has a winner.
                 if is_fix_check_run(call.test_execution_id):
                     selected, tool_on = [], False
+            if (body.get("failure") or {}).get("code") in SCENARIO_FAILURE_CODES:
+                selected, tool_on = [], False
         except Exception:  # noqa: BLE001 - a receipt is never lost over scheduling
             logger.exception(
                 "harness_eval_selection_lookup_failed for call %s", call_id
@@ -1232,6 +1390,16 @@ def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
         CallExecution.no_workspace_objects.bulk_update(stale, ["call_metadata"])
 
 
+def _authoritative_benchmark_status(verdict: dict[str, Any]) -> str:
+    if bool(verdict.get("errored")):
+        return "errored"
+    if str(verdict.get("grading_status") or "") == "ungraded" or bool(
+        verdict.get("nl_assertions_ungraded")
+    ):
+        return "ungraded"
+    return "passed" if bool(verdict.get("passed")) else "failed"
+
+
 def _call_lifecycle_status(body: dict[str, Any]) -> str:
     """Keep call transport lifecycle separate from harness/eval outcome.
 
@@ -1243,21 +1411,41 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     outcome = body["status"]
     if outcome == "skipped":
         return CallExecution.CallStatus.CANCELLED
+    failure = body.get("failure")
+    if isinstance(failure, dict) and failure.get("code") == "user_canceled":
+        # Stopped by the user during the call: cancelled, whatever part of the call ran.
+        return CallExecution.CallStatus.CANCELLED
+    if _call_never_connected(body):
+        return CallExecution.CallStatus.FAILED
     call = body.get("call")
     if isinstance(call, dict) and call.get("started_at") and call.get("ended_at"):
         return CallExecution.CallStatus.COMPLETED
-    if outcome in {"passed", "failed"}:
+    if outcome in {"passed", "failed"} or outcome in _NEUTRAL_RECEIPT_STATUSES:
         return CallExecution.CallStatus.COMPLETED
     return CallExecution.CallStatus.FAILED
 
 
+def _call_never_connected(body: dict[str, Any]) -> bool:
+    call = body.get("call")
+    if body["status"] != "errored" or not isinstance(call, dict):
+        return False
+    turns = call.get("turns")
+    return isinstance(turns, int) and not isinstance(turns, bool) and turns == 0
+
+
 def receipt_outcome_status(body: dict[str, Any]) -> str:
     """The receipt's status, or no_score when no sub-goal or evaluation passed or failed; an error stays an error."""
+    # A worker's own check is reported beside the task's, never in the call's outcome.
+    goals = [one for one in body.get("sub_goals") or [] if isinstance(one, dict)]
     results = {
         sub_goal_result(one)
-        for one in body.get("sub_goals") or []
-        if isinstance(one, dict)
+        for one in goals
+        if not is_worker_subject(one.get("subject"))
     }
+    # Only worker checks: nothing measured the task itself.
+    workers_only = not results and any(
+        is_worker_subject(one.get("subject")) for one in goals
+    )
     decided = any(
         isinstance(one, dict)
         and isinstance(one.get("passed"), bool)
@@ -1266,7 +1454,7 @@ def receipt_outcome_status(body: dict[str, Any]) -> str:
     )
     if (
         body["status"] == "passed"
-        and results & {"not_applicable", "inconclusive"}
+        and (results & {"not_applicable", "inconclusive"} or workers_only)
         and not results & {"pass", "fail"}
         and not decided
     ):
@@ -1287,6 +1475,112 @@ def sub_goal_result(goal: dict[str, Any]) -> str | None:
     return "pass" if goal["held"] else "fail"
 
 
+# The checks of a trial's case its proof never verified on the run's versions, kept on the call (`unverified_checks`).
+UNVERIFIED_KEY = "harness_unverified_checks"
+UNVERIFIED_REASON = "This check was never verified for this scenario, so it does not count against the agent."
+
+
+def case_key(allocation: Any) -> str:
+    """The scenario key of the case a call ran: its execution's source scenario, else its registration's. A receipt's
+    `scenario_key` names the execution (a trial's own key), never the case."""
+    source = getattr(allocation, "source_scenario", None)
+    return str(source.scenario_key if source is not None else allocation.scenario_key)
+
+
+def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
+    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
+    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
+    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
+    which checks it could verify."""
+    from simulate.services.harness_starting_records import scenario_token
+    from simulate.services.harness_versioning.versions import OTHER_AGENTS
+
+    if not (job.suite_version_id and job.environment_version_id):
+        return []
+    proofs = (
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=job.suite_version_id,
+            environment_version_id=job.environment_version_id,
+        )
+        .values_list("proofs", flat=True)
+        .first()
+    ) or {}
+    token = scenario_token(scenario_key)
+    entry = next(
+        (one for key, one in proofs.items() if scenario_token(key) == token), None
+    )
+    if not isinstance(entry, dict):
+        return []
+    own = (entry.get(OTHER_AGENTS) or {}).get(str(job.agent_version_id))
+    entry = own if isinstance(own, dict) else entry
+    return sorted(str(one) for one in entry.get("excused") or [])
+
+
+def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
+    """The sub-goals with each task check the proof never verified read unmeasured, whether it held or not: what the
+    proof never showed passes right behaviour and fails wrong behaviour is never the agent's pass or failure."""
+    return [
+        (
+            {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
+            if isinstance(goal, dict)
+            and goal.get("name") in unverified
+            and not is_worker_subject(goal.get("subject"))
+            and sub_goal_result(goal) in SUB_GOAL_PASSED
+            else goal
+        )
+        for goal in sub_goals
+    ]
+
+
+def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any]:
+    """The receipt as graded: each task check the proof never verified reads unmeasured, and a trial with one is never
+    passed: it fails only on a verified check or an evaluation that failed, else it has no score. A trial that ended on
+    a failure of the agent's keeps its status; one that ended on a failure of ours (any other domain) is errored, never
+    the agent's failure."""
+    if not unverified:
+        return body
+    sub_goals = graded_sub_goals(body.get("sub_goals") or [], unverified)
+    status = body.get("status")
+    failure = body.get("failure") if isinstance(body.get("failure"), dict) else None
+    found = body.get("call")
+    call: dict[str, Any] = found if isinstance(found, dict) else {}
+    if status in ("passed", "failed") and sub_goals != list(
+        body.get("sub_goals") or []
+    ):
+        if call.get("duplicate_commits"):
+            # The world applied a write twice after the agent's answer was lost: the agent's failure.
+            status = "failed"
+        elif failure is not None:
+            status = status if failure.get("domain") == "agent" else "errored"
+        else:
+            failing = any(
+                isinstance(one, dict)
+                and not is_worker_subject(one.get("subject"))
+                and sub_goal_result(one) == "fail"
+                for one in sub_goals
+            ) or any(
+                isinstance(one, dict)
+                and one.get("passed") is False
+                and not one.get("grading_error")
+                for one in body.get("evaluations") or []
+            )
+            status = "failed" if failing else "no_score"
+    return {**body, "sub_goals": sub_goals, "status": status}
+
+
+def graded_call_receipt(metadata: Any) -> Any:
+    """A call's stored receipt as graded (`graded_receipt`), from the unverified checks kept beside it."""
+    receipt = (
+        metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
+    )
+    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    return (
+        graded_receipt(receipt, unverified)
+        if isinstance(receipt, dict) and unverified
+        else receipt
+    )
+
+
 def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
     """Convert hosted receipt checks to the platform's existing eval-output shape."""
     results: list[dict[str, Any]] = []
@@ -1305,6 +1599,12 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
                 "passed": SUB_GOAL_PASSED.get(result),
                 "reason": str(goal.get("reason") or ""),
                 **({"result": result} if result not in ("pass", "fail") else {}),
+                # A worker's own check, reported beside the task's: kept apart wherever results are listed.
+                **(
+                    {"subject": str(goal["subject"])}
+                    if is_worker_subject(goal.get("subject"))
+                    else {}
+                ),
             }
         )
     for evaluation in body.get("evaluations") or []:
@@ -1449,9 +1749,9 @@ def _read_hosted_tool_trace(
             if isinstance(value, dict):
                 calls.append(_rebased(value, base_time, field="tool trace artifact"))
         # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above, but readable text Postgres cannot store fails the receipt instead.
-        validate_jsonb_strings(calls, field="tool trace artifact")
-        return calls
+        # above; text Postgres cannot store is stored cleaned, as for the transcript,
+        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
     finally:
         if response is not None:
             response.close()
@@ -1490,6 +1790,41 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
     call.conversation_metrics_data = metrics
 
 
+_CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
+
+
+def _apply_chat_metrics(call: CallExecution, *, chat_stored: bool) -> None:
+    """Store a text call's tokens and agent response time from its stored chat.
+
+    Native chat calls sum these from their chat messages when the conversation ends; a hosted
+    text call never did, so its tokens and latency read as missing. Tokens the target reported
+    in its receipt win over the messages' estimate. Only a chat this receipt stored is counted:
+    a receipt without a transcript clears the last attempt's latency, and turns without timing
+    leave it missing rather than zero.
+    """
+    metrics = dict(call.conversation_metrics_data or {})
+    metrics.pop("avg_latency_ms", None)
+    if chat_stored:
+        stored = ChatMessageModel.objects.filter(call_execution=call).aggregate(
+            count=Count("id"),
+            total=Sum("tokens"),
+            simulator=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.USER)),
+            agent=Sum("tokens", filter=Q(role=ChatMessageModel.RoleChoices.ASSISTANT)),
+            latency=Avg("latency_ms"),
+        )
+        reported = any(
+            metrics.get(field) is not None for field in _TARGET_TOKEN_FIELDS.values()
+        )
+        if stored["count"] and not reported:
+            # The native convention: input is the simulator's side, output the agent's.
+            metrics["total_tokens"] = stored["total"] or 0
+            metrics["input_tokens"] = stored["simulator"] or 0
+            metrics["output_tokens"] = stored["agent"] or 0
+        if stored["latency"] is not None:
+            metrics["avg_latency_ms"] = int(round(stored["latency"]))
+    call.conversation_metrics_data = metrics
+
+
 def _apply_receipt_turn_count(
     call: CallExecution, call_data: dict[str, Any] | None
 ) -> None:
@@ -1519,8 +1854,6 @@ def _epoch_seconds(value: Any) -> float | None:
 
 # Where a call keeps its world actors' actions, sealed in the transcript beside the actors.
 WORLD_ACTIONS_KEY = "harness_world_actions"
-# Where a call keeps what changed in the world during its trial, per participant, and what each actor decided.
-TRIAL_STATE_KEY = "harness_trial_state"
 # What started a call that no person began: the scenario's own task.
 STARTED_BY_KEY = "harness_started_by"
 STARTED_BY_TASK = "task"
@@ -1598,6 +1931,12 @@ def _world_change_fields(world: dict[str, Any]) -> dict[str, Any]:
     elif world.get("door") is True:
         # A door stood for these counts; a record without this is from before the harness said so.
         kept["door"] = True
+        if world.get("worker_channels") is True:
+            # And it held each separate worker on its own channel: the only evidence a worker was held.
+            kept["worker_channels"] = True
+    if world.get("stopped_workers_unreadable") is True:
+        # Which workers the harness stopped could not be read: never read as "none was".
+        kept["stopped_workers_unreadable"] = True
     records = world.get("records")
     if world.get("unreadable") or (
         isinstance(records, dict) and records.get("unreadable")
@@ -1664,6 +2003,10 @@ def _ingest_hosted_transcript(
             payload = _load_artifact_json(raw, field="transcript artifact")
         except json.JSONDecodeError:
             payload = {"transcript": raw, "messages": []}
+        # An agent's reply can hold U+0000 or half of an emoji. The rendered call
+        # keeps the rest of that text rather than refusing the graded receipt; the
+        # sealed artifact and the signed receipt stay as they were verified.
+        payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
@@ -1690,9 +2033,17 @@ def _ingest_hosted_transcript(
                     "approvals",
                     "usage",
                     "duplicates",
+                    "shared_records",
+                    "stopped_workers",
+                    "unenforced_deadlines",
                 )
                 if isinstance(world, dict) and isinstance(world.get(key), list)
             }
+            # Whether the harness cut the list of shared records, as it sealed it beside the list.
+            if isinstance(world, dict) and isinstance(
+                world.get("shared_records_truncated"), bool
+            ):
+                trial["shared_records_truncated"] = world["shared_records_truncated"]
             # The limits the trial ran with, so the record says which applied.
             if isinstance(world, dict) and isinstance(world.get("limits"), dict):
                 trial["limits"] = _actor_limits(world["limits"])
@@ -1703,9 +2054,25 @@ def _ingest_hosted_transcript(
             notices = [
                 # A fault's notice names its action, call and mode; evidence_incomplete counts the pieces instead.
                 {
-                    key: one.get(key)
-                    for key in ("code", "message", "action", "on_call", "mode", "count")
-                    if key in one
+                    **{
+                        key: one.get(key)
+                        for key in (
+                            "code",
+                            "message",
+                            "action",
+                            "on_call",
+                            "mode",
+                            "count",
+                        )
+                        if key in one
+                    },
+                    # The workers a notice names, e.g. a separate worker that bypassed its channel.
+                    **(
+                        {"workers": one["workers"]}
+                        if isinstance(one.get("workers"), list)
+                        and all(isinstance(worker, str) for worker in one["workers"])
+                        else {}
+                    ),
                 }
                 for one in _entries(notices)
                 if isinstance(one.get("message"), str)
@@ -1767,8 +2134,9 @@ def _ingest_hosted_transcript(
                     else min(sent)
                 )
             segments = []
+            asked_at = None
             for message in messages:
-                segment = {
+                segment: dict[str, Any] = {
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
@@ -1780,6 +2148,19 @@ def _ingest_hosted_transcript(
                 at = sent_at(message)
                 if base_time is not None and at is not None:
                     segment["start_time_ms"] = int(round((at - base_time) * 1000))
+                # The agent's response time: from a turn on the person's side to the agent's
+                # first reply to it, both on the transcript's clock. Untimed turns leave it unset.
+                role = segment["speaker_role"].lower()
+                if role in _CHAT_ASKING_ROLES and segment["content"].strip():
+                    asked_at = at
+                elif (
+                    role == "assistant"
+                    and segment["content"].strip()
+                    and asked_at is not None
+                    and at is not None
+                ):
+                    segment["latency_ms"] = int(round((at - asked_at) * 1000))
+                    asked_at = None
                 segments.append(segment)
             # Reject before replacing the stored chat, so the receipt rolls back to
             # a stable 400 rather than a database error the runner would retry.
@@ -1916,6 +2297,15 @@ def _ingest_hosted_transcript(
             response.release_conn()
 
 
+# The platform's own failure for a started call whose result it never stored.
+_RESULT_NOT_RECEIVED = {
+    "domain": "platform_sync",
+    "stage": "running",
+    "code": "result_not_received",
+    "message": "The call ran, but its result did not reach the platform.",
+}
+
+
 def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
     executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=attempt.job)
@@ -1953,10 +2343,27 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
         # simulation results until a user submits a Run.
         return
 
+    # The guest ended its run completed, so a call it started yet delivered no result
+    # for was not skipped: its result was refused or never arrived. It is recorded as
+    # the platform's failure: not a delivered result, never charged, and not the
+    # agent's failure. It runs again only where a retry is already pending.
+    started: set[str] = set()
+    if attempt.terminal_stage == "completed":
+        started = {
+            str((payload or {}).get("scenario_key") or "")
+            for payload in HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                accepted=True,
+                event_type__in=("scenario_started", "call_connected"),
+            ).values_list("payload", flat=True)
+        }
+
     for allocation, registration, execution in allocations:
         scenario_key = (
             getattr(allocation, "execution_key", None) or registration.scenario_key
         )
+        lost = scenario_key in started
+        status = "errored" if lost else "skipped"
         body = {
             "schema_version": "futureagi.harness-result.v1",
             "job_id": str(attempt.job_id),
@@ -1966,11 +2373,11 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             "scenario_id": str(registration.scenario_id),
             "scenario_attempt": 1,
             "world_index": None,
-            "status": "skipped",
+            "status": status,
             "sub_goals": [],
             "evaluations": [],
             "call": None,
-            "failure": None,
+            "failure": dict(_RESULT_NOT_RECEIVED) if lost else None,
         }
         digest = canonical_digest(body)
         body["digest"] = digest
@@ -1981,7 +2388,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             execution=execution,
             attempt_number=attempt.attempt_number,
             digest=digest,
-            status="skipped",
+            status=status,
             body=body,
         )
         _apply_receipt_to_call(allocation, body)

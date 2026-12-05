@@ -1,18 +1,18 @@
 """Upgrade an installed catalog without changing other definitions or IDs."""
 
 import builtins
+import json
 from pathlib import Path
 
 import pytest
-import yaml
 from django.core.cache import cache
 
 from model_hub.management.commands import seed_system_evals as seeder
 from model_hub.models.evals_metric import EvalTemplate
 
-# Catalogs 32 and 33 shipped the same numeric_similarity definition.
-PREVIOUS_VERSION = 33
-PREVIOUS = Path(__file__).parent / "fixtures/numeric_version_32/numeric_similarity.yaml"
+# Catalogs 32 through 40 shipped the same numeric_similarity definition.
+PREVIOUS_VERSION = 40
+PREVIOUS = Path(__file__).parent / "fixtures/numeric_version_40/numeric_similarity.json"
 CACHE_KEY = "system_evals_version"
 
 
@@ -50,7 +50,7 @@ def test_numeric_similarity_runs_in_local_executor(monkeypatch, settings):
 @pytest.mark.django_db
 def test_existing_catalog_refreshes_only_numeric_similarity(monkeypatch):
     definitions = seeder.load_yaml_evals()
-    previous = yaml.safe_load(PREVIOUS.read_text())
+    previous = json.loads(PREVIOUS.read_text())
     eval_id = previous["eval_id"]
     old_definitions = [
         {**definition, **previous} if definition["eval_id"] == eval_id else definition

@@ -17,6 +17,7 @@ from ee.falcon_ai.modes import (
     load_tools_for_mode,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import ManagedServiceError
 from tfc.middleware.workspace_context import workspace_context
 
@@ -79,27 +80,13 @@ class AgentLoop:
         """Attach precontent and case media to the last user message; text-only stays a string so per-message truncation still applies."""
         if not (file_images or precontent_blocks):
             return
-        text_only = bool(precontent_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in (precontent_blocks or [])
-        )
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.get("role") != "user" or not isinstance(msg.get("content"), str):
                 continue
-            if not file_images and text_only:
-                gt_text = "\n\n".join(b["text"] for b in precontent_blocks)
-                msg["content"] = gt_text + "\n\n" + msg["content"]
-            else:
-                parts: list = []
-                if precontent_blocks:
-                    parts.extend(precontent_blocks)
-                parts.append({"type": "text", "text": msg["content"]})
-                if file_images:
-                    parts.extend(file_images)
-                msg["content"] = parts
+            msg["content"] = join_user_content(
+                msg["content"], precontent_blocks, file_images
+            )
             return
 
     def _tools_as_openai_format(self):
@@ -129,13 +116,23 @@ class AgentLoop:
 
     @database_sync_to_async
     def _load_memories(self):
-        """Load workspace memories for the prompt builder."""
+        """Load workspace memories for the prompt builder.
+
+        Memories belong to one workspace. None are loaded without a workspace
+        or when the user cannot access it.
+        """
         from ee.falcon_ai.models import FalconMemory
 
+        user = self.tool_context.user
+        workspace = self.tool_context.workspace
         try:
-            memories = FalconMemory.objects.filter(
+            if user is None or workspace is None:
+                return []
+            if not user.can_access_workspace(workspace):
+                return []
+            memories = FalconMemory.no_workspace_objects.filter(
                 organization=self.tool_context.organization,
-                workspace=self.tool_context.workspace,
+                workspace=workspace,
             ).values("key", "value")[:20]
             return list(memories)
         except Exception:
@@ -183,6 +180,8 @@ class AgentLoop:
             tools_override: If provided, replaces the mode-detected tools list.
                 Used by AgentEvaluator to restrict available tools.
         """
+
+        self.tool_context.require_foreground_execution()
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
@@ -268,7 +267,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "Default"
+                else "No workspace"
             )
             user_email = self.tool_context.user.email
 
@@ -1030,29 +1029,21 @@ class AgentLoop:
                 "action_label": "Go to prompts",
                 "path_prefix": "/dashboard/workbench/",
             },
-            "create_scenario": {
-                "title": "Scenario created",
-                "action_label": "Go to scenario",
-                "path_prefix": "/dashboard/simulate/scenarios/",
-                "detail_path": "/dashboard/simulate/scenarios/{id}",
-            },
             "create_agent": {
                 "title": "Agent definition created",
                 "action_label": "Go to agent definition",
                 "path_prefix": "/dashboard/simulate/agent-definitions/",
                 "detail_path": "/dashboard/simulate/agent-definitions/{id}",
             },
-            "create_agent_version": {
-                "title": "Agent version created",
-                "action_label": "Go to agent",
-                "path_prefix": "/dashboard/agents/",
-                "detail_path": "/dashboard/agents/playground/{id}",
+            "create_environment_build": {
+                "title": "Environment build started",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
-            "create_simulation_test": {
-                "title": "Run test created",
-                "action_label": "Go to test",
-                "path_prefix": "/dashboard/simulate/test/",
-                "detail_path": "/dashboard/simulate/test/{id}",
+            "create_environment_agent_version": {
+                "title": "Agent version created",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
             # Dashboards are routed at /dashboard/dashboards/:dashboardId, a
             # sibling of observe rather than a child of it (see
