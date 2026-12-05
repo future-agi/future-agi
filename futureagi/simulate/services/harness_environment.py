@@ -76,7 +76,12 @@ from simulate.selectors.environment_documents import (
     row_stage_output,
     version_contract,
 )
-from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
+from simulate.selectors.runs import (
+    execution_not_deleted,
+    user_environment_runs,
+    user_executions,
+    user_runs,
+)
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
@@ -170,7 +175,10 @@ def annotate_for_list(
     )
     runs = (
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id=OuterRef("pk"), deleted=False
+            user_runs(),
+            execution_not_deleted(),
+            environment_id=OuterRef("pk"),
+            deleted=False,
         )
         .order_by()
         .values("environment_id")
@@ -709,7 +717,7 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     """Visible child runs per environment on this page; absent groups have no runs."""
     return dict(
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id__in=ids, deleted=False
+            user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
         )
         .order_by()
         .values("environment_id")
