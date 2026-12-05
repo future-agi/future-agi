@@ -3528,12 +3528,16 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
             )
             # Pinned to the session's project: a trace id is chosen by the
             # client and can belong to another project's trace row.
-            traces = list(
-                Trace.objects.filter(
-                    project_id=_project_id, id__in=_trace_ids, deleted=False
+            traces = (
+                list(
+                    Trace.objects.filter(
+                        project_id=_project_id, id__in=_trace_ids, deleted=False
+                    )
+                    .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
+                    .order_by("_root_start", "id")
                 )
-                .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
-                .order_by("_root_start", "id")
+                if _project_id is not None
+                else []
             )
         if transcript_requested:
             return _render_session(transcript_requested, traces)

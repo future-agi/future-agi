@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -7344,8 +7344,12 @@ class EvalPlayGroundAPIView(APIView):
                 _map_fields = resolve_session_fields(
                     [_session_id], project_ids=_map_org_project_ids
                 ).get(str(_session_id))
-                _map_project_id = _map_fields.get("project_id") if _map_fields else None
-                if not (
+                _map_project_id = (
+                    cast("str | None", _map_fields.get("project_id"))
+                    if _map_fields
+                    else None
+                )
+                if _map_fields is None or not (
                     _map_project_id
                     and Project.objects.filter(
                         id=_map_project_id, organization=org
@@ -7354,9 +7358,10 @@ class EvalPlayGroundAPIView(APIView):
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
-                    name=(
+                    name=cast(
+                        "str | None",
                         _map_fields["display_name"]
-                        or _map_fields["external_session_id"]
+                        or _map_fields["external_session_id"],
                     ),
                     bookmarked=bool(_map_fields["bookmarked"]),
                     project_id=_map_project_id,
