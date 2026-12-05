@@ -135,6 +135,7 @@ export default function PlatformConnectFlow({
       }
     : PLATFORMS[platform];
   const isHostedPlatform = platform === "vapi" || platform === "retell";
+  const isPhone = platform === "phone";
   const [form, setForm] = useState({
     name: "",
     agentId: "",
@@ -178,7 +179,9 @@ export default function PlatformConnectFlow({
     ? livekitUrlErrorOf(form.livekitUrl)
     : null;
   const projectMissing =
-    tracingProject?.mode === "existing" && !tracingProject.projectId;
+    !isPhone &&
+    tracingProject?.mode === "existing" &&
+    !tracingProject.projectId;
   const missing = [
     !form.name.trim() && "Name the agent",
     !spec.phoneOnly &&
@@ -217,7 +220,9 @@ export default function PlatformConnectFlow({
         ...(isHostedPlatform
           ? { observability_enabled: form.observabilityEnabled }
           : {}),
-        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
+        ...(isPhone
+          ? {}
+          : tracingProjectRequestFields(tracingProject, { confirmMove })),
         ...(spec.livekit
           ? {
               livekit_agent_name: form.agentId.trim(),
@@ -435,21 +440,23 @@ export default function PlatformConnectFlow({
             onConfirmMove={() => submit(true)}
           />
         ) : (
-          <ConnectTracingProjectLine
-            agentName={form.name}
-            agentKind={spec.phoneOnly ? "phone" : "livekit"}
-            value={tracingProject}
-            onChange={(next) => {
-              setTracingProject(next);
-              setProjectConflict(null);
-            }}
-            prefillProjectId={prefillProjectId}
-            prefillProjectName={prefillProjectName}
-            disabled={save.isPending}
-            conflict={projectConflict}
-            busy={save.isPending}
-            onConfirmMove={() => submit(true)}
-          />
+          !isPhone && (
+            <ConnectTracingProjectLine
+              agentName={form.name}
+              agentKind="livekit"
+              value={tracingProject}
+              onChange={(next) => {
+                setTracingProject(next);
+                setProjectConflict(null);
+              }}
+              prefillProjectId={prefillProjectId}
+              prefillProjectName={prefillProjectName}
+              disabled={save.isPending}
+              conflict={projectConflict}
+              busy={save.isPending}
+              onConfirmMove={() => submit(true)}
+            />
+          )
         )}
       </Stack>
       {refusal?.banner && (

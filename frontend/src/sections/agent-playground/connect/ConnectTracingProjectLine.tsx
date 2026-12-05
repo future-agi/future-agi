@@ -218,7 +218,7 @@ function ProjectEditor({
 
 export interface ConnectTracingProjectLineProps {
   agentName?: string;
-  agentKind?: "code" | "phone" | "livekit" | "endpoint";
+  agentKind?: "code" | "livekit" | "endpoint";
   value: TracingProjectSelection;
   onChange: (next: TracingProjectSelection) => void;
   prefillProjectId?: string | null;
@@ -326,12 +326,6 @@ export default function ConnectTracingProjectLine({
           {value.projectName.trim()}
         </Box>
         . It settles when its first trace arrives.
-      </>
-    );
-  } else if (agentKind === "phone") {
-    summary = (
-      <>
-        Link the project its call traces already land in, or create {newTarget}.
       </>
     );
   } else if (agentKind === "livekit" || agentKind === "endpoint") {
