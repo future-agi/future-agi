@@ -5,6 +5,8 @@
 ### Bug Fixes
 
 - **gateway:** A `/v1/messages` reply served by a provider that reports cached prompt tokens, such as Gemini, Vertex AI or OpenAI, now reports them as `cache_read_input_tokens`, and `input_tokens` no longer includes them, as Anthropic's API does. The two add up to the same total as before. A reply with nothing cached is unchanged. A streamed Gemini chat completion now carries `prompt_tokens_details.cached_tokens`, as the non-streamed one already did.
+- **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
+
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
@@ -15,6 +17,7 @@
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **integrations:** Sync logs and the Slack install and channel endpoints now use only the organization the request is signed in to, and no longer fall back to the user's profile organization when none is set. Sync logs then return nothing, and the Slack endpoints refuse the request.
 - **sdk:** The v1 eval endpoint used by guardrails now returns `null` as the output when an evaluation gives no verdict, instead of an empty string.
+- **evals:** A code evaluator published without choosing a model now runs in eval tasks and other runs instead of erroring before its code starts. A model or prompt stored on its version no longer reaches the code evaluator; LLM evaluators still use their version's model and prompts.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **simulate:** For a score eval set to reverse its output, the Runs tab, trend graph, eval summary and SDK analytics and runs averages and percentiles now use the reversed score, so they match the run results page instead of showing the raw score. The older execution detail page still lists each call's raw score below these averages.
 - **simulate:** Version History Compare now shows a file as binary, with no line counts or hunks, when part of it past the first 64 KiB is not valid UTF-8, as the file viewer does. It no longer reports such a file as fully deleted or fully added, and no longer caches that diff.
