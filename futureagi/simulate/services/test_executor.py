@@ -2532,6 +2532,12 @@ class TestExecutor:
                 logger.info(
                     f"Using dynamic prompt for row {call_data['row_id']}: {system_prompt[:100]}..."
                 )
+            # Legacy per-call metadata may also carry the old provider key.
+            extra_metadata = call_data.get("metadata")
+            if isinstance(extra_metadata, dict) and "user_api_key" in extra_metadata:
+                extra_metadata = extra_metadata.copy()
+                del extra_metadata["user_api_key"]
+                call_data = {**call_data, "metadata": extra_metadata}
             logger.info(f"Call data received: {call_data}")
 
             call_execution_phone_number = phone_number if inbound else ""
@@ -2785,7 +2791,6 @@ class TestExecutor:
                 metadata["call_direction"] = "outbound"
                 metadata["user_assistant_id"] = snapshot.get("assistant_id")
                 metadata["user_phone_number"] = call_execution_phone_number
-                metadata["user_api_key"] = snapshot.get("api_key")
 
             # Ensure call_data metadata is a dictionary
             call_metadata = call_data.get("metadata", {})

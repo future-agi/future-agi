@@ -583,12 +583,18 @@ class TestCreateCallExecutionRecordsActivity:
         self, test_execution, scenario, simulator_agent
     ):
         """Test that activity creates CreateCallExecution with ONGOING status."""
+        from simulate.models import ProviderCredentials
         from simulate.temporal.activities.test_execution import (
             create_call_execution_records,
         )
         from simulate.temporal.types.activities import CreateCallRecordsInput
         from tfc.temporal.common.heartbeat import Heartbeater
 
+        await ProviderCredentials.objects.acreate(
+            agent_version_id=test_execution.agent_version_id,
+            provider_type="vapi",
+            api_key="fixture-provider-key",
+        )
         row_ids = await sync_to_async(list)(
             Row.objects.filter(dataset=scenario.dataset).values_list("id", flat=True)
         )
@@ -625,14 +631,12 @@ class TestCreateCallExecutionRecordsActivity:
 
         assert result.error is None
 
-        # Verify CreateCallExecution created with ONGOING status
-        create_call_count = await sync_to_async(
-            CreateCallExecution.objects.filter(
-                call_execution__test_execution=test_execution,
-                status=CreateCallExecution.CallStatus.ONGOING,
-            ).count
-        )()
-        assert create_call_count >= 1
+        queued_call = await CreateCallExecution.objects.aget(
+            call_execution_id=result.call_ids[0],
+            status=CreateCallExecution.CallStatus.ONGOING,
+        )
+        assert queued_call.metadata["user_assistant_id"] == "test-assistant-id"
+        assert "user_api_key" not in queued_call.metadata
 
         # Verify NO CreateCallExecution with REGISTERED status
         registered_count = await sync_to_async(
@@ -881,6 +885,55 @@ class TestCreateCallExecutionIntegration:
 
         assert ongoing_count == 5
         assert registered_count == 0
+
+    def test_outbound_executor_omits_key_from_call_records(
+        self, test_execution, scenario, agent_version
+    ):
+        from simulate.services.test_executor import TestExecutor
+
+        run_test = test_execution.run_test
+        run_test.agent_version = agent_version
+        agent_version.configuration_snapshot["inbound"] = False
+        executor = TestExecutor(initialize_voice_service=False)
+        with (
+            patch.object(
+                executor, "_check_call_balance", return_value=(True, 1, 0, None)
+            ),
+            patch(
+                "simulate.services.test_executor.select_voice_id", return_value="voice"
+            ),
+        ):
+            result = executor._execute_call(
+                run_test,
+                scenario,
+                {"metadata": {"user_api_key": "legacy-fixture-key", "label": "sample"}},
+                test_execution,
+                "system",
+            )
+
+        assert result["success"], result["error"]
+        call = CallExecution.objects.get(pk=result["call_execution_id"])
+        queued_call = CreateCallExecution.objects.get(call_execution=call)
+        for metadata in (call.call_metadata, queued_call.metadata):
+            assert metadata["user_assistant_id"] == "test-assistant-id"
+            assert metadata["label"] == "sample"
+            assert "user_api_key" not in metadata
+
+    def test_rerun_omits_key_from_legacy_call_metadata(self, call_execution):
+        from simulate.views.run_test import _create_rerun_call_execution
+
+        call_execution.call_metadata = {
+            "user_api_key": "legacy-fixture-key",
+            "user_assistant_id": "original-assistant",
+            "call_direction": "outbound",
+        }
+        call_execution.save(update_fields=["call_metadata"])
+        _create_rerun_call_execution(call_execution)
+
+        queued_call = CreateCallExecution.objects.get(call_execution=call_execution)
+        assert queued_call.metadata["user_assistant_id"] == "original-assistant"
+        assert queued_call.metadata["call_direction"] == "outbound"
+        assert "user_api_key" not in queued_call.metadata
 
     def test_create_call_execution_stores_metadata_for_ui(self, db, call_execution):
         """Test that CreateCallExecution stores all metadata needed for call logs UI."""

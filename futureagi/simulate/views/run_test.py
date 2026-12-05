@@ -6878,7 +6878,6 @@ def _create_rerun_call_execution(call_execution):
         "base_prompt": call_metadata.get("base_prompt"),
         "dynamic_prompt": call_metadata.get("dynamic_prompt"),
         "call_direction": call_metadata.get("call_direction", "inbound"),
-        "user_api_key": call_metadata.get("user_api_key"),
         "user_assistant_id": call_metadata.get("user_assistant_id"),
         "user_phone_number": call_metadata.get("user_phone_number"),
     }
