@@ -172,16 +172,19 @@ jobs:
           # The executor base pin check (unpublished, or published first from this
           # change; see scripts/code-executor-base-pin-check.py) applies only to
           # changes to its inputs.
+          # Its inputs are the build recipe (RECIPE in that script, PIN_INPUTS
+          # in ci_scope.py; test_code_executor_base_pin_check.py keeps all equal).
           pin=false
+          pin_inputs=(futureagi/code-executor/Dockerfile.base futureagi/code-executor/requirements.sandbox.txt futureagi/code-executor/.dockerignore .github/workflows/base-image-publish.yml)
           if [[ $GITHUB_EVENT_NAME == pull_request || $GITHUB_EVENT_NAME == merge_group ]]; then
             start=$BASE_SHA
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               if ! start=$(git merge-base --all "$BASE_SHA" "$HEAD_SHA"); then start=unknown; fi
             fi
             if ! [[ $start =~ ^[0-9a-f]{40}$ ]] || ! git diff --quiet --no-renames "$start" "$HEAD_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt} ||
+                "${pin_inputs[@]}" ||
                 ! git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- \
-                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt}; then pin=true; fi
+                "${pin_inputs[@]}"; then pin=true; fi
           fi
           {
             for key in backend metrics any collector ordinary_update update_safety tooling built python; do echo "$key=true"; done
@@ -1119,9 +1122,10 @@ jobs:
     #     resolves to, read anonymously from registry-1.docker.io by digest;
     #     its linux platforms are exactly linux/amd64 and linux/arm64 (an
     #     OCI index of OCI manifests or a Docker list of Docker v2 manifests,
-    #     never mixed), and each names one source revision R
-    #     (org.opencontainers.image.revision); R is an ancestor of the head
-    #     under test; and every file of the build recipe (Dockerfile.base,
+    #     never mixed), and it is an index whose revision label is R (every
+    #     platform's org.opencontainers.image.revision label); R is an
+    #     ancestor of the head under test; and every file of the build
+    #     recipe (Dockerfile.base,
     #     requirements.sandbox.txt, the context's .dockerignore and
     #     .github/workflows/base-image-publish.yml) has the same mode and blob
     #     at R as at that head and at the checkout (the test merge commit on
@@ -1132,8 +1136,11 @@ jobs:
     # path, checkout sha == R, output digest == pin). See TESTING.md,
     # "Code-executor base pin".
     # Anything else fails closed (any other HTTP status, a redirect included,
-    # network, JSON, digest, label or Git error). Only the Docker Hub tag
-    # lookup is retried, twice, on HTTP 429, 5xx or a network error. The logic
+    # network, JSON, digest, label or Git error); only a blob GET follows a
+    # redirect, to https only, without the token, and its body is still
+    # checked against the digest. Only the Docker Hub tag lookup is retried,
+    # twice, on HTTP 429, 5xx or a network error. A publish-first pass prints
+    # the gate rule as a ::warning:: and in the job summary. The logic
     # and its fixtures: scripts/code-executor-base-pin-check.py and
     # .github/scripts/test_code_executor_base_pin_check.py.
     name: code-executor base pin is new

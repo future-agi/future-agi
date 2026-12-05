@@ -15,9 +15,13 @@ from pathlib import Path
 VERSION = 1
 # Repository metadata, not application or CI inputs. Do not exempt docs/**.
 METADATA = {b".git-blame-ignore-revs", b"BRANCH_NAMING_CONVENTION.md"}
+# The code-executor base build recipe: RECIPE in
+# scripts/code-executor-base-pin-check.py (its test keeps the two equal).
 PIN_INPUTS = {
     b"futureagi/code-executor/Dockerfile.base",
     b"futureagi/code-executor/requirements.sandbox.txt",
+    b"futureagi/code-executor/.dockerignore",
+    b".github/workflows/base-image-publish.yml",
 }
 SUITES = ("backend", "metrics", "any", "collector", "ordinary_update")
 # The paths for which a pull request runs Update CI's ordinary jobs. It is the

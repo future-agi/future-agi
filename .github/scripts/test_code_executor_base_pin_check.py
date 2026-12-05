@@ -4,7 +4,11 @@ The check runs against a fake registry (a table of (method, URL) answers
 that raises UnexpectedCall on any request it does not list) and a fake
 repository (a table of commits, ancestry and tree entries), so nothing here
 reaches Docker Hub. One test serves a redirect on 127.0.0.1 to check
-http_fetch itself; RunGit runs run_git against a temporary repository it
+http_fetch itself, and https_served answers https in-process behind
+http_fetch's real urllib opener, so a followed redirect is seen as sent;
+Recipe parses Dockerfile.base (failing closed on what it does not model)
+and keeps ci_scope.py's PIN_INPUTS and the legacy pathspec of the
+backend-ci.yml, e2e-ci.yml and update-ci.yml loaders equal to RECIPE; RunGit runs run_git against a temporary repository it
 creates with git; PinScript runs scripts/code-executor-base-pin.sh with bash
 on temporary Dockerfiles. Run with:
 python3 -I .github/scripts/test_code_executor_base_pin_check.py
@@ -19,13 +23,15 @@ import json
 import os
 import posixpath
 import re
+import runpy
 import subprocess
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
-from contextlib import redirect_stderr, redirect_stdout
+import urllib.response
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -237,6 +243,35 @@ class FakeRegistry:
             kept = {k: v for k, v in headers.items() if k.lower() != "authorization"}
             return self(method, answer.location, kept, redirects)
         return answer
+
+
+@contextmanager
+def https_served(answers, seen):
+    """http_fetch with its real urllib opener (its redirect handlers and all),
+    https answered in-process from answers {url: (status, headers, body)}.
+    seen gets (url, {lower-cased name: value}) of every request as it goes
+    out, unredirected headers (Authorization) included."""
+    real_build_opener = urllib.request.build_opener
+
+    class Served(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            seen.append((request.full_url, {k.lower(): v for k, v in request.header_items()}))
+            if request.full_url not in answers:
+                raise UnexpectedCall(f"unexpected request {request.get_method()} {request.full_url}")
+            status, headers, body = answers[request.full_url]
+            message = http.client.HTTPMessage()
+            for name, value in headers.items():
+                message[name] = value
+            response = urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, status)
+            response.msg = "OK" if status == 200 else "Redirect"
+            return response
+
+    def build_opener(*handlers):
+        return real_build_opener(*handlers, Served)
+
+    with mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"}):
+        with mock.patch.object(pin.urllib.request, "build_opener", build_opener):
+            yield
 
 
 def entry(oid, mode="100644", kind="blob"):
@@ -469,7 +504,7 @@ class Verdict(unittest.TestCase):
         routes = published({"amd64": R, "arm64": R})
         (passed, message, _), fetch, git = run(routes, digest=index_digest(routes))
         self.assertTrue(passed, message)
-        self.assertIn(f"published from {R}", message)
+        self.assertIn(f"whose revision label is {R} ({pin.REVISION_LABEL})", message)
         self.assertIn("linux/amd64, linux/arm64", message)
         self.assertIn(f"pinned by its index digest {index_digest(routes)}", message)
         self.assertIn("advisory until a maintainer verifies the base-image-publish.yml run", message)
@@ -565,7 +600,7 @@ class Verdict(unittest.TestCase):
         )
         (passed, message, _), fetch, git = run(routes, digest=index_digest(routes))
         self.assertTrue(passed, message)
-        self.assertIn(f"published from {R} (linux/amd64, linux/arm64)", message)
+        self.assertIn(f"published (linux/amd64, linux/arm64) as an index whose revision label is {R}", message)
         self.assertIn(f"pinned by its index digest {index_digest(routes)}", message)
         self.assertEqual(len(manifest_urls(routes)), 2)
         for url in manifest_urls(routes) + blob_urls(routes):
@@ -575,16 +610,47 @@ class Verdict(unittest.TestCase):
             self.assertIn(["ls-tree", "--full-tree", R, "--", path], git.calls)
             self.assertIn(["ls-tree", "--full-tree", HEAD, "--", path], git.calls)
 
-    def test_a_blob_redirect_to_the_cdn_is_followed_without_the_token(self):
+    def blob_through_http_fetch(self, cdn_body=None):
+        """A verdict whose first config blob GET goes through http_fetch's
+        real urllib opener (https_served): the registry answers 307 to a CDN
+        URL, which serves the config (or cdn_body). Every other request is
+        the fake registry's. Returns (result, [(url, headers sent)])."""
         routes = published({"amd64": R, "arm64": R})
         blob = blob_urls(routes)[0]
+        config = routes.pop(("GET", blob)).body
         cdn = "https://production.cloudflare.docker.com/registry-v2/blob"
-        routes[("GET", cdn)] = routes[("GET", blob)]
-        routes[("GET", blob)] = Redirect(cdn, 307)
-        (passed, message, _), fetch, _ = run(routes, digest=index_digest(routes))
+        answers = {
+            blob: (307, {"Location": cdn}, b""),
+            cdn: (200, {"Content-Type": "application/octet-stream"}, config if cdn_body is None else cdn_body),
+        }
+        registry = FakeRegistry(routes)
+        seen = []
+
+        def fetch(method, url, headers, redirects=False):
+            if url != blob:
+                return registry(method, url, headers, redirects)
+            with https_served(answers, seen):
+                return pin.http_fetch(method, url, headers, redirects)
+
+        result = pin.verdict(TAG, HEAD, fetch, FakeGit(), index_digest(routes), None, sleep=registry.sleep)
+        self.assertEqual([url for url, _ in seen], [blob, cdn])
+        return result, seen
+
+    def test_a_blob_redirect_to_the_cdn_is_followed_without_the_token(self):
+        (passed, message, _), seen = self.blob_through_http_fetch()
         self.assertTrue(passed, message)
-        (cdn_call,) = [call for call in fetch.calls if call[1] == cdn]
-        self.assertNotIn("Authorization", cdn_call[2])
+        (_, to_registry), (_, to_cdn) = seen
+        # The registry got the pull token; the request the redirect produced
+        # did not (it would, were Authorization an ordinary header).
+        self.assertEqual(to_registry.get("authorization"), BEARER)
+        self.assertNotIn("authorization", to_cdn)
+        self.assertEqual(to_cdn.get("user-agent"), pin.USER_AGENT)
+
+    def test_a_redirected_blob_is_still_checked_against_its_digest(self):
+        (passed, message, where), _ = self.blob_through_http_fetch(cdn_body=b'{"config": {}}')
+        self.assertFalse(passed, message)
+        self.assertIn("returned content with digest", message)
+        self.assertEqual(where, pin.DOCKERFILE)
 
     def test_a_redirect_on_the_token_or_a_manifest_fails(self):
         base = published({"amd64": R, "arm64": R})
@@ -1010,7 +1076,7 @@ class Verdict(unittest.TestCase):
     def test_a_revision_missing_from_the_clone_fails(self):
         self.assertPublishedFails(
             published({"amd64": R, "arm64": R}),
-            f"the published revision {R} is not a commit",
+            f"the revision {R} (the image's {pin.REVISION_LABEL} label) is not a commit",
             git=FakeGit(commits=(HEAD,)),
         )
 
@@ -1056,54 +1122,158 @@ class Verdict(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+# Printable ASCII, and the tab: everything else is refused outside a comment.
+DOCKERFILE_CHARS = frozenset(map(chr, range(0x20, 0x7F))) | {"\t"}
+# What BuildKit could read as a parser directive (key=value in a comment
+# before the first instruction, leading whitespace and any case allowed).
+DIRECTIVE_RE = re.compile(r"[ \t]*#\s*(\w+)\s*=.*")
+# The one directive allowed: a syntax frontend pinned by digest.
+PINNED_SYNTAX_RE = re.compile(
+    r"[ \t]*#[ \t]*(?i:syntax)[ \t]*=[ \t]*docker/dockerfile:[0-9A-Za-z][0-9A-Za-z._-]*@sha256:[0-9a-f]{64}[ \t]*"
+)
+ESCAPE_DIRECTIVE_RE = re.compile(r"[ \t]*#\s*(?i:escape)\s*=.*")
+# Every Dockerfile instruction keyword; any other first word is refused.
+DOCKERFILE_INSTRUCTIONS = frozenset(
+    "FROM RUN CMD LABEL MAINTAINER EXPOSE ENV ADD COPY ENTRYPOINT VOLUME USER WORKDIR"
+    " ARG ONBUILD STOPSIGNAL HEALTHCHECK SHELL".split()
+)
+
+
+def instructions(text):
+    """[(line number, instruction text)] of a Dockerfile, continuations
+    joined. Fails closed (AssertionError naming the line) where BuildKit
+    would read the file differently from this simple reading: a character
+    outside printable ASCII and the tab (an optional trailing \\r aside;
+    printable text in a comment line after the first instruction aside), a
+    parser directive other than a digest-pinned syntax, an escape directive
+    anywhere, a blank, whitespace-only or comment line inside a continued
+    instruction (BuildKit joins across it), or a file that ends inside one.
+    Lines are split on \\n only, as BuildKit splits them, and a continued
+    line is joined to the next with no separator, as BuildKit joins them."""
+    found, current, start, begun = [], None, None, False
+    for number, raw in enumerate(text.split("\n"), start=1):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        comment = line.lstrip(" \t").startswith("#")
+        for char in line:
+            if char in DOCKERFILE_CHARS:
+                continue
+            if comment and current is None and begun and ord(char) > 0x7F and char.isprintable():
+                continue  # prose in a comment (Dockerfile.base has a U+203A in one)
+            raise AssertionError(f"line {number}: the character {char!r} is outside printable ASCII: {line!r}")
+        if ESCAPE_DIRECTIVE_RE.fullmatch(line):
+            raise AssertionError(f"line {number}: an escape directive (this parser assumes the backslash): {line!r}")
+        blank = not line.strip(" \t")
+        if current is not None:
+            if blank or comment:
+                raise AssertionError(
+                    f"line {number}: a blank or comment line inside the instruction continued from line"
+                    f" {start}; BuildKit joins across it: {line!r}"
+                )
+        elif blank:
+            continue
+        elif comment:
+            if not begun and DIRECTIVE_RE.fullmatch(line) and not PINNED_SYNTAX_RE.fullmatch(line):
+                raise AssertionError(
+                    f"line {number}: a parser directive other than a digest-pinned"
+                    f" '# syntax=docker/dockerfile:<version>@sha256:<64 hex>': {line!r}"
+                )
+            continue
+        else:
+            begun, current, start = True, "", number
+        body = line.rstrip(" \t")
+        if body.endswith("\\\\"):
+            raise AssertionError(
+                f"line {number}: a line ending in two backslashes, which this parser will not"
+                f" guess is or is not continued: {line!r}"
+            )
+        if body.endswith("\\"):
+            # As BuildKit joins: drop the escape (and the blanks after it) and
+            # add no separator, so RUN --mo\ / unt=... is RUN --mount=...
+            current += body[:-1]
+            continue
+        found.append((start, current + line))
+        current = None
+    if current is not None:
+        raise AssertionError(f"line {start}: the file ends inside a continued instruction")
+    return found
+
+
 def copy_sources(text):
     """The context sources of every COPY/ADD without --from= in a Dockerfile.
-    Raises AssertionError on anything it cannot list as single files (a glob,
-    a variable, a URL, a heredoc, an escape directive, "--from x"), and on
-    any RUN --mount: a bind mount (the default type) reads the build context
-    without a COPY."""
-    if re.search(r"(?im)^#\s*escape\s*=", text):
-        raise AssertionError("an escape directive: this parser assumes the backslash")
-    lines, current = [], ""
-    for raw in text.splitlines():
-        if raw.strip().startswith("#"):
-            continue  # a comment, also inside a continued instruction
-        if raw.rstrip().endswith("\\"):
-            current += raw.rstrip()[:-1] + " "
-            continue
-        lines.append(current + raw)
-        current = ""
-    if current.strip():
-        lines.append(current)
+    Raises AssertionError (naming the line) on anything it cannot list as
+    single files (a glob, a variable, a URL, a heredoc, "--from x"), on any
+    RUN --mount (a bind mount, the default type, reads the build context
+    without a COPY), on a RUN/COPY/ADD flag with a quote or a backslash in it
+    (BuildKit unquotes flags, so --mo"unt"=... is --mount=...), on a --from=
+    that is not a stage declared earlier by FROM ... AS <name> (an image, a
+    stage index, an empty value), on a first word that is not a Dockerfile
+    instruction (a //syntax= line, a JSON document), and on whatever
+    instructions() refuses."""
+    stages = set()
     sources = []
-    for line in lines:
+    for number, line in instructions(text):
+        where = f"line {number}: {line.strip()!r}"
         words = line.split()
-        if words and words[0].upper() == "RUN":
-            for flag in words[1:]:
-                if not flag.startswith("--"):
-                    break  # the command itself; its own --options are not RUN flags
-                if flag.split("=", 1)[0] == "--mount":
-                    raise AssertionError(f"a RUN --mount can read the build context: {line.strip()!r}")
+        keyword = words[0].upper()
+        if keyword not in DOCKERFILE_INSTRUCTIONS:
+            # BuildKit's frontend detection also reads //syntax= lines and a
+            # JSON {"syntax": ...} document; anything that is not an
+            # instruction is refused rather than skipped.
+            raise AssertionError(f"{where}: unknown instruction {words[0]!r}")
+        if keyword == "FROM":
+            if len(words) >= 4 and words[-2].upper() == "AS":
+                stages.add(words[-1].lower())  # Docker lower-cases stage names
             continue
-        if not words or words[0].upper() not in ("COPY", "ADD"):
+        if keyword not in ("RUN", "COPY", "ADD"):
             continue
         args = words[1:]
         flags = []
         while args and args[0].startswith("--"):
-            flags.append(args.pop(0))
-        if any(flag.startswith("--from=") for flag in flags):
+            flags.append(args.pop(0))  # a RUN stops at its command: its --options are not RUN flags
+        for flag in flags:
+            if re.search(r"['\"\\]", flag):
+                raise AssertionError(f"{where}: the flag {flag!r} has a quote or a backslash")
+        names = [flag.split("=", 1)[0].lower() for flag in flags]
+        if keyword == "RUN":
+            if "--mount" in names:
+                raise AssertionError(f"{where}: a RUN --mount can read the build context")
             continue
-        if "--from" in flags:
-            raise AssertionError(f"cannot read the stage of {line.strip()!r}")
+        froms = [flag for flag, name in zip(flags, names) if name == "--from"]
+        if froms:
+            if len(froms) > 1 or "=" not in froms[0]:
+                raise AssertionError(f"{where}: cannot read the stage")
+            stage = froms[0].split("=", 1)[1]
+            if not stage:
+                raise AssertionError(f"{where}: an empty --from=")
+            if stage.lower() not in stages:
+                raise AssertionError(
+                    f"{where}: --from={stage} is not a stage declared earlier by FROM ... AS <name>"
+                    f" (declared: {sorted(stages)})"
+                )
+            continue
         rest = " ".join(args)
-        items = json.loads(rest) if rest.startswith("[") else args
+        if rest.startswith("["):
+            try:
+                items = json.loads(rest)
+            except ValueError:
+                raise AssertionError(f"{where}: not a JSON list") from None
+            if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+                raise AssertionError(f"{where}: not a JSON list of strings")
+        else:
+            items = args
         if len(items) < 2 or any(item.startswith("<<") for item in items):
-            raise AssertionError(f"cannot list the sources of {line.strip()!r}")
+            raise AssertionError(f"{where}: cannot list the sources")
         for source in items[:-1]:
             if re.search(r"[*?\[\]$]", source) or "://" in source or source.endswith("/") or source in (".", ""):
-                raise AssertionError(f"{source!r} in {line.strip()!r} is not a single file")
+                raise AssertionError(f"{where}: {source!r} is not a single file")
             sources.append(source)
     return sources
+
+
+def dockerfile_base_text():
+    """Dockerfile.base as BuildKit reads it: bytes, so no newline is
+    translated (Path.read_text would turn a lone \\r into \\n)."""
+    return (ROOT / DOCKERFILE_BASE).read_bytes().decode("utf-8")
 
 
 def context_path(source):
@@ -1133,10 +1303,45 @@ class Recipe(unittest.TestCase):
                 self.assertFalse((ROOT / path).is_symlink(), path)
 
     def test_every_context_file_dockerfile_base_copies_is_in_the_recipe(self):
-        text = (ROOT / DOCKERFILE_BASE).read_text(encoding="utf-8")
+        text = dockerfile_base_text()
         sources = copy_sources(text)
         self.assertIn("requirements.sandbox.txt", sources)  # the parser sees today's COPY
         self.assertEqual(missing_from_recipe(text), [])
+
+    def test_todays_dockerfile_base_parses_to_exactly_requirements_sandbox_txt(self):
+        # Every fail-closed rule below holds for the committed file: no
+        # directive, no blank or comment line inside a continuation, only
+        # printable ASCII outside comments, plain flags, and both
+        # COPY --from= name a stage declared above them.
+        text = dockerfile_base_text()
+        self.assertEqual(copy_sources(text), ["requirements.sandbox.txt"])
+        self.assertEqual({context_path(s) for s in copy_sources(text)}, {REQUIREMENTS})
+
+    def test_the_trigger_inputs_are_the_recipe(self):
+        # backend-ci.yml runs the pin job when ci_scope.py's PIN_INPUTS (or,
+        # on a base that predates ci_scope.py, the legacy pathspec) changed:
+        # both must be exactly RECIPE, or a recipe change could skip the job.
+        # e2e-ci.yml and update-ci.yml carry the same loader (test_ci_scope.py
+        # pins all three equal), so each is checked here too.
+        scope = runpy.run_path(str(ROOT / ".github" / "scripts" / "ci_scope.py"))
+        self.assertTrue(all(isinstance(path, bytes) for path in scope["PIN_INPUTS"]))
+        self.assertEqual({path.decode("utf-8") for path in scope["PIN_INPUTS"]}, set(pin.RECIPE))
+        for name in ("backend-ci.yml", "e2e-ci.yml", "update-ci.yml"):
+            with self.subTest(workflow=name):
+                workflow = (WORKFLOW.parent / name).read_text(encoding="utf-8")
+                (listed,) = re.findall(r"(?m)^ +pin_inputs=\(([^()\n]*)\)\n", workflow)
+                self.assertEqual(sorted(listed.split()), sorted(pin.RECIPE))
+                self.assertEqual(len(listed.split()), len(pin.RECIPE))
+                # Both legacy diffs use that list, and the old two-file brace pathspec is gone.
+                self.assertEqual(
+                    len(
+                        re.findall(
+                            r'git diff --quiet --no-renames "\$\w+" "\$\w+" -- \\\n +"\$\{pin_inputs\[@\]\}"', workflow
+                        )
+                    ),
+                    2,
+                )
+                self.assertNotIn("{Dockerfile.base,", workflow)
 
     def test_base_image_publish_builds_from_that_dockerfile_and_context(self):
         text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
@@ -1156,7 +1361,6 @@ class Recipe(unittest.TestCase):
             "COPY one.txt two.txt /dest/\n"
             'ADD --chown=1:1 ["three.txt", "/dest/three.txt"]\n'
             "copy four.txt \\\n"
-            "    # a comment inside the instruction\n"
             "    /dest/\n"
             "COPY --link ./sub/../five.txt /dest/\n"
             "RUN echo COPY not.txt /x\n"
@@ -1170,7 +1374,7 @@ class Recipe(unittest.TestCase):
         )
 
     def test_a_new_copy_in_dockerfile_base_would_fail(self):
-        text = (ROOT / DOCKERFILE_BASE).read_text(encoding="utf-8") + "\nCOPY server.py /srv/server.py\n"
+        text = dockerfile_base_text() + "\nCOPY server.py /srv/server.py\n"
         self.assertEqual(missing_from_recipe(text), [f"{pin.BUILD_CONTEXT}/server.py"])
 
     def test_the_parser_refuses_what_it_cannot_list(self):
@@ -1192,6 +1396,157 @@ class Recipe(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 missing_from_recipe(text)
+
+    def assertRefusedAt(self, text, line, needle):
+        """copy_sources refuses text, naming the line and saying why."""
+        with self.assertRaises(AssertionError) as raised:
+            copy_sources(text)
+        message = str(raised.exception)
+        self.assertTrue(message.startswith(f"line {line}:"), message)
+        self.assertIn(needle, message)
+
+    # Fail closed where BuildKit would read the file differently.
+
+    def test_a_refuses_a_blank_or_comment_line_inside_a_continuation(self):
+        # BuildKit skips these lines and joins across them, so a line-by-line
+        # reading would end the instruction early: COPY a server.py \ / blank /
+        # /dest/ copies server.py, and RUN \ / blank / --mount=... mounts.
+        needle = "inside the instruction continued from line 2"
+        for text in (
+            "FROM x\nCOPY a server.py \\\n\n/dest/\n",
+            "FROM x\nCOPY a server.py \\\n \t \n/dest/\n",
+            "FROM x\nCOPY a server.py \\\n# a comment\n/dest/\n",
+            "FROM x\ncopy four.txt \\\n    # a comment inside the instruction\n    /dest/\n",
+            "FROM x\nRUN \\\n\n--mount=type=bind,target=/ctx ls /ctx\n",
+            "FROM x\nRUN \\\n  # a comment\n  --mount=target=/ctx ls /ctx\n",
+            "FROM x\nRUN echo \\\n\r\n  done\n",
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, 3, needle)
+        with self.subTest(text="the file ends inside a continuation"):
+            self.assertRefusedAt("FROM x\nCOPY a server.py \\", 2, "ends inside a continued instruction")
+
+    def test_b_refuses_characters_outside_printable_ascii(self):
+        needle = "is outside printable ASCII"
+        for text, line in (
+            ("FROM x\nCOPY a.txt /dest/\rCOPY server.py /srv/\n", 2),  # splitlines() would split here
+            ("FROM x\nCOPY a.txt\x0bserver.py /dest/\n", 2),
+            ("FROM x\nCOPY a.txt\x0cserver.py /dest/\n", 2),
+            ("FROM x\nCOPY a.txt\x1cserver.py /dest/\n", 2),  # str.split() whitespace, not Go's
+            ("FROM x\nCOPY a.txt\x85server.py /dest/\n", 2),
+            ("FROM x\nCOPY a.txt server.py /dest/\n", 2),
+            ("FROM x\nCOPY a.txt\xa0server.py /dest/\n", 2),
+            ("FROM x\nCOPY a.txt\x00 /dest/\n", 2),
+            ("FROM x\nRUN echo café\n", 2),
+            ("FROM x\nCOPY a.txt /dest/\r\r\n", 2),  # one trailing \r only
+            ("﻿FROM x\n", 1),  # a byte-order mark
+            ("# café\nFROM x\n", 1),  # a comment before the first instruction
+            ("FROM x\nCOPY a.txt \\\n# ›\n/dest/\n", 3),  # a comment inside a continuation
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, line, needle)
+        # Allowed: one trailing \r per line, and printable prose in a comment
+        # after the first instruction (Dockerfile.base has a U+203A in one).
+        self.assertEqual(copy_sources("FROM x\r\nCOPY a.txt /dest/\r\n"), ["a.txt"])
+        self.assertEqual(copy_sources("FROM x\n# TESTING.md › Image\nCOPY a.txt /dest/\n"), ["a.txt"])
+
+    def test_c_refuses_parser_directives_but_a_digest_pinned_syntax(self):
+        pinned = "sha256:" + "0123456789abcdef" * 4
+        for text, line in (
+            ("# escape=`\nFROM x\n", 1),
+            ("#ESCAPE = \\\nFROM x\n", 1),
+            ("  # escape=`\nFROM x\n", 1),
+            ("FROM x\n# escape=`\nRUN true\n", 2),  # never allowed, wherever it is
+            ("# syntax=docker/dockerfile:1\nFROM x\n", 1),  # not pinned by digest
+            (f"# syntax=docker/dockerfile:1@{pinned.upper()}\nFROM x\n", 1),
+            (f"# syntax=example.com/frontend:1@{pinned}\nFROM x\n", 1),
+            (f"# syntax=docker.io/docker/dockerfile:1@{pinned}\nFROM x\n", 1),
+            (f"# syntax=docker/dockerfile:1@{pinned} extra\nFROM x\n", 1),
+            ("# check=skip=all\nFROM x\n", 1),
+            ("# prose first\n\n# Key = value\nFROM x\n", 3),
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, line, "directive")
+        for text in (
+            f"# syntax=docker/dockerfile:1.7@{pinned}\nFROM x\nCOPY a.txt /b\n",
+            f"#SYNTAX = docker/dockerfile:1.7-labs@{pinned}\nFROM x\nCOPY a.txt /b\n",
+            "FROM x\n# key=value after the first instruction is a comment\nCOPY a.txt /b\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(copy_sources(text), ["a.txt"])
+
+    def test_d_refuses_a_quote_or_backslash_in_a_flag(self):
+        # BuildKit unquotes flag words: --mo"unt"=... is --mount=..., and
+        # "--mount=type=bind, target=/ctx" is one flag.
+        for text in (
+            'FROM x\nRUN --mo"unt"=type=bind,target=/ctx ls /ctx\n',
+            "FROM x\nRUN --mount='type=bind,target=/ctx' ls /ctx\n",
+            'FROM x\nRUN --mount="type=bind, target=/ctx" ls /ctx\n',
+            'FROM x\nRUN --network="none" true\n',
+            "FROM x\nRUN --mo\\unt=target=/ctx ls /ctx\n",
+            'FROM x AS a\nCOPY --from="a" /out /x\n',
+            "FROM x\nCOPY --chown='1:1' a.txt /b\n",
+            'FROM x\nADD --checksum="sha256:00" a.txt /b\n',
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, 2, "has a quote or a backslash")
+
+    def test_e_accepts_only_a_from_of_a_stage_declared_earlier(self):
+        for text, needle in (
+            ("FROM x\nCOPY --from=nsjail /out /x\n", "is not a stage declared earlier"),
+            ("FROM x AS a\nCOPY --from= /out /x\n", "an empty --from="),
+            ("FROM x AS a\nCOPY --from=0 /out /x\n", "is not a stage declared earlier"),  # a stage index
+            ("FROM x AS a\nCOPY --from=alpine:3 /etc/x /x\n", "is not a stage declared earlier"),
+            ("FROM x AS a\nCOPY --from=ab /out /x\n", "is not a stage declared earlier"),
+            ("FROM x AS a\nCOPY --from=${STAGE} /out /x\n", "is not a stage declared earlier"),
+            ("FROM x AS a\nCOPY --from=a --from=a /out /x\n", "cannot read the stage"),
+            ("FROM y\nCOPY --from=a /out /x\nFROM x AS a\n", "is not a stage declared earlier"),
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, 2, needle)
+        # Case-insensitive, as Docker lower-cases stage names.
+        text = "FROM x AS Build\nFROM y\nCOPY --from=build /out /x\nCOPY --from=BUILD /o /y\nCOPY c.txt /z\n"
+        self.assertEqual(copy_sources(text), ["c.txt"])
+
+    def test_a_continued_line_joins_with_no_separator(self):
+        # BuildKit drops the escape (and blanks after it) and joins the next
+        # line directly, so a flag split across a continuation is one flag.
+        for text in (
+            "FROM x\nRUN --mo\\\nunt=type=bind,target=/ctx ls /ctx\n",
+            "FROM x\nRUN -\\\n-mount=target=/ctx ls\n",
+            "FROM x\nRUN --\\\nmount=target=/ctx ls\n",
+            "FROM x\nRUN --mo\\ \t\nunt=target=/ctx ls\n",
+            "FROM x\nRUN --network=none --mo\\\nun\\\nt=target=/ctx ls\n",
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, 2, "a RUN --mount can read the build context")
+        # A source name split the same way is one name, not two.
+        self.assertEqual(copy_sources("FROM x\nCOPY a.txt server\\\n.py /dest/\n"), ["a.txt", "server.py"])
+        # Blanks before the escape are kept, so today's style still splits words.
+        self.assertEqual(copy_sources("FROM x\nCOPY a.txt \\\n    b.txt /dest/\n"), ["a.txt", "b.txt"])
+
+    def test_refuses_a_line_ending_in_two_backslashes(self):
+        # Whether BuildKit continues such a line is not this parser's guess to
+        # make: RUN echo \\ followed by a COPY line could hide that COPY.
+        for text in (
+            "FROM x\nRUN echo \\\\\nCOPY server.py /srv/\n",
+            "FROM x\nRUN echo \\\\   \nCOPY server.py /srv/\n",
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, 2, "two backslashes")
+
+    def test_refuses_a_first_word_that_is_not_an_instruction(self):
+        # BuildKit's frontend detection also reads a //syntax= line or a JSON
+        # {"syntax": ...} document, which could pick an unpinned frontend.
+        for text, line in (
+            ("//syntax=docker/dockerfile:1\nFROM x\n", 1),
+            ("// syntax = example/frontend\nFROM x\nCOPY a.txt /b\n", 1),
+            ('{"syntax": "docker/dockerfile:1"}\n', 1),
+            ('{\n  "syntax": "example/frontend"\n}\n', 1),
+            ("FROM x\nCOPYY server.py /srv/\n", 2),
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, line, "unknown instruction")
 
 
 # ---------------------------------------------------------------------------
@@ -1304,6 +1659,29 @@ class HttpFetch(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_a_followed_redirect_goes_without_the_token(self):
+        # The real opener, https answered in-process: the request the 307
+        # produces is checked as sent. It would carry the token were
+        # Authorization an ordinary header (urllib copies those).
+        blob = "https://registry-1.docker.io/v2/x/blobs/sha256:" + "0" * 64
+        cdn = "https://cdn.example/blob"
+        answers = {blob: (307, {"Location": cdn}, b""), cdn: (200, {}, b"body")}
+        seen = []
+        with https_served(answers, seen):
+            response = pin.http_fetch("GET", blob, {"Authorization": "Bearer t", "Accept": "a"}, redirects=True)
+        self.assertEqual((response.status, response.body), (200, b"body"))
+        self.assertEqual([url for url, _ in seen], [blob, cdn])
+        self.assertEqual(seen[0][1].get("authorization"), "Bearer t")
+        self.assertNotIn("authorization", seen[1][1])
+        self.assertEqual(seen[1][1].get("accept"), "a")
+        # Without redirects=True the 307 is the answer and nothing follows it.
+        seen.clear()
+        with https_served(answers, seen):
+            response = pin.http_fetch("GET", blob, {"Authorization": "Bearer t"})
+        self.assertEqual(response.status, 307)
+        self.assertEqual(response.headers.get("location"), cdn)
+        self.assertEqual([url for url, _ in seen], [blob])
 
     def test_a_head_request_reads_no_body(self):
         response, _, _ = self.fetch(FakeHttpResponse(200, b"ignored"), method="HEAD")
@@ -1439,13 +1817,96 @@ class RunGit(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def main(self, routes, git=None, digest="", tested=HEAD):
+    def main(self, routes, git=None, digest="", tested=HEAD, summary=None):
+        """(exit code, stdout). GITHUB_STEP_SUMMARY is the summary path given,
+        or unset (so a run in CI never writes to its own job summary)."""
         out = io.StringIO()
         argv = ["--tag", TAG, "--digest", digest, "--head", HEAD, "--tested", tested]
         fetch = FakeRegistry(routes)
-        with redirect_stdout(out):
-            code = pin.main(argv, fetch, git or FakeGit(), fetch.sleep)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            if summary is not None:
+                os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+            with redirect_stdout(out):
+                code = pin.main(argv, fetch, git or FakeGit(), fetch.sleep)
         return code, out.getvalue()
+
+    def summary_file(self, text="earlier step\n"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "step-summary.md"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_publish_first_pass_prints_the_advisory_as_a_warning(self):
+        routes = published({"amd64": R, "arm64": R})
+        digest = index_digest(routes)
+        code, out = self.main(routes, digest=digest)
+        self.assertEqual(code, 0, out)
+        lines = out.split("\n")
+        self.assertEqual(len(lines), 3, out)  # the verdict, the warning, ""
+        self.assertFalse(lines[0].startswith("::"), out)
+        self.assertTrue(lines[1].startswith(f"::warning file={pin.DOCKERFILE}::"), out)
+        self.assertIn(f"CODE_EXECUTOR_BASE {TAG}@{digest}", lines[1])
+        self.assertIn("advisory until a maintainer verifies the base-image-publish.yml run", lines[1])
+        self.assertNotIn("::error", out)
+        # An unpublished pass is not advisory: no warning.
+        code, out = self.main(unpublished())
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("::warning", out)
+        self.assertEqual(out.count("\n"), 1, out)
+
+    def test_the_advisory_warning_is_escaped(self):
+        with mock.patch.object(pin, "ADVISORY", "100%\n::error::injected\r"):
+            routes = published({"amd64": R, "arm64": R})
+            code, out = self.main(routes, digest=index_digest(routes))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("\n"), 2, out)
+        warning = out.split("\n")[1]
+        self.assertIn("100%25%0A::error::injected%0D.", warning)
+        self.assertNotIn("\n::error", out)
+
+    def test_a_publish_first_pass_appends_the_advisory_to_the_step_summary(self):
+        routes = published({"amd64": R, "arm64": R})
+        digest = index_digest(routes)
+        path = self.summary_file()
+        code, out = self.main(routes, digest=digest, summary=path)
+        self.assertEqual(code, 0, out)
+        written = path.read_text(encoding="utf-8")
+        self.assertTrue(written.startswith("earlier step\n"), written)  # appended, not replaced
+        added = written[len("earlier step\n"):]
+        self.assertEqual(added.count("\n"), 1, added)
+        self.assertTrue(added.endswith("\n"), added)
+        self.assertIn(f"CODE_EXECUTOR_BASE {TAG}@{digest}", added)
+        self.assertIn("advisory until a maintainer verifies the base-image-publish.yml run", added)
+        # Neither an unpublished pass nor a failure writes to it.
+        for name, routes, given in (
+            ("unpublished", unpublished(), ""),
+            ("failure", published({"amd64": R, "arm64": OTHER}), None),
+        ):
+            with self.subTest(result=name):
+                path = self.summary_file()
+                code, _ = self.main(routes, digest=index_digest(routes) if given is None else given, summary=path)
+                self.assertEqual(path.read_text(encoding="utf-8"), "earlier step\n")
+        # Unset: no summary, no error.
+        routes = published({"amd64": R, "arm64": R})
+        code, out = self.main(routes, digest=index_digest(routes))
+        self.assertEqual(code, 0, out)
+
+    def test_a_lone_percent_is_escaped(self):
+        # % is the only character here escape() changes: without its %25 the
+        # output would keep a bare %.
+        self.assertEqual(pin.escape("100%"), "100%25")
+        self.assertEqual(pin.escape("%0A"), "%250A")  # not read back as a newline
+        for result, expected in (
+            ((True, "100%", None), "100%25\n"),
+            ((False, "100%", None), "::error::100%25\n"),
+        ):
+            with self.subTest(result=result), mock.patch.object(pin, "verdict", return_value=result):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    pin.main(["--tag", TAG, "--digest", "", "--head", HEAD, "--tested", HEAD])
+                self.assertEqual(out.getvalue(), expected)
 
     def test_a_pass_exits_zero(self):
         routes = published({"amd64": R, "arm64": R})
@@ -1482,12 +1943,23 @@ class Main(unittest.TestCase):
         self.assertEqual(out.count("\n"), 1)
 
     def test_registry_text_cannot_start_a_workflow_command(self):
-        routes = published({"amd64": "x\n::warning::injected%", "arm64": R})
+        routes = published({"amd64": "x\n::warning::injected", "arm64": R})
         code, out = self.main(routes, digest=index_digest(routes))
         self.assertEqual(code, 1)
         self.assertEqual(out.count("\n"), 1)
         self.assertNotIn("\n::warning", out)
         self.assertEqual(pin.escape("a%b\r\nc"), "a%25b%0D%0Ac")
+
+    def test_a_percent_in_registry_text_is_escaped(self):
+        # The label's only character escape() changes is %, so this fails if
+        # % is not escaped (shown() quotes the label, so the %25 must sit
+        # right before the closing quote).
+        routes = published({"amd64": "injected%", "arm64": R})
+        code, out = self.main(routes, digest=index_digest(routes))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("\n"), 1, out)
+        self.assertIn("'injected%25'", out)
+        self.assertNotIn("'injected%'", out)
 
     def test_a_raw_newline_in_a_failure_is_escaped(self):
         # Exception text reaches the message unquoted (str, not repr): without

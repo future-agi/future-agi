@@ -1,6 +1,7 @@
 """backend-ci.yml "code-executor base pin is new": the verdict on a change to
-what goes into futureagi/code-executor-base (Dockerfile.base or
-requirements.sandbox.txt).
+what goes into futureagi/code-executor-base (a file of RECIPE, its build
+recipe; .github/scripts/ci_scope.py's PIN_INPUTS runs the job on exactly
+those files).
 
 Base tags are immutable, so such a change must ship under a pin
 (ARG CODE_EXECUTOR_BASE in futureagi/code-executor/Dockerfile) that is either
@@ -15,10 +16,11 @@ Base tags are immutable, so such a change must ship under a pin
     digest; its linux platforms are exactly linux/amd64 and linux/arm64
     (arm64 with variant v8 or none), each listed with the manifest type of
     the index's family (an OCI index lists OCI image manifests, a Docker
-    manifest list Docker v2 manifests), and each names one source revision R
-    (the org.opencontainers.image.revision label of its config); R is a full
-    commit sha and an ancestor of the head under test; and every file of the
-    build recipe (RECIPE) has the same mode and blob at R as at that head and
+    manifest list Docker v2 manifests), and it is the index whose revision
+    label is R: every linux platform's image config carries the same
+    org.opencontainers.image.revision label, R; R is a full commit sha and
+    an ancestor of the head under test; and every file of the build recipe
+    (RECIPE) has the same mode and blob at R as at that head and
     at the checkout (on pull_request the checkout is GitHub's test merge
     commit, so the merged tree is checked too). A published tag pinned
     without a digest fails, and the message names the index digest to pin,
@@ -26,13 +28,16 @@ Base tags are immutable, so such a change must ship under a pin
 
 A publish-first pass is advisory until a maintainer verifies the
 base-image-publish.yml run that produced the digest: its run id, its workflow
-path, its checkout sha (== R) and its output digest (== the pin). See
+path, its checkout sha (== R, the revision label) and its output digest (==
+the pin). So a publish-first pass also prints a ::warning:: annotation and,
+when GITHUB_STEP_SUMMARY is set, appends that line to the job summary. See
 TESTING.md › Code-executor base pin.
 
 Anything else fails, closed: any HTTP status other than the expected one (a
-redirect included: only a blob GET follows the registry's redirect to its
-CDN, without the token), a network or JSON error, a digest that does not match
-its content, a missing label, an index entry that is neither linux nor the
+redirect included; the one exception is a blob GET, which follows only https
+redirects (the registry's CDN), sends the token on none of them, and still
+checks the body it gets against the digest), a network or JSON error, a
+digest that does not match its content, a missing label, an index entry that is neither linux nor the
 unknown/unknown attestation entry, a linux platform set other than exactly
 linux/amd64 and linux/arm64, a linux entry whose manifest type is of the
 other family than its index, a recipe file that is missing or not a
@@ -55,6 +60,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import re
 import subprocess
 import sys
@@ -79,7 +85,14 @@ BUILD_CONTEXT = "futureagi/code-executor"
 # context (COPY/ADD without --from=; today requirements.sandbox.txt only).
 # The test file parses Dockerfile.base and fails when a copied source is
 # missing here, and refuses a RUN --mount (a bind mount reads the context
-# without a COPY), so this list cannot drift from the Dockerfile.
+# without a COPY), so this list cannot drift from the Dockerfile. The parser
+# fails closed on what it does not model (parser directives other than a
+# digest-pinned syntax, blank or comment lines inside a continued
+# instruction, characters outside printable ASCII except printable text in
+# a comment line after the first instruction, quoted or escaped flags,
+# a --from= that is not an earlier stage). The same test keeps PIN_INPUTS
+# in .github/scripts/ci_scope.py and the legacy pathspec in backend-ci.yml
+# equal to this list, so a change to any of these files runs the check.
 RECIPE = (
     "futureagi/code-executor/Dockerfile.base",
     "futureagi/code-executor/requirements.sandbox.txt",
@@ -114,6 +127,14 @@ TIMEOUT = 20
 # Seconds to wait before each retry of Docker Hub's tag lookup (two retries).
 HUB_RETRY_DELAYS = (1, 2)
 USER_AGENT = "code-executor-base-pin-check"
+# Printed as a ::warning:: (and appended to the job summary) on every
+# publish-first pass: the check cannot see which run pushed the index.
+ADVISORY = (
+    "this publish-first pass is advisory until a maintainer verifies the"
+    " base-image-publish.yml run that produced the pinned digest: its run id, its"
+    " workflow path, its checkout sha (== R, the image's org.opencontainers.image.revision"
+    " label) and its output digest (== the pin)"
+)
 
 
 class Response:
@@ -243,8 +264,9 @@ def confirm_unpublished(tag, fetch):
 
 def by_digest(kind, digest, headers, fetch):
     """GET manifests/<digest> or blobs/<digest>; the body must hash to it.
-    Only a blob GET follows a redirect (the registry's CDN), and the token is
-    never sent on one."""
+    Only a blob GET follows a redirect (the registry's CDN): https only, the
+    token is not sent on the redirected request, and the body that comes
+    back is checked against the digest like any other."""
     response = fetch("GET", f"{REGISTRY_URL}/{kind}/{digest}", headers, redirects=kind == "blobs")
     expect_status(response, f"the registry ({kind}/{digest})")
     actual = "sha256:" + hashlib.sha256(response.body).hexdigest()
@@ -254,9 +276,10 @@ def by_digest(kind, digest, headers, fetch):
 
 
 def published_revision(tag, fetch, pinned_digest=""):
-    """(revision, platforms, index digest): the one source revision every
-    linux platform of the tag names. A pinned digest must be the index digest
-    the tag resolves to."""
+    """(revision, platforms, index digest): R, the revision label (the
+    org.opencontainers.image.revision label every linux platform's config of
+    the tag carries, the same on all). A pinned digest must be the index
+    digest the tag resolves to."""
     auth = anonymous_auth(fetch)
     index_headers = {"Authorization": auth, "Accept": TAG_ACCEPT}
     resolved = fetch("HEAD", f"{REGISTRY_URL}/manifests/{tag}", index_headers)
@@ -399,20 +422,22 @@ def tree_entry(git, sha, path):
 
 
 def check_source(revision, head, git, tested=None):
-    """R is a commit here and an ancestor of the head, and every RECIPE file
-    has the same mode and blob at R as at the head and at the tested checkout
-    (on pull_request the test merge commit; elsewhere the head itself)."""
+    """R (revision: the image's revision label) is a commit here and an
+    ancestor of the head, and every RECIPE file has the same mode and blob at
+    R as at the head and at the tested checkout (on pull_request the test
+    merge commit; elsewhere the head itself)."""
     tested = head if tested is None else tested
-    compared = [(head, "the head")]
+    labelled = f"the revision {revision} (the image's {REVISION_LABEL} label)"
+    compared = [(head, f"the head {head}")]
     if tested != head:
-        compared.append((tested, "the checkout"))
-    for sha, what in ((revision, "the published revision"), *compared):
+        compared.append((tested, f"the checkout {tested}"))
+    for sha, what in ((revision, labelled), *compared):
         code, _ = git(["cat-file", "-e", sha + "^{commit}"])
         if code != 0:
-            raise CheckFailed(f"{what} {sha} is not a commit in this clone (full history was fetched)")
+            raise CheckFailed(f"{what} is not a commit in this clone (full history was fetched)")
     code, _ = git(["merge-base", "--is-ancestor", revision, head])
     if code == 1:
-        raise CheckFailed(f"the published revision {revision} is not an ancestor of the head {head}")
+        raise CheckFailed(f"{labelled} is not an ancestor of the head {head}")
     if code != 0:
         raise CheckFailed(f"git merge-base --is-ancestor {revision} {head} failed (exit {code})")
 
@@ -422,8 +447,8 @@ def check_source(revision, head, git, tested=None):
             here = tree_entry(git, sha, path)
             if here != published:
                 raise CheckFailed(
-                    f"{path} differs between the published revision {revision} ({' '.join(published)})"
-                    f" and {what} {sha} ({' '.join(here)})"
+                    f"{path} differs between {labelled} ({' '.join(published)})"
+                    f" and {what} ({' '.join(here)})"
                 )
 
 
@@ -489,12 +514,12 @@ def verdict(tag, head, fetch, git, digest="", tested=None, sleep=time.sleep):
     except CheckFailed as error:
         return (
             False,
-            "Dockerfile.base or requirements.sandbox.txt changed, but CODE_EXECUTOR_BASE pins the"
+            "the code-executor base build recipe changed, but CODE_EXECUTOR_BASE pins the"
             f" published {tag}, and that tag was not published first from this change ({error})."
             " Bump the pin to a new version, or publish the tag with"
             " .github/workflows/base-image-publish.yml from a commit of this branch whose build"
-            f" recipe ({recipe}) matches the head, and pin it as {tag}@<the index digest it"
-            " resolves to>.",
+            f" recipe ({recipe}) matches the head (that commit becomes the image's {REVISION_LABEL}"
+            f" label), and pin it as {tag}@<the index digest it resolves to>.",
             DOCKERFILE,
         )
     except Exception as error:  # network or other transport error: fail closed
@@ -508,19 +533,22 @@ def verdict(tag, head, fetch, git, digest="", tested=None, sleep=time.sleep):
     if not digest:
         return (
             False,
-            f"{REPOSITORY}:{tag} is published from {revision} ({', '.join(platforms)}) with the"
-            f" same build recipe as the head{tested_note}, but CODE_EXECUTOR_BASE pins it without"
+            f"{REPOSITORY}:{tag} is published ({', '.join(platforms)}) as an index whose revision"
+            f" label is {revision} ({REVISION_LABEL}), with the same build recipe at {revision} as at"
+            f" the head{tested_note}, but CODE_EXECUTOR_BASE pins it without"
             " a digest. A published tag must be pinned by the index checked here: ARG"
             f" CODE_EXECUTOR_BASE={REPOSITORY}:{tag}@{index_digest}",
             DOCKERFILE,
         )
     return (
         True,
-        f"{REPOSITORY}:{tag} is published from {revision} ({', '.join(platforms)}), pinned by its"
-        f" index digest {digest}; {revision} is an ancestor of the head {head}, and the build"
-        f" recipe ({recipe}) is the same at the head{tested_note} (published first). This pass is"
-        " advisory until a maintainer verifies the base-image-publish.yml run that produced"
-        f" {digest}: run id, workflow path, checkout sha == {revision}, output digest == {digest}.",
+        f"{REPOSITORY}:{tag} is published ({', '.join(platforms)}) as an index whose revision"
+        f" label is {revision} ({REVISION_LABEL}), pinned by its index digest {digest}; {revision}"
+        f" is an ancestor of the head {head}, and the build recipe ({recipe}) is the same at"
+        f" {revision} as at the head{tested_note} (published first). This pass is advisory until"
+        " a maintainer verifies the base-image-publish.yml run that produced"
+        f" {digest}: run id, workflow path, checkout sha == {revision} (the revision label),"
+        f" output digest == {digest}.",
         None,
     )
 
@@ -548,7 +576,9 @@ class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
 def http_fetch(method, url, headers, redirects=False):
     """One request. HTTP error statuses, a 3xx included, come back as a
     Response; network errors raise. Only redirects=True (blob GETs) follows a
-    redirect, to https only, and the bearer token is never sent on one."""
+    redirect, to https only; the Authorization header is an unredirected
+    header, so the redirected request goes without the token. by_digest
+    checks the body that comes back against the digest."""
     request = urllib.request.Request(url, method=method)
     request.add_header("User-Agent", USER_AGENT)
     for name, value in headers.items():
@@ -604,6 +634,14 @@ def main(argv=None, fetch=http_fetch, git=run_git, sleep=time.sleep):
     passed, message, where = verdict(args.tag, args.head, fetch, git, args.digest, args.tested, sleep)
     if passed:
         print(escape(message))
+        if args.digest:
+            # verdict passes a pin with a digest only as published first.
+            note = f"CODE_EXECUTOR_BASE {args.tag}@{args.digest}: {ADVISORY}."
+            print(f"::warning file={DOCKERFILE}::{escape(note)}")
+            summary = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary:
+                with open(summary, "a", encoding="utf-8") as handle:
+                    handle.write("**Advisory:** " + " ".join(note.split()) + "\n")
         return 0
     location = f" file={where}" if where else ""
     print(f"::error{location}::{escape(message)}")
