@@ -4,13 +4,14 @@
 
 ### Bug Fixes
 
-- **mcp:** An API key that is not tied to a workspace now creates and reads data in the workspace named by the request's workspace header, and requests naming a workspace the caller cannot use are refused instead of acting in the default workspace.
+- **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
 - **evals:** A Protect Flash guardrail check whose model reply has no readable verdict (empty, cut short, or with an unrecognized answer) now returns Failed instead of Passed, matching Protect. Readable replies are unchanged.
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
+- **integrations:** Sync logs and the Slack install and channel endpoints now use only the organization the request is signed in to, and no longer fall back to the user's profile organization when none is set. Sync logs then return nothing, and the Slack endpoints refuse the request.
 - **sdk:** The v1 eval endpoint used by guardrails now returns `null` as the output when an evaluation gives no verdict, instead of an empty string.
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **simulate:** For a score eval set to reverse its output, the Runs tab, trend graph, eval summary and SDK analytics and runs averages and percentiles now use the reversed score, so they match the run results page instead of showing the raw score. The older execution detail page still lists each call's raw score below these averages.
