@@ -627,7 +627,7 @@ export default function ScenariosStep({
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
-    pageData.proofCounts ? env?.id : null,
+    versioningEnabled && pageData.proofCounts ? env?.id : null,
   );
   // Every scenario not archived, which is what Re-prove all proves again.
   const reproveCount = pageData.proofCounts
@@ -1634,7 +1634,7 @@ export default function ScenariosStep({
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
                             onValidateNotProved={
-                              !editLocked
+                              versioningEnabled && !editLocked
                                 ? () => void handleValidateNotProved()
                                 : undefined
                             }
@@ -1833,10 +1833,15 @@ export default function ScenariosStep({
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
               showValidateControls={Boolean(
-                !rowsLocked && env?.id && pageData.proofCounts,
+                versioningEnabled && !rowsLocked && env?.id && pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
+            {!rowsLocked && env?.id && !versioningEnabled && (
+              <Typography sx={{ typography: "s3", color: "text.secondary", pb: 1 }}>
+                Validating scenarios requires environment versioning.
+              </Typography>
+            )}
 
             {/* The table's own bordered box, its edges on the toolbar's. */}
             <Box

@@ -137,6 +137,36 @@ beforeEach(() => {
 });
 
 describe("ScenariosStep evidence import", () => {
+  it("keeps import review available without suite validation when versioning is off", async () => {
+    const draft = {
+      id: IMPORT,
+      source_kind: "transcript",
+      status: "drafting",
+      case_count: 1,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => ({
+      data: url === IMPORTS_URL ? [draft] : {},
+    }));
+    listScenarios.mockImplementation((_jobId, params) => ({
+      ...queryScenarioFixture(params, SERVER_ROWS),
+      lifecycle_counts: { proved: 0, not_proved: 1, kept_as_written: 0 },
+    }));
+    renderAt("?tab=scenarios", { ...TEST_ENV, versioning: { enabled: false } });
+
+    await screen.findByTestId("lifecycle-counts");
+    expect(screen.queryByRole("button", { name: "Re-prove all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Validate/i })).toBeNull();
+    expect(screen.getByText(/requires environment versioning/i)).toBeVisible();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Needs review/ }));
+    expect(await screen.findByText("1 to rewrite")).toBeVisible();
+    const notice = screen.getByTestId(`needs-review-row-draft-import-${IMPORT}`);
+    expect(within(notice).getByRole("button", { name: "Resume" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Validate/i })).toBeNull();
+    get.mockRestore();
+  });
+
   it("opens the review named in the URL and closes it without losing the tab", async () => {
     renderAt(`?tab=scenarios&import=${IMPORT}`);
     await waitFor(() =>
