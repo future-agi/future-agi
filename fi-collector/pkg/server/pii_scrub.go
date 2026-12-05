@@ -205,6 +205,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 	if walk == nil {
 		walk = piiscrub.ScrubResourceSpansWithStats
 	}
+	var budget piiscrub.RequestBudget
 	caches := make(map[string]*piiscrub.Cache)
 	var walkErr error
 	td.ResourceSpans().RemoveIf(func(rs ptrace.ResourceSpans) bool {
@@ -223,7 +224,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		}
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewCache()
+			c = piiscrub.NewCacheWithBudget(&budget)
 			caches[id] = c
 		}
 		st, err := walk(rs, c)

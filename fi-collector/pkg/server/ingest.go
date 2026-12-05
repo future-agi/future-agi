@@ -83,6 +83,12 @@ func (r *rejection) Error() string {
 	return r.msg
 }
 
+// malformedRejection keeps the fixed diagnostic class in the log and the
+// generic decode message in the response. Use -1 when no offset is known.
+func malformedRejection(class string, offset int) *rejection {
+	return &rejection{reason: "malformed", decodeClass: class, byteOffset: offset}
+}
+
 // Only the scanner's fixed admission limits carry a client-facing explanation.
 // In particular, don't use an unexpected error's text, even if it is wrapped.
 func scanRejection(err error, class string, offset int) *rejection {
@@ -100,7 +106,7 @@ func scanRejection(err error, class string, offset int) *rejection {
 			}
 		}
 	}
-	return &rejection{reason: "malformed", decodeClass: class, byteOffset: offset}
+	return malformedRejection(class, offset)
 }
 
 // jsoniter reports a position within its short context window, not an
@@ -222,7 +228,8 @@ func (s *Server) logRejection(transport, code string, r *rejection, held int64) 
 	if r.reason == "malformed" || r.decodeClass != "" {
 		class, offset := r.decodeClass, r.byteOffset
 		if class == "" {
-			class, offset = "decode", -1
+			// An unclassified refusal must not fall through to logging msg.
+			class, offset = "malformed", -1
 		}
 		level("OTLP request refused", "error_class", class, "byte_offset", offset)
 		return

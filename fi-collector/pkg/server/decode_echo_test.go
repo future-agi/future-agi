@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -108,6 +110,53 @@ func TestGRPCDecodeDiagnostic(t *testing.T) {
 			st := status.Convert(exportRaw(conn, context.Background(), tc.body))
 			if st.Code() != codes.InvalidArgument || st.Message() != "could not decode OTLP request" {
 				t.Fatal("unexpected gRPC status")
+			}
+			checkDecodeDiagnostic(t, logs.String(), tc.class, -1)
+		})
+	}
+}
+
+// Only Context and ReadHeader should be needed to refuse these messages.
+// Leave the other stream methods unimplemented to catch an unexpected read.
+type diagnosticServerStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s diagnosticServerStream) Context() context.Context { return s.ctx }
+
+type diagnosticTransportStream struct {
+	grpc.ServerTransportStream
+	transportMsgReader
+	flag byte
+	err  error
+}
+
+func (s diagnosticTransportStream) ReadHeader(header []byte) error {
+	header[0] = s.flag
+	return s.err
+}
+
+func TestGRPCMessageHeaderDiagnostic(t *testing.T) {
+	for _, tc := range []struct {
+		name, class string
+		flag        byte
+		err         error
+	}{
+		{"compressed flag", "compressed_without_encoding", 1, nil},
+		{"missing header", "incomplete_message", 0, io.EOF},
+		{"partial header", "incomplete_message", 0, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := directServer()
+			var logs lockedBuffer
+			s.log = slog.New(slog.NewJSONHandler(&logs, nil))
+			tr := diagnosticTransportStream{flag: tc.flag, err: tc.err}
+			ctx := grpc.NewContextWithServerTransportStream(context.Background(), tr)
+			_, _, err := s.recvGRPCMessage(ctx, diagnosticServerStream{ctx: ctx})
+			st := status.Convert(err)
+			if st.Code() != codes.InvalidArgument || st.Message() != "could not decode OTLP request" {
+				t.Fatal("unexpected gRPC framing status")
 			}
 			checkDecodeDiagnostic(t, logs.String(), tc.class, -1)
 		})

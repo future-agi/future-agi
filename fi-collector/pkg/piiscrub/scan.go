@@ -6,10 +6,8 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize"
 )
 
-// UnscannableValue is what a value of a redacting project becomes when it can
-// never be scanned: invalid UTF-8, longer than ScanTextMaxRunes, or a scan that
-// failed. It is the backend scrubber's UNSCANNABLE_VALUE.
-const UnscannableValue = "[REDACTED: could not be scanned]"
+// UnscannableValue replaces text that could not be scanned in strict mode.
+const UnscannableValue = recognize.UnscannableValue
 
 // ScanTextMaxRunes is the longest text, in code points, that ScanText scans.
 // The backend scrubber's limit is spaCy's nlp.max_length (1,000,000 by
@@ -23,32 +21,46 @@ type scanCacheKey struct {
 	strict bool
 }
 
+// RequestBudget is shared only among caches of the same request. Its zero
+// value is ready to use; MaskedValues reports a count without retaining text.
+type RequestBudget = recognize.FindingBudget
+
 // Cache holds the ScanText results of one batch for one project, so identical
 // text is scanned once. Never share a Cache across projects or requests. A
-// Cache is not safe for concurrent use. A nil *Cache scans without caching.
+// Cache is not safe for concurrent use. A nil *Cache scans without caching
+// and applies only the per-value limits.
 type Cache struct {
 	results map[scanCacheKey]string
+	budget  *RequestBudget
 }
 
-// NewCache returns an empty Cache.
+// NewCache returns an empty Cache with its own finding budget.
 func NewCache() *Cache {
-	return &Cache{results: make(map[scanCacheKey]string)}
+	return NewCacheWithBudget(new(RequestBudget))
 }
 
-// scanRedact finds and replaces the entities in valid, in-limit text. Tests
-// replace it to inject failures.
-var scanRedact = func(text string) string {
-	findings := recognize.Analyze(text)
-	if len(findings) == 0 {
-		return text
-	}
-	return recognize.Anonymize(text, findings)
+// NewCacheWithBudget keeps cached text private to this cache while accounting
+// for work across project walks that belong to the same request.
+func NewCacheWithBudget(b *RequestBudget) *Cache {
+	return &Cache{results: make(map[scanCacheKey]string), budget: b}
 }
+
+// maskIfExhausted admits a selected value before cache lookup or traversal.
+// On refusal the caller must replace the value and stop processing it.
+func (c *Cache) maskIfExhausted() bool {
+	return c != nil && c.budget.MaskIfExhausted()
+}
+
+// Tests can replace the scan to inject failures.
+var scanRedact func(text string) string
 
 // ScanText returns text with every detected entity replaced by its token, as
 // the backend's scrub_pii_in_string(text, strict=strict) does.
 //
-//   - Empty text is returned as is.
+//   - When the request's finding budget is exhausted, remaining values become
+//     UnscannableValue, even on a cache hit. A value that exceeds the finding
+//     limits is never returned unscanned and its result is not cached.
+//   - Otherwise empty text is returned as is.
 //   - Text that is not valid UTF-8 (Python: UnicodeError) or longer than
 //     ScanTextMaxRunes code points (Python: spaCy E088) becomes
 //     UnscannableValue when strict, and is returned unchanged otherwise.
@@ -56,18 +68,26 @@ var scanRedact = func(text string) string {
 //     best effort gives text unchanged. That result is not cached.
 //
 // The error is reserved and currently always nil. Neither the result of a
-// failure nor any log carries the text.
+// strict failure nor any log carries the text.
 func (c *Cache) ScanText(text string, strict bool) (string, error) {
+	if c.maskIfExhausted() {
+		return UnscannableValue, nil
+	}
 	if text == "" {
 		return text, nil
 	}
+	var budget *RequestBudget
 	key := scanCacheKey{text: text, strict: strict}
 	if c != nil {
 		if out, ok := c.results[key]; ok {
 			return out, nil
 		}
+		if c.budget == nil {
+			c.budget = new(RequestBudget)
+		}
+		budget = c.budget
 	}
-	out, cacheable := scanTextOnce(text, strict)
+	out, cacheable := scanTextOnce(text, strict, budget)
 	if c != nil && cacheable {
 		if c.results == nil {
 			c.results = make(map[scanCacheKey]string)
@@ -77,9 +97,8 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 	return out, nil
 }
 
-// scanTextOnce scans text without the cache. cacheable is false when the scan
-// panicked, as Python never caches a failure.
-func scanTextOnce(text string, strict bool) (out string, cacheable bool) {
+// scanTextOnce scans text without caching failures or work refusals.
+func scanTextOnce(text string, strict bool, budget *RequestBudget) (out string, cacheable bool) {
 	if !utf8.ValidString(text) || scanTooLong(text) {
 		if strict {
 			return UnscannableValue, true
@@ -96,7 +115,10 @@ func scanTextOnce(text string, strict bool) (out string, cacheable bool) {
 			}
 		}
 	}()
-	return scanRedact(text), true
+	if scanRedact != nil {
+		return scanRedact(text), true
+	}
+	return budget.Redact(text)
 }
 
 // scanTooLong reports whether text has more than ScanTextMaxRunes code points.

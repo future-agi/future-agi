@@ -49,6 +49,71 @@ type Finding struct {
 // analyzer de-duplicates them. The order is highest score first, then by
 // start, then longest first, then by entity name.
 func Analyze(text string) []Finding {
+	return removeDuplicates(findCandidates(text))
+}
+
+// Limits apply to candidates before de-duplication, not just the tokens that
+// survive conflict resolution. Every uncached scan costs at least one unit.
+const (
+	maxValueFindings   = 10_000
+	maxRequestFindings = 4 * maxValueFindings
+)
+
+// UnscannableValue replaces text that cannot be scanned within the limits.
+const UnscannableValue = "[REDACTED: could not be scanned]"
+
+// FindingBudget counts work across scans in one request. The zero value is
+// ready to use. It contains no text and is not safe for concurrent use.
+// A nil budget enforces only the per-value limit.
+type FindingBudget struct {
+	used   int
+	masked int
+}
+
+// MaskIfExhausted checks admission before looking up or processing a value.
+// Each refusal counts one value, including a value encountered previously.
+func (b *FindingBudget) MaskIfExhausted() bool {
+	if b != nil && b.used == maxRequestFindings {
+		b.masked++
+		return true
+	}
+	return false
+}
+
+// MaskedValues counts refusals under either finding limit in this request.
+func (b *FindingBudget) MaskedValues() int {
+	if b == nil {
+		return 0
+	}
+	return b.masked
+}
+
+// Redact analyzes valid, length-checked text and replaces its findings. A
+// refused value returns the strict marker, never a partial scan result.
+func (b *FindingBudget) Redact(text string) (string, bool) {
+	if b.MaskIfExhausted() {
+		return UnscannableValue, false
+	}
+	if b != nil {
+		b.used++
+	}
+	found := findCandidates(text)
+	fits := len(found) <= maxValueFindings
+	if b != nil {
+		additional := max(0, len(found)-1)
+		remaining := maxRequestFindings - b.used
+		b.used += min(additional, remaining)
+		if !fits || additional > remaining {
+			b.masked++
+			return UnscannableValue, false
+		}
+	} else if !fits {
+		return UnscannableValue, false
+	}
+	return Anonymize(text, removeDuplicates(found)), true
+}
+
+func findCandidates(text string) []Finding {
 	if text == "" {
 		return nil
 	}
@@ -61,8 +126,7 @@ func Analyze(text string) []Finding {
 	found = findIBANs(w, found)
 	found = findCrypto(text, found)
 	found = findAPIKeys(w, found)
-	found = findPhones(text, found)
-	return removeDuplicates(found)
+	return findPhones(text, found)
 }
 
 // sentinel is the non-word byte placed before and after the text, so that the

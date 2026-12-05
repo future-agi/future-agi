@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -607,6 +608,36 @@ func TestPIIScrubFailedReadPastGrace(t *testing.T) {
 	}
 }
 
+func TestPIIScrubProjectStatsCardinality(t *testing.T) {
+	var s Server
+	record := func(id string) {
+		var out piiOutcome
+		out.project(id).ScrubbedSpans++
+		s.recordPIIOutcome(out)
+		if n := len(s.pii.stats.projects); n > piiMaxProjectStats {
+			t.Fatalf("project stats grew to %d buckets; limit is %d", n, piiMaxProjectStats)
+		}
+	}
+	const named, overflow = piiMaxProjectStats - 1, 3
+	for i := 0; i < named+overflow; i++ {
+		record(strconv.Itoa(i))
+	}
+	record("0") // An existing project keeps its bucket after the map fills.
+
+	totals, projects := s.PIIScrubMetrics()
+	if len(projects) != piiMaxProjectStats || projects["other"].ScrubbedSpans != overflow {
+		t.Fatal("excess projects were not counted in one reserved overflow bucket")
+	}
+	if projects["0"].ScrubbedSpans != 2 || totals.ScrubbedSpans != named+overflow+1 {
+		t.Fatal("project or process count changed when the map filled")
+	}
+	for i := 1; i < named; i++ {
+		if projects[strconv.Itoa(i)].ScrubbedSpans != 1 {
+			t.Fatal("a tracked project lost its bucket")
+		}
+	}
+}
+
 // With the real settings reader, a known off can pass only within one cache
 // TTL of the last success. A known on still redacts.
 func TestPIIScrubStaleGraceAfterFailedRead(t *testing.T) {
@@ -651,6 +682,23 @@ func TestPIIScrubStaleGraceAfterFailedRead(t *testing.T) {
 	}
 }
 
+func piiAssertGRPCRetry(t *testing.T, err error) {
+	t.Helper()
+	st := status.Convert(err)
+	if st.Code() != codes.Unavailable {
+		t.Fatalf("gRPC status = %s, want Unavailable", st.Code())
+	}
+	if strings.Contains(st.Message(), piiSecret) {
+		t.Fatal("gRPC refusal contains request content")
+	}
+	if !slices.ContainsFunc(st.Details(), func(d any) bool {
+		info, ok := d.(*errdetails.RetryInfo)
+		return ok && info.GetRetryDelay().AsDuration() == 5*time.Second
+	}) {
+		t.Fatal("missing five-second gRPC retry interval")
+	}
+}
+
 // A panic or an error of the walk refuses the whole request as retryable,
 // stores nothing, and never logs or answers with the content.
 func TestPIIScrubWalkFailureIsRetryable(t *testing.T) {
@@ -665,7 +713,7 @@ func TestPIIScrubWalkFailureIsRetryable(t *testing.T) {
 			return piiscrub.ResourceStats{}, errors.New("scrub failed on " + piiSecret)
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name+"/http", func(t *testing.T) {
 			var logs bytes.Buffer
 			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
 			s.pii.walk = tc.walk
@@ -685,6 +733,23 @@ func TestPIIScrubWalkFailureIsRetryable(t *testing.T) {
 			}
 			if got := s.PIIScrubStats().WalkFailures; got != 1 {
 				t.Fatalf("walk failures = %d", got)
+			}
+		})
+		t.Run(tc.name+"/grpc", func(t *testing.T) {
+			a := piiTestAuth(t, &piiTestResolver{})
+			s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+				attachRealAuth(s, a)
+				s.usage = NoopUsageEmitter{}
+				s.pii.cfg = piiEnforce
+				s.pii.walk = tc.walk
+			})
+			ctx, cancel := context.WithTimeout(withKeys(t.Context()), 10*time.Second)
+			defer cancel()
+			req := ptraceotlp.NewExportRequestFromTraces(piiTraces("pii-on", "pii-off"))
+			_, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, req)
+			piiAssertGRPCRetry(t, err)
+			if s.PIIScrubStats().WalkFailures != 1 || len(piiRows(s)) != 0 {
+				t.Fatal("expected one walk failure and no stored rows")
 			}
 		})
 	}
@@ -760,16 +825,7 @@ func TestPIINeverReadWithDeletedIsRetryable(t *testing.T) {
 		ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
 		defer cancel()
 		_, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(batch()))
-		st := status.Convert(err)
-		if st.Code() != codes.Unavailable {
-			t.Fatalf("gRPC status = %s, want Unavailable", st.Code())
-		}
-		if !slices.ContainsFunc(st.Details(), func(d any) bool {
-			info, ok := d.(*errdetails.RetryInfo)
-			return ok && info.GetRetryDelay().AsDuration() == 5*time.Second
-		}) {
-			t.Fatal("missing five-second gRPC retry interval")
-		}
+		piiAssertGRPCRetry(t, err)
 		check(t, s)
 	})
 }
@@ -857,6 +913,61 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 	}
 	if out.project(piiOffProject).ScrubbedSpans != 1 || strings.Contains(td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Status().Message(), piiSecret) {
 		t.Fatal("missing action did not redact")
+	}
+}
+
+func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
+	var s Server
+	td := ptrace.NewTraces()
+	addSpan := func(project string) ptrace.Span {
+		rs := td.ResourceSpans().AppendEmpty()
+		rs.Resource().Attributes().PutStr(piiProjectIDAttr, project)
+		return rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	}
+	// Each text has 10,000 candidates. Repeating one within a project is
+	// free, but the same texts in the second project require two new scans.
+	text := strings.Repeat("::,", 10_000)
+	want := strings.Repeat("<IP_ADDRESS>,", 10_000)
+	first := addSpan(piiOnProject)
+	first.Attributes().PutStr("input.value", text)
+	first.Status().SetMessage(text + " ")
+	repeated := addSpan(piiOnProject)
+	repeated.Status().SetMessage(text)
+	second := addSpan(piiOffProject)
+	second.Attributes().PutStr("input.value", text)
+	second.Status().SetMessage(text + " ")
+
+	last := addSpan(piiOnProject)
+	last.Status().SetMessage(text) // already in this project's cache
+	attrs := last.Attributes()
+	attrs.PutEmptyMap("input.value").PutBool("flag", true)
+	attrs.PutStr("output.value", "[1,2]")
+	attrs.PutStr("gen_ai.voice.from_number", "unknown")
+	attrs.PutStr("service.name", "worker")
+	actions := map[string]piiAction{piiOnProject: piiRedact, piiOffProject: piiRedact}
+	var out piiOutcome
+	if err := s.applyPII(td, actions, &out); err != nil {
+		t.Fatal("walk failed")
+	}
+	for _, sp := range []ptrace.Span{first, second} {
+		v, ok := sp.Attributes().Get("input.value")
+		if !ok || v.Str() != want || sp.Status().Message() != want+" " {
+			t.Fatal("an admitted value was not fully scanned")
+		}
+	}
+	if repeated.Status().Message() != want || last.Status().Message() != piiscrub.UnscannableValue {
+		t.Fatal("cached value did not follow request budget admission")
+	}
+	for _, key := range []string{"input.value", "output.value", "gen_ai.voice.from_number"} {
+		if v, ok := attrs.Get(key); !ok || v.Type() != pcommon.ValueTypeStr || v.Str() != piiscrub.UnscannableValue {
+			t.Fatal("selected attribute was not masked whole")
+		}
+	}
+	if v, ok := attrs.Get("service.name"); !ok || v.Str() != "worker" {
+		t.Fatal("unselected attribute changed")
+	}
+	if out.project(piiOnProject).UnscannableValues != 4 || out.project(piiOffProject).UnscannableValues != 0 {
+		t.Fatal("refused values were not counted once for their project")
 	}
 }
 

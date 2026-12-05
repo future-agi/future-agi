@@ -1,6 +1,7 @@
 package recognize
 
 import (
+	"math/bits"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,38 @@ func TestAnonymize(t *testing.T) {
 			want: "<EMAIL_ADDRESS> <IP_ADDRESS>",
 		},
 		{
+			name: "last contributor wins an equal-score component tie",
+			text: "abcdef",
+			findings: []Finding{
+				{Entity: EntityIP, Start: 0, End: 3, Score: 1},
+				{Entity: EntityEmail, Start: 0, End: 6, Score: 1},
+				{Entity: EntityIP, Start: 2, End: 6, Score: 0.6},
+			},
+			want: "<IP_ADDRESS>",
+		},
+		{
+			name: "space merge follows completion order rather than start order",
+			text: "ab  cdefgh",
+			findings: []Finding{
+				{Entity: EntityIP, Start: 0, End: 2, Score: 1},
+				{Entity: EntityIP, Start: 4, End: 9, Score: 1},
+				{Entity: EntitySSN, Start: 5, End: 10, Score: 1},
+				{Entity: EntityIP, Start: 7, End: 9, Score: 1},
+			},
+			want: "<IP_ADDRESS>  <IP_ADDRESS><SSN>",
+		},
+		{
+			name: "space merge keeps coverage when it encloses a surviving component",
+			text: "abcd  e",
+			findings: []Finding{
+				{Entity: EntityIP, Start: 0, End: 4, Score: 1},
+				{Entity: EntitySSN, Start: 1, End: 5, Score: 1},
+				{Entity: EntityIP, Start: 3, End: 4, Score: 1},
+				{Entity: EntityIP, Start: 6, End: 7, Score: 1},
+			},
+			want: "<IP_ADDRESS><SSN>",
+		},
+		{
 			name: "unknown entity gets a generic token",
 			text: "abc",
 			findings: []Finding{
@@ -129,7 +162,7 @@ func TestAnonymize(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			in := append([]Finding(nil), c.findings...)
 			if got := Anonymize(c.text, c.findings); got != c.want {
-				t.Errorf("Anonymize = %q, want %q", got, c.want)
+				t.Errorf("unexpected anonymization (length %d, want %d)", len(got), len(c.want))
 			}
 			for i := range in {
 				if in[i] != c.findings[i] {
@@ -203,5 +236,88 @@ func TestScrubManyFindingsIsBounded(t *testing.T) {
 	got := scrub(text)
 	if strings.Contains(got, "192.0.2.1") {
 		t.Errorf("an address survived the covering path")
+	}
+}
+
+func TestAnonymizeConflictThreshold(t *testing.T) {
+	for _, n := range []int{exactConflictLimit, exactConflictLimit + 1} {
+		findings := make([]Finding, n)
+		for i := range findings {
+			findings[i] = Finding{Entity: EntityIP, Start: 2 * i, End: 2*i + 1, Score: 1}
+		}
+		want := "<IP_ADDRESS> "
+		if n > exactConflictLimit {
+			want = strings.Repeat(want, n)
+		}
+		if got := Anonymize(strings.Repeat("x ", n), findings); got != want {
+			t.Errorf("unexpected space handling at %d findings", n)
+		}
+	}
+}
+
+func TestAnonymizeFindingWork(t *testing.T) {
+	// Exercise both strategies, including the largest exact input. Disjoint
+	// spans all survive, so counting visits catches all-pairs conflict scans.
+	for _, n := range []int{exactConflictLimit, maxValueFindings} {
+		text := strings.Repeat("x,", n)
+		findings := make([]Finding, n)
+		for i := range findings {
+			// 1009 is coprime to both sizes: every span, out of order.
+			start := 2 * ((1009 * i) % n)
+			findings[i] = Finding{Entity: EntityIP, Start: start, End: start + 1, Score: 1}
+		}
+		out, work := anonymize(text, findings)
+		if out != strings.Repeat("<IP_ADDRESS>,", n) {
+			t.Fatalf("incomplete replacement at %d findings", n)
+		}
+		if bound := n * (8 + 3*bits.Len(uint(n))); work < n || work > bound {
+			t.Errorf("%d findings took %d visits/comparisons, want [%d,%d]", n, work, n, bound)
+		}
+	}
+}
+
+func TestFindingBudgetLimits(t *testing.T) {
+	// The context-independent IP pattern yields one candidate per field.
+	const field = "::,"
+	text := strings.Repeat(field, maxValueFindings)
+	want := strings.Repeat("<IP_ADDRESS>,", maxValueFindings)
+	var b FindingBudget
+	for i := 0; i < maxRequestFindings/maxValueFindings; i++ {
+		suffix := strings.Repeat(" ", i)
+		if got, ok := b.Redact(text + suffix); !ok || got != want+suffix {
+			t.Fatalf("value %d at the per-value limit was not fully scanned", i)
+		}
+	}
+	if b.used != maxRequestFindings || b.MaskedValues() != 0 {
+		t.Fatalf("incorrect accounting at request limit: used %d, masked %d", b.used, b.MaskedValues())
+	}
+	for i, next := range []string{text, "plain", field} {
+		if got, ok := b.Redact(next); ok || got != UnscannableValue || b.MaskedValues() != i+1 {
+			t.Fatalf("value %d after request limit was not masked and counted", i)
+		}
+	}
+
+	var fresh FindingBudget
+	if got, ok := fresh.Redact(text + field); ok || got != UnscannableValue || fresh.MaskedValues() != 1 {
+		t.Fatal("value one over the per-value limit was not masked and counted")
+	}
+	if fresh.used != maxValueFindings+1 {
+		t.Fatalf("refused scan charged %d findings", fresh.used)
+	}
+	if got, ok := fresh.Redact(field); !ok || got != "<IP_ADDRESS>," {
+		t.Fatal("per-value refusal exhausted a fresh request")
+	}
+}
+
+func TestFindingBudgetInsufficientRemainder(t *testing.T) {
+	b := FindingBudget{used: maxRequestFindings - 2}
+	if _, ok := b.Redact("plain"); !ok || b.used != maxRequestFindings-1 {
+		t.Fatal("a scan without findings should cost one unit")
+	}
+	if got, ok := b.Redact("::,::,"); ok || got != UnscannableValue || b.used != maxRequestFindings {
+		t.Fatal("value crossing the request limit was not masked whole")
+	}
+	if got, ok := b.Redact("plain"); ok || got != UnscannableValue || b.MaskedValues() != 2 {
+		t.Fatal("request accepted work after an insufficient remainder")
 	}
 }

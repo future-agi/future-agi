@@ -24,7 +24,7 @@ func benchScrubResource(n, messageBytes int) ptrace.ResourceSpans {
 		sp := spans.AppendEmpty()
 		sp.SetName("chat")
 		prefix := `[{"role":"user","content":"message ` + strconv.Itoa(i) + ` `
-		suffix := `contact user@example.com"},{"role":"assistant","content":"acknowledged"}]`
+		suffix := `contact user@example.com or call (212) 555-0123"},{"role":"assistant","content":"acknowledged"}]`
 		padding := messageBytes - len(prefix) - len(suffix)
 		attrs := sp.Attributes()
 		attrs.PutStr("gen_ai.input.messages", prefix+filler[:padding]+suffix)
@@ -63,7 +63,10 @@ func BenchmarkScrubResourceSpans(b *testing.B) {
 // capacity: setup and pdata copies are outside the timer and each walk uses a
 // fresh cache. A slower implementation fails without a separate -bench job.
 func TestScrubThroughputBound(t *testing.T) {
-	const minBytesPerSecond = 25 << 10
+	// Allow scrub 2 s of the 30 s ingest deadline for this 100 × 1 KiB
+	// batch, leaving 28 s for the rest of ingest. Use a single-worker
+	// floor rather than assuming both CPUs of a race CI runner are free.
+	const minBytesPerSecond = 50 << 10
 	r := testing.Benchmark(BenchmarkScrubResourceSpans)
 	if r.N == 0 || r.Bytes <= 0 || r.NsPerOp() <= 0 {
 		t.Fatal("scrub throughput benchmark produced no measurement")
@@ -98,8 +101,8 @@ func TestScrubMemoryBound(t *testing.T) {
 	spans := rs.ScopeSpans().At(0).Spans()
 	for i := 0; i < spans.Len(); i++ {
 		msg, ok := spans.At(i).Attributes().Get("gen_ai.input.messages")
-		if !ok || !strings.Contains(msg.Str(), "<EMAIL_ADDRESS>") {
-			t.Fatal("message content was not scrubbed")
+		if !ok || !strings.Contains(msg.Str(), "<EMAIL_ADDRESS>") || !strings.Contains(msg.Str(), "<PHONE_NUMBER>") {
+			t.Fatal("message content did not contain both redaction tokens")
 		}
 	}
 	if after.HeapAlloc > before.HeapAlloc+heapBudget {

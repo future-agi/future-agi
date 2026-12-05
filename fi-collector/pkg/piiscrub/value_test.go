@@ -2,6 +2,7 @@ package piiscrub
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,6 +15,8 @@ type valueTestScanner struct {
 	scan  func(string) string
 	calls map[string]int
 }
+
+func (*valueTestScanner) maskIfExhausted() bool { return false }
 
 func (s *valueTestScanner) ScanText(text string, strict bool) (string, error) {
 	if !strict {
@@ -48,6 +51,8 @@ func newValueTestScanner() *valueTestScanner {
 
 // valueTestErrScanner fails every scan.
 type valueTestErrScanner struct{}
+
+func (valueTestErrScanner) maskIfExhausted() bool { return false }
 
 func (valueTestErrScanner) ScanText(string, bool) (string, error) {
 	return "", errors.New("scan failed")
@@ -432,6 +437,59 @@ func TestScrubValuePdataMap(t *testing.T) {
 	}
 	if count, _ := n.Map().Get("count"); count.Type() != pcommon.ValueTypeInt || count.Int() != 42 {
 		t.Errorf("count = %v, want 42", count.AsRaw())
+	}
+}
+
+func TestScrubValuePdataMapRenameLimit(t *testing.T) {
+	const address, token = "jane.doe@example.com", "<EMAIL_ADDRESS>"
+	for _, tc := range []struct {
+		name   string
+		size   int
+		rename bool
+		masked bool
+	}{
+		{"rename at limit", valueMaxRenamedMapKeys, true, false},
+		{"rename over limit", valueMaxRenamedMapKeys + 1, true, true},
+		{"scan in place over limit", valueMaxRenamedMapKeys + 1, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := make(map[string]any, tc.size)
+			for i := 0; i < tc.size; i++ {
+				key := strconv.Itoa(i)
+				if tc.rename && i == tc.size-1 {
+					key = address
+				}
+				entries[key] = "mail " + address
+			}
+			v := pcommon.NewValueMap()
+			if err := v.Map().FromRaw(entries); err != nil {
+				t.Fatal("could not build test map")
+			}
+			s := newValueTestScanner()
+			masked := valueScrubOne(v, s)
+			if tc.masked {
+				if masked != 1 || v.Type() != pcommon.ValueTypeStr || v.Str() != UnscannableValue {
+					t.Fatal("oversized map requiring a rename was not masked as one value")
+				}
+				return
+			}
+			if masked != 0 || v.Type() != pcommon.ValueTypeMap || v.Map().Len() != tc.size {
+				t.Fatal("scannable map did not retain all its entries")
+			}
+			if _, ok := v.Map().Get(token); ok != tc.rename {
+				t.Fatal("unexpected number of renamed keys")
+			}
+			v.Map().Range(func(key string, child pcommon.Value) bool {
+				original := key
+				if key == token {
+					original = address
+				}
+				if key == address || s.calls[original] == 0 || child.Type() != pcommon.ValueTypeStr || child.Str() != "mail "+token {
+					t.Fatal("map retained an unexpected key or value")
+				}
+				return true
+			})
+		})
 	}
 }
 

@@ -25,6 +25,7 @@ var (
 
 type valueScanner interface {
 	ScanText(text string, strict bool) (string, error)
+	maskIfExhausted() bool
 }
 
 // ScrubValue scrubs one attribute value in place. Text (including UTF-8
@@ -64,20 +65,20 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 	masked := 0
 	m.Range(func(k string, v pcommon.Value) bool {
 		if selected == nil || selected(k) {
-			if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
-				v.SetStr("<PHONE_NUMBER>")
-			} else {
-				masked += valueScrubOne(v, s)
-			}
+			masked += valueScrubSelected(v, s, k)
 		}
 		return true
 	})
 	return masked
 }
 
-// Accumulate counts locally: if a container is ultimately masked whole,
-// masks applied to its discarded contents should not also be counted.
-func valueScrubOne(v pcommon.Value, s valueScanner) (masked int) {
+func valueScrubOne(v pcommon.Value, s valueScanner) int {
+	return valueScrubSelected(v, s, "")
+}
+
+// Admit the selected value before applying any key or type shortcuts. If a
+// container is masked whole, do not also count masks in its discarded contents.
+func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	defer func() {
 		if recover() != nil {
@@ -87,15 +88,21 @@ func valueScrubOne(v pcommon.Value, s valueScanner) (masked int) {
 			}
 		}
 	}()
-	w := valueWalk{scanner: s}
-	if err := w.scrub(v); err != nil {
-		v.SetStr(UnscannableValue)
-		if wasMasked {
+	if !s.maskIfExhausted() {
+		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
+			v.SetStr("<PHONE_NUMBER>")
 			return 0
 		}
-		return 1
+		w := valueWalk{scanner: s}
+		if err := w.scrub(v); err == nil {
+			return w.masked
+		}
 	}
-	return w.masked
+	if wasMasked {
+		return 0
+	}
+	v.SetStr(UnscannableValue)
+	return 1
 }
 
 type valueWalk struct {

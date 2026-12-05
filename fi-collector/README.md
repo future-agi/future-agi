@@ -487,7 +487,7 @@ For the settings policy and Prometheus alert rules, see
 [PII redaction in the collector](#pii-redaction-in-the-collector).
 
 The scrub walk's regression test times 100 spans with distinct 1 KiB message
-arrays and a fresh cache per batch. Its floor is 25 KiB of message content per
+arrays and a fresh cache per batch. Its floor is 50 KiB of message content per
 second, excluding fixture construction and copying. This is a test bound,
 not an end-to-end ingestion capacity measurement.
 
