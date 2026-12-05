@@ -28,7 +28,7 @@ T17_CAPABILITY_KEYS = frozenset(
     }
 )
 T17_JWT_CANDIDATE_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,})(?![A-Za-z0-9_-])"
 )
 
 

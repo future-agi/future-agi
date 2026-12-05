@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import test from 'node:test';
 
 import {
@@ -174,6 +175,26 @@ test('rejects whitespace-padded HS256 JWT without eyJ prefix', () => {
   assert.equal(paddedJwt.startsWith('eyJ'), false);
   assert.throws(
     () => validateNoListenUrlLeaked({ events: [{ arbitrary: paddedJwt }] }, 'ws-jwt'),
+    /JWT/i,
+  );
+});
+
+test('rejects signed HS256 JWT with short empty-object payload {}', () => {
+  const b64u = (raw) =>
+    Buffer.from(raw)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const headerSeg = b64u('{"alg":"HS256","typ":"JWT"}');
+  const payloadSeg = b64u('{}');
+  assert.equal(payloadSeg, 'e30');
+  const sigSeg = b64u(
+    createHmac('sha256', 'test-secret').update(`${headerSeg}.${payloadSeg}`).digest(),
+  );
+  const shortPayloadJwt = `${headerSeg}.${payloadSeg}.${sigSeg}`;
+  assert.throws(
+    () => validateNoListenUrlLeaked({ events: [{ arbitrary: shortPayloadJwt }] }, 'short-jwt'),
     /JWT/i,
   );
 });

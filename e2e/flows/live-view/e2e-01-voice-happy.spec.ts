@@ -131,13 +131,17 @@ test(
         }
         wsConnected = openLiveSockets.size > 0;
       };
+      const inFlightLiveHttpRequests = new Set<unknown>();
       let httpLiveOrEventsResponses = 0;
-      let wsGradingFrame: {
-        seq: number;
-        scenarioKey: string;
-        httpCountAtReceive: number;
-      } | null = null;
-      let wsGradingWatchActive = false;
+      const wsGradingFramesByScenarioKey = new Map<
+        string,
+        {
+          seq: number;
+          scenarioKey: string;
+          httpResponsesAtReceive: number;
+          inFlightAtReceive: number;
+        }
+      >();
       page.on('framenavigated', (frame) => {
         if (frame === page.mainFrame()) {
           openLiveSockets.clear();
@@ -166,20 +170,19 @@ test(
                   event?: { type?: string; scenario_key?: string; payload?: { scenario_key?: string } };
                 };
                 if (
-                  wsGradingWatchActive &&
-                  wsGradingFrame === null &&
                   parsed.type === 'event' &&
                   typeof parsed.seq === 'number' &&
                   parsed.event?.type === 'scenario_grading'
                 ) {
                   const scenarioKey =
                     parsed.event.scenario_key ?? parsed.event.payload?.scenario_key ?? '';
-                  if (scenarioKey) {
-                    wsGradingFrame = {
+                  if (scenarioKey && !wsGradingFramesByScenarioKey.has(scenarioKey)) {
+                    wsGradingFramesByScenarioKey.set(scenarioKey, {
                       seq: parsed.seq,
                       scenarioKey,
-                      httpCountAtReceive: httpLiveOrEventsResponses,
-                    };
+                      httpResponsesAtReceive: httpLiveOrEventsResponses,
+                      inFlightAtReceive: inFlightLiveHttpRequests.size,
+                    });
                   }
                 }
               } catch {
@@ -206,13 +209,31 @@ test(
       testExecutionId = created.test_execution_id;
 
       const monitor = attachSnapshotSampleMonitor(page, testExecutionId);
+      const liveHttpPathnames = new Set([
+        LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        LIVE_VIEW_PATHS.liveEvents(testExecutionId),
+      ]);
+      const isLiveSnapshotOrEventsUrl = (url: string): boolean => {
+        try {
+          return liveHttpPathnames.has(new URL(url).pathname);
+        } catch {
+          return false;
+        }
+      };
+      page.on('request', (request) => {
+        if (isLiveSnapshotOrEventsUrl(request.url())) {
+          inFlightLiveHttpRequests.add(request);
+        }
+      });
+      page.on('requestfinished', (request) => {
+        inFlightLiveHttpRequests.delete(request);
+      });
+      page.on('requestfailed', (request) => {
+        inFlightLiveHttpRequests.delete(request);
+      });
       const trialCacheControls: string[] = [];
       page.on('response', (response) => {
-        const pathname = new URL(response.url()).pathname;
-        if (
-          pathname === LIVE_VIEW_PATHS.liveSnapshot(testExecutionId) ||
-          pathname === LIVE_VIEW_PATHS.liveEvents(testExecutionId)
-        ) {
+        if (isLiveSnapshotOrEventsUrl(response.url())) {
           httpLiveOrEventsResponses += 1;
         }
         if (
@@ -268,45 +289,103 @@ test(
           )
           .toBe(true);
 
-        // Correlate a specific real WS scenario_grading frame (trial+seq) with its rendered Grading badge
-        // while asserting ZERO /live/ or /live/events/ HTTP responses occurred in between.
+        // Prove that the specific target trial row (trial_ref=1) transitions from non-Grading to Grading
+        // purely from its live WS scenario_grading frame with ZERO pending or new /live/ or /live/events/ HTTP responses.
         await expect
-          .poll(
-            async () => {
-              const snap = await actor.api.get<LiveRunSnapshot>(
-                LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
-              );
-              return snap.run.counts.done >= 1;
-            },
-            { timeout: 45_000, intervals: [250, 500] },
-          )
+          .poll(() => wsConnected && inFlightLiveHttpRequests.size === 0, {
+            timeout: 15_000,
+            intervals: [100, 200],
+          })
           .toBe(true);
 
-        wsGradingWatchActive = true;
-        await expect
-          .poll(() => wsGradingFrame !== null, { timeout: 45_000, intervals: [100, 200] })
-          .toBe(true);
-        const capturedGradingFrame = wsGradingFrame!;
-        expect(wsConnected).toBe(true);
-        expect(capturedGradingFrame.seq).toBeGreaterThan(0);
-
-        await expect(page.getByText(/^Grading$/i).first()).toBeVisible({
-          timeout: 5_000,
-        });
+        const preGradingSnapshot = await actor.api.get<LiveRunSnapshot>(
+          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
+        );
+        assertSnapshotInvariants(preGradingSnapshot, 'voice-happy-pre-grading');
+        const targetGradingTrial = preGradingSnapshot.trials[1];
         expect(
-          httpLiveOrEventsResponses,
-          'Expected Grading badge to render directly from the WS frame with zero /live/ or /live/events/ HTTP calls in between',
-        ).toBe(capturedGradingFrame.httpCountAtReceive);
-        expect(wsConnected).toBe(true);
+          targetGradingTrial,
+          'Expected trial ref 1 to exist in initial live snapshot',
+        ).toBeDefined();
+        expect(targetGradingTrial.state).not.toBe(LiveTrialState.GRADING);
+        expect(targetGradingTrial.state).not.toBe(LiveTrialState.DONE);
+
+        const targetTrialRow = page.getByTestId(
+          `live-scenario-row-${targetGradingTrial.call_execution_id}`,
+        );
+        const liveHttpRoutePredicate = (url: URL) => isLiveSnapshotOrEventsUrl(url.toString());
+        const blockLiveHttpHandler = async (route: { abort: (code?: string) => Promise<void> }) => {
+          await route.abort('blockedbyclient');
+        };
+        await page.route(liveHttpRoutePredicate, blockLiveHttpHandler);
+
+        let capturedGradingFrame: {
+          seq: number;
+          scenarioKey: string;
+          httpResponsesAtReceive: number;
+          inFlightAtReceive: number;
+        };
+        try {
+          await expect
+            .poll(() => inFlightLiveHttpRequests.size, { timeout: 5_000, intervals: [50, 100] })
+            .toBe(0);
+          const httpResponsesBeforeWsWindow = httpLiveOrEventsResponses;
+
+          expect(
+            wsGradingFramesByScenarioKey.has(targetGradingTrial.scenario_key),
+            'Expected target trial WS scenario_grading frame not to have arrived before pre-state check',
+          ).toBe(false);
+          await expect(targetTrialRow).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+          const preGradingRowState = await targetTrialRow.getAttribute('data-trial-state');
+          expect(preGradingRowState).not.toBe(LiveTrialState.GRADING);
+          expect([LiveTrialState.QUEUED, LiveTrialState.RUNNING]).toContain(preGradingRowState);
+          await expect(targetTrialRow.getByText(/^Grading$/i)).toHaveCount(0);
+
+          await expect
+            .poll(() => wsGradingFramesByScenarioKey.has(targetGradingTrial.scenario_key), {
+              timeout: 45_000,
+              intervals: [100, 200],
+            })
+            .toBe(true);
+          capturedGradingFrame = wsGradingFramesByScenarioKey.get(
+            targetGradingTrial.scenario_key,
+          )!;
+          expect(wsConnected).toBe(true);
+          expect(capturedGradingFrame.seq).toBeGreaterThan(0);
+          expect(capturedGradingFrame.inFlightAtReceive).toBe(0);
+          expect(capturedGradingFrame.httpResponsesAtReceive).toBe(httpResponsesBeforeWsWindow);
+
+          await expect(targetTrialRow).toHaveAttribute(
+            'data-trial-state',
+            LiveTrialState.GRADING,
+            { timeout: 5_000 },
+          );
+          await expect(targetTrialRow.getByText(/^Grading$/i)).toBeVisible({
+            timeout: 5_000,
+          });
+          expect(
+            httpLiveOrEventsResponses,
+            'Expected target trial row Grading transition with zero /live/ or /live/events/ HTTP responses during window',
+          ).toBe(httpResponsesBeforeWsWindow);
+          expect(
+            inFlightLiveHttpRequests.size,
+            'Expected zero in-flight /live/ or /live/events/ HTTP requests during WS transition window',
+          ).toBe(0);
+          expect(wsConnected).toBe(true);
+        } finally {
+          await page.unroute(liveHttpRoutePredicate, blockLiveHttpHandler);
+        }
 
         // Confirm the backend snapshot genuinely reports state=grading for that exact trial while held in grading.
         const gradingSnapshot = await actor.api.get<LiveRunSnapshot>(
           LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
         );
         assertSnapshotInvariants(gradingSnapshot, 'voice-happy-grading-held');
+        expect(gradingSnapshot.run.counts.done).toBeGreaterThanOrEqual(1);
         expect(gradingSnapshot.run.counts.grading).toBeGreaterThanOrEqual(1);
         const gradingTrial = gradingSnapshot.trials.find(
           (trial) =>
+            trial.call_execution_id === targetGradingTrial.call_execution_id &&
             trial.scenario_key === capturedGradingFrame.scenarioKey &&
             trial.state === LiveTrialState.GRADING,
         );
@@ -321,7 +400,12 @@ test(
         await expect(page.getByText(LIVE_VIEW_COPY.chipRunning).first()).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
-        await expect(page.getByText(/^Grading$/i).first()).toBeVisible({
+        await expect(targetTrialRow).toHaveAttribute(
+          'data-trial-state',
+          LiveTrialState.GRADING,
+          { timeout: UI_READY_TIMEOUT_MS },
+        );
+        await expect(targetTrialRow.getByText(/^Grading$/i)).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
 

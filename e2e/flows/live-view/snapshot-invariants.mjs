@@ -28,7 +28,7 @@ const CAPABILITY_WS_PATTERN =
   /wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|token=|auth=|sig=)/i;
 
 const JWT_CANDIDATE_PATTERN =
-  /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/g;
+  /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,})(?![A-Za-z0-9_-])/g;
 
 function decodeBase64UrlJsonObject(segment) {
   try {

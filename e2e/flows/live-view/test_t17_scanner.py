@@ -132,3 +132,37 @@ def test_whitespace_padded_hs256_jwt_detected_in_logs_and_events(
         sentinels=(SAMPLE_SENTINEL,),
     )
     assert any(item == "jwt:$.opaque.nested_blob" for item in event_findings)
+
+
+def test_short_empty_object_payload_hs256_jwt_detected_in_logs_and_events(
+    tmp_path: Path,
+) -> None:
+    import base64
+    import hashlib
+    import hmac
+
+    def b64u_bytes(raw: bytes) -> str:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    header_seg = b64u_bytes(b'{"alg":"HS256","typ":"JWT"}')
+    payload_seg = b64u_bytes(b"{}")
+    assert payload_seg == "e30"
+    signing_input = f"{header_seg}.{payload_seg}".encode("ascii")
+    sig_seg = b64u_bytes(
+        hmac.new(b"test-secret", signing_input, hashlib.sha256).digest()
+    )
+    short_payload_jwt = f"{header_seg}.{payload_seg}.{sig_seg}"
+
+    log_file = tmp_path / "short-payload-jwt.log"
+    log_file.write_text(f"WARN leaked token {short_payload_jwt}\n", encoding="utf-8")
+    byte_count, log_findings = inspect_log_file_for_leaks(
+        log_file, sentinels=(SAMPLE_SENTINEL,)
+    )
+    assert byte_count > 0
+    assert any(item.startswith("jwt:") for item in log_findings)
+
+    event_findings = find_capability_leaks_in_value(
+        {"stage": "running", "opaque": {"nested_blob": short_payload_jwt}},
+        sentinels=(SAMPLE_SENTINEL,),
+    )
+    assert any(item == "jwt:$.opaque.nested_blob" for item in event_findings)
