@@ -378,6 +378,54 @@ class LegsCheckTest(unittest.TestCase):
 
 
 @unittest.skipUnless(plugin, "the plugin needs pytest")
+@unittest.skipUnless(plugin, "needs pytest")
+class UrlconfPreloadTest(unittest.TestCase):
+    def run_hook(self, collectonly=False, configured=True, modules=True):
+        calls = []
+
+        class Resolver:
+            @property
+            def url_patterns(self):
+                calls.append("resolve")
+                return []
+
+        stubs = {}
+        if modules:
+            conf = type(sys)("django.conf")
+            conf.settings = type("S", (), {"configured": configured})()
+            urls = type(sys)("django.urls")
+            urls.get_resolver = Resolver
+            context = type(sys)("tfc.middleware.workspace_context")
+            context.clear_workspace_context = lambda: calls.append("clear")
+            stubs = {
+                "django": type(sys)("django"),
+                "django.conf": conf,
+                "django.urls": urls,
+                "tfc": type(sys)("tfc"),
+                "tfc.middleware": type(sys)("tfc.middleware"),
+                "tfc.middleware.workspace_context": context,
+            }
+        else:
+            stubs = dict.fromkeys(
+                ["django", "django.conf", "django.urls", "tfc.middleware"]
+            )
+        option = type("O", (), {"collectonly": collectonly})()
+        session = type("Session", (), {"config": type("C", (), {"option": option})()})
+        with patch.dict(sys.modules, stubs):
+            plugin.pytest_collection_finish(session)
+        return calls
+
+    def test_clears_the_context_then_imports_the_urlconf(self):
+        self.assertEqual(self.run_hook(), ["clear", "resolve"])
+
+    def test_does_nothing_when_only_collecting(self):
+        self.assertEqual(self.run_hook(collectonly=True), [])
+
+    def test_does_nothing_without_django(self):
+        self.assertEqual(self.run_hook(modules=False), [])
+        self.assertEqual(self.run_hook(configured=False), [])
+
+
 class RecordTest(unittest.TestCase):
     def test_the_record_keeps_the_collection_order_and_tells_long_ids_apart(self):
         long = "a.py::case[" + "x" * 5000

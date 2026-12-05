@@ -173,6 +173,30 @@ class ShardSelection:
         return kept, dropped
 
 
+def pytest_collection_finish(session):
+    """Import the URLconf once, with no workspace bound, before any test runs.
+
+    A leg that collects only its own files may import the view modules on its
+    first request, while a test has a workspace bound (test settings leave out
+    the middleware that clears it). Class-level querysets built then stay
+    filtered to that workspace for the whole process. Collecting the whole
+    suite used to import them early by accident; this does it on purpose.
+    """
+    if session.config.option.collectonly:
+        return
+    try:
+        from django.conf import settings
+        from django.urls import get_resolver
+
+        from tfc.middleware.workspace_context import clear_workspace_context
+    except ImportError:
+        return
+    if not settings.configured:
+        return
+    clear_workspace_context()
+    _ = get_resolver().url_patterns
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     # tryfirst: before -m and pytest-split deselect anything.
