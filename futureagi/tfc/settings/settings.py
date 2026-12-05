@@ -271,6 +271,7 @@ INSTALLED_APPS = [
     "simulate",
     "agent_playground.apps.AgentPlaygroundConfig",
     "integrations",
+    "workspace_config.apps.WorkspaceConfigConfig",
     # AI tools shared layer (MCP + AI Assistant)
     "ai_tools",
     # MCP Server (protocol layer for external AI clients)

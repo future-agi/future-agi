@@ -55805,6 +55805,8 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodySettingsPhoneNumber
 
 export const simulateAgentDefinitionsVersionsChangeCreateBodySettingsAgentNameMax = 512;
 
+export const simulateAgentDefinitionsVersionsChangeCreateBodyAssistantIdMax = 255;
+
 export const simulateAgentDefinitionsVersionsChangeCreateBodySecretValuesMaxOne = 65536;
 
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemMax = 128;
@@ -55814,7 +55816,7 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemRegE
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax = 200;
 
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
-  kind: zod.enum(["sync", "upload", "credentials", "manual"]),
+  kind: zod.enum(["sync", "upload", "credentials", "manual", "move"]),
   archive_artifact_id: zod.string().uuid().optional(),
   prompt: zod
     .string()
@@ -55839,6 +55841,14 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
         .optional(),
       target_speaks_first: zod.boolean().optional(),
     })
+    .optional(),
+  provider: zod
+    .enum(["vapi", "retell", "retell_chat", "livekit", "livekit_bridge"])
+    .optional(),
+  assistant_id: zod
+    .string()
+    .min(1)
+    .max(simulateAgentDefinitionsVersionsChangeCreateBodyAssistantIdMax)
     .optional(),
   secret_values: zod
     .record(
@@ -64919,7 +64929,18 @@ export const simulateApiHarnessAdaptationsCreateBodyParallelismMax = 8;
 export const simulateApiHarnessAdaptationsCreateBodyModeDefault = `review`;
 
 export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
-  suite_id: zod.string().uuid(),
+  suite_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe("The ready environment's suite. Optional with environment_id."),
+  environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before.",
+    ),
   agent_version_id: zod.string().uuid(),
   agent: zod
     .object({
@@ -65137,6 +65158,8 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       name: zod.string().min(1),
       family: zod.string().min(1),
       domain: zod.string().min(1),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       modality: zod.string().min(1),
       agent_type: zod.string().min(1),
       description: zod.string().min(1),
@@ -65319,6 +65342,8 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
   grader_label: zod.string().min(1),
   metric_name: zod.string().min(1),
   agent_type: zod.string().min(1),
+  category: zod.string().optional(),
+  runner_kind: zod.string().optional(),
   determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
   deterministic_checks: zod.array(zod.string().min(1)),
   llm_judged_checks: zod.array(zod.string().min(1)),
@@ -65540,7 +65565,6 @@ export const simulateApiHarnessEnvironmentDesignsCreateBodyNameMax = 255;
 
 export const simulateApiHarnessEnvironmentDesignsCreateBodyRequirementsMax = 20000;
 
-export const simulateApiHarnessEnvironmentDesignsCreateBodyModalityDefault = `chat`;
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsDefault =
   [];
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsMax = 100;
@@ -65571,9 +65595,7 @@ export const SimulateApiHarnessEnvironmentDesignsCreateBody = zod.object({
   personal_data_mode: zod
     .enum(["none", "synthetic_replace", "keep"])
     .optional(),
-  modality: zod
-    .enum(["chat", "voice"])
-    .default(simulateApiHarnessEnvironmentDesignsCreateBodyModalityDefault),
+  modality: zod.enum(["chat", "voice"]).optional(),
   template_suite_id: zod.string().uuid().optional(),
   source_selection: zod
     .object({
@@ -66389,6 +66411,23 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       provider: zod.string().min(1),
       versions_count: zod.number(),
       active_version: zod.string().min(1),
+    }),
+    connect: zod.object({
+      job_id: zod.string().uuid(),
+      state: zod.enum([
+        "checking",
+        "awaiting_approval",
+        "building",
+        "ready",
+        "failed",
+      ]),
+      agent: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        version_id: zod.string().uuid(),
+        version: zod.string().min(1),
+      }),
+      failure: zod.object({}).passthrough(),
     }),
   }),
   contract: zod.object({
@@ -67325,6 +67364,23 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       provider: zod.string().min(1),
       versions_count: zod.number(),
       active_version: zod.string().min(1),
+    }),
+    connect: zod.object({
+      job_id: zod.string().uuid(),
+      state: zod.enum([
+        "checking",
+        "awaiting_approval",
+        "building",
+        "ready",
+        "failed",
+      ]),
+      agent: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        version_id: zod.string().uuid(),
+        version: zod.string().min(1),
+      }),
+      failure: zod.object({}).passthrough(),
     }),
   }),
   contract: zod.object({
@@ -78756,6 +78812,23 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         versions_count: zod.number(),
         active_version: zod.string().min(1),
       }),
+      connect: zod.object({
+        job_id: zod.string().uuid(),
+        state: zod.enum([
+          "checking",
+          "awaiting_approval",
+          "building",
+          "ready",
+          "failed",
+        ]),
+        agent: zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          version_id: zod.string().uuid(),
+          version: zod.string().min(1),
+        }),
+        failure: zod.object({}).passthrough(),
+      }),
     }),
     contract: zod.object({
       agent: zod.string().optional(),
@@ -79934,6 +80007,23 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         provider: zod.string().min(1),
         versions_count: zod.number(),
         active_version: zod.string().min(1),
+      }),
+      connect: zod.object({
+        job_id: zod.string().uuid(),
+        state: zod.enum([
+          "checking",
+          "awaiting_approval",
+          "building",
+          "ready",
+          "failed",
+        ]),
+        agent: zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          version_id: zod.string().uuid(),
+          version: zod.string().min(1),
+        }),
+        failure: zod.object({}).passthrough(),
       }),
     }),
     contract: zod.object({
@@ -93958,6 +94048,8 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       outputs_matched: zod.boolean().optional(),
       env_assertions_matched: zod.boolean().optional(),
       nl_assertions_matched: zod.boolean().optional(),
+      fail_to_pass_matched: zod.boolean().optional(),
+      pass_to_pass_matched: zod.boolean().optional(),
       reward_basis: zod.array(zod.string().min(1)).optional(),
       turns_used: zod.number().optional(),
       max_turns: zod.number().optional(),
@@ -150151,4 +150243,427 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
+});
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansListQueryLimitDefault = 20;
+export const workspaceConfigPlansListQueryLimitMax = 100;
+
+export const workspaceConfigPlansListQueryOffsetDefault = 0;
+export const workspaceConfigPlansListQueryOffsetMin = 0;
+export const workspaceConfigPlansListQueryOffsetMax = 1000000;
+
+export const WorkspaceConfigPlansListQueryParams = zod.object({
+  applied: zod.boolean().optional(),
+  status: zod
+    .enum(["pending", "applying", "applied", "partially_applied", "failed"])
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(workspaceConfigPlansListQueryLimitMax)
+    .default(workspaceConfigPlansListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(workspaceConfigPlansListQueryOffsetMin)
+    .max(workspaceConfigPlansListQueryOffsetMax)
+    .default(workspaceConfigPlansListQueryOffsetDefault),
+});
+
+export const WorkspaceConfigPlansListResponse = zod.object({
+  count: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      ref: zod.string().min(1),
+      workspace: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+      }),
+      origin: zod.enum(["file", "promote", "rollback"]),
+      source_label: zod.string(),
+      source_workspace: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+      status: zod.enum([
+        "pending",
+        "applying",
+        "applied",
+        "partially_applied",
+        "failed",
+      ]),
+      summary: zod.object({
+        add: zod.number(),
+        change: zod.number(),
+        remove: zod.number(),
+        adopt: zod.number(),
+      }),
+      has_irreversible: zod.boolean(),
+      can_rollback: zod.boolean(),
+      changes: zod.array(
+        zod.object({
+          kind: zod.enum(["prompts"]),
+          key: zod.string().min(1),
+          op: zod.enum([
+            "add",
+            "change",
+            "remove",
+            "adopt",
+            "revert",
+            "restore",
+            "release",
+          ]),
+          summary: zod.string().min(1),
+          object_id: zod.union([zod.string().uuid(), zod.null()]),
+          base_hash: zod.string().min(1),
+          target_hash: zod.string().min(1),
+          before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+          before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+          removed_at: zod.union([zod.string().min(1), zod.null()]),
+          reversible: zod.boolean(),
+          undo_note: zod.string().min(1),
+          drift: zod.boolean(),
+        }),
+      ),
+      results: zod.array(
+        zod.object({
+          kind: zod.enum(["prompts"]),
+          key: zod.string().min(1),
+          status: zod.enum(["applied", "failed", "not_started"]),
+          error_code: zod.union([zod.string().min(1), zod.null()]),
+          message: zod.union([zod.string().min(1), zod.null()]),
+          object_id: zod.union([zod.string().uuid(), zod.null()]),
+          after_hash: zod.union([zod.string().min(1), zod.null()]),
+          new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+          removed_at: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      is_stale: zod.boolean(),
+      stale_items: zod.array(
+        zod.object({
+          kind: zod.string().min(1),
+          key: zod.string().min(1),
+          reason: zod.string().min(1),
+        }),
+      ),
+      created_by: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      created_at: zod.string().datetime({ offset: true }),
+      applied_by: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      applied_at: zod.union([
+        zod.string().datetime({ offset: true }),
+        zod.null(),
+      ]),
+    }),
+  ),
+});
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansCreateBodyOriginDefault = `file`;
+export const workspaceConfigPlansCreateBodySourceLabelDefault = ``;
+export const workspaceConfigPlansCreateBodySourceLabelMax = 255;
+
+export const WorkspaceConfigPlansCreateBody = zod.object({
+  origin: zod
+    .enum(["file", "promote"])
+    .default(workspaceConfigPlansCreateBodyOriginDefault),
+  document: zod.object({}).passthrough().optional(),
+  source_label: zod
+    .string()
+    .max(workspaceConfigPlansCreateBodySourceLabelMax)
+    .default(workspaceConfigPlansCreateBodySourceLabelDefault),
+  source_workspace_id: zod.union([zod.string().uuid(), zod.null()]).optional(),
+});
+
+/**
+ * Retrieve one plan by UUID or short ``plan-xxxxxxxx`` ref with live staleness.
+ */
+export const WorkspaceConfigPlansReadParams = zod.object({
+  ref: zod.string(),
+});
+
+export const WorkspaceConfigPlansReadResponse = zod.object({
+  id: zod.string().uuid(),
+  ref: zod.string().min(1),
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  origin: zod.enum(["file", "promote", "rollback"]),
+  source_label: zod.string(),
+  source_workspace: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+  status: zod.enum([
+    "pending",
+    "applying",
+    "applied",
+    "partially_applied",
+    "failed",
+  ]),
+  summary: zod.object({
+    add: zod.number(),
+    change: zod.number(),
+    remove: zod.number(),
+    adopt: zod.number(),
+  }),
+  has_irreversible: zod.boolean(),
+  can_rollback: zod.boolean(),
+  changes: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      op: zod.enum([
+        "add",
+        "change",
+        "remove",
+        "adopt",
+        "revert",
+        "restore",
+        "release",
+      ]),
+      summary: zod.string().min(1),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      base_hash: zod.string().min(1),
+      target_hash: zod.string().min(1),
+      before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+      before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+      reversible: zod.boolean(),
+      undo_note: zod.string().min(1),
+      drift: zod.boolean(),
+    }),
+  ),
+  results: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      status: zod.enum(["applied", "failed", "not_started"]),
+      error_code: zod.union([zod.string().min(1), zod.null()]),
+      message: zod.union([zod.string().min(1), zod.null()]),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      after_hash: zod.union([zod.string().min(1), zod.null()]),
+      new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  is_stale: zod.boolean(),
+  stale_items: zod.array(
+    zod.object({
+      kind: zod.string().min(1),
+      key: zod.string().min(1),
+      reason: zod.string().min(1),
+    }),
+  ),
+  created_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  created_at: zod.string().datetime({ offset: true }),
+  applied_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  applied_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * Apply a pending settings plan against the server-resolved workspace.
+ */
+export const WorkspaceConfigPlansApplyCreateParams = zod.object({
+  ref: zod.string(),
+});
+
+export const workspaceConfigPlansApplyCreateBodyAcknowledgeIrreversibleDefault =
+  false;
+
+export const WorkspaceConfigPlansApplyCreateBody = zod.object({
+  acknowledge_irreversible: zod
+    .boolean()
+    .default(workspaceConfigPlansApplyCreateBodyAcknowledgeIrreversibleDefault),
+});
+
+export const WorkspaceConfigPlansApplyCreateResponse = zod.object({
+  id: zod.string().uuid(),
+  ref: zod.string().min(1),
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  origin: zod.enum(["file", "promote", "rollback"]),
+  source_label: zod.string(),
+  source_workspace: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+  status: zod.enum([
+    "pending",
+    "applying",
+    "applied",
+    "partially_applied",
+    "failed",
+  ]),
+  summary: zod.object({
+    add: zod.number(),
+    change: zod.number(),
+    remove: zod.number(),
+    adopt: zod.number(),
+  }),
+  has_irreversible: zod.boolean(),
+  can_rollback: zod.boolean(),
+  changes: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      op: zod.enum([
+        "add",
+        "change",
+        "remove",
+        "adopt",
+        "revert",
+        "restore",
+        "release",
+      ]),
+      summary: zod.string().min(1),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      base_hash: zod.string().min(1),
+      target_hash: zod.string().min(1),
+      before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+      before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+      reversible: zod.boolean(),
+      undo_note: zod.string().min(1),
+      drift: zod.boolean(),
+    }),
+  ),
+  results: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      status: zod.enum(["applied", "failed", "not_started"]),
+      error_code: zod.union([zod.string().min(1), zod.null()]),
+      message: zod.union([zod.string().min(1), zod.null()]),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      after_hash: zod.union([zod.string().min(1), zod.null()]),
+      new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  is_stale: zod.boolean(),
+  stale_items: zod.array(
+    zod.object({
+      kind: zod.string().min(1),
+      key: zod.string().min(1),
+      reason: zod.string().min(1),
+    }),
+  ),
+  created_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  created_at: zod.string().datetime({ offset: true }),
+  applied_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  applied_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * Create a pending rollback plan that undoes an applied plan's reversible changes.
+ */
+export const WorkspaceConfigPlansRollbackCreateParams = zod.object({
+  ref: zod.string(),
+});
+
+export const WorkspaceConfigPlansRollbackCreateBody = zod.object({});
+
+/**
+ * Return managed settings, drift state, and pullable document for the active workspace.
+ */
+
+export const workspaceConfigStateListResponseDocumentPromptsDescriptionDefault = ``;
+
+export const WorkspaceConfigStateListResponse = zod.object({
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  items: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      object_id: zod.string().uuid(),
+      state: zod.enum(["in_sync", "drift", "missing"]),
+      last_plan: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  document: zod.object({
+    version: zod.number(),
+    prompts: zod
+      .record(
+        zod.string(),
+        zod.object({
+          description: zod
+            .string()
+            .default(
+              workspaceConfigStateListResponseDocumentPromptsDescriptionDefault,
+            ),
+          model: zod.string().optional(),
+          configuration: zod.object({}).passthrough().optional(),
+          messages: zod.array(
+            zod.object({
+              role: zod.string().min(1),
+              content: zod.object({}).passthrough(),
+              name: zod.string().optional(),
+              tool_calls: zod.array(zod.object({}).passthrough()).optional(),
+              tool_call_id: zod.string().optional(),
+            }),
+          ),
+          placeholders: zod.array(zod.object({}).passthrough()).optional(),
+        }),
+      )
+      .optional(),
+  }),
 });

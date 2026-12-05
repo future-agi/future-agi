@@ -22,6 +22,14 @@ vi.mock("../../agents/AgentVersionsPanel", () => ({
 vi.mock("../LockedVersionCard", () => ({
   default: ({ envId }) => <div data-testid="locked-version-card">{envId}</div>,
 }));
+// The drawer reads the agents list; here it only hands back a pick.
+// The tracing nudge reads the agent; none here has a tracing project to check.
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentDetail: () => ({ data: null }),
+}));
+vi.mock("../../agents/ConnectAgentDrawer", () => ({
+  default: ({ open }) => (open ? <div>connect drawer</div> : null),
+}));
 import { HardRulesCard } from "../OverviewCards";
 
 const connectedState = {
@@ -651,5 +659,28 @@ describe("OverviewPanel", () => {
       ).toBeInTheDocument();
       expect(manage()).toBeNull();
     });
+  });
+
+  it("leads a designed environment with Connect agent until it has one", async () => {
+    const designed = { ...MOCK_WORLD, id: "env-designed", fromDesign: true };
+    const { unmount } = renderPanel({ env: designed, agentConnected: false });
+    expect(
+      screen.getByText("Connect your agent to start testing."),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Connect agent" }),
+    );
+    expect(screen.getByText("connect drawer")).toBeInTheDocument();
+    unmount();
+
+    renderPanel({
+      env: {
+        ...designed,
+        testSubject: { id: "agent-9", name: "Refunds desk" },
+      },
+    });
+    expect(
+      screen.queryByText("Connect your agent to start testing."),
+    ).toBeNull();
   });
 });

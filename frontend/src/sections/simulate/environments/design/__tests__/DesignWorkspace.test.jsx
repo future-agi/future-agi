@@ -1,8 +1,12 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignWorkspace from "../DesignWorkspace";
-import { designApproved, designQuestion } from "../designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../designQuestion";
 
 vi.mock("../../components/ChatSplitPane", () => ({
   default: ({ children }) => children,
@@ -24,6 +28,11 @@ vi.mock("src/api/simulate-environments/designEdits", () => ({
 const sourceReview = vi.hoisted(() => vi.fn(() => ({ data: null })));
 vi.mock("src/api/simulate-environments/sourceImports", () => ({
   useEnvironmentSourceReview: sourceReview,
+}));
+
+const agentVersion = vi.hoisted(() => vi.fn(() => ({ data: null })));
+vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentVersion: agentVersion,
 }));
 
 const question = {
@@ -64,6 +73,9 @@ describe("Design approval", () => {
       />,
     );
     expect(screen.getByText("Review the design")).toBeInTheDocument();
+    // Without the builder's agent type, the brief keeps its Channel row.
+    expect(screen.getByText("Channel")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.getByText("Orders")).toBeInTheDocument();
     expect(screen.getByText("Supervisor")).toBeInTheDocument();
     expect(
@@ -109,7 +121,7 @@ describe("Design approval", () => {
       ),
     ).toBeVisible();
     expect(screen.getByText("Handle refunds.")).toBeVisible();
-    expect(screen.getAllByText("Reading Returns.pdf…")).toHaveLength(5);
+    expect(screen.getAllByText("Reading Returns.pdf…")).toHaveLength(4);
     expect(
       screen.getByRole("button", { name: "Approve and build" }),
     ).toBeDisabled();
@@ -224,5 +236,135 @@ describe("Design approval", () => {
       design_proposal: { dependencies: ["External identity check"] },
     };
     expect(designApproved(asked(blocked, "Build this"))).toBe(false);
+  });
+});
+
+const ReviewStub = () => null;
+
+describe("Source review", () => {
+  beforeEach(() => agentVersion.mockReturnValue({ data: null }));
+
+  it("names the agent an agent build pins and drops the design parts", () => {
+    agentVersion.mockReturnValue({
+      data: {
+        label: "v3",
+        config: { agent_name: "Refunds", agent_type: "voice" },
+      },
+    });
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send: vi.fn() }}
+        designBuild={false}
+        agent={{ definitionId: "def-1", versionId: "ver-3" }}
+        review={<ReviewStub />}
+      />,
+    );
+    expect(agentVersion).toHaveBeenCalledWith("def-1", "ver-3");
+    expect(screen.getByText("Refunds · v3")).toBeInTheDocument();
+    expect(screen.getByText("Voice")).toBeInTheDocument();
+    expect(screen.queryByText("Description")).not.toBeInTheDocument();
+    expect(screen.queryByText("Design")).not.toBeInTheDocument();
+  });
+});
+
+describe("Agent type", () => {
+  const typeOptions = [
+    { id: "voice", label: "Voice call", description: "People call the agent" },
+    { id: "chat", label: "Chat", description: "People message the agent" },
+  ];
+
+  it("answers the builder's type question, asked before its first proposal", () => {
+    const send = vi.fn();
+    // As the real builder (ALK #455) asks it, in the chat.
+    const conversation = {
+      blocking_input: {
+        message_id: "ask-1",
+        prompt: "How do people reach this agent?",
+        options: [
+          "Chat: Customers reach the agent via a text/chat interface.",
+          "Voice call: Customers reach the agent over a phone call.",
+        ],
+      },
+      messages: [],
+    };
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send }}
+        drafting
+        typeAsk={typeQuestion(conversation)}
+      />,
+    );
+    expect(screen.getByRole("combobox")).toHaveTextContent("Pick one");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "Voice call" }));
+    expect(send).toHaveBeenCalledWith("Voice call");
+    // Answered in the chat, it's no longer open.
+    expect(
+      typeQuestion({
+        ...conversation,
+        messages: [{ role: "user", reply_to: "ask-1", content: "Chat" }],
+      }),
+    ).toBeNull();
+  });
+
+  it("asks for the type on the design card when the builder can't tell", () => {
+    const send = vi.fn();
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send }}
+        question={{
+          ...question,
+          options: typeOptions,
+          design_proposal: { ...question.design_proposal, modality: null },
+        }}
+      />,
+    );
+    expect(screen.getByRole("combobox")).toHaveTextContent("Pick one");
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    expect(
+      screen.getByRole("option", { name: /Browser agent/ }),
+    ).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("option", { name: "Voice call" }));
+    expect(send).toHaveBeenCalledWith("Voice call");
+    // The pick stays until the builder replies, so it can't be sent twice.
+    expect(screen.getByRole("combobox")).toHaveTextContent("Voice call");
+    expect(screen.getByRole("combobox")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("shows the proposed type with its reason, and no scenarios before the build", () => {
+    const send = vi.fn();
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send }}
+        question={{
+          ...question,
+          options: ["Build this: Approve", "Change something: Say what"],
+          design_proposal: {
+            ...question.design_proposal,
+            modality: "voice",
+            modality_reason: "Customers call in.",
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Customers call in.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox")).toHaveTextContent("Voice call");
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+    expect(screen.queryByText("Approve an eligible return")).toBeNull();
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "Chat" }));
+    expect(send).toHaveBeenCalledWith("Revise the design. Agent type: Chat");
   });
 });
