@@ -833,8 +833,8 @@ class AgentLoop:
                 # writes itself (a refusal, an unknown tool name, a timeout,
                 # invalid parameters, an execution error) stay outside a
                 # block. A result from any tool other than the few whose
-                # output is platform-owned account metadata counts as outside
-                # content.
+                # content holds no text other members write (see
+                # BaseTool.first_party_output) counts as outside content.
                 if returned:
                     body = neutralize(content_for_llm)
                     body = self.context_manager.truncate_result(body)

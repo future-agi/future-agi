@@ -191,13 +191,17 @@ class BaseTool(ABC):
     # tokens, connecting integrations. Falcon neither offers nor runs them in a
     # turn that carries outside content (ee/falcon_ai/outside_content.py).
     grants_access: ClassVar[bool] = False
-    # True only for tools whose output is platform-owned account metadata (who
-    # is in the organization, roles, key prefixes, workspace names) and never
-    # text written by end users, connectors, web pages or another organization.
-    # Every other tool's result counts as outside content: once one has
-    # returned, Falcon withholds the access-granting tools for the rest of the
-    # turn. Keep this list short; a plain bool so catalog tools can set it per
-    # instance (ai_tools/generated.py).
+    # True only when the text this tool sends to the model (ToolResult.content,
+    # error messages included; Falcon does not send ToolResult.data) holds no
+    # free text that anyone other than the person in the chat can write. Ids,
+    # emails, roles, levels, statuses, timestamps and key prefixes are fine,
+    # and so are the call's own arguments echoed back. Display names, API key
+    # names, workspace and organization names, descriptions and invite messages
+    # are not: other members write them. A tool that shows them leaves this
+    # False, or keeps them out of its content. Every other tool's result counts
+    # as outside content: once one has returned, Falcon withholds the
+    # access-granting tools for the rest of the turn. Keep this list short; a
+    # plain bool so catalog tools can set it per instance (ai_tools/generated.py).
     first_party_output: bool = False
     # True for tools that store text a model reads again later (memories,
     # skills, prompt templates, alert rules). Falcon neither offers nor runs

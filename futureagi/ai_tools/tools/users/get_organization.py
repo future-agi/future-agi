@@ -12,7 +12,8 @@ class GetOrganizationTool(BaseTool):
     )
     category = "users"
     input_model = EmptyInput
-    first_party_output = True
+    # Not first_party_output: the organization's name and display name are
+    # written by its members, and showing them is the point of this tool.
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:
 

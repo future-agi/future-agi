@@ -48,10 +48,13 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
-# Catalog tools whose output is only platform-owned account metadata (the
-# caller's identity and workspaces). Every other catalog tool's result counts
-# as outside content in Falcon (see ``BaseTool.first_party_output``).
-FIRST_PARTY_OUTPUT_TOOLS = frozenset({"whoami", "list_workspaces", "get_workspace"})
+# Catalog tools whose rendered output holds no free text written by anyone but
+# the person in the chat (see ``BaseTool.first_party_output``). A catalog tool
+# renders its whole API response, so none qualifies today: whoami,
+# list_workspaces and get_workspace all return organization or workspace names,
+# which members write. Every catalog tool's result counts as outside content in
+# Falcon.
+FIRST_PARTY_OUTPUT_TOOLS: frozenset[str] = frozenset()
 # Catalog tools that store text a model reads again later
 # (see ``BaseTool.persists_text``).
 PERSISTS_TEXT_TOOLS = frozenset(

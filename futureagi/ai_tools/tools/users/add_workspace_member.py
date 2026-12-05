@@ -27,6 +27,8 @@ class AddWorkspaceMemberTool(BaseTool):
     category = "users"
     input_model = AddWorkspaceMemberInput
     grants_access = True
+    # The content names people by email and the workspace by id: display
+    # names and workspace names are written by members.
     first_party_output = True
 
     def execute(
@@ -97,11 +99,11 @@ class AddWorkspaceMemberTool(BaseTool):
 
         info = key_value_block(
             [
-                ("User", f"{target_user.name} ({target_user.email})"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                ("User", f"{target_user.email} (`{target_user.id}`)"),
+                ("Workspace", f"`{workspace.id}`"),
                 ("Role", params.role),
                 ("Action", action.capitalize()),
-                ("Added By", f"{actor.name} ({actor.email})"),
+                ("Added By", actor.email),
             ]
         )
         content = section("Workspace Member Added", info)

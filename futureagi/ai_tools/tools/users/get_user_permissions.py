@@ -30,6 +30,8 @@ class GetUserPermissionsTool(BaseTool):
     )
     category = "users"
     input_model = GetUserPermissionsInput
+    # The content names the user by email and the workspace by id: display
+    # names and workspace names are written by members.
     first_party_output = True
 
     def execute(
@@ -73,9 +75,9 @@ class GetUserPermissionsTool(BaseTool):
 
         info = key_value_block(
             [
-                ("User", f"{target_user.name} ({target_user.email})"),
+                ("User", f"{target_user.email} (`{target_user.id}`)"),
                 ("Organization Role", org_role or "—"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                ("Workspace", f"`{workspace.id}`"),
                 ("Workspace Role", workspace_role or "—"),
                 ("Global Workspace Access", "Yes" if has_global_access else "No"),
                 ("Can Access Workspace", "Yes" if can_access else "No"),

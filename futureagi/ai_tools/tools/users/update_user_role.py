@@ -59,6 +59,8 @@ class UpdateUserRoleTool(BaseTool):
     category = "users"
     input_model = UpdateUserRoleInput
     grants_access = True
+    # The content names the user by email and the workspace by id: display
+    # names and workspace names are written by members.
     first_party_output = True
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
@@ -118,7 +120,7 @@ class UpdateUserRoleTool(BaseTool):
 
             info = key_value_block(
                 [
-                    ("User", f"{target_user.name} ({target_user.email})"),
+                    ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Organization"),
                     ("Previous Role", old_role or "—"),
                     ("New Role", params.new_role),
@@ -162,7 +164,8 @@ class UpdateUserRoleTool(BaseTool):
             ).first()
             if membership is None:
                 return ToolResult.error(
-                    f"User {target_user.email} is not a member of workspace '{workspace.name}'.",
+                    f"User {target_user.email} is not a member of workspace "
+                    f"`{workspace.id}`.",
                     error_code="NOT_FOUND",
                 )
             old_role = membership.role
@@ -178,9 +181,9 @@ class UpdateUserRoleTool(BaseTool):
 
             info = key_value_block(
                 [
-                    ("User", f"{target_user.name} ({target_user.email})"),
+                    ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Workspace"),
-                    ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                    ("Workspace", f"`{workspace.id}`"),
                     ("Previous Role", old_role or "—"),
                     ("New Role", params.new_role),
                 ]

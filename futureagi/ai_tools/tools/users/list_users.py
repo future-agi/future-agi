@@ -41,10 +41,12 @@ class ListUsersTool(BaseTool):
     name = "list_users"
     description = (
         "Lists users in the current organization with optional filters for workspace, "
-        "role, status, and search. Shows email, name, role, status, and last login."
+        "role, status, and search. Shows id, email, role, status, and last login; "
+        "display names are not shown, since each member sets their own."
     )
     category = "users"
     input_model = ListUsersInput
+    # Display names are left out of the content: members write their own.
     first_party_output = True
 
     def execute(self, params: ListUsersInput, context: ToolContext) -> ToolResult:
@@ -94,7 +96,6 @@ class ListUsersTool(BaseTool):
                 [
                     format_uuid(user.id),
                     user.email,
-                    user.name or "—",
                     user.organization_role or "—",
                     format_status(status),
                     format_datetime(user.last_login),
@@ -111,9 +112,7 @@ class ListUsersTool(BaseTool):
                 }
             )
 
-        table = markdown_table(
-            ["ID", "Email", "Name", "Role", "Status", "Last Login"], rows
-        )
+        table = markdown_table(["ID", "Email", "Role", "Status", "Last Login"], rows)
 
         filters_desc = []
         if params.workspace_id:

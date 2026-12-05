@@ -39,6 +39,8 @@ class InviteUsersTool(BaseTool):
     category = "users"
     input_model = InviteUsersInput
     grants_access = True
+    # The content names workspaces by id: workspace names are written by
+    # members.
     first_party_output = True
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
@@ -169,6 +171,7 @@ class InviteUsersTool(BaseTool):
 
                     # Add to workspaces
                     ws_added = []
+                    ws_added_ids = []
                     for workspace in workspaces:
                         # Check for soft-deleted membership
                         existing_deleted = WorkspaceMembership.all_objects.filter(
@@ -200,12 +203,14 @@ class InviteUsersTool(BaseTool):
                                 membership.save()
 
                         ws_added.append(workspace.name)
+                        ws_added_ids.append(str(workspace.id))
 
                     results.append(
                         {
                             "email": email,
                             "status": status,
                             "workspaces": ws_added,
+                            "workspace_ids": ws_added_ids,
                             "role": workspace_role,
                         }
                     )
@@ -221,11 +226,11 @@ class InviteUsersTool(BaseTool):
                     r["email"],
                     r["status"],
                     r["role"],
-                    ", ".join(r["workspaces"]),
+                    ", ".join(f"`{ws_id}`" for ws_id in r["workspace_ids"]),
                 ]
             )
 
-        table = markdown_table(["Email", "Status", "Role", "Workspaces"], rows)
+        table = markdown_table(["Email", "Status", "Role", "Workspace IDs"], rows)
         content = section(
             f"Invite Results ({len(results)} succeeded, {len(errors)} failed)", table
         )

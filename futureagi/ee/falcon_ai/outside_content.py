@@ -13,8 +13,9 @@ without running it. A turn carries outside content when it has an attached
 file or a fetched page, when it offers a connector's tools (their names,
 descriptions and schemas come from the connector), and, for the rest of the
 turn, once any tool has returned a result, unless that tool is one of the few
-whose output is only platform-owned account metadata
-(``BaseTool.first_party_output``).
+whose content holds no free text that anyone other than the person in the chat
+can write (``BaseTool.first_party_output``: member listings by email, role and
+id, key listings by prefix and id).
 
 The tools that store text a model reads again later (``BaseTool.persists_text``:
 memories, skills, prompt templates, alert rules) are withheld the same way in a
@@ -61,10 +62,11 @@ def grants_access(tool: object) -> bool:
 
 
 def first_party_output(tool: object) -> bool:
-    """Whether ``tool``'s output is only platform-owned account metadata.
+    """Whether ``tool``'s content holds no text written by anyone else.
 
-    Any other tool's result may carry text from end users, connectors, web
-    pages or another organization, and counts as outside content.
+    Any other tool's result may carry text from other members (display names,
+    key, workspace and organization names), end users, connectors, web pages
+    or another organization, and counts as outside content.
     """
     return bool(getattr(tool, "first_party_output", False))
 

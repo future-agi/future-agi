@@ -21,11 +21,13 @@ class ListOrgMembersInput(PydanticBaseModel):
 class ListOrgMembersTool(BaseTool):
     name = "list_org_members"
     description = (
-        "Lists all members in the current organization with their roles, "
+        "Lists all members in the current organization with their email, role, "
         "status, and last login time."
     )
     category = "users"
     input_model = ListOrgMembersInput
+    # Display names and the organization name are left out of the content:
+    # members write them.
     first_party_output = True
 
     def execute(self, params: ListOrgMembersInput, context: ToolContext) -> ToolResult:
@@ -49,7 +51,6 @@ class ListOrgMembersTool(BaseTool):
                 [
                     format_uuid(user.id),
                     user.email,
-                    user.name or "—",
                     user.organization_role or "—",
                     format_status(status),
                     format_datetime(user.last_login),
@@ -66,14 +67,11 @@ class ListOrgMembersTool(BaseTool):
                 }
             )
 
-        table = markdown_table(
-            ["ID", "Email", "Name", "Role", "Status", "Last Login"], rows
-        )
+        table = markdown_table(["ID", "Email", "Role", "Status", "Last Login"], rows)
 
         content = section(
             f"Organization Members ({total})",
-            f"Organization: **{org.display_name or org.name}**\n\n"
-            f"Showing {len(rows)} of {total}\n\n{table}",
+            f"Organization: `{org.id}`\n\nShowing {len(rows)} of {total}\n\n{table}",
         )
 
         if total > params.offset + params.limit:
