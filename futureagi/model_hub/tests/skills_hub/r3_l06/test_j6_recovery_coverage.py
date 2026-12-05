@@ -9,6 +9,7 @@ from django.utils import timezone
 from model_hub.models.skills_hub_v12 import (
     HubSkillContextCredential,
     HubSkillContextOperation,
+    HubSkillContextReceipt,
     HubSkillContextResolution,
     HubSkillContextSession,
 )
@@ -387,3 +388,62 @@ def test_closed_unobserved_thread_does_not_block_other_delivery(
     )
     report(principal, binding, receipt_for(version, stage="instructions_delivered"))
     assert "matches_target" in summary(principal, context)["states"]
+
+
+@pytest.mark.parametrize(
+    "earlier_stages, recovered",
+    [(["closed"], True), ([], False), (["closed", "installed"], False)],
+)
+def test_thread_closed_before_the_window_stays_closed(
+    principal, context, context_version, binding, credential, earlier_stages, recovered
+):
+    version = context_version(context)
+    point(context, version)
+    consumer = credential(version)
+    old_request, new_request = session_request(), session_request()
+    old, new = (
+        open_context_session(
+            principal=consumer,
+            binding_id=binding["id"],
+            request=request,
+            idempotency_key=uuid4(),
+        )
+        for request in (old_request, new_request)
+    )
+    for sequence, stage in enumerate(earlier_stages):
+        report(
+            principal,
+            binding,
+            receipt_for(
+                version,
+                stage=stage,
+                sequence=sequence,
+                session=old["session_id"],
+                instance=old_request["incarnation_id"],
+            ),
+        )
+    # The old thread's receipts were sent eight days ago.
+    HubSkillContextReceipt.objects.filter(session_id=old["session_id"]).update(
+        created_at=timezone.now() - timedelta(days=8)
+    )
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="instructions_delivered",
+            session=new["session_id"],
+            instance=new_request["incarnation_id"],
+        ),
+    )
+    for days in (7, 30):
+        row = adoption_summary(
+            principal=principal, context_id=context.pk, window={"window_days": days}
+        )["results"][0]
+        assert row["loaded"]["session_id"] == str(new["session_id"])
+        if recovered:
+            assert "matches_target" in row["states"]
+            assert "unknown" not in row["states"]
+        else:
+            # A thread never closed, or reporting after its close, still blocks.
+            assert_unrecovered(row)
