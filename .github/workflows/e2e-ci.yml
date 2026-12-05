@@ -165,7 +165,7 @@ jobs:
           fi
           script=e2e/scripts/flow-ids.mjs
           if [[ -z $policy ]] || ! git cat-file -e "$policy^{commit}" || [[ -z $(git ls-tree "$policy" -- "$script") ]]; then
-            echo "The base commit has no flow id reader; the flow catalog check on the last shard decides."
+            echo "::notice title=Flow id check::The base commit has no flow id reader; the flow catalog check on the last shard decides."
             exit 0
           fi
           # As above: a failed fetch leaves nothing to judge, and a doubt passes.
@@ -176,7 +176,7 @@ jobs:
             exit 0
           fi
           if ! grep -q -- '--duplicates' "$RUNNER_TEMP/flow-ids/flow-ids.mjs"; then
-            echo "The base commit's flow id reader has no duplicate check; the flow catalog check on the last shard decides."
+            echo "::notice title=Flow id check::The base commit's flow id reader has no duplicate check; the flow catalog check on the last shard decides."
             exit 0
           fi
           node "$RUNNER_TEMP/flow-ids/flow-ids.mjs" --duplicates "$RUNNER_TEMP/flow-ids/e2e"
@@ -1328,9 +1328,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/once-per-stack"
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          # A failed catalog check skips the SDK checkout and both suites, so
-          # there is no SDK ref to pin; the record still says so, and the
-          # report job refuses its skipped outcomes.
+          # A failure earlier on this shard, such as the catalog check, skips the
+          # stack boot, so the SDK ref and both suites are skipped and there is
+          # no SDK ref to pin. The record still says so, and the report job
+          # refuses any outcome that is not success.
           if [[ -n $SDK_SHA || $SDK_PYTHON != skipped || $SDK_TYPESCRIPT != skipped ]]; then
             [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
           fi

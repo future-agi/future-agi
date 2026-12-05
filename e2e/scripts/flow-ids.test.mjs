@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,14 +58,33 @@ test("two spec files claiming one flow id are a duplicate", () => {
   );
 });
 
-test("a flow id mentioned elsewhere, or repeated in its own spec, claims nothing new", () => {
+test("only a flowAnnotation call claims an id; mentions, tables and other objects do not", () => {
   assert.deepEqual(
     duplicateFlowIds([
       ["flows/a.spec.ts", `${annotated("OBS-E2E-001")}\n// id: 'OBS-E2E-001' again`],
       ["flows/b.spec.ts", `const same = ['OBS-E2E-001'];\n${annotated("OBS-E2E-002")}`],
       ["flows/c.spec.ts", `for (const [entry, id] of [['dataset', 'DATA-E2E-003']]) {}`],
+      // A table row that builds a flow, and a reference to another flow.
+      ["flows/d.spec.ts", `for (const surface of [{ id: 'OBS-E2E-001', noun: 'trace' }]) {}`],
+      ["flows/e.spec.ts", `report.prerequisite_flow = { id: 'OBS-E2E-002', available: 39 };`],
     ]),
     [],
+  );
+});
+
+test("a call is read to its own closing parenthesis, past brackets in strings and comments", () => {
+  const call = `test('x', { annotation: flowAnnotation({
+    // the (first) step's note
+    id: 'OBS-E2E-010', area: "observe", steps: ['open (the) dialog', "don't close it)"],
+  }) });
+  const later = { id: 'OBS-E2E-011' };`;
+  assert.deepEqual(
+    duplicateFlowIds([
+      ["flows/a.spec.ts", call],
+      ["flows/b.spec.ts", annotated("OBS-E2E-010")],
+      ["flows/c.spec.ts", annotated("OBS-E2E-011")],
+    ]),
+    [["OBS-E2E-010", ["flows/a.spec.ts", "flows/b.spec.ts"]]],
   );
 });
 
@@ -100,4 +125,39 @@ test("no two specs in this tree claim one flow id", () => {
     encoding: "utf8",
   });
   assert.match(out, /Every flow id is claimed by one spec file\./);
+});
+
+test("the planning job runs the base commit's reader over the candidate's specs as text", () => {
+  // The same trust shape as the migration check before it (see
+  // futureagi/.ci/test_migration_leaves.py): nothing of the candidate runs.
+  const ci = readFileSync(
+    new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+    "utf8",
+  );
+  const changes = ci.slice(ci.indexOf("\n  changes:\n"), ci.indexOf("\n  skill-packages:\n"));
+  const at = changes.indexOf("      - name: One spec per flow id\n");
+  assert.ok(at > changes.indexOf("      - name: One latest migration per app\n"));
+  assert.ok(at < changes.indexOf("      - name: Plan from the event base"));
+  const step = changes.slice(at, changes.indexOf("\n      - ", at + 1));
+  assert.match(step, /BASE_SHA: \$\{\{ github\.event\.merge_group\.base_sha \}\}\n/);
+  assert.ok(step.includes("policy=${BASE_SHA:-$GITHUB_SHA}\n"));
+  assert.ok(
+    step.includes(
+      "if [[ $GITHUB_EVENT_NAME == pull_request ]]; then\n" +
+        "            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=\n",
+    ),
+  );
+  assert.ok(!step.includes("pull_request.base.sha"));
+  assert.ok(!step.includes("policy=HEAD"));
+  assert.ok(step.includes("script=e2e/scripts/flow-ids.mjs\n"));
+  assert.ok(step.includes('git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs"'));
+  assert.ok(step.includes("! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts'"));
+  // A doubt passes: no reader, an old reader, or a failed read of the specs.
+  assert.match(step, /::warning[^\n]*\n\s+exit 0\n/);
+  assert.equal((step.match(/::notice[^\n]*\n\s+exit 0\n/g) ?? []).length, 2);
+  // The only program run is the base commit's copy, never the candidate's.
+  assert.deepEqual(step.match(/\bnode .*/g), [
+    'node "$RUNNER_TEMP/flow-ids/flow-ids.mjs" --duplicates "$RUNNER_TEMP/flow-ids/e2e"',
+  ]);
+  assert.ok(!/\b(yarn|npm|npx|python3?)\b/.test(step));
 });

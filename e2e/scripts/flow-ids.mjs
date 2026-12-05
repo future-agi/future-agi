@@ -10,10 +10,36 @@ import { fileURLToPath } from "node:url";
 
 export const FLOW_ID = /['"]([A-Z]+-E2E-\d{3})['"]/g;
 const FLOW_AREA = /\barea:\s*['"]([^'"\n]+)['"]/g;
-// A flow claims its id with an `id:` literal in its annotation. Ids listed in a
-// table that builds several flows are read by FLOW_ID only, so a clash with
-// one of those is still left to the catalog check.
-const OWN_FLOW_ID = /\bid:\s*['"]([A-Z]+-E2E-\d{3})['"]/g;
+// The id a flow claims is the `id:` literal of its flowAnnotation({...}) call,
+// the annotation the catalog check reads back from Playwright. An `id:` in a
+// table row or any other object claims nothing here, so flows built from a
+// table, and ids only mentioned, are left to the catalog check.
+const ANNOTATION_ID = /\bid:\s*['"]([A-Z]+-E2E-\d{3})['"]/;
+
+// The text of each flowAnnotation(...) call, up to its closing parenthesis.
+// Strings and comments are skipped, so a bracket inside them does not count.
+function annotationCalls(text) {
+  const calls = [];
+  for (const start of text.matchAll(/\bflowAnnotation\s*\(/g)) {
+    let depth = 0;
+    let i = start.index + start[0].length - 1;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (c === "'" || c === '"' || c === "`") {
+        for (i++; i < text.length && text[i] !== c; i++)
+          if (text[i] === "\\") i++;
+      } else if (c === "/" && text[i + 1] === "/") {
+        while (i < text.length && text[i] !== "\n") i++;
+      } else if (c === "/" && text[i + 1] === "*") {
+        const end = text.indexOf("*/", i + 2);
+        i = end === -1 ? text.length : end + 1;
+      } else if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) break;
+    }
+    calls.push(text.slice(start.index, i + 1));
+  }
+  return calls;
+}
 
 const sortedUnique = (values) => [...new Set(values)].sort();
 
@@ -55,7 +81,9 @@ export function readFlowSpecTexts(e2eDir) {
 export function duplicateFlowIds(files) {
   const claims = new Map();
   for (const [file, text] of files)
-    for (const m of text.matchAll(OWN_FLOW_ID)) {
+    for (const call of annotationCalls(text)) {
+      const m = ANNOTATION_ID.exec(call);
+      if (!m) continue;
       if (!claims.has(m[1])) claims.set(m[1], new Set());
       claims.get(m[1]).add(file);
     }
@@ -71,11 +99,19 @@ if (
   process.argv[1] === fileURLToPath(import.meta.url) &&
   process.argv[2] === "--duplicates"
 ) {
-  const clashes = duplicateFlowIds(readFlowSpecFiles(process.argv[3] ?? "."));
+  const files = readFlowSpecFiles(process.argv[3] ?? ".");
+  // Workflow commands end at a line break, and % starts an escape.
+  const escape = (value) =>
+    value.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const clashes = duplicateFlowIds(files);
   for (const [id, paths] of clashes)
     console.log(
-      `::error title=Duplicate flow id::${id} is claimed by ${paths.join(" and ")}; give one of them a free id.`,
+      `::error title=Duplicate flow id::${id} is claimed by ${escape(paths.join(" and "))}; give one of them a free id.`,
     );
   if (clashes.length) process.exit(1);
-  console.log("Every flow id is claimed by one spec file.");
+  if (!files.length)
+    console.log(
+      "::notice title=Flow id check::No flow specs read; the flow catalog check on the last shard decides.",
+    );
+  else console.log("Every flow id is claimed by one spec file.");
 }
