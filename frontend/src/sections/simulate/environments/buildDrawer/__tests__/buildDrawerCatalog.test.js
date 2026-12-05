@@ -3,6 +3,7 @@ import {
   CATALOG_ITEMS,
   CATALOG_TABS,
   CODE_SECTIONS,
+  connectItemsFor,
   searchCatalog,
 } from "../buildDrawerCatalog";
 
@@ -14,6 +15,19 @@ describe("build drawer catalog", () => {
     expect(inTab("code").map((it) => it.id)).toEqual(["github", "upload"]);
     expect(inTab("hosted").map((it) => it.id)).toEqual(["vapi", "retell"]);
     expect(inTab("other").map((it) => it.id)).toEqual(["livekit", "phone"]);
+  });
+
+  it("offers only the ways with a connector for the agent type", () => {
+    const ids = (modality) => connectItemsFor(modality).map((it) => it.id);
+    expect(ids("text")).toEqual(["github", "upload", "retell"]);
+    expect(ids("voice")).toEqual([
+      "github",
+      "upload",
+      "vapi",
+      "retell",
+      "livekit",
+      "phone",
+    ]);
   });
 
   it("opens a setup for every way in", () => {

@@ -8,6 +8,7 @@ import enum
 import io
 import ipaddress
 import math
+import os
 import socket
 import threading
 import time
@@ -79,6 +80,9 @@ _NAT64_LOCAL_USE = ipaddress.ip_network("64:ff9b:1::/48")
 # 100.64.0.0/10 is RFC 6598 carrier-grade NAT (used by some cloud providers,
 # Tailscale). Not covered by ipaddress.is_private/is_reserved.
 _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+# fec0::/10 is IPv6 site-local (deprecated by RFC 3879, still routed inside some
+# networks). Not covered by ipaddress.is_private/is_reserved either.
+_IPV6_SITE_LOCAL_NETWORK = ipaddress.ip_network("fec0::/10")
 # Metadata endpoints by name, for callers that refuse them before any lookup.
 METADATA_HOSTNAMES = frozenset(
     {
@@ -161,7 +165,12 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
         or any(ip in net for net in _NEVER_ALLOWED_NETWORKS)
     ):
         return IPClass.NEVER
-    if ip.is_private or ip.is_reserved or ip in _CGNAT_NETWORK:
+    if (
+        ip.is_private
+        or ip.is_reserved
+        or ip in _CGNAT_NETWORK
+        or ip in _IPV6_SITE_LOCAL_NETWORK
+    ):
         return IPClass.PRIVATE
     return IPClass.PUBLIC
 
@@ -351,8 +360,27 @@ class _DeadlineHTTPSConnection(
     """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
 
-def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
+def configured_ca_locations() -> tuple[str | None, str | None]:
+    """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
+    httpx clients use (``tfc.utils.ssrf_httpx.tls_verify``): SSL_CERT_FILE, then
+    SSL_CERT_DIR, then certifi's bundle. A deployment CA bundle reaches the pods
+    through these variables. Verification itself is never turned off."""
+    if cafile := os.environ.get("SSL_CERT_FILE"):
+        return cafile, None
+    if capath := os.environ.get("SSL_CERT_DIR"):
+        return None, capath
+    return certifi.where(), None
+
+
+def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None):
     if scheme == "https":
+        # A caller's own CA bundle (PEM) replaces the configured trust store.
+        trust: dict[str, Any]
+        if ca_cert_data:
+            trust = {"ca_cert_data": ca_cert_data}
+        else:
+            ca_certs, ca_cert_dir = configured_ca_locations()
+            trust = {"ca_certs": ca_certs, "ca_cert_dir": ca_cert_dir}
         return urllib3.HTTPSConnectionPool(
             pinned_ip,
             port=port,
@@ -361,7 +389,7 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
             assert_hostname=host,
             server_hostname=host,
             cert_reqs="CERT_REQUIRED",
-            ca_certs=certifi.where(),
+            **trust,
         )
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
@@ -385,6 +413,7 @@ def safe_fetch(
     follow_redirects: bool = True,
     allow_private: bool = False,
     body: bytes | None = None,
+    ca_cert_data: str | None = None,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -396,6 +425,7 @@ def safe_fetch(
     follow_redirects=False. The connection goes to the
     address that was checked, never to a second lookup. `allow_private` also
     allows private/LAN addresses (an operator's opt-in), never the others.
+    `ca_cert_data` (PEM) replaces the default CA bundle for HTTPS hops.
     Raises ValueError when the URL or response is rejected. Optional total_timeout
     bounds DNS waiting, connection setup, headers and body across all hops;
     None preserves the existing per-operation inactivity timeout. A deadline
@@ -472,7 +502,14 @@ def safe_fetch(
                 hop_headers.pop(sensitive, None)
                 hop_headers.pop(sensitive.lower(), None)
 
-        pool = _open_pinned_pool(parsed.scheme, pinned_ip, host, port, timeout)
+        # The CA bundle is passed only when there is one, so fakes of
+        # _open_pinned_pool that predate it keep working.
+        pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
+        pool = (
+            _open_pinned_pool(*pool_args, ca_cert_data=ca_cert_data)
+            if ca_cert_data
+            else _open_pinned_pool(*pool_args)
+        )
         if deadline is not None:
             pool.ConnectionCls = (
                 _DeadlineHTTPSConnection

@@ -185,6 +185,8 @@ const EPOCH_NULLABLE_REFS = [
   "diagnosis",
   "baseline_run",
   "checked_version",
+  "current_agent_version",
+  "closed_by",
 ];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
@@ -213,11 +215,15 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
-  AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent or verify-change has these.
-  AgentFixRequest: ["outside_candidate", "verify_change"],
-  // An Epoch that ended with no winner names none.
-  AgentFixReport: [],
+  AgentFixRunDetail: [...EPOCH_NULLABLE_REFS, "recheck_preview"],
+  // Only an attempt from a person's own coding agent, verify-change, or re-check has these.
+  AgentFixRequest: ["outside_candidate", "verify_change", "recheck"],
+  // An Epoch that ended with no winner names none; only budget-capped runs carry stopped_at_budget.
+  AgentFixReport: ["stopped_at_budget"],
+  AgentFixRecheckSpec: [],
+  AgentFixRecheckPreview: [],
+  AgentFixNotify: [],
+  AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
   AgentFixCheckRun: [],
@@ -285,15 +291,59 @@ const EVIDENCE_IMPORT_NULLABLE_REFS = {
   EvidenceDatasetColumns: ["expected"],
   EvidenceImportRunEpoch: ["cost_limit_usd"],
 };
+const RUN_BUDGET_NULLABLE_REFS = {
+  HarnessRunCostEstimate: [],
+  RunCostSummary: [],
+  RunCostDetail: [],
+  RunCostByAction: [],
+  SimulationRunPolicy: [],
+  SimulationRunPolicyWrite: [],
+  RunLimitRefusal: [],
+};
+// Existing definitions where only the listed fields should become nullable,
+// keeping the rest of each definition's schema unchanged.
+const NULLABLE_FIELDS_ONLY = {
+  RunExecution: ["cost"],
+  HarnessJobRead: ["cost"],
+  HarnessRunCreate: ["max_credits"],
+  HarnessRunCreateResponse: ["max_credits"],
+  ExecuteRunTest: ["max_credits"],
+  RunTestExecutionResponse: ["max_credits"],
+  CallExecutionRerun: ["max_credits"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  ...RUN_BUDGET_NULLABLE_REFS,
+  // No nested refs; listed so a member's issue ids and a last page's next keep null.
+  HarnessSuiteMember: [],
+  HarnessSuiteMemberPage: [],
   // First and last pages use null links rather than omitting them.
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Workspace settings as code: nullable fields on plan changes, apply results,
+  // pending/unpromoted plans, and managed setting items.
+  PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
+  ChangeResult: [
+    "error_code",
+    "message",
+    "object_id",
+    "after_hash",
+    "new_version_id",
+    "removed_at",
+  ],
+  ConfigPlanResponse: [
+    "source_workspace",
+    "source_plan_ref",
+    "created_by",
+    "applied_by",
+    "applied_at",
+  ],
+  CreatePlanRequest: ["source_workspace_id"],
+  ManagedSettingItem: ["last_plan"],
 };
 
 function hasNullableFields(name) {
@@ -342,7 +392,7 @@ function nullUnion(property) {
 // only says how drf-yasg first met it, so it is dropped: the nested objects that are
 // sent as null are the ones NULLABLE_REFS names.
 export function withNullableFields(name, schema) {
-  const fields = NULLABLE_REFS[name] || [];
+  const fields = NULLABLE_REFS[name] || NULLABLE_FIELDS_ONLY[name] || [];
   if (!hasNullableFields(name) && !fields.length) return schema;
   const { "x-nullable": _definitionNullable, ...definition } = schema;
   const properties = hasNullableFields(name)
@@ -361,7 +411,8 @@ export function withNullableFields(name, schema) {
     }
     // A scalar's own x-nullable may already have made it a null union above.
     if (!properties[field].anyOf?.some((one) => one.type === "null")) {
-      properties[field] = nullUnion(properties[field]);
+      const { "x-nullable": _fieldNullable, ...rest } = properties[field];
+      properties[field] = nullUnion(rest);
     }
   }
   return { ...(hasNullableFields(name) ? definition : schema), properties };
@@ -1476,6 +1527,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -2009,6 +2067,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",

@@ -403,6 +403,15 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  workspaceConfig: {
+    state: apiPath("/workspace-config/state/"),
+    plans: apiPath("/workspace-config/plans/"),
+    planDetail: (ref) => apiPath("/workspace-config/plans/{ref}/", { ref }),
+    planApply: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/apply/", { ref }),
+    planRollback: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/rollback/", { ref }),
+  },
   auth: {
     me: apiPath("/accounts/user-info/"),
     login: apiPath("/accounts/token/"),
@@ -1928,6 +1937,14 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
+    notify: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
+    continueRun: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
+    recheck: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
+    disposition: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -1986,6 +2003,51 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/export/", {
         test_execution_id: id,
       }),
+    // Questions asked about a run's calls: list and launch, check, one ask,
+    // and stop.
+    asks: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
+        test_execution_id: id,
+      }),
+    askCheck: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
+        test_execution_id: id,
+      }),
+    askDetail: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+    askStop: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+  },
+  // Sandbox logs across build, run, trial, scan, preflight, and epoch surfaces.
+  sandboxLogs: {
+    job: (jobId) =>
+      apiPath("/simulate/api/harness-jobs/{id}/logs/", { id: jobId }),
+    environment: (envId) =>
+      apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
+    run: (executionId) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/", {
+        test_execution_id: executionId,
+      }),
+    trial: (callExecutionId) =>
+      apiPath(
+        "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",
+        { call_execution_id: callExecutionId },
+      ),
+    scan: (scanId) =>
+      apiPath("/simulate/agents/scan/{scan_id}/logs/", { scan_id: scanId }),
+    agentVersion: (agentId, versionId) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/",
+        { agent_id: agentId, version_id: versionId },
+      ),
+    fixRun: (fixId) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/logs/", { id: fixId }),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),

@@ -53,6 +53,8 @@ func TestVertexRegistryMetadataSelection(t *testing.T) {
 		{"regional Vertex", "https://us-central1-aiplatform.googleapis.com", "", 1},
 		{"explicit bearer", "https://aiplatform.googleapis.com", "fixture-key", 0},
 		{"custom endpoint", "https://aiplatform.googleapis.com.example.invalid", "", 0},
+		{"multi-region Vertex", "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/p/locations/eu", "", 1},
+		{"multi-region look-alike", "https://aiplatform.eu.rep.googleapis.com.example.invalid", "", 0},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			cfg := config.ProviderConfig{APIFormat: "gemini", BaseURL: tc.base, APIKey: tc.key, Models: []string{"fixture"}, DialContext: func(context.Context, string, string) (net.Conn, error) {

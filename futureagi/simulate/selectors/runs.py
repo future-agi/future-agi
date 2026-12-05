@@ -26,6 +26,19 @@ def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarne
     )
 
 
+def planned_scenario_count(test_execution_id) -> int | None:
+    """How many scenarios a hosted run's job runs; None for a run no hosted job made.
+
+    Reads across workspaces: callers pass the id of a run they already resolved within the user's workspace."""
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=test_execution_id
+        )
+        .values_list("scenario_count", flat=True)
+        .first()
+    )
+
+
 def user_runs(path: str = "") -> Q:
     """The same rule for an aggregate over a join, where a queryset cannot go.
     ``path`` leads from the queried model to the run's HostedHarnessJob (for example
@@ -47,6 +60,22 @@ def user_runs(path: str = "") -> Q:
         )
         & ordinary_simulation_jobs(path)
         & ~validation_jobs(path)
+        & ~benchmark_worker_jobs(path)
+    )
+
+
+def benchmark_worker_jobs(path: str = "") -> Q:
+    """Internal public-benchmark parity/seal worker jobs are never user runs."""
+    return Q(
+        **{
+            f"{path}payload__contains": {
+                "metadata": {
+                    "benchmark_job": {
+                        "schema_version": "futureagi.benchmark-job.v1",
+                    }
+                }
+            }
+        }
     )
 
 
