@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -169,6 +170,20 @@ class DefaultPair(NamedTuple):
 
     environment: HarnessEnvironmentVersion
     suite: HarnessSuiteVersion
+
+
+def default_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """The agent version ``job`` runs: its pin, else, for one with a composition
+    (released parts, or a Build from scratch environment an agent was connected onto),
+    the version its binding was sealed for. Like its other defaults, that is read from
+    its composition, never written as a pointer."""
+    if job.agent_version_id is not None:
+        return job.agent_version_id
+    from simulate.services.harness_releases import composition_of
+
+    binding = (composition_of(job) or {}).get("binding") or {}
+    bound = (binding.get("agent") or {}).get("agent_version_id")
+    return uuid.UUID(bound) if bound else None
 
 
 def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
@@ -2076,8 +2091,19 @@ def move_agent_default(
     not yet, nothing moves now: the validation is returned and moves the default once
     it passes. Refusals are ``move_default``'s.
     """
+    from simulate.services.harness_releases import composition_of
+
     with transaction.atomic():
         locked = lock_environment(environment)
+        if composition_of(locked) is not None:
+            # Its agent is the version its binding was sealed for, which its runs use.
+            raise HostedHarnessError(
+                "version_not_pickable",
+                "This environment runs the agent version that was connected to it;"
+                " to change it, connect that version.",
+                status_code=422,
+                details={"piece": "agent"},
+            )
         require_not_busy(locked, "agent")
         return _move_agent_default(locked, version_id, expected_default_id, user)
 

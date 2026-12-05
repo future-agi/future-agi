@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
     # nothing here (DO_NOTHING), which would scan the unindexed column: a dangling id
     # matches no live row, so its job reads nothing.
     dependencies = [
-        ("simulate", "0146_harness_benchmark_import_e2b_jobs"),
+        ("simulate", "0147_test_execution_run_test_created_idx"),
     ]
 
     operations = [
