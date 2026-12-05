@@ -244,7 +244,7 @@ class PromptBuilder:
             "confirm with the user first. List what will be deleted and ask 'Are you sure?'\n"
             "- After completing a task, suggest what the user might want next.\n"
             "- When the user says 'this', 'first one', 'here' — check recent tool results for context.\n"
-            "- Include links: /dashboard/data/<id> for datasets, /dashboard/observe for traces.\n\n"
+            "- Include links: /dashboard/develop/<id> for datasets, /dashboard/observe for traces.\n\n"
             "File handling:\n"
             "- Attached file content appears below the user's message.\n"
             "- For CSV/Excel, parse the data and use it directly with tools.\n"
