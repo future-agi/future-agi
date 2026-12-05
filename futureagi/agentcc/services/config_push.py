@@ -15,7 +15,7 @@ import httpx
 import structlog
 from django.conf import settings as django_settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from pydantic import BaseModel, ValidationError
 from rest_framework.renderers import JSONRenderer
 from rest_framework.settings import api_settings
@@ -150,6 +150,11 @@ def _contract_input_names(contract_model):
 
 
 _PROVIDER_INPUT_FIELDS = _contract_input_names(GatewayProviderConfig)
+# The provider settings the contract reads (base_url, weight, api_path_prefix,
+# ...), under every spelling: its input names less the credential ones.
+_PROVIDER_SETTING_FIELDS = _PROVIDER_INPUT_FIELDS - frozenset(
+    CREDENTIAL_FIELD_SPELLINGS
+)
 _ALERT_RULE_INPUT_FIELDS = _contract_input_names(GatewayAlertRuleConfig)
 _ALERT_CHANNEL_INPUT_FIELDS = _contract_input_names(GatewayAlertChannelConfig)
 
@@ -167,7 +172,7 @@ def error_log_fields(exc):
     error the location of each error. The message is left out: a validation
     error's repeats the input, which can be a provider key.
     """
-    fields = {"error_type": type(exc).__name__}
+    fields: dict[str, Any] = {"error_type": type(exc).__name__}
     status_code = getattr(exc, "status_code", None)
     if isinstance(status_code, int):
         fields["status_code"] = status_code
@@ -491,7 +496,8 @@ def _inject_fi_credentials(checks, org_id):
                 "fi_credentials_not_found",
                 org_id=str(org_id),
             )
-    except Exception as e:
+    except (ImportError, DatabaseError) as e:
+        # The model import and the key lookup are all that can fail here.
         logger.warning(
             "fi_credentials_inject_failed",
             org_id=str(org_id),
@@ -500,23 +506,32 @@ def _inject_fi_credentials(checks, org_id):
 
 
 def _normalize_provider_credentials(provider_name, decrypted):
-    """The row's encrypted credentials under the contract's field names.
+    """``(credentials, unsupported)`` for the row's encrypted credentials.
 
-    Only credential fields are taken. Any other name is left out, with a log
-    line that names the provider and the field names, never their values. A
-    row saved before names were checked can hold settings there (base_url,
-    models, timeout, api_path_prefix, ...): the push takes each from the
-    row's own column or extra_config instead, so the provider is still sent
-    and its own settings, its path prefix rules included, apply.
+    ``credentials`` holds the credential fields, under the contract's names.
+    A row saved before names were checked can hold provider settings there
+    (base_url, models, timeout, api_path_prefix, ...): each is left out, with
+    a log line that names the provider and the field names, never their
+    values, and the push takes it from the row's own column or extra_config
+    instead, so the provider is still sent and its own settings, its path
+    prefix rules included, apply. ``unsupported`` lists, sorted, every other
+    name holding a value (one the gateway has no field for, such as
+    api_secret, or another spelling of a credential field). Such a name may
+    hold the row's only key, so the push leaves the row out
+    (``_assemble_providers``); a write to the row is not refused for it.
+    Nothing is raised here.
     """
     normalized = {}
     ignored = []
+    unsupported = []
     for key, value in decrypted.items():
         if key in STORED_CREDENTIAL_FIELDS:
             if value not in (None, ""):
                 normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
-        else:
+        elif key in _PROVIDER_SETTING_FIELDS or value in (None, ""):
             ignored.append(str(key))
+        else:
+            unsupported.append(str(key))
 
     if ignored:
         logger.warning(
@@ -524,7 +539,7 @@ def _normalize_provider_credentials(provider_name, decrypted):
             provider=provider_name,
             fields=sorted(ignored),
         )
-    return normalized
+    return normalized, sorted(unsupported)
 
 
 def _normalize_provider_extra_config(provider_name, extra_config):
@@ -593,7 +608,7 @@ def extra_config_secret_fallback(extra_config, decrypted):
     ``decrypted`` is the row's decrypted credentials as stored. A field counts
     as held, as in the push, when any of its names holds a value other than
     ``None`` or ``""``. Names outside the credential fields are ignored here,
-    as the push ignores them.
+    as the push never sends them.
     """
     held = {
         _PROVIDER_CREDENTIAL_ALIASES.get(key, key)
@@ -661,7 +676,7 @@ def _provider_entry(provider_name, raw):
     # it cannot stop the push of the organization's other providers.
     found = _undecodable_paths(entry)
     bad = set(found["unencodable"]) | set(found["out_of_range"])
-    int64 = set()
+    int64: set[str] = set()
     _int64_paths(GatewayProviderConfig, entry, "", int64)
     bad |= int64
     if bad:
@@ -683,10 +698,12 @@ def _provider_entry(provider_name, raw):
 
 
 def _provider_raw(cred, decrypted):
-    """The provider config the push assembles for ``cred``, before the
-    contract reads it. ``decrypted`` is the row's decrypted credentials."""
-    saved = _normalize_provider_credentials(cred.provider_name, decrypted)
-    return {
+    """``(raw, unsupported)``: the provider config the push assembles for
+    ``cred``, before the contract reads it, and the credential names it has
+    no field for (``_normalize_provider_credentials``). ``decrypted`` is the
+    row's decrypted credentials."""
+    saved, unsupported = _normalize_provider_credentials(cred.provider_name, decrypted)
+    raw = {
         **_normalize_provider_extra_config(cred.provider_name, cred.extra_config),
         **_extra_config_secret_fallback(cred.provider_name, cred.extra_config, saved),
         **saved,
@@ -698,6 +715,7 @@ def _provider_raw(cred, decrypted):
         "max_concurrent": cred.max_concurrent,
         "conn_pool_size": cred.conn_pool_size,
     }
+    return raw, unsupported
 
 
 PROVIDER_LEFT_OUT_ERROR = (
@@ -714,20 +732,28 @@ def provider_row_error(cred):
     The row is assembled and checked as the push does it. Only an active,
     undeleted row is checked, so a row saved before these checks can still be
     turned off or removed. One whose credentials cannot be decrypted is not
-    checked here: the push skips it, and a new key replaces it.
+    checked here: the push skips it, and a new key replaces it. Nor is a
+    credential name the gateway has no field for (``_provider_raw``'s
+    ``unsupported``): the push leaves such a row out, but a write to it is
+    kept, so its other settings can still be changed.
     """
     from integrations.services.credentials import CredentialManager
 
     if not cred.is_active or cred.deleted:
         return None
     try:
-        decrypted = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-    except Exception:
+        # Typed as stored: the blob is JSON, which need not be an object.
+        decrypted: object = CredentialManager.decrypt(bytes(cred.encrypted_credentials))
+    except (TypeError, ValueError):
+        # What decrypt raises for a missing or wrong key, a token it cannot
+        # read, or text that is not JSON (ValueError covers InvalidToken as
+        # decrypt raises it, binascii and JSON decode errors).
         return None
     if not isinstance(decrypted, dict):
         return None
+    raw, _unsupported = _provider_raw(cred, decrypted)
     try:
-        _provider_entry(cred.provider_name, _provider_raw(cred, decrypted))
+        _provider_entry(cred.provider_name, raw)
     except ProviderConfigRefused as e:
         return PROVIDER_LEFT_OUT_ERROR.format(
             fields=", ".join(e.fields) or "its config"
@@ -757,8 +783,19 @@ def _assemble_providers(org_id):
             )
             continue
 
+        raw, unsupported = _provider_raw(cred, decrypted)
+        if unsupported:
+            # A credential name the gateway has no field for (api_secret, or
+            # another spelling of a key) may hold the row's only key, so the
+            # row is not sent without it. Its names only, never the values.
+            logger.warning(
+                "provider_credential_fields_unsupported",
+                org_id=str(org_id),
+                provider=cred.provider_name,
+                fields=unsupported,
+            )
+            continue
         try:
-            raw = _provider_raw(cred, decrypted)
             providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
         except ProviderConfigRefused as e:
             # One row the contract refuses (one saved before its values were
@@ -1357,7 +1394,7 @@ def _undecodable_paths(body):
     "out_of_range": a value typed as any JSON value decodes as float64 in
     the gateway, the same bound key-policy configs are held to.
     """
-    found = {"unencodable": [], "out_of_range": []}
+    found: dict[str, list[str]] = {"unencodable": [], "out_of_range": []}
     pending = [(body, "")]
     while pending:
         item, path = pending.pop()
@@ -1421,7 +1458,7 @@ def _int64_paths(annotation, value, path, found):
 def _unsendable_error(body):
     """``OrgPayloadUnbuildable`` for a value the gateway cannot decode, or None."""
     found = _undecodable_paths(body)
-    int64 = set()
+    int64: set[str] = set()
     if isinstance(body, dict):
         _int64_paths(GatewayOrgConfig, body, "", int64)
     found["out_of_range"].extend(sorted(int64 - set(found["out_of_range"])))
@@ -1651,7 +1688,7 @@ def remember_last_bulk_unbuilt(org_ids):
     """Record the org ids a bulk sync left out, replacing the last record."""
     try:
         cache.set(_LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
         logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
 
 
@@ -1659,7 +1696,7 @@ def org_left_out_of_last_bulk(org_id):
     """Whether the last bulk sync left ``org_id`` out. False when unknown."""
     try:
         return str(org_id) in (cache.get(_LAST_BULK_UNBUILT_KEY) or ())
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
         logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
         return False
 
@@ -1683,9 +1720,14 @@ def measure_org_payload(org_id):
                 config = AgentccOrgConfig(organization_id=org_id)
             body = _build_payload(str(org_id), config)
         return len(rendered_org_payload(body, max_bytes=None)), None
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - documented never to raise
         reason = unbuilt_reason(e)
-        logger.info("org_payload_measure_failed", org_id=str(org_id), reason=reason)
+        logger.info(
+            "org_payload_measure_failed",
+            org_id=str(org_id),
+            reason=reason,
+            **error_log_fields(e),
+        )
         return None, reason
 
 
@@ -1726,7 +1768,8 @@ def provider_write_error(org_id, before, cred=None, *, key_only=False):
     Call it inside the write's transaction, after the row is saved, with
     ``before`` measured (``measure_org_payload``) before it was. ``cred`` is
     the row written, if one is kept: the push would leave it out when the
-    gateway cannot read one of its values (``provider_row_error``). The
+    gateway cannot read one of its values (``provider_row_error``; a
+    credential name the gateway has no field for is not refused here). The
     organization's payload is then measured as the gateway would receive it,
     and a write that takes it over the per-org limit is refused
     (``provider_change_error``). The caller rolls the write back on a

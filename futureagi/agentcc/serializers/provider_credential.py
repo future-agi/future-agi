@@ -12,7 +12,6 @@ from django.core.validators import URLValidator
 from pydantic import ValidationError as ContractValidationError
 from rest_framework import serializers
 
-from integrations.services.credentials import CredentialManager
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.credential_manager import (
@@ -24,6 +23,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
+from integrations.services.credentials import CredentialManager
 
 # What a read shows in place of each saved credential value, and of a
 # secret-named extra_config value: the org-config placeholder, which carries
@@ -210,7 +210,9 @@ def saved_credentials(instance):
     """The decrypted saved credentials, or ``None`` if they cannot be read."""
     try:
         data = CredentialManager.decrypt(bytes(instance.encrypted_credentials))
-    except Exception:
+    except (TypeError, ValueError):
+        # What decrypt raises for a missing or wrong key, a token it cannot
+        # read, or text that is not JSON.
         return None
     return data if isinstance(data, dict) else None
 
@@ -803,10 +805,7 @@ def _gateway_api_path_prefix(instance, extra_config):
     """
     prefix = stated_api_path_prefix(extra_config)
     api_format = _normalized_api_format(instance.api_format)
-    if (
-        normalized_base_url(instance.base_url)
-        and api_format not in PATH_PREFIX_FORMATS
-    ):
+    if normalized_base_url(instance.base_url) and api_format not in PATH_PREFIX_FORMATS:
         return None
     if prefix is None and api_format == "systemone":
         return _system_one_default_prefix(instance.provider_name, instance.base_url)

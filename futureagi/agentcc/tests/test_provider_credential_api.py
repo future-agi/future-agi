@@ -1337,6 +1337,63 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         assert cred.models_list == ["model-b"]
         assert bytes(cred.encrypted_credentials) == saved
 
+    def test_a_models_edit_is_saved_on_a_row_holding_an_unsupported_credential(
+        self, secondary_org_context, secondary_org_client, push
+    ):
+        # A row saved before credential names were checked holds api_secret,
+        # which the gateway has no field for. The push leaves such a row out,
+        # but an edit of its other settings is still kept.
+        org_b, _ = secondary_org_context
+        cred = self._credential(
+            org_b,
+            encrypted_credentials=CredentialManager.encrypt(
+                {"api_key": self.SAVED_KEY, "api_secret": "synthetic-secret-0031"}
+            ),
+        )
+        saved = bytes(cred.encrypted_credentials)
+
+        response = self._patch(
+            secondary_org_client,
+            cred,
+            {"models_list": ["model-b"]},
+        )
+
+        assert response.status_code == 200, response.json()
+        push.assert_called_once()
+        cred.refresh_from_db()
+        assert cred.models_list == ["model-b"]
+        assert bytes(cred.encrypted_credentials) == saved
+
+    def test_the_push_leaves_out_a_row_holding_an_unsupported_credential(
+        self, secondary_org_context
+    ):
+        # api_secret may hold the row's only key, so the row is not sent
+        # without it: it is left out, logged by provider and field name only.
+        org_b, _ = secondary_org_context
+        self._credential(
+            org_b,
+            encrypted_credentials=CredentialManager.encrypt(
+                {"api_key": self.SAVED_KEY, "api_secret": "synthetic-secret-0032"}
+            ),
+        )
+        self._credential(org_b, provider_name="openai", display_name="OpenAI")
+
+        with patch("agentcc.services.config_push.logger") as push_logger:
+            providers = _assemble_providers(str(org_b.id))
+
+        assert set(providers) == {"openai"}
+        events = {
+            call.args[0]: call.kwargs for call in push_logger.warning.call_args_list
+        }
+        assert events["provider_credential_fields_unsupported"] == {
+            "org_id": str(org_b.id),
+            "provider": "custom",
+            "fields": ["api_secret"],
+        }
+        logged = str(push_logger.mock_calls)
+        for value in (self.SAVED_KEY, "synthetic-secret-0032"):
+            assert value not in logged
+
     @pytest.mark.parametrize(
         "base_url",
         [
@@ -1488,7 +1545,13 @@ class TestUpdateNeedsAKeyToChangeTheDestination:
         )
 
         assert response.status_code == 400, response.json()
-        assert "not the masked value" in str(response.json())
+        if masked == "__encrypted__":
+            # The placeholder this row's read shows: the credentials are the
+            # read sent back, which keeps the saved key and so cannot carry a
+            # move (test_a_read_sent_back_whole_keeps_the_saved_key).
+            assert "Re-enter the API key" in response.json()["message"]
+        else:
+            assert "not the masked value" in str(response.json())
         push.assert_not_called()
         self._assert_unchanged(cred, saved)
 
@@ -2337,9 +2400,7 @@ class TestProviderSecretsAndMaskedValues:
                 "credentials": {
                     **shown,
                     "aws_access_key_id": self.NEW_AWS_KEYS["aws_access_key_id"],
-                    "aws_secret_access_key": self.NEW_AWS_KEYS[
-                        "aws_secret_access_key"
-                    ],
+                    "aws_secret_access_key": self.NEW_AWS_KEYS["aws_secret_access_key"],
                 }
             },
         )
@@ -4111,12 +4172,13 @@ class TestEverySaveRouteChecksValuesAlike:
             content_type="application/json",
         )
 
-    def _assert_refused(self, response, number):
+    def _assert_refused(self, response, number, messages=("not finite",)):
         assert response.status_code == 400, response.content
         # 1e999 parses, and the save's own check names it. NaN is refused
         # sooner, by the JSON parser, which takes no constant.
         if number != "NaN":
-            assert "not finite" in response.content.decode()
+            body = response.content.decode()
+            assert any(message in body for message in messages), body
 
     @pytest.mark.parametrize("number", RAW_NOT_FINITE)
     def test_create_refuses_a_json_number_that_is_not_finite(
@@ -4166,7 +4228,11 @@ class TestEverySaveRouteChecksValuesAlike:
             secondary_org_client, "post", self.UPDATE_URL, self.RAW_UPDATE_BODY, number
         )
 
-        self._assert_refused(response, number)
+        # The route's request serializer reads each config value as JSON and
+        # refuses one that is not finite before the save's own check runs.
+        self._assert_refused(
+            response, number, ("not finite", "Value must be valid JSON.")
+        )
         pushes["gateway"].assert_not_called()
         cred.refresh_from_db()
         assert cred.extra_config == {}

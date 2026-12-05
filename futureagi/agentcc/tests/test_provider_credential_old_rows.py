@@ -305,8 +305,7 @@ def _dialog_save(name, shown):
     elif (
         # keptPathPrefix: any other format's saved prefix goes back as it
         # was, unless it is the default the config read shows for none.
-        normalized_api_path_prefix(shown["api_path_prefix"])
-        != DEFAULT_API_PATH_PREFIX
+        normalized_api_path_prefix(shown["api_path_prefix"]) != DEFAULT_API_PATH_PREFIX
     ):
         config["api_path_prefix"] = shown["api_path_prefix"]
     if name == "vertex":
@@ -619,9 +618,8 @@ def test_new_credentials_drop_the_old_secrets_the_push_reads(
         "no_stored_prefix",
         extra_config={**OLD_AWS_PAIR, "weight": 2},
     )
-    assert _push_entry_now(organization, name)["aws_access_key_id"] == (
-        OLD_AWS_PAIR["awsAccessKeyId"]
-    )
+    pushed_before = _push_entry_now(organization, name)
+    assert pushed_before["aws_access_key_id"] == OLD_AWS_PAIR["awsAccessKeyId"]
 
     response = save(auth_client, cred, {"api_key": NEW_KEY})
 

@@ -473,9 +473,7 @@ class TestTextThatIsNotValidUtf8:
             "credentials holds text that is not valid UTF-8, found at api_key."
         )
 
-    def test_rotate_refuses_it_and_keeps_the_saved_key(
-        self, auth_client, organization
-    ):
+    def test_rotate_refuses_it_and_keeps_the_saved_key(self, auth_client, organization):
         cred = _credential(organization)
 
         with patch(PUSH, return_value=True) as push:

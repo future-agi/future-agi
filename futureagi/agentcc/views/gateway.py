@@ -1130,7 +1130,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
             # Any other error's text can repeat a credential it was handed (a
             # contract validation error repeats its input), so neither the log
             # nor the response carries it.

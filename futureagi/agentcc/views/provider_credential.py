@@ -140,7 +140,9 @@ def _resolve_saved_secrets(instance, data, moves):
             (k, v) for k, v in saved_extra.items() if k in SECRET_FIELD_SPELLINGS
         )
     data = {**data, "extra_config": {**kept, **sent}}
-    if new_key or not migrated:
+    if new_key or not migrated or decrypted is None:
+        # No migration without readable credentials to merge it into: what
+        # the push reads from extra_config stays there (see above).
         return data, None
     return data, {**decrypted, **migrated}
 
@@ -168,7 +170,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             queryset = self.get_queryset()
             serializer = AgentccProviderCredentialSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
             # A read decrypts every row's credentials: no error text is kept.
             logger.warning("provider_credential_list_error", **error_log_fields(e))
             return self._gm.bad_request(
@@ -241,7 +243,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.create_response(data)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
             # Any error's text can repeat the credentials it was handed.
             logger.warning("provider_credential_create_error", **error_log_fields(e))
             return self._gm.bad_request(
@@ -489,7 +491,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if cred:
                 try:
                     decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except Exception as e:
+                except (TypeError, ValueError) as e:
+                    # What decrypt raises for a missing or wrong key, a token
+                    # it cannot read, or text that is not JSON.
                     logger.warning(
                         "provider_credential_decrypt_failed",
                         provider_name=provider_name,

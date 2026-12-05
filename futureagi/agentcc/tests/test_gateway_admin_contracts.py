@@ -498,13 +498,13 @@ def _provider_row(name, extra_config=None):
 @patch(
     "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
 )
-def test_assemble_providers_leaves_out_a_setting_stored_in_the_credentials(
+def test_assemble_providers_ignores_a_credentials_setting_and_still_pushes_the_row(
     mock_manager, mock_decrypt, setting
 ):
     # A setting in the encrypted credentials would override the row's own,
     # out of sight of every read and of the move check; a wrong-typed one
-    # would fail the whole push. The row is left out, as one with an unknown
-    # credential name is, and the other rows still push.
+    # would fail the whole push. It is ignored, with a log line naming the
+    # field only, and the row is still pushed with its own settings.
     mock_decrypt.side_effect = [
         {"api_key": "synthetic-key-0018", **setting},
         {"api_key": "synthetic-key-0019"},
@@ -517,7 +517,16 @@ def test_assemble_providers_leaves_out_a_setting_stored_in_the_credentials(
     with patch("agentcc.services.config_push.logger") as logger:
         providers = _assemble_providers("org-123")
 
-    assert set(providers) == {"openai"}
+    assert set(providers) == {"custom", "openai"}
+    assert providers["custom"]["api_key"] == "synthetic-key-0018"
+    assert providers["custom"]["base_url"] == "https://api.provider.example"
+    assert providers["custom"]["api_path_prefix"] == "/v1"
+    assert "weight" not in providers["custom"]
+    events = {call.args[0]: call.kwargs for call in logger.warning.call_args_list}
+    assert events["provider_credential_fields_ignored"] == {
+        "provider": "custom",
+        "fields": list(setting),
+    }
     assert "synthetic-key-0018" not in str(logger.mock_calls)
 
 

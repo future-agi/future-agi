@@ -93,7 +93,7 @@ class OrgConfigBulkView(APIView):
                     # over the per-org size limit, fails this org only, not
                     # the response for every org.
                     size = len(rendered_org_payload(payload)) + len(org_id) + 4
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - one org never fails the sync
                     _skip(org_id, cfg.version, e)
                     continue
                 built.append((size, org_id, cfg.version, payload))
