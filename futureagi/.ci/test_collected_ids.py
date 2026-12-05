@@ -137,6 +137,294 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.check(2, record, record[:1])[0], 1)
 
 
+def key(nodeid):
+    """collected_ids.node_key: the full sha256 of a test id."""
+    return hashlib.sha256(nodeid.encode()).hexdigest()
+
+
+def record_line(nodeid):
+    return f"{key(nodeid)[:24]} {nodeid}"
+
+
+PASSED = [["setup", "passed"], ["call", "passed"], ["teardown", "passed"]]
+
+
+class LegsCheckTest(unittest.TestCase):
+    """The collection job's verdict on the shards' artifact directories."""
+
+    TESTS = ["a.py::one", "a.py::two", "b.py::three", "c.py::four", "c.py::five"]
+    # main: a.py to shard 1, b.py to shard 2, c.py split by test (four in 1,
+    # everything else of it in its home, 2). metrics: whole files only.
+    PLAN = {
+        "schema": 1,
+        "suites": {
+            "main": {
+                "splits": 2,
+                "files": {"a.py": 1, "b.py": 2},
+                "split": {
+                    "c.py": {
+                        "home": 2,
+                        "legs": [1, 2],
+                        "items": {key("c.py::four")[:24]: 1},
+                    }
+                },
+            },
+            "metrics": {
+                "splits": 2,
+                "files": {"a.py": 2, "b.py": 1, "c.py": 1},
+                "split": {},
+            },
+        },
+    }
+    LAYOUT = {
+        ("main", 1): ["a.py::one", "a.py::two", "c.py::four"],
+        ("main", 2): ["b.py::three", "c.py::five"],
+        ("metrics", 1): ["b.py::three", "c.py::four", "c.py::five"],
+        ("metrics", 2): ["a.py::one", "a.py::two"],
+    }
+
+    def setUp(self):
+        self.temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.text = checker.shard_plan.serialize(self.PLAN)
+
+    def leg(
+        self,
+        run,
+        suite,
+        group,
+        collected,
+        *,
+        ran=None,
+        selection="files",
+        plan=None,
+        copy=None,
+        inventory=None,
+        exit_status="0\n",
+    ):
+        directory = run / f"collected-ids-{suite}-{group}"
+        directory.mkdir()
+        plan = self.text if plan is None else plan
+        (directory / "shard-plan.json").write_text(plan if copy is None else copy)
+        receipt = {"suite": suite, "group": group}
+        if selection is not None:
+            receipt["selection"] = selection
+        if selection == "files":
+            receipt["plan"] = hashlib.sha256(plan.encode()).hexdigest()
+        (directory / "receipt.json").write_text(json.dumps(receipt))
+        (directory / "collected-ids.txt").write_text(
+            "".join(record_line(test) + "\n" for test in collected)
+        )
+        (directory / "terminal.jsonl").write_text(
+            "".join(
+                json.dumps([key(test), test, PASSED]) + "\n"
+                for test in (collected if ran is None else ran)
+            )
+        )
+        if group == 1:
+            (directory / "inventory-ids.txt").write_text(
+                "".join(
+                    record_line(test) + "\n"
+                    for test in (self.TESTS if inventory is None else inventory)
+                )
+            )
+            (directory / "inventory-exit.txt").write_text(exit_status)
+        return directory
+
+    def check(self, layout=None, expected=None, **legs):
+        """legs: per "suite_group" keyword, what that shard's directory differs in."""
+        run = pathlib.Path(tempfile.mkdtemp(dir=self.temp))
+        layout = self.LAYOUT if layout is None else layout
+        directories = [
+            self.leg(run, suite, group, collected, **legs.get(f"{suite}_{group}", {}))
+            for (suite, group), collected in layout.items()
+        ]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = checker.main(
+                [
+                    "check",
+                    "--legs",
+                    str(len(directories) if expected is None else expected),
+                    *map(str, directories),
+                ]
+            )
+        return code, out.getvalue()
+
+    def assert_fails(self, result, *messages):
+        code, out = result
+        self.assertEqual(code, 1, out)
+        for message in messages:
+            self.assertIn(message, out)
+
+    def test_planned_shares_that_partition_each_suite_pass(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertIn(
+            "4 shards used shard plan "
+            + hashlib.sha256(self.text.encode()).hexdigest()[:12],
+            out,
+        )
+        self.assertIn("each suite's 5 collected tests were collected exactly once", out)
+
+    def test_a_test_in_a_shard_the_plan_does_not_give_it_fails_by_name(self):
+        layout = dict(self.LAYOUT)
+        layout["main", 2] = layout["main", 2] + ["a.py::one"]
+        self.assert_fails(
+            self.check(layout),
+            "main shard 2 collected a.py::one, which the plan gives shard 1",
+            "main: a.py::one was collected 1 more time(s)",
+            "::error title=Shards did not partition the suite::2 problems.",
+        )
+        # The split file's item belongs to its planned shard, not to the home.
+        layout = dict(self.LAYOUT)
+        layout["main", 1] = ["a.py::one", "a.py::two"]
+        layout["main", 2] = ["b.py::three", "c.py::four", "c.py::five"]
+        self.assert_fails(
+            self.check(layout),
+            "main shard 2 collected c.py::four, which the plan gives shard 1",
+        )
+
+    def test_a_test_no_shard_collected_fails_by_name(self):
+        layout = dict(self.LAYOUT)
+        layout["metrics", 1] = ["b.py::three", "c.py::five"]
+        self.assert_fails(self.check(layout), "metrics: no shard collected c.py::four")
+
+    def test_an_id_that_differs_between_processes_fails_on_both_sides(self):
+        inventory = self.TESTS + ["a.py::case[caec3f69]"]
+        layout = dict(self.LAYOUT)
+        layout["main", 1] = layout["main", 1] + ["a.py::case[5d96895e]"]
+        layout["metrics", 2] = layout["metrics", 2] + ["a.py::case[caec3f69]"]
+        self.assert_fails(
+            self.check(
+                layout,
+                main_1={"inventory": inventory},
+                metrics_1={"inventory": inventory},
+            ),
+            "main: no shard collected a.py::case[caec3f69]",
+            "main: a.py::case[5d96895e] was collected 1 more time(s)",
+            "a random value in a parametrize list",
+        )
+
+    def test_the_suites_unsharded_collections_must_hold_the_same_tests(self):
+        layout = dict(self.LAYOUT)
+        layout["metrics", 1] = ["b.py::three", "c.py::four"]
+        self.assert_fails(
+            self.check(layout, metrics_1={"inventory": self.TESTS[:-1]}),
+            "in 1 of 2 unsharded collections: c.py::five",
+        )
+
+    def test_a_shard_may_run_only_tests_it_collected(self):
+        self.assert_fails(
+            self.check(main_2={"ran": ["b.py::three", "a.py::one"]}),
+            "main shard 2 ran a.py::one, which it did not collect",
+        )
+
+    def test_a_failed_unsharded_collection_proves_nothing(self):
+        self.assert_fails(
+            self.check(main_1={"exit_status": "1\n"}),
+            "main: the unsharded collection failed",
+        )
+        self.assert_fails(
+            self.check(main_1={"inventory": []}, metrics_1={"inventory": []}),
+            "main: the unsharded collection holds no test",
+        )
+
+    def test_shards_that_chose_their_tests_differently_fail(self):
+        self.assert_fails(
+            self.check(main_2={"selection": "pytest-split"}),
+            "::error title=Shards chose their tests differently::3 of 4 shards",
+        )
+
+    def test_every_shard_used_the_one_plan_it_names(self):
+        other = checker.shard_plan.serialize(
+            {**self.PLAN, "suites": {"metrics": self.PLAN["suites"]["metrics"]}}
+        )
+        self.assert_fails(
+            self.check(main_2={"plan": other}),
+            "the shards used 2 different shard plans",
+        )
+        self.assert_fails(
+            self.check(main_2={"copy": other}),
+            "collected-ids-main-2: its shard plan does not match its receipt",
+        )
+        self.assert_fails(
+            self.check(main_2={"selection": "files", "plan": "{}"}),
+            "the shards used 2 different shard plans",
+        )
+
+    def test_every_planned_shard_has_a_record(self):
+        self.assert_fails(self.check(expected=5), "found 4 records for 5 shards")
+        layout = dict(self.LAYOUT)
+        del layout["metrics", 2]
+        self.assert_fails(
+            self.check(layout), "metrics: records for shards [1], the plan has 2"
+        )
+        self.assert_fails(
+            self.check(main_2={"selection": "sideways"}),
+            "unreadable shard receipt: unknown leg selection 'sideways'",
+        )
+
+    def test_without_the_plan_every_shard_holds_the_same_record(self):
+        # Receipts that name no selection come from shards that collected the
+        # whole suite: the original equal-records check, unchanged.
+        everything = dict.fromkeys(self.LAYOUT, self.TESTS)
+        whole = {f"{s}_{g}": {"selection": None} for s, g in self.LAYOUT}
+        code, out = self.check(everything, **whole)
+        self.assertEqual(code, 0, out)
+        self.assertIn("4 shards collected the same 5 tests in the same order", out)
+        uneven = dict(everything)
+        uneven["main", 2] = self.TESTS[:-1]
+        self.assert_fails(self.check(uneven, **whole), "in 3 of 4 shards: c.py::five")
+
+
+@unittest.skipUnless(plugin, "needs pytest")
+class UrlconfPreloadTest(unittest.TestCase):
+    def run_hook(self, collectonly=False, configured=True, modules=True):
+        calls = []
+
+        class Resolver:
+            @property
+            def url_patterns(self):
+                calls.append("resolve")
+                return []
+
+        stubs = {}
+        if modules:
+            conf = type(sys)("django.conf")
+            conf.settings = type("S", (), {"configured": configured})()
+            urls = type(sys)("django.urls")
+            urls.get_resolver = Resolver
+            context = type(sys)("tfc.middleware.workspace_context")
+            context.clear_workspace_context = lambda: calls.append("clear")
+            stubs = {
+                "django": type(sys)("django"),
+                "django.conf": conf,
+                "django.urls": urls,
+                "tfc": type(sys)("tfc"),
+                "tfc.middleware": type(sys)("tfc.middleware"),
+                "tfc.middleware.workspace_context": context,
+            }
+        else:
+            stubs = dict.fromkeys(
+                ["django", "django.conf", "django.urls", "tfc.middleware"]
+            )
+        option = type("O", (), {"collectonly": collectonly})()
+        session = type("Session", (), {"config": type("C", (), {"option": option})()})
+        with patch.dict(sys.modules, stubs):
+            plugin.pytest_collection_finish(session)
+        return calls
+
+    def test_clears_the_context_then_imports_the_urlconf(self):
+        self.assertEqual(self.run_hook(), ["clear", "resolve"])
+
+    def test_does_nothing_when_only_collecting(self):
+        self.assertEqual(self.run_hook(collectonly=True), [])
+
+    def test_does_nothing_without_django(self):
+        self.assertEqual(self.run_hook(modules=False), [])
+        self.assertEqual(self.run_hook(configured=False), [])
+
+
 @unittest.skipUnless(plugin, "the plugin needs pytest")
 class RecordTest(unittest.TestCase):
     def test_the_record_keeps_the_collection_order_and_tells_long_ids_apart(self):
@@ -1070,6 +1358,99 @@ class ProducerIdentityTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 checker.verify_run()
 
+    def test_planned_shards_share_the_plan_and_not_the_collection(self):
+        matrix = json.dumps(
+            {
+                "include": [
+                    {"suite": "main", "name": "pytest", "group": n} for n in (1, 2)
+                ]
+            }
+        )
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        env = {
+            "RUNNER_TEMP": temp,
+            "GITHUB_STEP_SUMMARY": str(pathlib.Path(temp) / "summary"),
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_RUN_ID": "100",
+            "GITHUB_REPOSITORY": "fixture/repo",
+            "GITHUB_SHA": "c" * 40,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "SHARDS": matrix,
+        }
+        receipts = [
+            {
+                "sha": env["GITHUB_SHA"],
+                "run": "100",
+                "suite": "main",
+                "group": n,
+                "attempt": 1,
+                "ee": "oss",
+                "db": "schema",
+                "durations": "0" * 64,
+                "temporal": "1" * 64,
+                "matrix": hashlib.sha256(matrix.encode()).hexdigest(),
+                "selection": "files",
+                "plan": "a" * 64,
+            }
+            for n in (1, 2)
+        ]
+        jobs = [
+            {
+                "name": f"pytest shard {n}",
+                "run_attempt": 1,
+                "conclusion": "success",
+                "started_at": f"2026-11-22T10:0{n}:00Z",
+                "completed_at": f"2026-11-22T10:1{n}:00Z",
+            }
+            for n in (1, 2)
+        ]
+        artifacts = [
+            {"name": f"collected-ids-main-{n}", "id": n, "digest": "sha256:fixture"}
+            for n in (1, 2)
+        ]
+        rows = [[str(n), f"test_{n}", PASSED] for n in (1, 2)]
+        inventory = [[str(n), f"test_{n}", "pass"] for n in (1, 2)]
+
+        def artifact(a, repo):
+            n = a["id"]
+            # Each planned shard collected its own share: different records.
+            return (
+                receipts[n - 1],
+                [rows[n - 1]],
+                f"share-{n}",
+                inventory if n == 1 else None,
+            )
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(
+                checker,
+                "pages",
+                side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
+            ),
+            patch.object(checker, "verify_artifact", side_effect=artifact),
+            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker, "read_runtime_skip_rules", return_value=[]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            checker.verify_run()
+            for cause, change in (
+                ("shards disagree", patch.dict(receipts[1], plan="b" * 64)),
+                ("shards disagree", patch.dict(receipts[1], selection="pytest-split")),
+                ("names no plan digest", patch.dict(receipts[1], plan="")),
+                ("unknown leg selection", patch.dict(receipts[1], selection="some")),
+            ):
+                with (
+                    self.subTest(cause=cause),
+                    change,
+                    self.assertRaisesRegex(ValueError, cause),
+                ):
+                    checker.verify_run()
+            # Exactly once still holds across the shares: a test in both fails.
+            rows[1][0], rows[1][1] = rows[0][0], rows[0][1]
+            with self.assertRaisesRegex(ValueError, "unexpected, repeated"):
+                checker.verify_run()
+
     def test_a_rerun_of_failed_jobs_qualifies_on_carried_over_receipts(self):
         # Attempt 2 re-ran shard 2 only. Shard 1 appears again as a copy (same
         # start and end, the new attempt number) and keeps its attempt 1 receipt.
@@ -1867,6 +2248,242 @@ class PluginProtocolTest(unittest.TestCase):
                 ]
                 self.assertEqual(nodes, [f"agentic_eval/test_probe.py::{selected}"])
 
+    def test_each_leg_collects_only_its_planned_files_and_the_shares_partition(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            imports = root / "imports"
+            imports.mkdir()
+            # Each module notes which process imported it: a file another leg
+            # owns must not even be imported (that is the time saved).
+            probe = (
+                "import os, pathlib\n"
+                "pathlib.Path(os.environ['IMPORTS'], __name__.rsplit('.', 1)[-1]"
+                " + '-' + os.environ['LEG']).touch()\n"
+            )
+            bodies = {
+                "test_a.py": "def test_one(): pass\ndef test_two(): pass\n",
+                "test_b.py": "def test_three(): pass\n",
+                "test_c.py": (
+                    "import pytest\n"
+                    "@pytest.mark.parametrize('n', [1, 2, 3])\n"
+                    "def test_four(n): pass\n"
+                ),
+                "sub/test_d.py": "def test_five(): pass\n",
+                "test_ignored.py": "def test_never(): pass\n",
+            }
+            for name, body in bodies.items():
+                (root / name).parent.mkdir(exist_ok=True)
+                (root / name).write_text(probe + body)
+            # pytest's own ignore rules still apply to a file the plan lists.
+            (root / "conftest.py").write_text('collect_ignore = ["test_ignored.py"]\n')
+            shard_plan = plugin.shard_plan
+            plan = {
+                "schema": 1,
+                "suites": {
+                    "main": {
+                        "splits": 2,
+                        "files": {"test_a.py": 1, "test_b.py": 2, "test_ignored.py": 1},
+                        "split": {
+                            "test_c.py": {
+                                "home": 1,
+                                "legs": [1, 2],
+                                "items": {key("test_c.py::test_four[2]")[:24]: 2},
+                            }
+                        },
+                    }
+                },
+            }
+            plan_path = root / "shard-plan.json"
+            plan_path.write_text(shard_plan.serialize(plan))
+            unlisted = shard_plan.fallback_leg("sub/test_d.py", 2)
+
+            def lines(path):
+                return path.read_text().splitlines()
+
+            full = root / "full.txt"
+            self.pytest_run(
+                root,
+                "--collect-only",
+                f"--ci-collected-ids={full}",
+                env={"IMPORTS": str(imports), "LEG": "full"},
+            )
+            self.assertEqual(
+                sorted(line.partition(" ")[2] for line in lines(full)),
+                [
+                    "sub/test_d.py::test_five",
+                    "test_a.py::test_one",
+                    "test_a.py::test_two",
+                    "test_b.py::test_three",
+                    "test_c.py::test_four[1]",
+                    "test_c.py::test_four[2]",
+                    "test_c.py::test_four[3]",
+                ],
+            )
+            run = root / "run"
+            directories = []
+            shares = {}
+            for group in (1, 2):
+                directory = run / f"collected-ids-main-{group}"
+                directory.mkdir(parents=True)
+                self.pytest_run(
+                    root,
+                    f"--ci-shard-plan={plan_path}",
+                    "--ci-shard-suite=main",
+                    f"--ci-shard-group={group}",
+                    "--ci-shard-splits=2",
+                    f"--ci-collected-ids={directory / 'collected-ids.txt'}",
+                    f"--ci-terminal-ids={directory / 'terminal.jsonl'}",
+                    env={"IMPORTS": str(imports), "LEG": str(group)},
+                )
+                shares[group] = [
+                    line.partition(" ")[2]
+                    for line in lines(directory / "collected-ids.txt")
+                ]
+                ran = [
+                    json.loads(line)[1] for line in lines(directory / "terminal.jsonl")
+                ]
+                self.assertEqual(sorted(ran), sorted(shares[group]))
+                shutil.copyfile(plan_path, directory / "shard-plan.json")
+                (directory / "receipt.json").write_text(
+                    json.dumps(
+                        {
+                            "suite": "main",
+                            "group": group,
+                            "selection": "files",
+                            "plan": hashlib.sha256(plan_path.read_bytes()).hexdigest(),
+                        }
+                    )
+                )
+                if group == 1:
+                    shutil.copyfile(full, directory / "inventory-ids.txt")
+                    (directory / "inventory-exit.txt").write_text("0\n")
+                directories.append(str(directory))
+            five = ["sub/test_d.py::test_five"]
+            self.assertEqual(
+                sorted(shares[1]),
+                sorted(
+                    [
+                        "test_a.py::test_one",
+                        "test_a.py::test_two",
+                        "test_c.py::test_four[1]",
+                        "test_c.py::test_four[3]",
+                    ]
+                    + (five if unlisted == 1 else [])
+                ),
+            )
+            self.assertEqual(
+                sorted(shares[2]),
+                sorted(
+                    ["test_b.py::test_three", "test_c.py::test_four[2]"]
+                    + (five if unlisted == 2 else [])
+                ),
+            )
+            self.assertEqual(
+                sorted(path.name for path in imports.iterdir()),
+                sorted(
+                    [
+                        "test_a-1",
+                        "test_a-full",
+                        "test_b-2",
+                        "test_b-full",
+                        "test_c-1",
+                        "test_c-2",
+                        "test_c-full",
+                        f"test_d-{unlisted}",
+                        "test_d-full",
+                    ]
+                ),
+            )
+            # The collection job's verdict on these real records.
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = checker.main(["check", "--legs", "2", *directories])
+            self.assertEqual(code, 0, out.getvalue())
+            self.assertIn("each suite's 7 collected tests", out.getvalue())
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("pytest_split"), "needs the shard pytest-split"
+    )
+    def test_a_planned_leg_still_stores_durations_on_dev_pushes(self):
+        # Dev pushes pass --store-durations whichever way a leg chose its
+        # tests; pytest-split must write the times without --splits.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_a.py").write_text("def test_one(): pass\n")
+            (root / "test_b.py").write_text("def test_two(): pass\n")
+            plan_path = root / "shard-plan.json"
+            plan_path.write_text(
+                plugin.shard_plan.serialize(
+                    {
+                        "schema": 1,
+                        "suites": {
+                            "main": {
+                                "splits": 2,
+                                "files": {"test_a.py": 1, "test_b.py": 2},
+                                "split": {},
+                            }
+                        },
+                    }
+                )
+            )
+            durations = root / ".test_durations"
+            durations.write_text('{"test_b.py::test_two": 4.0}\n')
+            self.pytest_run(
+                root,
+                "-p",
+                "pytest_split.plugin",
+                f"--ci-shard-plan={plan_path}",
+                "--ci-shard-suite=main",
+                "--ci-shard-group=1",
+                "--ci-shard-splits=2",
+                f"--durations-path={durations}",
+                "--store-durations",
+                timeout=60,
+            )
+            stored = json.loads(durations.read_text())
+            self.assertEqual(
+                set(stored), {"test_a.py::test_one", "test_b.py::test_two"}
+            )
+            self.assertEqual(stored["test_b.py::test_two"], 4.0)
+
+    def test_a_shard_plan_that_does_not_fit_the_leg_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_a.py").write_text("def test_one(): pass\n")
+            plan_path = root / "shard-plan.json"
+            plan_path.write_text(
+                plugin.shard_plan.serialize(
+                    {
+                        "schema": 1,
+                        "suites": {"main": {"splits": 2, "files": {}, "split": {}}},
+                    }
+                )
+            )
+            leg = [
+                f"--ci-shard-plan={plan_path}",
+                "--ci-shard-suite=main",
+                "--ci-shard-group=1",
+                "--ci-shard-splits=2",
+            ]
+            for args, message in (
+                (leg[:1], "go together"),
+                (leg[:3] + ["--ci-shard-splits=3"], "2 legs for main, the matrix 3"),
+                (leg[:2] + ["--ci-shard-group=3"] + leg[3:], "is not 1..2"),
+                (
+                    leg[:1] + ["--ci-shard-suite=metrics"] + leg[2:],
+                    "no suite 'metrics'",
+                ),
+            ):
+                with self.subTest(message=message):
+                    result = self.pytest_run(root, *args, check=False, timeout=60)
+                    self.assertEqual(
+                        result.returncode, 4, result.stdout + result.stderr
+                    )
+                    self.assertIn(message, result.stdout + result.stderr)
+            plan_path.write_text('{"schema": 1, "suites": {"main": {"splits": 0}}}')
+            result = self.pytest_run(root, *leg, check=False, timeout=60)
+            self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+
     def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -2202,6 +2819,242 @@ class WorkflowTest(unittest.TestCase):
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
         )
+        # Shard 1 records the unsharded collection the planned shares must
+        # partition, and every shard says how it chose its tests.
+        self.assertIn(
+            '--ci-collected-ids="$RUNNER_TEMP/shard-receipt/inventory-ids.txt"',
+            inventory,
+        )
+        self.assertIn('--arg selection "$selection" --arg plan "$plan_sha"', shard)
+        self.assertIn('cp "$plan" "$RUNNER_TEMP/shard-receipt/shard-plan.json"', shard)
+
+    @staticmethod
+    def selection_script():
+        """Run shard's choice between the shard plan and the whole suite."""
+        shard = WORKFLOW.split("      - name: Run shard\n", 1)[1]
+        start = '          plan="$RUNNER_TEMP/shard-plan/shard-plan.json"\n'
+        body = shard.split(start, 1)[1].split("          jq -nc ", 1)[0]
+        return textwrap.dedent(start + body)
+
+    def test_each_shard_collects_its_planned_files_or_the_whole_suite(self):
+        shard = WORKFLOW.split("      - name: Run shard\n", 1)[1].split(
+            "      - name:", 1
+        )[0]
+        self.assertIn('            "${select[@]}" \\\n', shard)
+        self.assertIn("SHARD_PLAN_SHA256: ${{ needs.plan.outputs.shard_plan }}", shard)
+        self.assertNotIn("--splitting-algorithm least_duration \\\n", shard)
+        test = WORKFLOW.split("  test:\n", 1)[1].split("\n  saml-multiworker:", 1)[0]
+        fetch = test.split("      - name: Fetch this run's shard plan\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("if: needs.plan.outputs.shard_plan != ''", fetch)
+        self.assertIn("name: shard-plan", fetch)
+        self.assertIn("path: ${{ runner.temp }}/shard-plan", fetch)
+        # A published plan the leg does not have fails the leg before any
+        # test, never silently: a leg alone on pytest-split could never pass
+        # the collection check, and a re-run of the failed leg can.
+        self.assertNotIn("continue-on-error", fetch)
+        require = test.split("      - name: Require this run's shard plan\n", 1)[
+            1
+        ].split("\n      - ", 1)[0]
+        self.assertIn("if: needs.plan.outputs.shard_plan != ''", require)
+        self.assertNotIn("continue-on-error", require)
+        self.assertIn(
+            "SHARD_PLAN_SHA256: ${{ needs.plan.outputs.shard_plan }}", require
+        )
+        self.assertIn('echo "::error title=Shard plan::', require)
+        self.assertIn("exit 1", require)
+        order = [
+            test.index("- name: Fetch this run's shard plan\n"),
+            test.index("- name: Require this run's shard plan\n"),
+            test.index("- name: Collect the eligible inventory without sharding\n"),
+            test.index("- name: Run shard\n"),
+        ]
+        self.assertEqual(order, sorted(order))
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_the_require_step_fails_without_the_published_plan(self):
+        test = WORKFLOW.split("  test:\n", 1)[1].split("\n  saml-multiworker:", 1)[0]
+        require = test.split("      - name: Require this run's shard plan\n", 1)[
+            1
+        ].split("\n      - ", 1)[0]
+        script = textwrap.dedent(require.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temp:
+            plans = pathlib.Path(temp) / "shard-plan"
+            plans.mkdir()
+            plan = plans / "shard-plan.json"
+            plan.write_text('{"schema":1}\n')
+            digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+
+            def run(sha):
+                return subprocess.run(
+                    ["bash", "-e", "-c", script],
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "RUNNER_TEMP": temp,
+                        "SHARD_PLAN_SHA256": sha,
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+
+            self.assertEqual(run(digest).returncode, 0)
+            for sha in ("0" * 64, digest[:63]):
+                with self.subTest(sha=sha):
+                    result = run(sha)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("::error title=Shard plan::", result.stdout)
+            plan.unlink()
+            result = run(digest)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("::error title=Shard plan::", result.stdout)
+
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_no_published_plan_falls_back_and_a_missing_one_fails_the_leg(self):
+        script = self.selection_script() + (
+            'printf "%s\\n" "$selection" "$plan_sha" "${select[@]}"\n'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            plans = pathlib.Path(temp) / "shard-plan"
+            plans.mkdir()
+            (pathlib.Path(temp) / "shard-receipt").mkdir()
+            plan = plans / "shard-plan.json"
+            plan.write_text('{"schema":1}\n')
+            digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+            whole = [
+                "pytest-split",
+                "",
+                "--splits",
+                "20",
+                "--group",
+                "3",
+                "--splitting-algorithm",
+                "least_duration",
+            ]
+
+            def run(sha, present=True):
+                if not present:
+                    plan.unlink(missing_ok=True)
+                return subprocess.run(
+                    ["bash", "-c", "set -euo pipefail\n" + script],
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "RUNNER_TEMP": temp,
+                        "SHARD_PLAN_SHA256": sha,
+                        "SUITE": "metrics",
+                        "GROUP": "3",
+                        "SUITE_SPLITS": "20",
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+
+            def chosen(sha, present=True):
+                result = run(sha, present)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout.splitlines()
+
+            self.assertEqual(
+                chosen(digest),
+                [
+                    "files",
+                    digest,
+                    f"--ci-shard-plan={plan}",
+                    "--ci-shard-suite=metrics",
+                    "--ci-shard-group=3",
+                    "--ci-shard-splits=20",
+                ],
+            )
+            # The leg's artifact carries the plan it used.
+            self.assertEqual(
+                (pathlib.Path(temp) / "shard-receipt/shard-plan.json").read_bytes(),
+                plan.read_bytes(),
+            )
+            # The plan job published no plan: every leg falls back alike. Said,
+            # then the original selection: pytest-split's group.
+            lines = chosen("", True)
+            self.assertTrue(lines[0].startswith("::warning title=Shard plan::"), lines)
+            self.assertEqual(lines[-8:], whole)
+            # A published plan this leg lacks or holds altered fails the leg
+            # before pytest: alone on pytest-split it could never pass the
+            # collection check, and a re-run of this leg can.
+            for sha, present in (
+                ("0" * 64, True),
+                (digest[:63], True),
+                (digest + "\n", True),
+                (digest, False),
+            ):
+                with self.subTest(sha=sha, present=present):
+                    result = run(sha, present)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertTrue(
+                        result.stdout.startswith("::error title=Shard plan::"),
+                        result.stdout,
+                    )
+                    self.assertNotIn("--splits", result.stdout)
+                    self.assertNotIn("--ci-shard-plan", result.stdout)
+
+    def test_the_plan_job_publishes_one_plan_from_the_floored_timings(self):
+        plan = WORKFLOW.split("  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        self.assertIn(
+            "      shard_plan: ${{ steps.shard-plan.outputs.sha256 }}\n", plan
+        )
+        step = plan.split(
+            "      - name: Assign each leg its test files from the pinned timings\n", 1
+        )[1].split("\n      - ", 1)[0]
+        self.assertIn("SHARDS: ${{ needs.changes.outputs.shards }}", step)
+        # A planner failure leaves no digest: the legs collect the whole suite.
+        self.assertIn(
+            'if python3 -I futureagi/.ci/shard_plan.py plan futureagi "$SHARDS"'
+            ' futureagi/.test_durations "$out"; then',
+            step,
+        )
+        self.assertLess(
+            plan.index("duration_floors.py apply"),
+            plan.index("shard_plan.py plan"),
+        )
+        upload = plan.split("      - name: Publish the shard plan\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("if: steps.shard-plan.outputs.sha256 != ''", upload)
+        self.assertIn("name: shard-plan", upload)
+        # Kept as long as the legs' copies in collected-ids-* (3 days).
+        self.assertIn("retention-days: 3\n", upload)
+        self.assertEqual(WORKFLOW.count("shard_plan.py plan"), 1)
+
+    def test_a_forced_planner_failure_publishes_no_plan(self):
+        # Run the plan step's own script with a planner that always fails: it
+        # must warn, exit 0 and leave no sha256 output, so no plan is published
+        # and every leg takes the whole-suite path checked above.
+        plan = WORKFLOW.split("  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        step = plan.split(
+            "      - name: Assign each leg its test files from the pinned timings\n", 1
+        )[1].split("\n      - ", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temp:
+            temp = pathlib.Path(temp)
+            fake = temp / "bin"
+            fake.mkdir()
+            (fake / "python3").write_text(
+                "#!/bin/sh\necho planner failed >&2\nexit 1\n"
+            )
+            (fake / "python3").chmod(0o755)
+            output = temp / "github_output"
+            output.write_text("")
+            result = subprocess.run(
+                ["bash", "-eo", "pipefail", "-c", script],
+                env={
+                    "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+                    "RUNNER_TEMP": str(temp),
+                    "GITHUB_OUTPUT": str(output),
+                    "SHARDS": "{}",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("::warning title=Shard plan::", result.stdout)
+            self.assertNotIn("sha256=", output.read_text())
 
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
@@ -2211,6 +3064,13 @@ class WorkflowTest(unittest.TestCase):
             "    if: ${{ !cancelled() && needs.test.result != 'skipped' }}\n", job
         )
         self.assertIn('"$RUNNER_TEMP"/collected/*/collected-ids.txt', job)
+        compare = job.split(
+            "      - name: Compare the shards' collection records\n", 1
+        )[1].split("\n      - ", 1)[0]
+        self.assertIn("futureagi/.ci/check_collected_ids.py --legs ", compare)
+        self.assertTrue(
+            compare.rstrip().endswith('"$RUNNER_TEMP"/collected/*/'), compare
+        )
         strict = job.split("  terminal-parity:\n", 1)[1]
         self.assertIn("check_collected_ids.py --terminal", strict)
         self.assertIn(

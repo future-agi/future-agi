@@ -10,14 +10,22 @@ collection order, and check_collected_ids.py fails the run when two records
 differ.
 
     PYTHONPATH=.ci pytest -p collected_ids --ci-collected-ids=ids.txt ...
+
+With --ci-shard-plan (shard_plan.py), a leg collects only the test files the
+run's plan gives it, keeps only its own tests of a file the plan splits by
+test, and records that share instead; check_collected_ids.py --legs then
+proves that the shares partition the unsharded collection.
 """
 
 import faulthandler
+import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
@@ -26,6 +34,20 @@ from _pytest.mark.expression import Expression
 from _pytest.mark.structures import normalize_mark_list
 from _pytest.skipping import evaluate_skip_marks, evaluate_xfail_marks
 from pytest import SubtestReport
+
+
+def _sibling(name):
+    # Loaded by path: this plugin is imported by name under PYTHONPATH=.ci and
+    # by path in its self-tests, and neither puts .ci on sys.path for certain.
+    spec = importlib.util.spec_from_file_location(
+        f"_ci_{name}", Path(__file__).with_name(f"{name}.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+shard_plan = _sibling("shard_plan")
 
 # A few generated parameter ids are hundreds of kilobytes long. The digest
 # covers the whole id; the text is for the person who reads a difference.
@@ -58,9 +80,39 @@ def pytest_addoption(parser):
     # JSON object of test id -> seconds for the few tests known to run longer.
     parser.addoption("--ci-test-timeout-overrides", metavar="PATH")
     parser.addoption("--ci-hang-dump", metavar="PATH")
+    # This leg's share of the run's shard plan (ShardSelection). All four or none.
+    parser.addoption("--ci-shard-plan", metavar="PATH")
+    parser.addoption("--ci-shard-suite", metavar="SUITE")
+    parser.addoption("--ci-shard-group", type=int, metavar="N")
+    parser.addoption("--ci-shard-splits", type=int, metavar="N")
 
 
 def pytest_configure(config):
+    shard = [
+        config.getoption(name)
+        for name in (
+            "--ci-shard-plan",
+            "--ci-shard-suite",
+            "--ci-shard-group",
+            "--ci-shard-splits",
+        )
+    ]
+    if any(value is not None for value in shard):
+        if any(value is None for value in shard):
+            raise pytest.UsageError(
+                "--ci-shard-plan, --ci-shard-suite, --ci-shard-group and"
+                " --ci-shard-splits go together"
+            )
+        path, suite, group, splits = shard
+        try:
+            entry = shard_plan.suite_plan(shard_plan.load(path), suite, splits)
+        except (OSError, ValueError) as exc:
+            raise pytest.UsageError(f"{path}: {exc}") from None
+        if not 1 <= group <= splits:
+            raise pytest.UsageError(f"--ci-shard-group {group} is not 1..{splits}")
+        config.pluginmanager.register(
+            ShardSelection(config, entry, group), "ci-shard-selection"
+        )
     if (timeout := config.getoption("--ci-test-timeout")) is not None:
         config.pluginmanager.register(
             HangWatchdog(
@@ -81,9 +133,79 @@ def pytest_configure(config):
         )
 
 
+class ShardSelection:
+    """Collects only the test files the run's shard plan gives this leg.
+
+    pytest asks pytest_ignore_collect about every directory and file it walks.
+    This answers only for test files (python_files) and only "ignore" or "no
+    opinion", so pytest's own rules (norecursedirs, --ignore, collect_ignore,
+    the conftest hooks) still apply to every file this leg keeps: it collects
+    exactly the files a full collection would, minus the other legs' files.
+    Directories are walked as before, so the same conftest files load.
+    """
+
+    def __init__(self, config, entry, group):
+        self.root = Path(config.rootpath)
+        self.patterns = config.getini("python_files")
+        self.entry = entry
+        self.group = group
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_ignore_collect(self, collection_path):
+        if not any(fnmatch.fnmatch(collection_path.name, p) for p in self.patterns):
+            return None
+        try:
+            path = Path(collection_path).relative_to(self.root).as_posix()
+        except ValueError:
+            return None
+        if collection_path.is_dir():
+            return None
+        return None if shard_plan.collects(self.entry, path, self.group) else True
+
+    def split(self, items):
+        """(this leg's items, the others): a file split by test keeps only the
+        tests the plan gives this leg."""
+        kept, dropped = [], []
+        for item in items:
+            path = shard_plan.file_of(item.nodeid)
+            owner = shard_plan.leg_of(self.entry, path, node_key(item.nodeid)[:24])
+            (kept if owner == self.group else dropped).append(item)
+        return kept, dropped
+
+
+def pytest_collection_finish(session):
+    """Import the URLconf once, with no workspace bound, before any test runs.
+
+    A leg that collects only its own files may import the view modules on its
+    first request, while a test has a workspace bound (test settings leave out
+    the middleware that clears it). Class-level querysets built then stay
+    filtered to that workspace for the whole process. Collecting the whole
+    suite used to import them early by accident; this does it on purpose.
+    """
+    if session.config.option.collectonly:
+        return
+    try:
+        from django.conf import settings
+        from django.urls import get_resolver
+
+        from tfc.middleware.workspace_context import clear_workspace_context
+    except ImportError:
+        return
+    if not settings.configured:
+        return
+    clear_workspace_context()
+    _ = get_resolver().url_patterns
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     # tryfirst: before -m and pytest-split deselect anything.
+    selection = config.pluginmanager.get_plugin("ci-shard-selection")
+    if selection is not None:
+        kept, dropped = selection.split(items)
+        if dropped:
+            items[:] = kept
+            config.hook.pytest_deselected(items=dropped)
     path = config.getoption("--ci-collected-ids")
     if path:
         record(
