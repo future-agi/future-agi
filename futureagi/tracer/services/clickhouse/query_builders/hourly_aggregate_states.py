@@ -241,8 +241,7 @@ def _whole_hours_predicate(hour_key: str, start_param: str, end_param: str) -> s
 
     _, _, aligned_start, aligned_end = _window_bounds(start_param, end_param)
     return (
-        f"{hour_key} >= {aligned_start}\n"
-        f"              AND {hour_key} < {aligned_end}"
+        f"{hour_key} >= {aligned_start}\n              AND {hour_key} < {aligned_end}"
     )
 
 

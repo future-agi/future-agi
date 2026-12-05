@@ -1838,9 +1838,7 @@ def _read_dashboard_rollup_fast_path(
                 # Same window split as the span states: whole hours from the
                 # rollup, partial edge hours from raw root spans, so both
                 # sources of one widget cover the same [start, end).
-                from_clause = trace_count_state_source(
-                    "project_id IN %(project_ids)s"
-                )
+                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
                 query = (
                     f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
                     f"       {select_values}\n"

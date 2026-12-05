@@ -382,9 +382,9 @@ def test_hourly_source_counts_exactly_the_rows_in_the_window(ch_client, window_n
     def _hours(counts):
         # The driver may hand back naive datetimes for a UTC column.
         return {
-            (key.replace(tzinfo=UTC) if key.tzinfo is None else key.astimezone(UTC)): int(
-                value
-            )
+            (
+                key.replace(tzinfo=UTC) if key.tzinfo is None else key.astimezone(UTC)
+            ): int(value)
             for key, value in counts.items()
         }
 
@@ -512,8 +512,7 @@ class _LiveAnalyticsWithTraceCounts(_LiveAnalytics):
 
     def _forces_projection(self, query):
         return (
-            super()._forces_projection(query)
-            and "FROM trace_count_rollup" not in query
+            super()._forces_projection(query) and "FROM trace_count_rollup" not in query
         )
 
     def execute_ch_query(self, query, params, *, timeout_ms, settings):
