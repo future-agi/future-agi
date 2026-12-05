@@ -357,6 +357,18 @@ class TestFailedSignupsDoNotCount:
         assert cache.get(_domain_key("gmail.com")) == 0
         assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
 
+    def test_full_width_free_mail_address_is_rejected(self, db, api_client):
+        """A compatibility spelling of a free provider is that provider: it is
+        refused where a work address is required, and gets no domain slot."""
+        email = "someone@\N{FULLWIDTH LATIN SMALL LETTER G}mail.com"
+        with patch.dict(os.environ, {"ALLOW_ANY_EMAIL": "false"}):
+            response = _signup(api_client, email)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["result"]["error_code"] == "SIGNUP_VALIDATION_FAILED"
+        assert cache.get(_ip_key()) == 0
+        assert cache.get(_domain_key("gmail.com")) == 0
+
     def test_unexpected_error(self, db, api_client):
         with patch(
             "accounts.views.signup.first_signup", side_effect=RuntimeError("boom")
