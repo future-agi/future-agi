@@ -31,6 +31,11 @@ on:
       - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
+      # The merge-group supersede pins (scripts/merge-group-supersede.test.mjs) read these too.
+      - ".github/workflows/python-types.yml"
+      - ".github/workflows/images-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
+      - ".github/workflows/skills-e2e-journeys.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
@@ -69,6 +74,11 @@ on:
       - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
+      # The merge-group supersede pins (scripts/merge-group-supersede.test.mjs) read these too.
+      - ".github/workflows/python-types.yml"
+      - ".github/workflows/images-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
+      - ".github/workflows/skills-e2e-journeys.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"

@@ -3,15 +3,30 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
 
-// A merge group the queue rebuilds keeps its queue ref (gh-readonly-queue/...)
-// but gets a new commit. Where a workflow's concurrency group is the ref, the
-// new commit's run must supersede the stale one instead of queueing behind it,
-// so cancel-in-progress adds merge_group, and only merge_group, to the pull
-// request rule. Workflows keyed per commit or per run never cancel a merge group.
+// A pull request that re-enters the merge queue on the same base keeps its queue
+// ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new commit. Where
+// a workflow's concurrency group is that ref, the new commit's first run must
+// supersede the stale run instead of queueing behind it, so cancel-in-progress
+// adds a first-attempt merge_group term to the pull request rule. A manual re-run
+// (attempt 2+) never cancels, so it cannot drop the live entry's check.
+// Every other merge-group workflow is classified below and never gains it.
 const dir = new URL('../../.github/workflows/', import.meta.url);
 const flat = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const SUPERSEDE = "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}";
+const SUPERSEDE =
+  "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}";
 const BY_REF = ['backend-ci.yml', 'e2e-ci.yml', 'images-ci.yml', 'model-serving-ci.yml', 'update-ci.yml'];
+// Already cancel on their ref-keyed group.
+const CANCEL_ALWAYS = ['python-lint.yml', 'python-types.yml'];
+// Key merge groups per commit or per run, so a re-entered group never waits:
+// the exact fragment of the group expression that a merge group resolves to.
+const PER_COMMIT_OR_RUN = {
+  'api-contracts.yml': "format('run-{0}', github.run_id)",
+  'fi-collector-ci.yml': 'github.event.merge_group.head_sha',
+  'frontend-develop.yml': 'github.event.merge_group.head_sha',
+};
+// No concurrency of their own: backend-queue-ci.yml calls backend-ci.yml, whose
+// group applies; skills-e2e-journeys.yml is called by e2e-ci.yml, inside its group.
+const NO_CONCURRENCY = ['backend-queue-ci.yml', 'skills-e2e-journeys.yml'];
 
 const workflows = Object.fromEntries(
   readdirSync(dir)
@@ -27,7 +42,7 @@ const inMergeGroups = (name) =>
     .filter((w) => triggers(w).includes('merge_group'))
     .some((w) => Object.values(w.jobs ?? {}).some((job) => job.uses === `./.github/workflows/${name}`));
 
-test('workflows keyed on the queue ref let a rebuilt merge group supersede its stale run', () => {
+test('workflows keyed on the queue ref let a re-entered group supersede its stale run', () => {
   for (const name of BY_REF) {
     const { concurrency } = workflows[name];
     assert.ok(inMergeGroups(name), `${name} no longer runs in merge groups`);
@@ -36,15 +51,23 @@ test('workflows keyed on the queue ref let a rebuilt merge group supersede its s
   }
 });
 
-test('the merge_group cancel appears only where the group is the queue ref', () => {
-  for (const [name, workflow] of Object.entries(workflows)) {
-    if (!inMergeGroups(name) || BY_REF.includes(name)) continue;
-    const cancel = flat(workflow.concurrency?.['cancel-in-progress']);
-    // true (python-lint, python-types) already cancels on its ref-keyed group.
-    if (cancel === 'true') continue;
-    assert.ok(!cancel.includes('merge_group'), `${name}: ${cancel}`);
-    // Not keyed on the ref for a merge group, so a rebuilt group never waits on a stale run.
-    const group = flat(workflow.concurrency?.group);
-    assert.ok(!group || /merge_group\.head_sha|run_id/.test(group), `${name}: ${group}`);
+test('every merge-group workflow is classified, and only the ref-keyed ones cancel merge groups', () => {
+  const classified = [...BY_REF, ...CANCEL_ALWAYS, ...Object.keys(PER_COMMIT_OR_RUN), ...NO_CONCURRENCY];
+  const inQueue = Object.keys(workflows).filter(inMergeGroups).sort();
+  assert.deepEqual(inQueue, [...classified].sort(), 'classify each merge-group workflow here');
+  for (const name of CANCEL_ALWAYS) assert.equal(workflows[name].concurrency['cancel-in-progress'], true, name);
+  for (const [name, fragment] of Object.entries(PER_COMMIT_OR_RUN)) {
+    const { concurrency } = workflows[name];
+    assert.ok(flat(concurrency.group).includes(fragment), `${name}: ${flat(concurrency.group)}`);
+    assert.ok(!flat(concurrency['cancel-in-progress']).includes('merge_group'), name);
+  }
+  for (const name of NO_CONCURRENCY) assert.equal(workflows[name].concurrency, undefined, name);
+});
+
+test('a change to any pinned workflow starts these self-tests', () => {
+  const harness = workflows['e2e-harness-selftest.yml'];
+  const pinned = [...BY_REF, ...CANCEL_ALWAYS, ...Object.keys(PER_COMMIT_OR_RUN), ...NO_CONCURRENCY];
+  for (const { paths } of [harness.on.pull_request, harness.on.push]) {
+    for (const name of pinned) assert.ok(paths.includes(`.github/workflows/${name}`), name);
   }
 });

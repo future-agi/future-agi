@@ -59,7 +59,7 @@ test('Update CI and Collector CI resolve the landed base as API Contracts does',
     collector.concurrency['cancel-in-progress'],
     "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}",
   );
-  assert.equal(update.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}");
+  assert.equal(update.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}");
   // A change to either workflow, or to what the collector input guard below
   // reads, starts this self-test.
   const harness = load('e2e-harness-selftest.yml');

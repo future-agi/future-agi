@@ -24,10 +24,12 @@ permissions:
 
 concurrency:
   group: model-serving-ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  # A merge group the queue rebuilds keeps its queue ref but gets a new commit;
-  # its run supersedes the stale commit's run instead of waiting behind it.
-  # Never re-run a merge-group run by hand: the re-run would cancel the live one.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, so it cannot drop the
+  # live entry's check; still, never re-run a merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 jobs:
   unit:
