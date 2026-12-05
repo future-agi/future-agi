@@ -66,7 +66,14 @@ _SECRET_PATTERNS = (
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{16,}\b")),
     ("Google API key", re.compile(r"\bAIza[A-Za-z0-9_-]{35}\b")),
     ("Stripe key", re.compile(r"\b[rs]k_live_[A-Za-z0-9]{16,}\b")),
-    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+    # A JWT starts only where a token-like run starts. With \b, every "-eyJ" inside
+    # one long run was a new start that scanned to the end of the run (quadratic).
+    (
+        "JWT",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"
+        ),
+    ),
 )
 _GENERIC_SECRET = re.compile(
     r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?"

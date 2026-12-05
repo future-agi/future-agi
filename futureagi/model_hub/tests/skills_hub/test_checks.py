@@ -1,6 +1,7 @@
 """Pure check contracts, boundaries, and credential-safe diagnostics."""
 
 import json
+import time
 
 import pytest
 
@@ -446,6 +447,25 @@ def test_missing_relative_links(body):
 
 def test_long_unclosed_markdown_labels_do_not_trigger_quadratic_scanning():
     assert "link_broken" not in codes([skill(body="[" * 200000)])
+
+
+def test_long_token_like_run_without_dots_is_scanned_in_linear_time():
+    # ~150 KB of "eyJa-" has a JWT-looking start every five characters and no dots.
+    padding = "eyJa-" * 30000
+    started = time.perf_counter()
+    assert checks._secret_matches(padding) == []
+    assert time.perf_counter() - started < 5
+
+
+def secret_kinds(text):
+    return [kind for *_, kind in checks._secret_matches(text)]
+
+
+def test_jwt_is_found_after_a_separator_but_not_inside_a_longer_token():
+    jwt = "eyJabc.defghi.jklmno"
+    assert secret_kinds(f"Authorization: Bearer {jwt}") == ["JWT"]
+    assert secret_kinds(f"url?token={jwt}&x=1") == ["JWT"]
+    assert secret_kinds(f"build-{jwt}") == []
 
 
 def test_relative_links_and_external_links():
