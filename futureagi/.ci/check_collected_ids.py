@@ -15,6 +15,7 @@ import concurrent.futures
 import datetime
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -561,53 +562,120 @@ def malformed_inventory(inventory):
 # A GitHub API read can fail for a moment or come back cut short: gh then says
 # "unexpected end of JSON input" (run 45334240608), or the HTTP/2 stream is
 # reset ("stream error: stream ID 1; CANCEL; received from peer", run
-# 46548396301). Such a read is retried from scratch, a few times with backoff,
-# then fails closed with the exact error. A partial response is never used.
-API_TRIES = 4
+# 46548396301). Such a read is retried from scratch, then fails closed with
+# the exact error. A partial response is never used.
+#
+# GitHub can also answer 5xx for minutes: on 4 Dec 2026 (00:16-00:26Z) the
+# jobs listing gave HTTP 502 for longer than four tries (14 s of pauses), and
+# nine merge groups were ejected. So a read is retried for a time budget, not
+# a number of tries: pauses of 2, 4, 8, 16, then 30 s each, while the time
+# since the read's first try plus the next pause stays within the budget (14
+# tries, 300 s of pauses, when every try fails at once). Each try may take at
+# most API_ATTEMPT_TIMEOUT_SECONDS: a hung gh is killed and counts as one
+# transient failure, so one read takes at most about 300 + 60 s.
+API_RETRY_BUDGET_SECONDS = 300
+API_BACKOFF_CAP_SECONDS = 30
+API_ATTEMPT_TIMEOUT_SECONDS = 60
+# The verdict makes many reads (both listings in each settle round, then up to
+# 42 downloads in 6 threads), so their budgets must not add up. Once
+# --terminal starts, no retry pause may end later than this many seconds on:
+# 90 s of settle pauses, a 300 s outage and 150 s of margin. After that a
+# transient failure fails at once. retry_deadline holds that instant
+# (time.monotonic()); only the --terminal entry point sets it, so a lone read
+# (and a unit test) has no process cutoff.
+API_RETRY_CUTOFF_SECONDS = 540
+retry_deadline = None
 TRANSIENT = re.compile(
     r"unexpected end of JSON input|HTTP 5\d\d|HTTP 429|rate limit|timed? ?out"
     r"|connection (?:reset|refused)|\bEOF\b|TLS handshake|temporarily unavailable"
     r"|Bad Gateway|Service Unavailable|Gateway Timeout"
-    r"|stream error: stream ID \d+|RST_STREAM",
+    r"|stream error: stream ID \d+|RST_STREAM"
+    r"|context deadline exceeded|INTERNAL_ERROR|error connecting to",
     re.IGNORECASE,
 )
 
 
-class GhApiError(subprocess.CalledProcessError):
-    """A gh api read that failed: names the read, its tries and gh's own error."""
+def api_backoff(attempt):
+    """The pause after the attempt-th failed try: 2, 4, 8, 16, then 30 s each."""
+    return min(2**attempt, API_BACKOFF_CAP_SECONDS)
 
-    def __init__(self, returncode, cmd, stderr, tries):
+
+class GhApiError(subprocess.CalledProcessError):
+    """A gh api read that failed: names the read, its tries, the time spent and
+    gh's own error."""
+
+    def __init__(self, returncode, cmd, stderr, tries, elapsed=0.0):
         super().__init__(returncode, cmd, stderr=stderr)
         self.tries = tries
+        self.elapsed = elapsed
 
     def __str__(self):
         error = (self.stderr or b"").decode("utf-8", "replace").strip()
-        return f"{' '.join(self.cmd)} failed after {self.tries} tries: {error}"
+        return (
+            f"{' '.join(self.cmd)} failed after {self.tries} tries"
+            f" in {self.elapsed:.0f} s: {error}"
+        )
 
 
-def gh_api(args, *, parse_json=True, run=None, pause=None):
-    """`gh api ARGS`: its parsed JSON, or its bytes when parse_json is false."""
+def gh_api(args, *, parse_json=True, check=None, run=None, pause=None, clock=None):
+    """`gh api ARGS`: its parsed JSON, or its bytes when parse_json is false.
+
+    check, if given, takes the result and says what is wrong with it (None when
+    it is whole); a wrong result is read again, like one cut short, within the
+    same budget. run, pause and clock stand in for subprocess.run, time.sleep
+    and time.monotonic in tests.
+    """
     cmd = ["gh", "api", *args]
-    for attempt in range(1, API_TRIES + 1):
-        result = (run or subprocess.run)(cmd, capture_output=True)
-        if result.returncode == 0:
-            if not parse_json:
-                return result.stdout
-            try:
-                return json.loads(result.stdout)
-            except ValueError as exc:
-                error = ValueError(
-                    f"{' '.join(cmd)} returned cut-short JSON after {attempt} tries: {exc}"
-                )
-                transient = True
+    run = run or subprocess.run
+    pause = pause or time.sleep
+    clock = clock or time.monotonic
+    started = clock()
+    slept = 0
+    for attempt in itertools.count(1):
+        problem = None
+        try:
+            result = run(cmd, capture_output=True, timeout=API_ATTEMPT_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            # subprocess.run has killed the hung gh: 124, as timeout(1) exits.
+            returncode, transient = 124, True
+            stderr = f"no answer within {API_ATTEMPT_TIMEOUT_SECONDS} s".encode()
         else:
-            error = GhApiError(result.returncode, cmd, result.stderr, attempt)
-            transient = bool(
-                TRANSIENT.search((result.stderr or b"").decode("utf-8", "replace"))
-            )
-        if not transient or attempt == API_TRIES:
-            raise error
-        (pause or time.sleep)(2**attempt)
+            returncode, stderr = result.returncode, result.stderr or b""
+            transient = bool(TRANSIENT.search(stderr.decode("utf-8", "replace")))
+        if returncode == 0:
+            value = result.stdout
+            if parse_json:
+                try:
+                    value = json.loads(value)
+                except ValueError as exc:
+                    problem = f"cut-short JSON ({exc})"
+            if problem is None and check is not None:
+                problem = check(value)
+            if problem is None:
+                return value
+            transient = True
+        # A pause sleeps at least its length, so the pauses alone bound the
+        # time spent, even under a test's clock that pauses do not move.
+        elapsed = max(clock() - started, slept)
+        delay = api_backoff(attempt)
+        if (
+            not transient
+            or elapsed + delay > API_RETRY_BUDGET_SECONDS
+            or (retry_deadline is not None and clock() + delay > retry_deadline)
+        ):
+            if problem is not None:
+                raise ValueError(
+                    f"{' '.join(cmd)}: {problem}, after {attempt} tries"
+                    f" in {elapsed:.0f} s"
+                )
+            raise GhApiError(returncode, cmd, stderr, attempt, elapsed)
+        reason = problem or stderr.decode("utf-8", "replace").strip()
+        warning = f"{' '.join(cmd)}: {reason[-500:]}; try {attempt + 1} in {delay} s"
+        sys.stdout.write(
+            f"::warning title=GitHub API read retried::{annotation(warning)}\n"
+        )
+        pause(delay)
+        slept += delay
     raise AssertionError("unreachable")
 
 
@@ -635,6 +703,10 @@ def pages(endpoint, field):
 # this many seconds between reads (90 in all). Then it judges what is listed:
 # nothing missing is ever taken as present.
 SETTLE_PAUSES = (5, 10, 15, 30, 30)
+# The jobs listing is read 30 to a page. On a large run GitHub answered
+# per_page=100 with HTTP 502 three times in a row while per_page=30 returned
+# every job in under 3 s, so the smaller page is what makes retries useful.
+JOBS_PAGE_SIZE = 30
 
 
 def run_attempt(environ):
@@ -679,7 +751,7 @@ def listings(root, legs, prefix, attempt, *, pause=None):
     """(jobs by name, collected-ids artifacts by name, producers still unlisted)."""
     for wait in (*SETTLE_PAUSES, None):
         jobs = collections.defaultdict(list)
-        for job in pages(root + "/jobs?filter=all&per_page=100", "jobs"):
+        for job in pages(f"{root}/jobs?filter=all&per_page={JOBS_PAGE_SIZE}", "jobs"):
             jobs[job["name"]].append(job)
         artifacts = collections.defaultdict(list)
         for artifact in pages(root + "/artifacts?per_page=100", "artifacts"):
@@ -696,23 +768,25 @@ def listings(root, legs, prefix, attempt, *, pause=None):
     raise AssertionError("unreachable")
 
 
-def download_artifact(artifact, repo, *, fetch=None, pause=None):
+def download_artifact(artifact, repo, *, run=None, pause=None, clock=None):
     """The artifact's bytes, matching its digest. A download cut short does not
-    match it, so it is fetched again from scratch, then fails closed."""
-    fetch = fetch or (
-        lambda: gh_api(
-            [f"repos/{repo}/actions/artifacts/{int(artifact['id'])}/zip"],
-            parse_json=False,
-        )
-    )
-    for attempt in range(1, API_TRIES + 1):
-        raw = fetch()
-        if artifact["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest():
-            return raw
-        if attempt < API_TRIES:
-            (pause or time.sleep)(2**attempt)
-    raise ValueError(
-        f"digest mismatch for artifact {artifact['id']} after {API_TRIES} downloads"
+    match it, so it is fetched again from scratch, in the same retry budget as
+    any other transient failure (never a second loop around it), then fails
+    closed."""
+    digest = artifact["digest"]
+
+    def mismatch(raw):
+        if digest != "sha256:" + hashlib.sha256(raw).hexdigest():
+            return f"digest mismatch for artifact {artifact['id']}"
+        return None
+
+    return gh_api(
+        [f"repos/{repo}/actions/artifacts/{int(artifact['id'])}/zip"],
+        parse_json=False,
+        check=mismatch,
+        run=run,
+        pause=pause,
+        clock=clock,
     )
 
 
@@ -913,6 +987,7 @@ def verify_run():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--terminal"]:
+        retry_deadline = time.monotonic() + API_RETRY_CUTOFF_SECONDS
         verify_run()
     else:
         sys.exit(main(sys.argv))

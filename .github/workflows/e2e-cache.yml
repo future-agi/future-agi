@@ -29,7 +29,11 @@ jobs:
           - {tag: backend-slim, context: futureagi, file: futureagi/Dockerfile.oss, args: IMAGE_VARIANT=slim}
           - {tag: code-executor, context: futureagi/code-executor, file: futureagi/code-executor/Dockerfile}
           - {tag: fi-collector, context: fi-collector, file: fi-collector/Dockerfile}
+          # :frontend keeps the Dockerfile defaults: release-images.yml and
+          # standalone-ci.yml read it too. The E2E ordinary legs build with the
+          # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag.
           - {tag: frontend, context: frontend, file: frontend/Dockerfile}
+          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: VITE_INSIGHTS_HUB=on}
           - {tag: gateway, context: agentcc-gateway, file: agentcc-gateway/Dockerfile}
     env:
       CACHE_REPO: ghcr.io/${{ github.repository }}/e2e-cache
@@ -74,4 +78,5 @@ jobs:
           cache-from: |
             type=registry,ref=${{ env.CACHE_REPO }}:${{ matrix.tag }}
             ${{ matrix.tag == 'backend-slim' && format('type=registry,ref=ghcr.io/{0}/build-cache:backend-slim-amd64', github.repository) || '' }}
+            ${{ matrix.tag == 'frontend-insights-hub' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
           cache-to: type=registry,ref=${{ env.CACHE_REPO }}:${{ matrix.tag }},mode=max

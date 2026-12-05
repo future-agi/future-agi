@@ -20,11 +20,22 @@ on:
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/contracts-regen.yml"
+      # contracts-regen.test.mjs reads these: a new generator must re-run it.
+      - "frontend/package.json"
+      - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs),
+      # and what its collector input guard reads.
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - "fi-collector/**/*_test.go"
+      - "fi-collector/benchmark/ci-compose.yml"
+      - "fi-collector/test/observed-catalog/*.yml"
   push:
     branches: [dev, main]
     paths:
@@ -43,11 +54,20 @@ on:
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/contracts-regen.yml"
+      # contracts-regen.test.mjs reads these: a new generator must re-run it.
+      - "frontend/package.json"
+      - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - "fi-collector/**/*_test.go"
+      - "fi-collector/benchmark/ci-compose.yml"
+      - "fi-collector/test/observed-catalog/*.yml"
   workflow_dispatch:
 
 permissions:

@@ -35,6 +35,17 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/check/",
+        "check a question about calls",
+    ),
+    ("post", f"/simulate/v3/test-executions/{ID}/asks/", "ask a question about calls"),
+    (
+        "post",
+        f"/simulate/v3/test-executions/{ID}/asks/{OTHER}/stop/",
+        "stop a question about calls",
+    ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
     ("post", JOBS, "create an environment"),
@@ -145,6 +156,7 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}versions/{OTHER}/retry/", "retry an agent version check"),
     ("post", f"{AGENT}versions/{OTHER}/discard/", "discard an agent version"),
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
+    ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
     (
@@ -173,6 +185,56 @@ VIEWER_REFUSALS = [
         "post",
         f"{ENVIRONMENT}agent-policy/",
         "change whether an environment follows production",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-benchmarks/imports/",
+        "import a public benchmark",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/parity-check/",
+        "run a benchmark parity check",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/parity-fix/",
+        "apply a benchmark parity fix",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-benchmarks/imports/{ID}/lock/",
+        "lock a benchmark release",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/archive/",
+        "archive scenarios",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}named-suites/",
+        "create a named suite",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "update a named suite",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "delete a named suite",
+    ),
+    (
+        "put",
+        f"{ENVIRONMENT}scenarios/k/quality-review/",
+        "review a scenario",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/quality-review/bulk/",
+        "review scenarios",
     ),
 ]
 
