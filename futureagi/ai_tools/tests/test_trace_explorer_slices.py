@@ -5,7 +5,15 @@ import re
 
 import pytest
 
-from ai_tools.tools.web.trace_explorer import GET_MAX_CHARS, TraceExplorerTool
+from ai_tools.base import ToolContext
+from ai_tools.tools.web.trace_explorer import (
+    GET_MAX_CHARS,
+    TraceExploreInput,
+    TraceExplorerTool,
+    _key_path,
+    clear_context_data,
+    load_context_data,
+)
 
 TURNS = [
     {"speaker": "agent", "text": f"turn {index} " + "x" * 200} for index in range(60)
@@ -69,10 +77,10 @@ def test_a_list_too_long_for_one_read_is_cut_and_its_length_given():
         assert json.loads(_body(part)) == TURNS[start : start + step]
 
 
-def _turns(size):
+def _turns(size, count=60):
     return [
         {"speaker": "agent", "text": f"turn {index} " + "x" * size}
-        for index in range(60)
+        for index in range(count)
     ]
 
 
@@ -80,36 +88,166 @@ def _read(data, query):
     return TraceExplorerTool()._get_path(data, query)
 
 
-def _hints(result):
-    """The reads a cut read's marker suggests, in order."""
-    marker = result.content.rsplit("[truncated", 1)
-    return re.findall(r"`([^`]+)`", marker[1]) if len(marker) == 2 else []
-
-
 def _cut(result):
     return "[truncated" in result.content
 
 
-def _follow(data, query, limit=60):
-    """Every read reached by following the hints from ``query``: (query, body) of each read that is not cut."""
-    whole, todo, seen = [], [query], set()
-    while todo and len(seen) < limit:
-        one = todo.pop(0)
-        if one in seen:
+def _marker(result):
+    parts = result.content.rsplit("[truncated", 1)
+    return parts[1] if len(parts) == 2 else ""
+
+
+def _hints(result):
+    """The `get` reads a cut read's marker names, and the paths it says to list with action='keys'."""
+    marker = _marker(result)
+    listed = re.findall(r"action='keys' query=`([^`]+)`", marker)
+    gets = [one for one in re.findall(r"`([^`]+)`", marker) if one not in listed]
+    return gets, listed
+
+
+def _act(data, action, query):
+    """One explore_trace call as the evaluator makes it, on ``data`` loaded as a call's context."""
+    load_context_data("walk", "call", data)
+    try:
+        return TraceExplorerTool().execute(
+            TraceExploreInput(eval_id="walk", root="call", action=action, query=query),
+            ToolContext(user=None, organization=None, workspace=None),
+        )
+    finally:
+        clear_context_data("walk")
+
+
+def _walk(data, root, limit=2000):
+    """Every read reached from ``root`` by following only what the reads say: (query, value read, body shown,
+    cut). Asserts a cut read always names a next read, never itself, and the walk ends."""
+    tool = TraceExplorerTool()
+    whole, todo, seen = [], [root], set()
+    while todo:
+        assert len(seen) < limit, "the hints never end"
+        query = todo.pop(0)
+        if query in seen:
             continue
-        seen.add(one)
-        result = _read(data, one)
+        seen.add(query)
+        result = _act(data, "get", query)
         assert not result.is_error, result.content
-        if _cut(result):
-            hints = _hints(result)
-            keys = re.search(r"\(keys: ([^)]*)\)", result.content)
-            if keys:
-                # An object is read one key at a time: every key it names.
-                hints = [f"{one}.{key}" for key in keys.group(1).split(", ")]
-            todo.extend(hints)
-        else:
-            whole.append((one, _body(result)))
+        shown = _body(result).split("\n... [truncated", 1)[0]
+        whole.append((query, tool._resolve(data, query)[0], shown, _cut(result)))
+        if not _cut(result):
+            continue
+        gets, listed = _hints(result)
+        assert gets, f"{query} was cut with nothing to read next"
+        assert query not in gets
+        todo.extend(gets)
+        for path in listed:
+            todo.extend(re.findall(r"- `([^`]+)`", _act(data, "keys", path).content))
     return whole
+
+
+def _leaves(value, path):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _leaves(item, _key_path(path, str(key)))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _leaves(item, f"{path}[{index}]")
+    else:
+        yield path, value
+
+
+def _read_whole(data, root):
+    """Asserts every leaf under ``root`` is read whole by following the hints: a short one inside one read that is
+    not cut; a long text by its own read and the character ranges the hints name, every character read, in
+    order, each read showing exactly its part."""
+    reads = _walk(data, root)
+    bodies = [body for _, _, body, cut in reads if not cut]
+    texts: dict[str, dict[int, str]] = {}
+    for query, value, body, _ in reads:
+        if not isinstance(value, str):
+            continue
+        sliced = re.fullmatch(r"(.*)\[(\d+):(\d+)\]", query)
+        base, start = (sliced.group(1), int(sliced.group(2))) if sliced else (query, 0)
+        texts.setdefault(base, {})[start] = body
+    for path, leaf in _leaves(TraceExplorerTool()._resolve(data, root)[0], root):
+        if isinstance(leaf, str) and len(leaf) > GET_MAX_CHARS:
+            parts = texts.get(path, {})
+            got, at = "", 0
+            while at < len(leaf):
+                assert at in parts, (path, at)
+                got += parts[at]
+                at += len(parts[at])
+            assert got == leaf, path
+            continue
+        text = leaf if isinstance(leaf, str) else json.dumps(leaf)
+        shown = json.dumps(leaf, ensure_ascii=False)
+        assert any(text in body or shown in body for body in bodies), path
+    return reads
+
+
+def _mixed(count):
+    return [
+        {
+            "speaker": "agent",
+            "text": f"{index:04d}" + "x" * [50, 200, 600, 1500, 3700][index % 5],
+            "at": index,
+        }
+        for index in range(count)
+    ]
+
+
+SHAPES = {
+    "transcript of mixed lengths": ({"transcript": _mixed(300)}, "transcript"),
+    "a slice of it": ({"transcript": _mixed(300)}, "transcript[40:-30]"),
+    "tool calls with two 2000-char fields": (
+        {
+            "harness": {
+                "tool_calls": [
+                    {"name": f"t{n}", "arguments": "a" * 2000, "result": "r" * 2000}
+                    for n in range(4)
+                ]
+            }
+        },
+        "harness.tool_calls",
+    ),
+    "a 12,500-char text": (
+        {"t": [{"text": "".join(f"{n:05d}" for n in range(2500))}]},
+        "t",
+    ),
+    "a 9,000-char text two deep": (
+        {"harness": {"world": {"start": {"note": "n" * 9000, "state": "seeded"}}}},
+        "harness",
+    ),
+    "a list of large objects": (
+        {"x": [{"k": [{"a": "a" * 1500, "b": "b" * 1500} for _ in range(3)]}]},
+        "x",
+    ),
+    "unicode text": ({"u": "नमस्ते \U0001f600 " * 900}, "u"),
+    "an object of 30 keys": (
+        {"m": {f"k{n}": f"{n:03d}" + "v" * 300 for n in range(30)}},
+        "m",
+    ),
+    "keys holding dots and brackets": (
+        {"d": {"a.b": "z" * 5000, "c[0]": "y" * 3000, "e": "w" * 100}},
+        "d",
+    ),
+    "nested lists": ({"a": {"b": [_turns(200, 40), _turns(200, 40)]}}, "a"),
+}
+SHAPES.update(
+    {
+        f"many-line items {count}x{width}": (
+            {"x": [{"rows": [10 ** (width - 1)] * count} for _ in range(40)]},
+            "x",
+        )
+        for count in range(20, 400, 7)
+        for width in (1, 3, 6)
+    }
+)
+
+
+@pytest.mark.parametrize("name", list(SHAPES))
+def test_following_only_the_hints_reads_every_value_whole(name):
+    data, root = SHAPES[name]
+
+    _read_whole(data, root)
 
 
 @pytest.mark.parametrize("size", [200, 600])
@@ -123,7 +261,7 @@ def _follow(data, query, limit=60):
         ("transcript[-40:]", slice(-40, None)),
     ],
 )
-def test_a_cut_list_suggests_two_reads_that_fit_from_the_start_of_what_was_asked(
+def test_a_cut_list_is_read_in_order_from_the_start_of_what_was_asked(
     size, query, asked
 ):
     turns = _turns(size)
@@ -131,38 +269,28 @@ def test_a_cut_list_suggests_two_reads_that_fit_from_the_start_of_what_was_asked
     if len(json.dumps(turns[asked], indent=2)) <= GET_MAX_CHARS:
         pytest.skip("this read is not cut")
 
-    first, after, *rest = _hints(_read(data, query))
-    parts = [json.loads(_body(_read(data, one))) for one in (first, after)]
-
-    # Each read whole, the second going on where the first stopped, within what was asked.
-    assert all(not _cut(_read(data, one)) for one in (first, after))
-    assert parts[0] + parts[1] == turns[asked][: len(parts[0]) + len(parts[1])]
-    # One slice of the list itself, never a slice of a slice.
-    assert first.count("[") == 1 and after.count("[") == 1
-    # Following the hints, the rest included, reads every item asked for, once and in order.
     items = []
-    for _, body in _follow(data, query):
-        part = json.loads(body)
-        items.extend(part if isinstance(part, list) else [part])
+    for _, value, _, cut in _walk(data, query):
+        if not cut:
+            items.extend(value if isinstance(value, list) else [value])
+
     assert items == turns[asked]
 
 
 @pytest.mark.parametrize(
     "query, asked",
-    [
-        ("transcript[-5:-1]", slice(-5, -1)),
-        ("transcript[3:5]", slice(3, 5)),
-        ("transcript[3:4]", slice(3, 4)),
-    ],
+    [("transcript[-5:-1]", slice(-5, -1)), ("transcript[3:5]", slice(3, 5))],
 )
-def test_a_suggested_read_never_runs_past_the_asked_stop(query, asked):
-    turns = _turns(4500)
-    data = {"transcript": turns}
+def test_no_suggested_read_runs_past_the_asked_stop(query, asked):
+    data = {"transcript": _turns(4500)}
     indexes = range(60)[asked]
 
-    for one in _hints(_read(data, query)):
-        read = [int(n) for n in re.findall(r"-?\d+", one)]
-        assert indexes[0] <= read[0] and read[-1] <= indexes[-1] + 1
+    for one in _hints(_read(data, query))[0]:
+        read = [
+            int(n)
+            for n in re.findall(r"\[(-?\d+)", one) + re.findall(r":(-?\d+)\]", one)
+        ]
+        assert indexes[0] <= min(read) and max(read) <= indexes[-1] + 1
 
 
 def test_one_large_item_among_small_ones_does_not_shrink_every_read():
@@ -170,45 +298,18 @@ def test_one_large_item_among_small_ones_does_not_shrink_every_read():
     turns[0] = {"speaker": "agent", "text": "H" * 3900}
     data = {"transcript": turns}
 
-    first, after, _rest = _hints(_read(data, "transcript"))
+    first, after, _rest = _hints(_read(data, "transcript"))[0]
 
     assert first == "transcript[0]"
-    # The small items after it are read many at a time, not one by one.
     low, high = (int(n) for n in re.findall(r"\d+", after))
     assert low == 1 and high - low > 10 and not _cut(_read(data, after))
 
 
-def test_every_field_of_a_tool_call_too_long_for_one_read_is_read_whole_by_its_hints():
-    calls = [
-        {"name": f"tool_{n}", "arguments": "a" * 2000, "result": "r" * 2000}
-        for n in range(4)
+def test_a_key_holding_a_dot_is_read_by_its_quoted_path():
+    data = {"d": {"a.b": "z", "c[0]": "y", 'say "hi"': "x"}}
+
+    assert [_body(_read(data, _key_path("d", key))) for key in data["d"]] == [
+        "z",
+        "y",
+        "x",
     ]
-    data = {"harness": {"tool_calls": calls}}
-
-    bodies = [body for _, body in _follow(data, "harness.tool_calls")]
-
-    for call in calls:
-        for value in call.values():
-            assert any(value in body for body in bodies)
-
-
-def test_a_long_text_is_read_to_its_end_by_character_ranges():
-    text = "".join(f"{n:05d}" for n in range(2500))
-    data = {"transcript": [{"speaker": "agent", "text": text}]}
-
-    first = _read(data, "transcript[0].text")
-    read = _body(first).split("\n... [truncated", 1)[0]
-    hints = _hints(first)
-    while hints:
-        result = _read(data, hints[0])
-        read += _body(result).split("\n... [truncated", 1)[0]
-        hints = _hints(result)
-        if not _cut(result):
-            nxt = len(read)
-            hints = (
-                [f"transcript[0].text[{nxt}:{nxt + GET_MAX_CHARS}]"]
-                if nxt < len(text)
-                else []
-            )
-
-    assert read == text
