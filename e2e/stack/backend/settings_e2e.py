@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from tfc.capabilities.registry import FEATURE_REGISTRY
 from tfc.settings import settings as production_settings
-from tfc.settings.settings import *  # noqa: F403
+from tfc.settings.settings import *
 
 ROOT_URLCONF = "tfc.urls_e2e"
 
@@ -92,22 +92,215 @@ GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
 
-# Per-org Live View disable toggle for E2E-17 (test image only; never loaded in prod).
-from simulate.services import live_view_flag as _live_view_flag
-
+# Drive Live View flag-off through the real SIMULATE_LIVE_VIEW_ENABLED and
+# SIMULATE_LIVE_VIEW_ORG_IDS settings path (never monkeypatching live_view_enabled).
 E2E_LIVE_VIEW_DISABLED_ORG_PREFIX = "e2e:live_view_disabled_org:"
-_product_live_view_enabled = _live_view_flag.live_view_enabled
+E2E_LIVE_VIEW_ENABLED_ORG_PREFIX = "e2e:live_view_enabled_org:"
+E2E_LIVE_VIEW_GLOBAL_DISABLED_KEY = "e2e:live_view_global_disabled"
+_E2E_LIVE_VIEW_DEFAULT_ENABLED = bool(production_settings.SIMULATE_LIVE_VIEW_ENABLED)
+_E2E_LIVE_VIEW_STATIC_ORG_IDS = frozenset(
+    production_settings.SIMULATE_LIVE_VIEW_ORG_IDS
+)
 
 
-def _e2e_live_view_enabled(org=None) -> bool:
-    if org is not None:
-        org_id = getattr(org, "id", org)
-        if org_id is not None:
-            from django.core.cache import cache
+class _E2ELiveViewOrgAllowlist:
+    """Dynamic SIMULATE_LIVE_VIEW_ORG_IDS container for E2E settings.
 
-            if cache.get(f"{E2E_LIVE_VIEW_DISABLED_ORG_PREFIX}{org_id}"):
-                return False
-    return _product_live_view_enabled(org=org)
+    Keeps SIMULATE_LIVE_VIEW_ENABLED=False so every caller evaluates the real
+    production rollout path in simulate.services.live_view_flag.live_view_enabled
+    and views checking settings.SIMULATE_LIVE_VIEW_ENABLED / ORG_IDS.
+    """
+
+    def __bool__(self) -> bool:
+        from django.core.cache import cache
+
+        return not cache.get(E2E_LIVE_VIEW_GLOBAL_DISABLED_KEY)
+
+    def __contains__(self, org_id: object) -> bool:
+        from django.core.cache import cache
+
+        if cache.get(E2E_LIVE_VIEW_GLOBAL_DISABLED_KEY):
+            return False
+        if org_id is None:
+            return False
+        org_str = str(org_id)
+        if cache.get(f"{E2E_LIVE_VIEW_DISABLED_ORG_PREFIX}{org_str}"):
+            return False
+        if cache.get(f"{E2E_LIVE_VIEW_ENABLED_ORG_PREFIX}{org_str}"):
+            return True
+        if org_str in _E2E_LIVE_VIEW_STATIC_ORG_IDS:
+            return True
+        return _E2E_LIVE_VIEW_DEFAULT_ENABLED
+
+    def __iter__(self):
+        return iter(_E2E_LIVE_VIEW_STATIC_ORG_IDS)
+
+    def __len__(self) -> int:
+        return 1 if bool(self) else 0
 
 
-_live_view_flag.live_view_enabled = _e2e_live_view_enabled
+SIMULATE_LIVE_VIEW_ENABLED = False
+SIMULATE_LIVE_VIEW_ORG_IDS = _E2ELiveViewOrgAllowlist()
+
+# Allow fake-guest execution in the E2E test image. When HARNESS_GUEST_DRIVER is
+# not globally set to "fake" (mixed E2E CI running flows/simulate/* alongside
+# flows/live-view/*), route ONLY jobs carrying fake_guest metadata to the fake
+# guest so ordinary simulate flows still reach Temporal untouched.
+ALLOW_FAKE_HARNESS_GUEST = True
+if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
+    from simulate.temporal import client as _temporal_client
+
+    _orig_start_harness_wf = _temporal_client.start_hosted_harness_gateway_workflow
+    _orig_cancel_harness_wf = _temporal_client.cancel_hosted_harness_gateway_workflow
+    _orig_running_harness_wf = _temporal_client.hosted_harness_gateway_workflow_running
+    _orig_start_fix_issue_wf = _temporal_client.start_agent_fix_issue_workflow
+
+    def _job_uses_e2e_fake_guest(job_id: str) -> bool:
+        from simulate.models import HostedHarnessJob
+
+        job = (
+            HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+            .values("environment_id", "payload")
+            .first()
+        )
+        if not job:
+            return False
+        metadata = (job.get("payload") or {}).get("metadata") or {}
+        if metadata.get("fake_guest_script") or metadata.get(
+            "fake_guest_dispatch_faults"
+        ):
+            return True
+        env_id = job.get("environment_id")
+        if env_id is None:
+            return False
+        parent_payload = (
+            HostedHarnessJob.no_workspace_objects.filter(id=env_id)
+            .values_list("payload", flat=True)
+            .first()
+        )
+        parent_meta = (
+            (parent_payload or {}).get("metadata") or {}
+            if isinstance(parent_payload, dict)
+            else {}
+        )
+        return bool(
+            parent_meta.get("fake_guest_script")
+            or parent_meta.get("fake_guest_dispatch_faults")
+        )
+
+    def _issue_job_uses_e2e_fake_guest(issue_job_id: str) -> bool:
+        from simulate.models import AgentFixIssueJob
+
+        env_id = (
+            AgentFixIssueJob.no_workspace_objects.filter(id=issue_job_id)
+            .values_list("environment_id", flat=True)
+            .first()
+        )
+        return bool(env_id and _job_uses_e2e_fake_guest(str(env_id)))
+
+    def _e2e_start_harness_wf(
+        job_id: str,
+        endpoint_base_url: str,
+        max_infrastructure_attempts: int,
+        initial_backoff_seconds: float,
+        max_backoff_seconds: float,
+        allow_completed_replay: bool = True,
+    ) -> str:
+        if _job_uses_e2e_fake_guest(job_id):
+            from simulate.testing.fake_guest.driver import dispatch_fake_guest_workflow
+
+            return dispatch_fake_guest_workflow(
+                job_id,
+                endpoint_base_url=endpoint_base_url,
+                allow_completed_replay=allow_completed_replay,
+            )
+        return _orig_start_harness_wf(
+            job_id,
+            endpoint_base_url,
+            max_infrastructure_attempts,
+            initial_backoff_seconds,
+            max_backoff_seconds,
+            allow_completed_replay=allow_completed_replay,
+        )
+
+    def _e2e_cancel_harness_wf(job_id: str) -> None:
+        if _job_uses_e2e_fake_guest(job_id):
+            from simulate.testing.fake_guest.driver import signal_fake_guest_cancel
+
+            signal_fake_guest_cancel(job_id)
+            return
+        _orig_cancel_harness_wf(job_id)
+
+    def _e2e_running_harness_wf(job_id: str) -> bool:
+        if _job_uses_e2e_fake_guest(job_id):
+            from simulate.testing.fake_guest.driver import (
+                is_fake_guest_workflow_running,
+            )
+
+            return is_fake_guest_workflow_running(job_id)
+        return _orig_running_harness_wf(job_id)
+
+    def _e2e_start_fix_issue_wf(job_id: str) -> str:
+        if _issue_job_uses_e2e_fake_guest(job_id):
+            from simulate.testing.fake_guest.driver import (
+                dispatch_fake_agent_fix_issue_workflow,
+            )
+
+            return dispatch_fake_agent_fix_issue_workflow(job_id)
+        return _orig_start_fix_issue_wf(job_id)
+
+    _temporal_client.start_hosted_harness_gateway_workflow = _e2e_start_harness_wf
+    _temporal_client.cancel_hosted_harness_gateway_workflow = _e2e_cancel_harness_wf
+    _temporal_client.hosted_harness_gateway_workflow_running = _e2e_running_harness_wf
+    _temporal_client.start_agent_fix_issue_workflow = _e2e_start_fix_issue_wf
+
+# Per-run Live View E2E log capture for T17 leak audits (configured by stack launcher).
+LIVE_VIEW_BACKEND_LOG_PATH = os.environ.get("LIVE_VIEW_BACKEND_LOG_PATH", "").strip()
+LIVE_VIEW_WORKER_LOG_PATH = os.environ.get("LIVE_VIEW_WORKER_LOG_PATH", "").strip()
+if LIVE_VIEW_BACKEND_LOG_PATH or LIVE_VIEW_WORKER_LOG_PATH:
+    import copy
+    from pathlib import Path
+
+    LOGGING = copy.deepcopy(production_settings.LOGGING)
+    if LIVE_VIEW_BACKEND_LOG_PATH:
+        Path(LIVE_VIEW_BACKEND_LOG_PATH).parent.mkdir(parents=True, exist_ok=True)
+        LOGGING["handlers"]["e2e_live_view_backend"] = {
+            "class": "logging.FileHandler",
+            "filename": LIVE_VIEW_BACKEND_LOG_PATH,
+            "formatter": "structured",
+            "encoding": "utf-8",
+        }
+        for _logger_name in ("", "django", "django_structlog"):
+            if _logger_name in LOGGING["loggers"]:
+                LOGGING["loggers"][_logger_name].setdefault("handlers", []).append(
+                    "e2e_live_view_backend"
+                )
+        if not LIVE_VIEW_WORKER_LOG_PATH:
+            _fg_cfg = LOGGING["loggers"].setdefault(
+                "simulate.testing.fake_guest",
+                {"handlers": ["console"], "level": "INFO", "propagate": True},
+            )
+            _fg_cfg.setdefault("handlers", []).append("e2e_live_view_backend")
+    if LIVE_VIEW_WORKER_LOG_PATH:
+        Path(LIVE_VIEW_WORKER_LOG_PATH).parent.mkdir(parents=True, exist_ok=True)
+        LOGGING["handlers"]["e2e_live_view_worker"] = {
+            "class": "logging.FileHandler",
+            "filename": LIVE_VIEW_WORKER_LOG_PATH,
+            "formatter": "structured",
+            "encoding": "utf-8",
+        }
+        if not LIVE_VIEW_BACKEND_LOG_PATH and "" in LOGGING["loggers"]:
+            LOGGING["loggers"][""].setdefault("handlers", []).append(
+                "e2e_live_view_worker"
+            )
+        for _worker_logger in (
+            "celery",
+            "simulate.testing.fake_guest",
+            "simulate.tasks",
+            "tfc.temporal",
+        ):
+            _logger_cfg = LOGGING["loggers"].setdefault(
+                _worker_logger,
+                {"handlers": ["console"], "level": "INFO", "propagate": True},
+            )
+            _logger_cfg.setdefault("handlers", []).append("e2e_live_view_worker")
