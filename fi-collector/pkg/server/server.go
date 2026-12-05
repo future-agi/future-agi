@@ -99,6 +99,7 @@ type Server struct {
 	trajGate        trajectory.WriteGate // nil: closed, no span is extracted
 	grpc            *grpc.Server
 	httpd           *http.Server
+	pii             piiScrubber
 
 	// The ingest budget (ingest_limits.go): its two pools, the live-heap
 	// backstop, the gRPC in-flight limits, and what was refused.
@@ -188,6 +189,7 @@ type Option struct {
 	trajCfg         *trajectory.Config
 	trajSeen        *trajectory.SeenStore
 	trajGate        trajectory.WriteGate
+	piiScrub        *PIIScrubConfig
 }
 
 // TraceNotifier receives ended roots only after their canonical batch is stored.
@@ -265,6 +267,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	var trajCfg trajectory.Config
 	var trajSeen *trajectory.SeenStore
 	var trajGate trajectory.WriteGate
+	var piiCfg PIIScrubConfig
 	if authenticator != nil {
 		router = authenticator
 	}
@@ -292,6 +295,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		}
 		if o.trajGate != nil {
 			trajGate = o.trajGate
+		}
+		if o.piiScrub != nil {
+			piiCfg = *o.piiScrub
 		}
 	}
 
@@ -333,6 +339,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		grpcAge:       grpcMaxConnAge,
 		grpcHandshake: grpcConnTimeout,
 	}
+	s.pii.cfg = piiCfg
 	s.grpcAuth, s.requireCreds = authenticator.AuthenticateGRPC, authenticator != nil
 	s.grpcKnown = authenticator.KnownGRPCCredentials
 	s.wire.setMaxWait(limits.maxWait)
@@ -635,6 +642,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 
 	resp := ptraceotlp.NewExportResponse()
 	setProjectPartialSuccess(resp, prepared.rejectedSpans)
+	addPIIPartialSuccess(resp, prepared.pii.rejectedSpans)
 	return resp, len(res.Rows) > 0, nil
 }
 
@@ -774,6 +782,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	// match the request.
 	resp := ptraceotlp.NewExportResponse()
 	setProjectPartialSuccess(resp, prepared.rejectedSpans)
+	addPIIPartialSuccess(resp, prepared.pii.rejectedSpans)
 	writeExportResponse(w, ct, resp)
 }
 

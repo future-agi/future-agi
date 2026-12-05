@@ -26,6 +26,9 @@ type preparedExport struct {
 	ingestionHold           string
 	organization, workspace string
 	projects, hidden        map[string]struct{}
+	// pii is what the PII scrub did; its rejected spans are reported
+	// through partial success.
+	pii piiOutcome
 }
 
 type exportDecoder func() (ptraceotlp.ExportRequest, error)
@@ -113,6 +116,19 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		if !scoped {
 			return preparedExport{}, &rejection{reason: "project", msg: "auth project/workspace scope mismatch"}
 		}
+		// Every resource now carries its final project: scrub per project
+		// before the final shape is priced and anything is converted.
+		pii, rej := s.scrubPII(ctx, ck, result, req.Traces())
+		if rej != nil {
+			return preparedExport{}, rej
+		}
+		out.pii = pii
+	} else {
+		pii, rej := s.scrubPIIUnauthenticated(req.Traces())
+		if rej != nil {
+			return preparedExport{}, rej
+		}
+		out.pii = pii
 	}
 	if err := ctx.Err(); err != nil {
 		return preparedExport{}, err
@@ -128,6 +144,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		}
 	}
 	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
+	s.recordPIIOutcome(out.pii)
 	return out, nil
 }
 

@@ -13,7 +13,8 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
+//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, FI_PII_SCRUB, FI_PII_SCRUB_FORCE,
+//     ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -156,7 +157,13 @@ func main() {
 		}
 	}
 
-	opts := []server.Option{server.WithLogger(log)}
+	piiCfg, err := piiScrubConfig(os.Getenv)
+	if err != nil {
+		log.Error("invalid PII scrub configuration", "err", err)
+		os.Exit(1)
+	}
+	logPIIScrub(log, piiCfg)
+	opts := []server.Option{server.WithLogger(log), server.WithPIIScrub(piiCfg)}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
@@ -483,6 +490,39 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	// gate and the rest of the enable path stay wired (trajectoryOptions) for
 	// the release that lifts this.
 	return c.Trajectory.RequireDormant()
+}
+
+// piiScrubConfig reads the PII scrub settings:
+//
+//   - FI_PII_SCRUB: "enforce" (the default when unset) scrubs the span content
+//     of every project whose PII redaction is on; "off" turns the scrub off
+//     for every project.
+//   - FI_PII_SCRUB_FORCE: "all" also scrubs requests that carry no
+//     authentication, which have no project settings; unset leaves them
+//     unscrubbed.
+//
+// Any other value is an error, so that a mistyped setting never turns the
+// scrub off.
+func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
+	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
+	if err != nil {
+		return server.PIIScrubConfig{}, err
+	}
+	force, err := server.ParsePIIScrubForce(getenv("FI_PII_SCRUB_FORCE"))
+	if err != nil {
+		return server.PIIScrubConfig{}, err
+	}
+	return server.PIIScrubConfig{Mode: mode, ForceAll: force}, nil
+}
+
+// logPIIScrub logs the PII scrub settings once, at startup.
+func logPIIScrub(log *slog.Logger, cfg server.PIIScrubConfig) {
+	if cfg.Mode == server.PIIScrubOff {
+		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
+			"pii_scrub", cfg.Mode.String(), "force_all", cfg.ForceAll)
+		return
+	}
+	log.Info("PII scrub", "pii_scrub", cfg.Mode.String(), "force_all", cfg.ForceAll)
 }
 
 // authWatchers is the part of the authenticator that runs in the background.

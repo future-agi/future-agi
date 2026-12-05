@@ -371,6 +371,8 @@ type IngestStats struct {
 	// that sent too many small DATA frames (grpc_small_frames) or had too
 	// many calls refused before they were accepted (grpc_refused_calls).
 	ConnectionsClosed map[string]int64 `json:"connections_closed"`
+	// PIIScrub is the PII scrub mode in force and its per-project counters.
+	PIIScrub PIIScrubStats `json:"pii_scrub"`
 }
 
 // PoolStats describes one memPool.
@@ -410,6 +412,7 @@ func (s *Server) IngestStats() IngestStats {
 		st.Rejected[k] = v
 	}
 	s.stats.mu.Unlock()
+	st.PIIScrub = s.PIIScrubStats()
 	return st
 }
 

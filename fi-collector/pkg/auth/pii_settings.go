@@ -34,22 +34,26 @@ const (
 // connection, so a background refresh sent nothing.
 var errPIIPoolBusy = errors.New("project PII settings refresh skipped: write pool busy")
 
-// PIIState says whether a PIIReading may be used as the setting. Only
-// PIIFresh may; callers redact on every other state, including the zero
-// value, which is none of the states below.
+// PIIState says how far a PIIReading may be used as the setting. PIIFresh
+// is the current setting. PIIStale carries the last setting read and its Age,
+// for a caller that accepts a setting up to an age of its own choosing. No
+// other state, including the zero value, which is none of the states below,
+// carries a setting.
 type PIIState int
 
 const (
 	// PIIFresh: read from the primary less than PIIMaxAge ago.
 	PIIFresh PIIState = iota + 1
-	// PIIStale: known, but read PIIMaxAge or more ago.
+	// PIIStale: known, but read PIIMaxAge or more ago. It is also the state
+	// of a known setting whose read in this call failed or did not finish:
+	// the last value read and its Age are kept.
 	PIIStale
 	// PIINeverRead: no setting is known. The id was never read, or its last
 	// read found no live project (deleted or missing), or could not evaluate
 	// its setting.
 	PIINeverRead
 	// PIIRefreshFailed: the read this call needed failed or did not finish
-	// before the caller's context ended.
+	// before the caller's context ended, and no setting is known.
 	PIIRefreshFailed
 	// PIIOutOfScope: the id is not a project of the caller's authentication
 	// result and workspace.
@@ -73,9 +77,9 @@ func (s PIIState) String() string {
 }
 
 // PIIReading is one project's PII redaction setting as ProjectPIIRedactions
-// found it. Enabled is the setting last read, false when none was; it decides
-// only when State is PIIFresh. Age is how long before the answer that read
-// was taken, 0 when there was none.
+// found it. Enabled is the setting last read, false when none was; it is a
+// setting only when State is PIIFresh or PIIStale. Age is how long before the
+// answer that read was taken, 0 when there was none.
 type PIIReading struct {
 	Enabled bool
 	State   PIIState
@@ -288,10 +292,11 @@ func (a *Authenticator) piiMaxAge() time.Duration {
 // request authenticated as result under cacheKey. It is the only reader of
 // these settings.
 //
-// Callers MUST treat every reading whose State is not PIIFresh as redact.
-// The policy is that an unknown setting redacts; traffic is never refused
-// for it. A PIIFresh reading began on the primary less than PIIMaxAge before
-// this call answered.
+// Only a PIIFresh or PIIStale reading carries a setting; callers MUST NOT
+// treat any other reading as off. A PIIFresh reading began on the primary
+// less than PIIMaxAge before this call answered. A PIIStale reading began
+// Age before it, and how old a setting a caller accepts is the caller's
+// policy.
 //
 // An id is PIIOutOfScope unless result is still the live cache entry for
 // cacheKey and maps a project name, visible or hidden, to the id in
@@ -303,8 +308,9 @@ func (a *Authenticator) piiMaxAge() time.Duration {
 // The in-scope ids that are missing or not fresh are read in one synchronous
 // statement on the primary. Reads are shared per id: an id another caller is
 // already reading is waited for, not read again. When the read of an id
-// fails, or ctx ends first, it is PIIRefreshFailed. After such a read, every
-// in-scope id is judged again at the time of the answer.
+// fails, or ctx ends first, it is PIIStale if a setting of it is known (with
+// the last value and its Age), and PIIRefreshFailed otherwise. After such a
+// read, every in-scope id is judged again at the time of the answer.
 func (a *Authenticator) ProjectPIIRedactions(
 	ctx context.Context, cacheKey string, result *ResolveResult, ids []string,
 ) map[string]PIIReading {
@@ -354,7 +360,9 @@ func (a *Authenticator) ProjectPIIRedactions(
 	now = a.now()
 	for _, id := range inScope {
 		reading := a.pii.get(id).reading(now, maxAge)
-		if reading.State != PIIFresh && failed[id] {
+		// A known setting whose read failed stays stale, with its last value
+		// and age; only an id with no known setting is a failed read.
+		if reading.State != PIIFresh && reading.State != PIIStale && failed[id] {
 			reading.State = PIIRefreshFailed
 		}
 		out[id] = reading

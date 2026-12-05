@@ -374,11 +374,20 @@ func TestPIIUnknownAndFailedReadsAreNotFresh(t *testing.T) {
 	reader.setAnswer(func([]string) (map[string]PIIRead, error) { return nil, errors.New("connection refused") })
 	clock.Advance(time.Nanosecond)
 	got = a.ProjectPIIRedactions(ctx, piiKey, result, ids)
-	if r := got[piiVisibleA]; r.State != PIIRefreshFailed || !r.Enabled || r.Age != maxAge {
-		t.Fatalf("known project after a failed read = %+v, want refresh failed with the last value", r)
+	if r := got[piiVisibleA]; r.State != PIIStale || !r.Enabled || r.Age != maxAge {
+		t.Fatalf("known project after a failed read = %+v, want stale with the last value and its age", r)
 	}
 	if r := got[piiVisibleB]; r.State != PIIRefreshFailed || r.Enabled {
 		t.Fatalf("deleted project after a failed read = %+v", r)
+	}
+	// Reads keep failing: the known setting stays stale and ages.
+	clock.Advance(5 * time.Minute)
+	got = a.ProjectPIIRedactions(ctx, piiKey, result, ids)
+	if r := got[piiVisibleA]; r.State != PIIStale || !r.Enabled || r.Age != maxAge+5*time.Minute {
+		t.Fatalf("known project after more failed reads = %+v", r)
+	}
+	if r := got[piiVisibleB]; r.State != PIIRefreshFailed || r.Enabled {
+		t.Fatalf("deleted project after more failed reads = %+v", r)
 	}
 
 	// No reader at all: never read, and the read this call needed failed.
@@ -488,7 +497,8 @@ func TestPIIOneSynchronousReadPerIDUnderConcurrentCallers(t *testing.T) {
 
 // The bound: the flag turns on at tc. Whatever happens to the refresh, no
 // decision at or after tc + PIIMaxAge is a fresh off; every one is either on
-// or not fresh, which callers redact. A read that begins shortly before tc
+// or not fresh, and a stale reading carries its age for the caller's own
+// limit. A read that begins shortly before tc
 // answers off and ends only after tc, so a reading stamped when its read ended
 // rather than when it began would break the bound.
 func TestPIIBoundAfterTheFlagTurnsOn(t *testing.T) {
