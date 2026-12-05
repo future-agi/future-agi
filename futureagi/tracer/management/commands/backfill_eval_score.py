@@ -49,7 +49,9 @@ def rebuild_statements(table: str = TABLE) -> list[str]:
     ]
 
 
-def materialize_statements(table: str = TABLE, partition: str | None = None) -> list[str]:
+def materialize_statements(
+    table: str = TABLE, partition: str | None = None
+) -> list[str]:
     """Mutations that rewrite the stored column and rebuild its index."""
     scope = f" IN PARTITION {partition}" if partition is not None else ""
     return [
@@ -88,6 +90,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **opts):
+        from tracer.services.clickhouse.v2.cluster_commands import (
+            refuse_command_in_cluster_mode,
+        )
+
+        refuse_command_in_cluster_mode("backfill_eval_score")
         from tracer.services.clickhouse.client import get_clickhouse_client
         from tracer.services.clickhouse.eval_expressions import (
             eval_has_structured_score,

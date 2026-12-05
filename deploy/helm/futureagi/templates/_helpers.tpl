@@ -581,3 +581,10 @@ to 1Gi). Anything it cannot parse comes back unchanged.
 {{- $q -}}
 {{- end -}}
 {{- end }}
+
+{{/* An absent quorum changes only for the opted-in bundled deployment. The
+external profile (and inactive single-node env) keep the historical value. */}}
+{{- define "futureagi.clickhouse.insertQuorum" -}}
+{{- $ch := .Values.clickhouse -}}
+{{- default (ternary 1 2 (and $ch.cluster.enabled (eq $ch.mode "bundled") (eq (int $ch.cluster.replicas) 2))) $ch.cluster.insertQuorum -}}
+{{- end -}}

@@ -263,6 +263,16 @@ def test_advisory_turns_an_unexpected_error_into_a_log_line(
         schema_install.main(["--apply"])
 
 
+def test_cluster_uses_cluster_schema_receipts_never_local_ddl(
+    runner, monkeypatch, probe
+):
+    monkeypatch.setenv("CH_CLUSTER_ENABLED", "true")
+    assert schema_install.main(["--apply"]) == 1
+    probe["rows"] = list(schema_install.MARKERS)
+    assert schema_install.main(["--apply"]) == 0
+    assert runner["argv"] == [] and probe["calls"] == 2
+
+
 def test_hosted_production_never_applies(runner, monkeypatch, probe):
     monkeypatch.setenv("ENV_TYPE", "prod")
     monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
