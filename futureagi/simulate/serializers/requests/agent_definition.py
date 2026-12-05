@@ -1,6 +1,7 @@
 from typing import Any
 from urllib.parse import urlparse
 
+from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from simulate.constants.agent_filters import (
@@ -13,7 +14,10 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
-from simulate.serializers.harness_job import _E164, TARGET_SYSTEM_PROMPT_MAX_CHARS
+from simulate.serializers.harness_job import (
+    E164_PATTERN,
+    TARGET_SYSTEM_PROMPT_MAX_CHARS,
+)
 from simulate.serializers.requests.production_project import (
     ProductionProjectFieldsMixin,
 )
@@ -27,17 +31,24 @@ _LIVEKIT_URL_ERROR = (
     "LiveKit URL must start with wss:// or https:// (for example,"
     " wss://your-project.livekit.cloud)."
 )
+_LIVEKIT_LEGACY_SCHEMES = ("wss", "https", "ws", "http")
+_LIVEKIT_STRICT_SCHEMES = ("wss", "https")
 
 
-def validate_livekit_url_value(value: Any) -> Any:
+def validate_livekit_url_value(
+    value: Any, *, allow_legacy_schemes: bool = False
+) -> Any:
     if value is None:
         return value
     raw = str(value).strip()
     if not raw:
         return value
     parsed = urlparse(raw)
+    schemes = (
+        _LIVEKIT_LEGACY_SCHEMES if allow_legacy_schemes else _LIVEKIT_STRICT_SCHEMES
+    )
     if (
-        parsed.scheme.lower() not in ("wss", "https")
+        parsed.scheme.lower() not in schemes
         or not parsed.hostname
         or parsed.username
         or parsed.password
@@ -46,22 +57,48 @@ def validate_livekit_url_value(value: Any) -> Any:
     return raw
 
 
-def validate_contact_number_field(value: Any) -> Any:
-    if value is None:
-        return value
-    cleaned = str(value).strip()
-    if not cleaned:
-        return value
-    if not _E164.fullmatch(cleaned):
-        raise serializers.ValidationError(_E164_ERROR)
-    return cleaned
+def stored_livekit_url(instance: Any) -> str:
+    if instance is None:
+        return ""
+    version = getattr(instance, "active_version", None) or getattr(
+        instance, "latest_version", None
+    )
+    if version is None:
+        return ""
+    try:
+        creds = version.credentials
+    except ObjectDoesNotExist:
+        return ""
+    return str(getattr(creds, "server_url", "") or "").strip()
 
 
 def validate_contact_number_value(contact_number: str) -> str:
     cleaned = contact_number.strip()
-    if not _E164.fullmatch(cleaned):
+    if not E164_PATTERN.fullmatch(cleaned):
         raise serializers.ValidationError({"contact_number": _E164_ERROR})
     return cleaned
+
+
+def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
+    if "livekit_url" in validated:
+        cleaned_url = str(validated.get("livekit_url") or "").strip()
+        if cleaned_url and (agent is None or cleaned_url != stored_livekit_url(agent)):
+            try:
+                validate_livekit_url_value(cleaned_url)
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
+
+    effective_provider = str(
+        validated.get("provider") or getattr(agent, "provider", "") or ""
+    ).strip()
+    if (
+        effective_provider not in ("livekit", "livekit_bridge")
+        and "contact_number" in validated
+    ):
+        cleaned_phone = str(validated.get("contact_number") or "").strip()
+        stored_phone = str(getattr(agent, "contact_number", "") or "").strip()
+        if cleaned_phone and (agent is None or cleaned_phone != stored_phone):
+            validate_contact_number_value(cleaned_phone)
 
 
 def _text(value: Any) -> str:
@@ -486,11 +523,8 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
 
-    def validate_contact_number(self, value):
-        return validate_contact_number_field(value)
-
     def validate_livekit_url(self, value):
-        return validate_livekit_url_value(value)
+        return validate_livekit_url_value(value, allow_legacy_schemes=True)
 
     def validate_livekit_max_concurrency(self, value):
         """Ensure livekit_max_concurrency does not exceed the org limit."""

@@ -8,7 +8,7 @@ import structlog
 from django.db import models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -29,6 +29,7 @@ from simulate.serializers.requests.agent_definition import (
     FetchAssistantRequestSerializer,
     configured_connector,
     connect_prompt,
+    validate_agent_edit_changes,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
@@ -1182,6 +1183,7 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                validate_agent_edit_changes(agent, validated)
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1275,6 +1277,11 @@ class EditAgentDefinitionView(APIView):
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
+        except serializers.ValidationError as error:
+            return Response(
+                {"error": "Invalid request payload", "details": error.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:

@@ -25,6 +25,7 @@ from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.requests.agent_definition import (
     AgentDefinitionCreateRequestSerializer,
     AgentDefinitionEditRequestSerializer,
+    validate_agent_edit_changes,
 )
 from simulate.services.agent_version_steps import (
     check_failure,
@@ -106,22 +107,68 @@ class TestSerializerValidationFixes:
         edit_s = AgentDefinitionEditRequestSerializer(data={"livekit_url": good_url})
         assert edit_s.is_valid(), edit_s.errors
 
-        bad_edit = AgentDefinitionEditRequestSerializer(
-            data={"livekit_url": "http://insecure.example.invalid"}
-        )
-        assert not bad_edit.is_valid()
-        assert "livekit_url" in bad_edit.errors
-
         bad_model = AgentDefinitionSerializer(
             data={
                 "agent_name": "LK",
                 "agent_type": "voice",
                 "provider": "livekit_bridge",
+                "inbound": True,
+                "description": "Hi",
                 "livekit_url": "http://insecure.example.invalid",
             }
         )
         assert not bad_model.is_valid()
         assert "livekit_url" in bad_model.errors
+
+    def test_edit_change_validation_preserves_legacy_ws_livekit_and_legacy_phone_when_unchanged(
+        self,
+    ):
+        from rest_framework import serializers as drf_serializers
+
+        legacy_lk_creds = SimpleNamespace(
+            server_url="ws://self-hosted.example.com:7880"
+        )
+        legacy_lk_agent = SimpleNamespace(
+            provider="livekit_bridge",
+            contact_number="4155550199",
+            active_version=SimpleNamespace(credentials=legacy_lk_creds),
+            latest_version=None,
+        )
+        # Re-sending unchanged legacy ws:// URL and renaming succeeds, and LiveKit skips phone check.
+        validate_agent_edit_changes(
+            legacy_lk_agent,
+            {
+                "agent_name": "Renamed LK",
+                "livekit_url": "ws://self-hosted.example.com:7880",
+                "contact_number": "not-e164",
+            },
+        )
+        # Changing livekit_url to a new ws:// or http:// fails.
+        with pytest.raises(drf_serializers.ValidationError) as lk_err:
+            validate_agent_edit_changes(
+                legacy_lk_agent,
+                {"livekit_url": "http://new-insecure.example.com"},
+            )
+        assert "livekit_url" in lk_err.value.detail
+
+        legacy_phone_agent = SimpleNamespace(
+            provider="others",
+            contact_number="4155550199",
+            active_version=None,
+            latest_version=None,
+        )
+        # Re-sending unchanged legacy non-E.164 phone number succeeds.
+        validate_agent_edit_changes(
+            legacy_phone_agent,
+            {"agent_name": "Renamed Phone", "contact_number": "4155550199"},
+        )
+        # Changing phone number to a new non-E.164 value fails.
+        with pytest.raises(drf_serializers.ValidationError) as phone_err:
+            validate_agent_edit_changes(
+                legacy_phone_agent,
+                {"contact_number": "14155550199"},
+            )
+        assert "contact_number" in phone_err.value.detail
 
     @pytest.mark.parametrize(
         "bad_number",
@@ -135,7 +182,7 @@ class TestSerializerValidationFixes:
             "+1234567890123456",
         ],
     )
-    def test_phone_validation_enforces_strict_e164_across_create_edit_and_model(
+    def test_phone_validation_enforces_strict_e164_across_create_and_model(
         self, bad_number
     ):
         create_s = AgentDefinitionCreateRequestSerializer(
@@ -144,17 +191,13 @@ class TestSerializerValidationFixes:
         assert not create_s.is_valid()
         assert "E.164" in str(create_s.errors["contact_number"][0])
 
-        edit_s = AgentDefinitionEditRequestSerializer(
-            data={"contact_number": bad_number}
-        )
-        assert not edit_s.is_valid()
-        assert "E.164" in str(edit_s.errors["contact_number"][0])
-
         model_s = AgentDefinitionSerializer(
             data={
                 "agent_name": "Phone",
                 "agent_type": "voice",
                 "provider": "others",
+                "inbound": True,
+                "description": "Hi",
                 "contact_number": bad_number,
             }
         )

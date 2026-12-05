@@ -8,8 +8,7 @@ from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import AgentTypeChoices
 from simulate.serializers.requests.agent_definition import (
-    validate_contact_number_field,
-    validate_contact_number_value,
+    validate_agent_edit_changes,
     validate_livekit_url_value,
 )
 from simulate.serializers.websocket_fields import (
@@ -32,7 +31,12 @@ from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
 
-_LIVEKIT_URL_VALIDATOR = validate_livekit_url_value
+
+def _validate_legacy_livekit_url(value):
+    return validate_livekit_url_value(value, allow_legacy_schemes=True)
+
+
+_LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
 
 
 def _extract_credentials_input(
@@ -194,9 +198,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "observability_provider",
         ]
 
-    def validate_contact_number(self, value):
-        return validate_contact_number_field(value)
-
     def to_internal_value(self, data):
         if isinstance(data, dict):
             unknown_fields = sorted(set(data) - set(self.fields))
@@ -337,6 +338,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                 self.instance is not None and observability_is_on(self.instance)
             )
 
+        validate_agent_edit_changes(self.instance, attrs)
+
         # Voice agents: match UI requirements for creation
         if agent_type == AgentTypeChoices.VOICE:
             if not provider or not provider.strip():
@@ -394,9 +397,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     )
 
             if not is_livekit:
-                if contact_number and contact_number.strip():
-                    validate_contact_number_value(contact_number)
-
                 # When provider is not "others", UI requires authentication_method in two cases:
                 # - observability_enabled=true (inbound voice)
                 # - inbound=false (outbound voice)
@@ -643,8 +643,10 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 organization=organization
             )
 
-    def validate_contact_number(self, value):
-        return validate_contact_number_field(value)
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        validate_agent_edit_changes(self.instance, attrs)
+        return attrs
 
     def to_internal_value(self, data):
         if MARKER in data or "configuration_snapshot" in data:

@@ -296,11 +296,11 @@ describe("tabWaits", () => {
         code: "authoring_runtime_validation_failed",
         cause: "chat_target_failed",
         person_message:
-          "Stopped — your agent started but returned no reply to the test message.",
+          "Stopped: your agent started but returned no reply to the test message.",
       },
     };
     expect(stopSentence(status, step)).toBe(
-      "Stopped — your agent started but returned no reply to the test message.",
+      "Stopped: your agent started but returned no reply to the test message.",
     );
   });
 });

@@ -235,7 +235,7 @@ CAUSE_WORDS = {
         "Check that it listens on the port it was given, then push a new agent version."
     ),
     "chat_target_failed": (
-        "Stopped — your agent started but returned no reply to the test message. "
+        "Stopped: your agent started but returned no reply to the test message. "
         "Verify your entrypoint reads input and outputs a response locally, then retry."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
