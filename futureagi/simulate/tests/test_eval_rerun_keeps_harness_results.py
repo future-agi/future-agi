@@ -420,6 +420,7 @@ def test_test_detail_refuses_editing_a_harness_owned_eval(
         )
 
     assert response.status_code == 400, response.content
+    assert b"is set by the harness and can't be edited here." in response.content
 
     column.refresh_from_db()
     assert column.name == original_name
@@ -429,6 +430,30 @@ def test_test_detail_refuses_editing_a_harness_owned_eval(
 
 
 @pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_a_harness_eval_with_own_mapping(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.mapping = {"output": "result"}
+    column.save(update_fields=["mapping"])
+
+    with patch(
+        "simulate.views.run_test.is_harness_run_test",
+        return_value=True,
+    ):
+        response = auth_client.post(
+            f"/simulate/run-tests/{call.test_execution.run_test.id}/eval-configs/{column.id}/update/",
+            {"name": "Updated by user"},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+
+    column.refresh_from_db()
+    assert column.name == "Updated by user"
+
+
 @pytest.mark.django_db
 def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
     organization, workspace, auth_client
@@ -462,7 +487,6 @@ def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
-
 
 
 def _held(call, column):
