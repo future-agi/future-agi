@@ -152,6 +152,49 @@ describe("AddProviderDialog validation", () => {
     expect(payload.config).not.toHaveProperty("api_key");
   });
 
+  it.each([
+    [
+      "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/demo-project/locations/eu",
+      "eu",
+    ],
+    [
+      "https://aiplatform.us.rep.googleapis.com/v1beta1/projects/demo-project/locations/us",
+      "us",
+    ],
+    [
+      "https://aiplatform.googleapis.com/v1beta1/projects/demo-project/locations/global",
+      "global",
+    ],
+    [
+      "https://europe-west3-aiplatform.googleapis.com/v1beta1/projects/demo-project/locations/europe-west3",
+      "europe-west3",
+    ],
+  ])(
+    "reads the Vertex project and location back from %s",
+    async (baseUrl, location) => {
+      renderEditDialogFor("vertex", {
+        base_url: baseUrl,
+        api_format: "gemini",
+        models: ["vertex_ai/gemini-3.7-flash"],
+      });
+
+      expect(screen.getByLabelText(/^Google Cloud project ID/).value).toBe(
+        "demo-project",
+      );
+      expect(screen.getByLabelText(/^Vertex AI location/).value).toBe(location);
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+      expect(fetchMutate).not.toHaveBeenCalled();
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+        gcp_project: "demo-project",
+        gcp_location: location,
+      });
+    },
+  );
+
   it("saves an edited provider whose stored timeout came back as a number", async () => {
     // A numeric default_timeout used to throw "trim is not a function".
     renderEditDialog({ default_timeout: 30, models: ["gpt-4o"] });

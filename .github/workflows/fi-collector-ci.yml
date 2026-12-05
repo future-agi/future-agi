@@ -23,6 +23,9 @@ on:
       - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
       - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
+      # Read by go test (pkg/auth) and mounted by benchmark/ci-compose.yml.
+      - "futureagi/tracer/utils/helper.py"
+      - "futureagi/.ci/clickhouse-storage-policy.xml"
       - ".github/workflows/fi-collector-ci.yml"
   push:
     branches: [dev, main]
@@ -46,7 +49,13 @@ on:
       - "futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py"
       - "futureagi/tracer/tests/fixtures/trajectory_contract/**"
       - "futureagi/ee/usage/tests/fixtures/collector_observe_add.json"
+      - "futureagi/tracer/utils/helper.py"
+      - "futureagi/.ci/clickhouse-storage-policy.xml"
       - ".github/workflows/fi-collector-ci.yml"
+  # No path filter. With the repository variable MERGE_GROUP_SCOPE set to "on",
+  # the changes job compares what the group lands with the list above, plus
+  # anything under .github/, and runs every job when it cannot tell. Any other
+  # value skips the changes job, and every job then runs.
   merge_group:
   workflow_dispatch:
 
@@ -64,7 +73,111 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
 
 jobs:
+  # Merge groups only, and only while the repository variable
+  # MERGE_GROUP_SCOPE is "on". Pull requests and pushes start this workflow on
+  # the path lists above; dispatches run everything. Every job below runs
+  # unless this job succeeded and reported collector=false, so a skipped,
+  # failed or timed-out changes job runs them all.
+  changes:
+    name: Collector changes
+    if: github.event_name == 'merge_group' && vars.MERGE_GROUP_SCOPE == 'on'
+    runs-on: ubuntu-latest
+    # A depth-1 checkout, the landed-base step (bounded to 3 minutes), a
+    # blobless depth-1 fetch and one diff. Not yet measured against run history.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      collector: ${{ steps.filter.outputs.collector }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.merge_group.head_sha }}
+          fetch-depth: 1
+          sparse-checkout: .github/workflows
+      - name: Resolve landed base
+        # merge_group.base_sha is the entry ahead in the queue, which has not
+        # landed, and a passing group lands it too: compare from what has
+        # landed (the same resolution as api-contracts.yml). A failure leaves
+        # the base empty, and the next step then runs every job.
+        id: landed
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          result-encoding: string
+          script: |
+            const { head_sha, base_ref } = context.payload.merge_group;
+            const branchPrefix = 'refs/heads/';
+            if (!base_ref?.startsWith(branchPrefix) || base_ref === branchPrefix) {
+              throw new Error(`Invalid merge group target ref: ${base_ref}`);
+            }
+            const branch = base_ref.slice(branchPrefix.length);
+            const { data: comparison } = await github.request('GET /repos/{owner}/{repo}/compare/{basehead}', {
+              ...context.repo, basehead: `${branch}...${head_sha}`,
+            });
+            const landedBase = comparison.merge_base_commit?.sha;
+            if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
+            return landedBase;
+      - name: Select collector checks
+        id: filter
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -uo pipefail
+          full() {
+            echo "::warning::$1; running every collector job"
+            echo 'collector=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          [[ $HEAD_SHA == "$GITHUB_SHA" && $HEAD_SHA =~ ^[0-9a-f]{40}$ ]] || full 'unexpected merge group head'
+          [[ $BASE_SHA =~ ^[0-9a-f]{40}$ ]] || full 'no landed base'
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA" || full 'cannot fetch the landed base'
+          # The pull request and push paths, then every CI definition.
+          collector_paths=(
+            'fi-collector/**'
+            'futureagi/tracer/utils/normalization/**'
+            'scripts/sync_trace_normalization.py'
+            'docker-compose*.yml'
+            'bin/install*'
+            'bin/lib/**'
+            'bin/uninstall'
+            'bin/dev'
+            'bin/e2e'
+            'deploy/**'
+            'e2e/stack/**'
+            'futureagi/scripts/property_catalog_oss/**'
+            'futureagi/tracer/services/clickhouse/oss_*.py'
+            'futureagi/tracer/services/clickhouse/tests/test_oss_*.py'
+            'futureagi/tracer/services/clickhouse/v2/observed_catalog/**'
+            'futureagi/tracer/services/clickhouse/v2/schema/**'
+            'futureagi/tracer/services/clickhouse/v2/apply_schema_rewriter.py'
+            'futureagi/tracer/tests/fixtures/trajectory_contract/**'
+            'futureagi/ee/usage/tests/fixtures/collector_observe_add.json'
+            'futureagi/tracer/utils/helper.py'
+            'futureagi/.ci/clickhouse-storage-policy.xml'
+            '.github/workflows/fi-collector-ci.yml'
+            '.github/**'
+          )
+          # The runner's bash has -e set: keep the status out of its reach.
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${collector_paths[@]}"; then
+            status=0
+          else
+            status=$?
+          fi
+          case $status in
+            0) collector=false ;;
+            1) collector=true ;;
+            *) full "git diff failed with status $status" ;;
+          esac
+          echo "collector=$collector" >> "$GITHUB_OUTPUT"
+
   collector:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -106,6 +219,8 @@ jobs:
         run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/otlpbench
 
   integration:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -228,6 +343,8 @@ jobs:
           retention-days: 7
 
   otlp-benchmark-smoke:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 16
     env:
@@ -366,6 +483,8 @@ jobs:
           retention-days: 7
 
   replicated:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -395,6 +514,8 @@ jobs:
             -p "$OBS_TEST_PROJECT" down --volumes --remove-orphans --timeout 10
 
   compose:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.collector != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
