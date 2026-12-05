@@ -410,6 +410,9 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 | `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
 | `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
 | `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
+| `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
+| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
 | `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
 | `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |

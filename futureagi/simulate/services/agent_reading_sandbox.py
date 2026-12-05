@@ -20,8 +20,8 @@ from django.utils import timezone
 from simulate.models import (
     AgentDefinition,
     AgentScan,
-    AgentVersion,
     HarnessAgentVersionRuntime,
+    HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
@@ -458,7 +458,8 @@ def read_version(
     or a channel change fails the version for good; anything the next attempt may
     outlive is raised for the caller to retry. With ``document_only`` the reading
     only stores the document of a version that has none, whatever its check says,
-    and decides nothing about the version or its agent. ``check_id`` names the
+    and decides nothing about the version; it gives a connected agent its type unless
+    a document of another type is stored for it or it has run calls. ``check_id`` names the
     check the reading is part of, the same on every attempt of it; the charge is
     keyed by it. A call without one is a check of its own, under a new id, so a
     reading is never charged by its version alone."""
@@ -602,15 +603,33 @@ def _pinned_profile(runtime: HarnessAgentVersionRuntime) -> bytes | None:
     return profile_bytes_for_version(version)
 
 
+def _of_environment(environment_id: UUID | str, version_id: UUID | str) -> bool:
+    from simulate.services.harness_versioning.read import version_in_scope
+
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=environment_id)
+        .only("organization", "workspace")
+        .first()
+    )
+    return job is not None and version_in_scope(job, version_id)
+
+
 def read_version_contract(
-    version_id: UUID | str, *, check_id: str | None = None
+    version_id: UUID | str,
+    *,
+    check_id: str | None = None,
+    environment_id: UUID | str | None = None,
 ) -> ReadOutcome:
+    """Read a version's agent into its stored contract. With ``environment_id``, only
+    a version of that environment's organization and workspace is read."""
     from simulate.services.agent_contracts import (
         has_reading_record,
         read_contract,
         version_contract_key,
     )
 
+    if environment_id is not None and not _of_environment(environment_id, version_id):
+        return ReadOutcome("skipped", code="not_found")
     check_id = check_id or str(uuid4())
     stored_key = version_contract_key(UUID(str(version_id)))
     if stored_key and has_reading_record(read_contract(stored_key)):
@@ -775,6 +794,11 @@ def _store_reading(
     *,
     document_only: bool = False,
 ) -> ReadOutcome:
+    from simulate.services.harness_agent_versions import (
+        agent_type_fixed,
+        set_agent_type,
+    )
+
     unwrapped = _unwrap(agent)
     if unwrapped is None:
         return ReadOutcome(
@@ -810,22 +834,10 @@ def _store_reading(
             return ReadOutcome("skipped", code="not_pending", spend=spend)
         current = AgentDefinition.no_workspace_objects.get(id=definition.id)
         if document_only:
-            pass
+            if _connected(locked) and not agent_type_fixed(definition.id, channel):
+                set_agent_type(definition.id, channel, [locked.agent_version_id])
         elif _first_reading(locked) or not _agent_read_before(definition.id):
-            if current.agent_type != channel:
-                AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
-                    agent_type=channel, updated_at=timezone.now()
-                )
-            version = (
-                AgentVersion.no_workspace_objects.select_for_update()
-                .only("id", "configuration_snapshot")
-                .get(id=locked.agent_version_id)
-            )
-            snapshot = version.configuration_snapshot or {}
-            if snapshot.get("agent_type") != channel:
-                AgentVersion.no_workspace_objects.filter(id=version.id).update(
-                    configuration_snapshot={**snapshot, "agent_type": str(channel)}
-                )
+            set_agent_type(definition.id, channel, [locked.agent_version_id])
         elif current.agent_type != channel:
             message = (
                 "This version is a "
@@ -936,6 +948,12 @@ def _has_document(agent_version_id: UUID) -> bool:
     ).exists()
 
 
+def _connected(runtime: HarnessAgentVersionRuntime) -> bool:
+    from simulate.services.harness_agent_versions import CONNECTED_OWNER
+
+    return (runtime.agent_payload or {}).get("definition_owner") == CONNECTED_OWNER
+
+
 def _agent_read_before(definition_id: UUID) -> bool:
     return AgentVersionSetup.no_workspace_objects.filter(
         agent_version__agent_definition_id=definition_id,
@@ -1024,28 +1042,41 @@ SCAN_UNAVAILABLE = "scan_unavailable"
 SCAN_TIMED_OUT = "scan_timed_out"
 
 
-def fail_scan(scan_id: UUID | str, *, code: str = SCAN_UNAVAILABLE) -> bool:
-    """Mark a scan that can no longer finish as failed. A finished scan is left
-    alone. Returns whether this call failed it."""
+def fail_scan(
+    scan_id: UUID | str,
+    *,
+    code: str = SCAN_UNAVAILABLE,
+    error: HostedHarnessError | None = None,
+) -> bool:
+    """Mark a scan that can no longer finish as failed, saying why when the last
+    attempt's ``error`` does. A finished scan is left alone. Returns whether this
+    call failed it."""
     now = timezone.now()
-    failed = AgentScan.no_workspace_objects.filter(
-        id=scan_id,
-        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
-    ).update(
-        status=AgentScan.Status.FAILED,
-        failure={
+    failure = (
+        _platform_failure(error)
+        if error is not None
+        else {
             "domain": "environment",
             "stage": "acquiring_source",
             "code": code,
             "message": "We couldn't read this source. Try again.",
             "retryable": True,
             "details": {},
-        },
+        }
+    )
+    failed = AgentScan.no_workspace_objects.filter(
+        id=scan_id,
+        status__in=(AgentScan.Status.PENDING, AgentScan.Status.RUNNING),
+    ).update(
+        status=AgentScan.Status.FAILED,
+        failure=failure,
         finished_at=now,
         updated_at=now,
     )
     if failed:
-        logger.warning("agent_scan_abandoned", scan_id=str(scan_id), code=code)
+        logger.warning(
+            "agent_scan_abandoned", scan_id=str(scan_id), code=failure["code"]
+        )
     return bool(failed)
 
 

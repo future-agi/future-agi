@@ -599,7 +599,9 @@ def environment_authoring_revision(job: HostedHarnessJob) -> str:
     if isinstance(composition, dict):
         # A composition's accepted files are its suite (contract §7.8).
         return str(composition["suite"]["digest"])
-    object_key = str(metadata.get("authoring_object_key") or "")
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
+    object_key = own_authoring_key(environment)
     if not object_key:
         return ""
     try:
@@ -3022,12 +3024,9 @@ def _rebase_conversation_workspace(
         else None
     )
     if body is None:
-        object_key = str(
-            ((environment.payload or {}).get("metadata") or {}).get(
-                "authoring_object_key"
-            )
-            or ""
-        )
+        from simulate.services.harness_versioning.archives import own_authoring_key
+
+        object_key = own_authoring_key(environment)
         body = _read_object(object_key) if object_key else None
         if body is None:
             return

@@ -177,27 +177,62 @@ export function normalizeSwaggerSchema(schema) {
 
 // Run Epoch from an Error Feed issue sends these nested objects as null. drf-yasg
 // writes x-nullable beside no $ref, so the nullable ones are named here.
-const EPOCH_NULLABLE_REFS = ["issue", "report", "failure", "plan", "diagnosis"];
+const EPOCH_NULLABLE_REFS = [
+  "issue",
+  "report",
+  "failure",
+  "plan",
+  "diagnosis",
+  "baseline_run",
+  "checked_version",
+  "current_agent_version",
+  "closed_by",
+];
 const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   SimulationEvidenceCall: ["goals"],
   // With no environment picked the plan has no ship readiness.
-  AgentFixIssuePlan: ["environment", "blocked", "issue_scenarios", "ship"],
+  AgentFixIssuePlan: [
+    "environment",
+    "blocked",
+    "issue_scenarios",
+    "ship",
+    "linked_agent",
+    "diagnosis",
+  ],
   // A pull request that can open has no reason it can't.
   AgentFixShipReadiness: ["blocked"],
   // A launch nothing refuses has neither refusal; a run whose environment has no
   // agent version has no agent, and an agent Epoch can't change ships nothing.
-  AgentFixLaunchOptions: ["blocked", "variations_blocked", "agent", "ship"],
+  AgentFixLaunchOptions: [
+    "blocked",
+    "variations_blocked",
+    "agent",
+    "ship",
+    "must_pass_summary",
+  ],
   AgentFixIssueJob: ["issue", "ending", "baseline", "epoch"],
   AgentFixIssueJobDetail: ["issue", "ending", "baseline", "epoch"],
   // The epoch an issue's page opens: before it ends it has no report, and only a
   // failed one has a failure.
   AgentFixRun: EPOCH_NULLABLE_REFS,
-  AgentFixRunDetail: EPOCH_NULLABLE_REFS,
-  // Only an attempt from a person's own coding agent has an outside candidate.
-  AgentFixRequest: ["outside_candidate"],
-  // An Epoch that ended with no winner names none.
-  AgentFixReport: [],
+  AgentFixRunDetail: [...EPOCH_NULLABLE_REFS, "recheck_preview"],
+  // Only an attempt from a person's own coding agent, verify-change, or re-check has these.
+  AgentFixRequest: ["outside_candidate", "verify_change", "recheck"],
+  // An Epoch that ended with no winner names none; only budget-capped runs carry stopped_at_budget.
+  AgentFixReport: ["stopped_at_budget"],
+  AgentFixRecheckSpec: [],
+  AgentFixRecheckPreview: [],
+  AgentFixNotify: [],
+  AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
+  AgentFixCandidateDetail: ["verdict"],
+  AgentFixCheckRun: [],
+  AgentFixBaselineRun: [],
+  AgentFixCheckedVersion: [],
+  AgentFixVerifyChangeSpec: [],
+  AgentFixVerifyAgentVersion: [],
+  AgentFixVerifyBaselineRun: [],
+  AgentFixVerifyOptions: ["counts", "blocked"],
   AgentFixOverride: ["by"],
   // A candidate whose patch could not be read has no change line.
   AgentFixCandidateWording: ["changes"],
@@ -261,6 +296,9 @@ const NULLABLE_REFS = {
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  // No nested refs; listed so a member's issue ids and a last page's next keep null.
+  HarnessSuiteMember: [],
+  HarnessSuiteMemberPage: [],
   // First and last pages use null links rather than omitting them.
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
@@ -364,8 +402,12 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
-    HarnessRunSummary: ["pass_rate", "trial_pass_rate"],
-    TestExecutionItemResponse: ["pass_rate", "trial_pass_rate"],
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate", "graded_pass_rate"],
+    TestExecutionItemResponse: [
+      "pass_rate",
+      "trial_pass_rate",
+      "graded_pass_rate",
+    ],
     AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
     // Analytics rows are emitted with null rates when no calls are graded.
     Risk: ["pass_rate"],
@@ -408,6 +450,8 @@ function normalizeManagementSpec(spec) {
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
+          // A populated evaluation graph bucket may have no resolved verdict.
+          name === "FetchGraphResponse" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
           // Only an agent whose model is set by a setting has one, so most send null;
@@ -1346,6 +1390,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "readonly label?: string | null;",
       "RunVersionLabelApi.label nullable",
     );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly git_ref?: string;",
+      "readonly git_ref?: string | null;",
+      "RunVersionLabelApi.git_ref nullable",
+    );
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface RunVersionLabelApi {",
+      "readonly commit_sha?: string;",
+      "readonly commit_sha?: string | null;",
+      "RunVersionLabelApi.commit_sha nullable",
+    );
     // Orval drops Swagger 2.0 x-nullable: a nudge's versions, outcome and answer are
     // null until they apply, and a file's counts and reasons when unknown.
     for (const [typeName, fields] of [
@@ -1427,6 +1485,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         );
       }
     }
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface TestExecutionItemResponseApi {",
+      "unfinished?: RunUnfinishedApi;",
+      "unfinished?: RunUnfinishedApi | null;",
+      "TestExecutionItemResponseApi.unfinished nullable",
+    );
 
     for (const metadataType of [
       "SpanListMetadataApi",
@@ -1960,6 +2025,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${response} split and locked version nullable`,
       );
     }
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateRunTestsExecutionsListResponse = zod.object({",
+      /("unfinished": zod\.object\(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\))\.optional\(\)/,
+      "$1.nullish()",
+      "SimulateRunTestsExecutionsListResponse unfinished nullable",
+    );
     // The same nullable nudge fields.
     for (const response of [
       "SimulateApiHarnessEnvironmentsNudgesResponseItem",

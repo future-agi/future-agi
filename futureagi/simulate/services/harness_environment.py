@@ -419,10 +419,15 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    superseded_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
     from simulate.services.harness_agent_versions import environment_policy
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
 
     if contract is None:
         contract = _listed_contract(job)
@@ -447,6 +452,10 @@ def environment_row(
         "agent_version": version_ref(job.agent_version),
         "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
+        "benchmark_release": benchmark_release_metadata(job),
+        "upstream_update": benchmark_upstream_update(
+            job, superseded_ids=superseded_ids
+        ),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
         "created_at": _isoformat(job.created_at),
     }
@@ -491,6 +500,9 @@ def environment_rows(
         if reading_ids
         else set()
     )
+    from simulate.services.public_benchmarks import superseded_latest_environment_ids
+
+    superseded_ids = superseded_latest_environment_ids(jobs)
     return [
         {
             **environment_row(
@@ -502,6 +514,7 @@ def environment_rows(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
                 sources_reading=getattr(job, "sources_reading", job.id in reading),
+                superseded_ids=superseded_ids,
             ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
@@ -612,6 +625,10 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
     trials = trial_passes(executions)
+    # The pass rate the run's own page and compare show, so the agent's pages read the same number.
+    from simulate.services.run_results_v3_page import graded_passes
+
+    graded = graded_passes(executions)
     run_numbers = dict(
         TestExecution.no_workspace_objects.filter(id__in=ids)
         .annotate(
@@ -661,6 +678,7 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
                 calls=None,
             ),
             **trials[execution.id],
+            **graded[execution.id],
             "started_at": _isoformat(execution.started_at),
             "completed_at": _isoformat(execution.completed_at),
         }
@@ -1272,6 +1290,42 @@ def sub_goal_catalogue(
     ):
         return environment_sub_goals(environment)
     return {}
+
+
+def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
+    """Whether the run's environment declares any tools in its contract."""
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = list(
+        jobs.order_by("-created_at").values_list("environment_id", flat=True)[:1]
+    )
+    if environment_ids:
+        environment = HostedHarnessJob.no_workspace_objects.filter(
+            id=environment_ids[0]
+        ).first()
+    else:
+        environment = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                run_test_id=run_test_id, environment_id__isnull=True
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if environment is None:
+        return False
+    contract = contract_data(environment)
+    tools = contract.get("tools")
+    if isinstance(tools, list) and len(tools) > 0:
+        return True
+    workers = contract.get("workers")
+    if isinstance(workers, list):
+        for worker in workers:
+            if isinstance(worker, dict) and worker.get("tools"):
+                return True
+    return False
 
 
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:

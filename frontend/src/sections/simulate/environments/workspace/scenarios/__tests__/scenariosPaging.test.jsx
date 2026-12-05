@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
-import { screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { screen, fireEvent, waitFor, within } from "src/utils/test-utils";
 
 // Heavy ScenariosStep render — give async utils headroom so page-range/count
 // findByText assertions stay load-stable under full-suite parallelism.
@@ -20,7 +20,8 @@ import {
 const { mockSnack } = vi.hoisted(() => ({
   mockSnack: { calls: [], close: () => {} },
 }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
     enqueueSnackbar: (message, options) => {
       mockSnack.calls.push({ message, options });
@@ -75,7 +76,9 @@ const renderStep = (scenarios = PAGING_ROWS) => {
   return { onStartRun };
 };
 
-const headerCheckbox = () => screen.getAllByRole("checkbox")[0];
+const tableCheckboxes = () =>
+  within(screen.getByRole("table")).getAllByRole("checkbox");
+const headerCheckbox = () => tableCheckboxes()[0];
 
 beforeEach(() => {
   mockSnack.calls = [];
@@ -93,7 +96,7 @@ describe("ScenariosStep — pagination", () => {
     renderStep();
     expect(await screen.findByText(/Showing 1–25 of 60/)).toBeInTheDocument();
     // header + PAGE_SIZE row checkboxes on the page
-    expect(screen.getAllByRole("checkbox")).toHaveLength(PAGE_SIZE + 1);
+    expect(tableCheckboxes()).toHaveLength(PAGE_SIZE + 1);
     expect(screen.getByLabelText("Go to page 2")).toBeInTheDocument();
   });
 
@@ -147,9 +150,10 @@ describe("ScenariosStep — pagination", () => {
 
     // Delete a row on the (now non-existent after shrink) last page.
     fireEvent.click(
-      screen.getAllByRole("button", {
-        name: /^Remove .* from this environment$/,
-      })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -196,7 +200,7 @@ describe("ScenariosStep — select all matching", () => {
     expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
     // Every checkbox on the new page is checked — the predicate covers rows the
     // client never loaded on page 1.
-    screen.getAllByRole("checkbox").forEach((c) => expect(c).toBeChecked());
+    tableCheckboxes().forEach((c) => expect(c).toBeChecked());
   });
 
   it("bulk-deletes the whole match by enumerating names, then one amend drop", async () => {
@@ -212,7 +216,7 @@ describe("ScenariosStep — select all matching", () => {
 
     // Confirm, then all 60 matches are enumerated (paged server-side) and dropped
     // in a single amend naming every one.
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete · 60" }));
     await waitFor(() => expect(amendScenarios).toHaveBeenCalledTimes(1));
     const body = amendScenarios.mock.calls[0][1];
     expect(body.changes).toHaveLength(1);
@@ -228,7 +232,7 @@ describe("ScenariosStep — select all matching", () => {
       screen.getByRole("button", { name: /Select all 60 matching/ }),
     );
     // Uncheck the first row checkbox (index 1; 0 is the header).
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     expect(
       screen.getByText(/All 59 matching scenarios selected/),
     ).toBeInTheDocument();
@@ -239,44 +243,44 @@ describe("ScenariosStep — keyboard and drawer", () => {
   it("clears the selection on Escape", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    const box = screen.getAllByRole("checkbox")[1];
+    const box = tableCheckboxes()[1];
     fireEvent.click(box);
     box.focus();
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
     // The just-ticked checkbox still has focus; Escape clears anyway.
     fireEvent.keyDown(box, { key: "Escape" });
     await waitFor(() =>
-      expect(screen.queryByText("scenario selected")).toBeNull(),
+      expect(screen.queryByText("1 scenario selected")).toBeNull(),
     );
   });
 
   it("keeps Escape for the search box while typing", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     const search = screen.getByPlaceholderText(/Search scenarios/);
     fireEvent.keyDown(search, { key: "Escape" });
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("keeps the selection when Escape is meant for an open drawer", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     const first = PAGING_ROWS.find((r) => screen.queryAllByText(r.name).length);
     fireEvent.click(screen.getAllByText(first.name)[0]);
-    await screen.findByRole("button", { name: "Edit" });
+    await screen.findByRole("button", { name: /^Edit( scenario)?$/ });
     // Sent to the page, not into the drawer, so only this screen's own guard
     // stands between the key and the selection.
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("lets Escape close a popover without clearing the selection", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    fireEvent.click(tableCheckboxes()[1]);
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
     // The selection bar's Repeats control (its tooltip names the button).
     fireEvent.click(screen.getByText(/^Repeats: \d/).closest("button"));
     const popoverHeading = await screen.findByText("Repeats per scenario");
@@ -284,7 +288,7 @@ describe("ScenariosStep — keyboard and drawer", () => {
     await waitFor(() =>
       expect(screen.queryByText("Repeats per scenario")).toBeNull(),
     );
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("opens a row in a drawer with its detail", async () => {
@@ -295,7 +299,7 @@ describe("ScenariosStep — keyboard and drawer", () => {
     // The drawer's header carries the name and Edit; the table's own edit
     // buttons are labelled "Edit scenario".
     expect(
-      await screen.findByRole("button", { name: "Edit" }),
+      await screen.findByRole("button", { name: /^Edit( scenario)?$/ }),
     ).toBeInTheDocument();
     expect(screen.getAllByText(first.name).length).toBeGreaterThan(1);
   });
@@ -308,8 +312,8 @@ describe("ScenariosStep — run a selection", () => {
   it("runs the ticked rows by scenario key, not row id", async () => {
     const { onStartRun } = renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
-    fireEvent.click(screen.getAllByRole("checkbox")[2]);
+    fireEvent.click(tableCheckboxes()[1]);
+    fireEvent.click(tableCheckboxes()[2]);
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
@@ -328,7 +332,7 @@ describe("ScenariosStep — run a selection", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /Select all 60 matching/ }),
     );
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));

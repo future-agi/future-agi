@@ -9,6 +9,10 @@ import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
   designDraftsOf,
@@ -514,7 +518,8 @@ export const versionFromApi = (item = {}) => ({
     : null,
   activationOutcome: item.activation_outcome || null,
   requestedHere: Boolean(item.requested_here),
-  pickable: Boolean(item.pickable),
+  // Null when the server says nothing: only agent versions always carry it.
+  pickable: item.pickable ?? null,
   discardable: Boolean(item.discardable),
   savedWithoutCheck: Boolean(item.saved_without_check),
 });
@@ -619,11 +624,14 @@ const awaitsMove = (data) =>
   Boolean(movingAgent(data.agent.map(versionFromApi)));
 
 // Only an active version that is not already the default can become it; an
-// agent version only when the server says it can be picked here.
+// agent version only when the server says it can be picked here, any other one
+// unless the server says it can't (a release-backed one).
 export const canMakeDefault = (piece, version) =>
   MOVABLE_PIECES.includes(piece) &&
   version?.status === "active" &&
-  (piece !== "agent" || version.pickable) &&
+  (piece === "agent"
+    ? version.pickable === true
+    : version.pickable !== false) &&
   !version.isDefault;
 
 // The three lists plus each piece's default, so readers never search for it.
@@ -644,7 +652,14 @@ export const toVersions = (data = {}) => {
   const lockedVersions = (
     Array.isArray(data?.locked_versions) ? data.locked_versions : []
   ).map(lockedVersionFromApi);
-  return { ...lists, defaults, empty, lockedVersions };
+  return {
+    ...lists,
+    defaults,
+    empty,
+    lockedVersions,
+    benchmarkRelease: benchmarkReleaseFromApi(data?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(data?.upstream_update),
+  };
 };
 
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {

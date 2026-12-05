@@ -45,7 +45,9 @@ from simulate.services.hosted_harness import (
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
+    jsonb_keys_storable,
     receipt_call_times,
+    storable_jsonb_strings,
     validate_jsonb_strings,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
@@ -105,6 +107,7 @@ _DEGRADE_REASONS = {
     "conformance_gate_failed",
 }
 _TERMINAL_STAGES = {"completed", "failed", "canceled"}
+_NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
@@ -173,8 +176,16 @@ def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
     # Validate the entire raw batch before digest encoding or any event, watermark
-    # or heartbeat write, matching the conversation event channel.
-    validate_jsonb_strings(events, field="events")
+    # or heartbeat write, matching the conversation event channel. Payload text is
+    # the exception: one NUL, such as in an agent's crash output, must not refuse
+    # the batch, so it is checked per event and stored cleaned (_store_event).
+    validate_jsonb_strings(
+        [
+            {**event, "payload": storable_jsonb_strings(event.get("payload"))}
+            for event in events
+        ],
+        field="events",
+    )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
@@ -627,14 +638,35 @@ def _validate_event(
         _assert_body_binding(attempt, event)
     except HostedHarnessError as exc:
         return reject(exc.code, exc.message)
-    if len(canonical_json_bytes(event["payload"])) > 32 * 1024:
+    try:
+        payload_bytes = canonical_json_bytes(event["payload"])
+    except UnicodeEncodeError:
+        # A lone surrogate has no UTF-8 form, so no digest can cover the payload.
+        return reject(
+            "invalid_jsonb_string",
+            "event payload contains an invalid Unicode surrogate",
+        )
+    if len(payload_bytes) > 32 * 1024:
         return reject("event_payload_too_large", "event payload exceeds 32 KB")
     if event["type"] not in _EVENT_TYPES:
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
     if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
+    if event["type"] in ("scenario_started", "call_connected") and (
+        storable_jsonb_strings(event["payload"]) != event["payload"]
+    ):
+        # Keys are looked up and stored as sent; never match a cleaned one.
+        return reject(
+            "event_payload_invalid", "scenario events must contain storable text"
+        )
+    if not jsonb_keys_storable(event["payload"]):
+        # Cleaning a key could merge it with another one the checks below read.
+        return reject(
+            "event_payload_invalid", "event payload keys must contain storable text"
+        )
+    # Check the copy that is stored and acted on (_store_event), not the text sent.
     payload_error = _event_payload_error(
-        event["type"], event["stage"], event["payload"]
+        event["type"], event["stage"], storable_jsonb_strings(event["payload"])
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
@@ -682,6 +714,10 @@ def _store_event(
         event_id=event["event_id"]
     ).exists():
         return
+    if rejection is None:
+        # The digest was checked against the payload as sent. Store, and act on
+        # (a terminal failure included), a copy JSONB can hold: NUL dropped.
+        event = {**event, "payload": storable_jsonb_strings(event["payload"])}
     HostedHarnessEvent.no_workspace_objects.create(
         event_id=event["event_id"],
         attempt=attempt,
@@ -1121,6 +1157,48 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
     call.call_metadata = metadata
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    benchmark_env = job.environment if getattr(job, "environment_id", None) else job
+    if (
+        is_public_benchmark_environment(benchmark_env)
+        and body.get("status") != "skipped"
+    ):
+        benchmark_verdict = (
+            body.get("benchmark_verdict")
+            if isinstance(body.get("benchmark_verdict"), dict)
+            else None
+        )
+        benchmark_artifacts = (
+            body.get("benchmark_artifacts")
+            if isinstance(body.get("benchmark_artifacts"), dict)
+            else (
+                body.get("benchmark_trial_artifacts")
+                if isinstance(body.get("benchmark_trial_artifacts"), dict)
+                else None
+            )
+        )
+        verdict = grade_benchmark_trial(
+            benchmark_env,
+            call,
+            verdict=benchmark_verdict,
+            artifacts=benchmark_artifacts,
+            scenario_key=metadata.get(SCENARIO_KEY),
+            save=False,
+            trusted_runner_receipt=True,
+        )
+        if verdict is not None and (
+            body.get("status") in _NEUTRAL_RECEIPT_STATUSES
+            or benchmark_verdict is not None
+        ):
+            metadata = dict(call.call_metadata or {})
+            metadata["harness_outcome_status"] = _authoritative_benchmark_status(
+                verdict
+            )
+            call.call_metadata = metadata
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
         _apply_harness_evaluation_outputs,
@@ -1286,6 +1364,16 @@ def _ensure_run_agent_is_voice(job: HostedHarnessJob) -> None:
         CallExecution.no_workspace_objects.bulk_update(stale, ["call_metadata"])
 
 
+def _authoritative_benchmark_status(verdict: dict[str, Any]) -> str:
+    if bool(verdict.get("errored")):
+        return "errored"
+    if str(verdict.get("grading_status") or "") == "ungraded" or bool(
+        verdict.get("nl_assertions_ungraded")
+    ):
+        return "ungraded"
+    return "passed" if bool(verdict.get("passed")) else "failed"
+
+
 def _call_lifecycle_status(body: dict[str, Any]) -> str:
     """Keep call transport lifecycle separate from harness/eval outcome.
 
@@ -1306,7 +1394,7 @@ def _call_lifecycle_status(body: dict[str, Any]) -> str:
     call = body.get("call")
     if isinstance(call, dict) and call.get("started_at") and call.get("ended_at"):
         return CallExecution.CallStatus.COMPLETED
-    if outcome in {"passed", "failed"}:
+    if outcome in {"passed", "failed"} or outcome in _NEUTRAL_RECEIPT_STATUSES:
         return CallExecution.CallStatus.COMPLETED
     return CallExecution.CallStatus.FAILED
 
@@ -1635,9 +1723,9 @@ def _read_hosted_tool_trace(
             if isinstance(value, dict):
                 calls.append(_rebased(value, base_time, field="tool trace artifact"))
         # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above, but readable text Postgres cannot store fails the receipt instead.
-        validate_jsonb_strings(calls, field="tool trace artifact")
-        return calls
+        # above; text Postgres cannot store is stored cleaned, as for the transcript,
+        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
     finally:
         if response is not None:
             response.close()
@@ -1889,6 +1977,10 @@ def _ingest_hosted_transcript(
             payload = _load_artifact_json(raw, field="transcript artifact")
         except json.JSONDecodeError:
             payload = {"transcript": raw, "messages": []}
+        # An agent's reply can hold U+0000 or half of an emoji. The rendered call
+        # keeps the rest of that text rather than refusing the graded receipt; the
+        # sealed artifact and the signed receipt stay as they were verified.
+        payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
@@ -2179,6 +2271,15 @@ def _ingest_hosted_transcript(
             response.release_conn()
 
 
+# The platform's own failure for a started call whose result it never stored.
+_RESULT_NOT_RECEIVED = {
+    "domain": "platform_sync",
+    "stage": "running",
+    "code": "result_not_received",
+    "message": "The call ran, but its result did not reach the platform.",
+}
+
+
 def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
     executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=attempt.job)
@@ -2216,10 +2317,27 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
         # simulation results until a user submits a Run.
         return
 
+    # The guest ended its run completed, so a call it started yet delivered no result
+    # for was not skipped: its result was refused or never arrived. It is recorded as
+    # the platform's failure: not a delivered result, never charged, and not the
+    # agent's failure. It runs again only where a retry is already pending.
+    started: set[str] = set()
+    if attempt.terminal_stage == "completed":
+        started = {
+            str((payload or {}).get("scenario_key") or "")
+            for payload in HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                accepted=True,
+                event_type__in=("scenario_started", "call_connected"),
+            ).values_list("payload", flat=True)
+        }
+
     for allocation, registration, execution in allocations:
         scenario_key = (
             getattr(allocation, "execution_key", None) or registration.scenario_key
         )
+        lost = scenario_key in started
+        status = "errored" if lost else "skipped"
         body = {
             "schema_version": "futureagi.harness-result.v1",
             "job_id": str(attempt.job_id),
@@ -2229,11 +2347,11 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             "scenario_id": str(registration.scenario_id),
             "scenario_attempt": 1,
             "world_index": None,
-            "status": "skipped",
+            "status": status,
             "sub_goals": [],
             "evaluations": [],
             "call": None,
-            "failure": None,
+            "failure": dict(_RESULT_NOT_RECEIVED) if lost else None,
         }
         digest = canonical_digest(body)
         body["digest"] = digest
@@ -2244,7 +2362,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             execution=execution,
             attempt_number=attempt.attempt_number,
             digest=digest,
-            status="skipped",
+            status=status,
             body=body,
         )
         _apply_receipt_to_call(allocation, body)

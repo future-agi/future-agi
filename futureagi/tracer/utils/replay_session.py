@@ -563,18 +563,29 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # ``created_at`` so we can preserve the Coalesce fallback for traces
     # whose root span hasn't landed in CH yet (or never existed).
     traces = list(
-        trace_query.values("id", "session_id", "input", "output", "created_at")
+        trace_query.values(
+            "id", "session_id", "input", "output", "created_at", "project_id"
+        )
     )
 
     # Step 2 — bulk root-span start_time lookup in one CH query. Returns
     # {trace_id: start_time or None} — empty dict iff trace_ids is empty
-    # (per-trace None when the trace has no CH root span yet).
+    # (per-trace None when the trace has no CH root span yet). Pinned to the
+    # traces' own projects: the same trace id can exist in another project,
+    # whose earlier root span would otherwise decide this session's order.
+    # With no project to pin (an empty list reads every project), skip the
+    # CH read and keep the ``created_at`` fallback ordering.
     from tracer.services.clickhouse.v2 import get_reader
 
     trace_ids = [str(t["id"]) for t in traces]
-    if trace_ids:
+    project_ids = sorted(
+        {str(t["project_id"]) for t in traces if t.get("project_id") is not None}
+    )
+    if trace_ids and project_ids:
         with get_reader() as reader:
-            root_starts = reader.per_trace_root_span_start_times(trace_ids)
+            root_starts = reader.per_trace_root_span_start_times(
+                trace_ids, project_ids=project_ids
+            )
     else:
         root_starts = {}
 
@@ -704,15 +715,28 @@ def _extract_system_prompt_from_raw_log(raw_log: dict) -> str:
     return _find_message_by_role(model_messages, "system")
 
 
+def _is_redaction_token(value: str) -> bool:
+    """Whether *value* is a redaction token such as ``<PHONE_NUMBER>``, which a
+    redacting project stores in place of the caller's number."""
+    return value.startswith("<") and value.endswith(">")
+
+
 def _extract_phone_number_from_raw_log(raw_log: dict) -> str:
     """Extract phone number from Vapi raw_log.
     Tries phoneNumber.twilioPhoneNumber -> phoneNumber.number -> customer.number.
+    A redaction token is no number: it is skipped, and "" leaves the agent
+    definition's stored number as it is.
     """
     phone = raw_log.get("phoneNumber") or {}
-    number = phone.get("twilioPhoneNumber") or phone.get("number") or ""
-    if not number:
-        number = vapi_customer(raw_log).get("number", "")
-    return number
+    candidates = (
+        phone.get("twilioPhoneNumber"),
+        phone.get("number"),
+        vapi_customer(raw_log).get("number"),
+    )
+    for number in candidates:
+        if isinstance(number, str) and number and not _is_redaction_token(number):
+            return number
+    return ""
 
 
 def _extract_model_name_from_raw_log(raw_log: dict) -> str:

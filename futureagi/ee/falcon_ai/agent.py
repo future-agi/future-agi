@@ -129,13 +129,23 @@ class AgentLoop:
 
     @database_sync_to_async
     def _load_memories(self):
-        """Load workspace memories for the prompt builder."""
+        """Load workspace memories for the prompt builder.
+
+        Memories belong to one workspace. None are loaded without a workspace
+        or when the user cannot access it.
+        """
         from ee.falcon_ai.models import FalconMemory
 
+        user = self.tool_context.user
+        workspace = self.tool_context.workspace
         try:
-            memories = FalconMemory.objects.filter(
+            if user is None or workspace is None:
+                return []
+            if not user.can_access_workspace(workspace):
+                return []
+            memories = FalconMemory.no_workspace_objects.filter(
                 organization=self.tool_context.organization,
-                workspace=self.tool_context.workspace,
+                workspace=workspace,
             ).values("key", "value")[:20]
             return list(memories)
         except Exception:
@@ -270,7 +280,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "Default"
+                else "No workspace"
             )
             user_email = self.tool_context.user.email
 
@@ -1032,29 +1042,21 @@ class AgentLoop:
                 "action_label": "Go to prompts",
                 "path_prefix": "/dashboard/workbench/",
             },
-            "create_scenario": {
-                "title": "Scenario created",
-                "action_label": "Go to scenario",
-                "path_prefix": "/dashboard/simulate/scenarios/",
-                "detail_path": "/dashboard/simulate/scenarios/{id}",
-            },
             "create_agent": {
                 "title": "Agent definition created",
                 "action_label": "Go to agent definition",
                 "path_prefix": "/dashboard/simulate/agent-definitions/",
                 "detail_path": "/dashboard/simulate/agent-definitions/{id}",
             },
-            "create_agent_version": {
-                "title": "Agent version created",
-                "action_label": "Go to agent",
-                "path_prefix": "/dashboard/agents/",
-                "detail_path": "/dashboard/agents/playground/{id}",
+            "create_environment_build": {
+                "title": "Environment build started",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
-            "create_simulation_test": {
-                "title": "Run test created",
-                "action_label": "Go to test",
-                "path_prefix": "/dashboard/simulate/test/",
-                "detail_path": "/dashboard/simulate/test/{id}",
+            "create_environment_agent_version": {
+                "title": "Agent version created",
+                "action_label": "Go to environments",
+                "path_prefix": "/dashboard/simulate/environments",
             },
             # Dashboards are routed at /dashboard/dashboards/:dashboardId, a
             # sibling of observe rather than a child of it (see

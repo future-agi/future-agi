@@ -210,11 +210,13 @@ CRON_PERIOD_SECONDS = 300
 FAULT_SEAM = 'post-migration-stop-v1'  # Defined ONLY in deploy/tests, never in shipped runtime.
 
 
-def acceptance_policy(rows, *, source_boot_seconds=None):
+def acceptance_policy(rows, *, mode, source_boot_seconds=None):
     """Size CI timeouts from real signed rehearsal measurements, never fixtures.
 
     Runtime host-size admission remains mandatory; these are configured ceilings,
     not a replacement estimate or permission to exceed the job's wall clock.
+    `mode` is required: it selects the stability period (stability_seconds), so
+    a caller that forgets it fails instead of silently getting another mode's.
     """
     from dataclasses import replace
     from fractions import Fraction
@@ -262,7 +264,7 @@ def acceptance_policy(rows, *, source_boot_seconds=None):
         wait_timeout_seconds=startup, recovery_startup_timeout_seconds=startup,
         migration_timeout_seconds=migration, backup_timeout_seconds=transfer('backup_measurement'),
         restore_timeout_seconds=transfer('restore_measurement'), check_interval_seconds=CRON_PERIOD_SECONDS,
-        pull_timeout_seconds=300, stability_period_seconds=STABILITY_SECONDS)
+        pull_timeout_seconds=300, stability_period_seconds=stability_seconds(mode))
     # required_tick_budget covers pull plus the cold forward/recovery reserves
     # only. Every healthy-source observation before apply's pre-stop gate also
     # runs on the tick clock, each bounded by the installed probe timeout plus
@@ -294,11 +296,31 @@ def pending_migration_names(measurements):
 # Used only to reserve acceptance time BEFORE A exists; once A boots, the job's
 # own measurement sizes every updater policy (acceptance_policy above).
 MEASURED_FIRST_BOOT_SECONDS = 314
+# Healthy-source stability period the installed scheduler waits out on every
+# observation. The upgrade (latest-stable to PR, cold restore) legs keep 180 s.
 STABILITY_SECONDS = 180
+# The a-b-c one-opt-in acceptance waits out 120 s: still longer than the setup
+# probe timeout below, so each real observation outlasts the verification
+# window that apply renews, and still twice the shipped 60 s default. It runs
+# about twenty observations, so this saves about twenty minutes per run.
+ABC_STABILITY_SECONDS = 120
 # Host logical growth per volume role the acceptance backup/restore ceilings allow.
 HOST_GROWTH_ALLOWANCE = 3
 # enrollment.configuration installs this probe timeout for every setup.
 SETUP_PROBE_TIMEOUT_SECONDS = 90
+if not ABC_STABILITY_SECONDS > SETUP_PROBE_TIMEOUT_SECONDS:
+    raise RuntimeError('the a-b-c stability period must outlast the setup probe timeout')
+
+
+def stability_seconds(mode):
+    """Stability period the acceptance installs for `mode`; unknown modes refuse."""
+    if mode == 'a-b-c':
+        return ABC_STABILITY_SECONDS
+    if mode == 'upgrade':
+        return STABILITY_SECONDS
+    raise ValueError('unknown acceptance mode')
+
+
 # Healthy-source StandaloneStateObserver passes before the pre-stop cold gate:
 # select, the before_recovery guard (two facts), apply's repeated guard (two)
 # and the before_backup guard (two). Fresh setup runs four: two enrollment
@@ -320,7 +342,7 @@ def setup_timeout_seconds(policy):
     return source_observation_seconds(policy, SETUP_SOURCE_OBSERVATIONS) + SETUP_ANCILLARY_SECONDS
 
 
-def acceptance_reserve_seconds(mode):
+def acceptance_reserve_seconds(mode, scenarios=None):
     """LOWER bound on job time qualification must leave for the scenarios.
 
     Not an updater budget and not a guard waiver: it only bounds each in-job
@@ -332,17 +354,27 @@ def acceptance_reserve_seconds(mode):
     before every wait. Per fresh A install: one measured first boot (2x+60).
     Per update: a cron pickup (2 periods+60), a target start (2x boot+60) and
     the stability period. A restore adds the restored A start and the later
-    latched cron wake.
+    latched cron wake. `scenarios` names the upgrade scenarios this process
+    runs (one per parallel job); None means every scenario of the mode.
     """
     # Each fresh A also needs setup; each update its pre-stop source passes.
     # Only their full stability periods are certain, which keeps this a LOWER bound.
-    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*STABILITY_SECONDS
-    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + STABILITY_SECONDS
-              + PRE_COLD_SOURCE_OBSERVATIONS*STABILITY_SECONDS)
+    stability = stability_seconds(mode)
+    boot = 2*MEASURED_FIRST_BOOT_SECONDS+60 + SETUP_SOURCE_OBSERVATIONS*stability
+    update = (2*CRON_PERIOD_SECONDS+60 + 2*MEASURED_FIRST_BOOT_SECONDS+60 + stability
+              + PRE_COLD_SOURCE_OBSERVATIONS*stability)
+    forward = boot + update
+    restore = boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60
     if mode == 'a-b-c':
+        if scenarios is not None and list(scenarios) != ['forward']:
+            raise ValueError('a-b-c runs only its forward scenario')
         return boot + 2*update
     if mode == 'upgrade':
-        return (boot + update) + (boot + update + 2*MEASURED_FIRST_BOOT_SECONDS+60 + 2*CRON_PERIOD_SECONDS+60)
+        selected = ['forward', 'restore'] if scenarios is None else list(scenarios)
+        if (not selected or len(set(selected)) != len(selected)
+                or not set(selected) <= {'forward', 'restore'}):
+            raise ValueError('unknown upgrade scenario selection')
+        return sum(forward if name == 'forward' else restore for name in selected)
     raise ValueError('unknown acceptance mode')
 
 
@@ -1180,6 +1212,7 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         if not any(parse_image_ref(ref).name == expected.name and parse_image_ref(ref).digest == target['digest']
                    for ref in image.get('RepoDigests', [])):
             raise AssertionError('installed app is not the signed target image')
+        self.verify_collector_identity(manifest, services['app'], 'forward')
         if (receipt.get('kind') != 'apply' or receipt.get('status') != 'succeeded'
                 or receipt.get('target_version') != manifest['version']
                 or receipt.get('manifest_hash') != manifest_hash(manifest)
@@ -1297,6 +1330,43 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             raise AssertionError('fault boundary is not the exact pending target')
         return ledger['run_id']
 
+    def verify_collector_identity(self, manifest, container, leg):
+        """Prove the running app holds the fi-collector binary built for the target.
+
+        Only the upgrade acceptance builds images (acceptance.py build_pr); other
+        runs have no built binary to compare. For the built target a missing
+        hash fails, so a passing run always carries this record.
+        """
+        path = os.environ.get('FAGI_UPDATE_ACCEPTANCE_INPUTS')
+        if not path:
+            return None
+        inputs = json.loads(Path(path).read_bytes())
+        if inputs.get('mode') != 'upgrade' or manifest['version'] != inputs['versions'][-1]:
+            return None
+        built = inputs.get('collector_binary')
+        built = built.get('sha256') if isinstance(built, dict) and built.get('version') == manifest['version'] else None
+        binary = '/usr/local/bin/fi-collector'
+        try:
+            result = self.docker('exec', container['Id'], 'sha256sum', binary, timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            result = None
+        fields = (result.stdout.decode('utf-8', 'replace').split()
+                  if result is not None and not result.returncode else [])
+        running = fields[0] if len(fields) == 2 and fields[1] == binary else None
+        valid = [isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+                 for value in (built, running)]
+        value = dict(schema_version=1, leg=leg, version=manifest['version'], container_id=container['Id'],
+                     image_id=container['Image'], path=binary, built_binary_sha256=built,
+                     running_binary_sha256=running, match=all(valid) and built == running)
+        self.record('collector-identity-{}.json'.format(leg), value)
+        print('fi-collector identity ({}): built={} app_image={} running={} match={}'.format(
+            leg, built, container['Image'], running, value['match']), file=sys.stderr, flush=True)
+        if not all(valid):
+            raise AssertionError('fi-collector binary identity is incomplete')
+        if not value['match']:
+            raise AssertionError('running fi-collector binary differs from the built image')
+        return value
+
     def fail_after_migrations(self, manifest, *, timeout=5400):
         """Induce a real outage on the exact B app after bootstrap, not a tick.
 
@@ -1323,6 +1393,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                     if status == 200:
                         migrations = self.migration_inventory()
                         if migrations['planned'] and not migrations['pending']:
+                            # The Id/Image comparison below binds this to the stopped container.
+                            self.verify_collector_identity(manifest, app[0], 'restore')
                             run_id = self.pending_forward_attempt(manifest)
                             candidate_only = self.create_candidate_only_witness()
                             if self.pending_forward_attempt(manifest) != run_id:
@@ -1562,8 +1634,19 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         return self.model
 
     def containers(self) -> list:
+        # Compose can remove a container (a one-off run, a recreate) between the
+        # listing and the inspect. Inspect each id on its own and skip one that is
+        # no longer listed; an id that is still there must inspect cleanly.
         ids = self.docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + self.project).stdout.split()
-        return json.loads(self.docker("inspect", *[s.decode() for s in ids]).stdout) if ids else []
+        rows = []
+        for container in (s.decode() for s in ids):
+            inspected = self.docker("inspect", container, check=False)
+            if inspected.returncode == 0:
+                rows.extend(json.loads(inspected.stdout))
+                continue
+            if self.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + container).stdout.split():
+                rows.extend(json.loads(self.docker("inspect", container).stdout))
+        return rows
 
     def service_id(self, service: str) -> str:
         matches = [c["Id"] for c in self.containers()
