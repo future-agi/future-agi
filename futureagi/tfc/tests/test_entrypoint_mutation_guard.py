@@ -447,6 +447,199 @@ def test_search_attribute_registrar_only_waits_and_registers(
     assert calls.read_text().splitlines() == expected_calls
 
 
+def _run_wait_for_db(output: str, status: int) -> subprocess.CompletedProcess[str]:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to run migrations", start)]
+    env = {**os.environ, "FAKE_DB_OUTPUT": output, "FAKE_DB_STATUS": str(status)}
+    return subprocess.run(
+        ["bash"],
+        input=(
+            "set -e\nDB_WAIT_TIMEOUT=4\nsleep() { :; }\n"
+            'python() { if [ -n "$FAKE_DB_OUTPUT" ]; then '
+            'printf \'%s\\n\' "$FAKE_DB_OUTPUT" >&2; fi; return "$FAKE_DB_STATUS"; }\n'
+            f'{block}\nwait_for_db\necho "CONTINUED"\n'
+        ),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def test_wait_for_db_shows_redacted_real_error_on_timeout():
+    output = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/backend/manage.py", line 22, in <module>\n'
+        "    raise OperationalError(dsn)\n"
+        "django.db.utils.OperationalError: connection to server at "
+        '"db" (172.18.0.2), port 5432 failed: FATAL:  password authentication '
+        'failed for user "fa" dsn=postgresql://fa:uri-secret@db:5432/fa '
+        "'password': 'quoted secret' PGPASSWORD=env-secret password=dsn;tail-secret\n"
+        "\tIs the server running on that host and accepting TCP/IP connections?\n"
+    )
+    completed = _run_wait_for_db(output, 1)
+
+    assert completed.returncode == 1
+    assert "CONTINUED" not in completed.stdout
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    expected = (
+        "Last database error: django.db.utils.OperationalError: connection to "
+        'server at "db" (172.18.0.2), port 5432 failed: FATAL:  password '
+        'authentication failed for user "fa" dsn=*** '
+        "'password': *** PGPASSWORD=***\n"
+    )
+    assert expected in completed.stdout
+    combined = completed.stdout + completed.stderr
+    for secret in (
+        "uri-secret",
+        "dsn;",
+        "tail-secret",
+        "env-secret",
+        "quoted secret",
+        "postgresql://",
+        "fa:",
+    ):
+        assert secret not in combined
+    assert "volume" not in combined.lower()
+
+
+def _summarize_db_error(output: str) -> str:
+    source = ENTRYPOINT.read_text()
+    start = source.index("# Reduce failed database check output")
+    block = source[start : source.index("# Function to wait for database", start)]
+    completed = subprocess.run(
+        ["bash"],
+        input=f'{block}\ndb_error_summary "$FAKE_DB_OUTPUT"\n',
+        env={**os.environ, "FAKE_DB_OUTPUT": output},
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    return completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("output", "expected", "secret"),
+    [
+        (
+            "OperationalError: password='it\\'s secret' rejected",
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            'OperationalError: password="it\\"s secret" rejected',
+            "OperationalError: password=*** rejected",
+            "secret",
+        ),
+        (
+            "OperationalError: password='open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=open sesame",
+            "OperationalError: password=***",
+            "sesame",
+        ),
+        (
+            "OperationalError: password=p:ss@word tail",
+            "OperationalError: password=***",
+            "ss@word",
+        ),
+        (
+            "OperationalError: could not connect to fa:pw-secret@db:5432",
+            "OperationalError: could not connect to ***@db:5432",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: passwd=pw-secret",
+            "OperationalError: passwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PASSWD=pw-secret",
+            "OperationalError: PASSWD=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: pwd=pw-secret",
+            "OperationalError: pwd=***",
+            "pw-secret",
+        ),
+        (
+            "OperationalError: PGPASSWORD=env-secret",
+            "OperationalError: PGPASSWORD=***",
+            "env-secret",
+        ),
+        (
+            "OperationalError: 'password': 'quoted secret', 'host': 'db'",
+            "OperationalError: 'password': ***, 'host': 'db'",
+            "quoted secret",
+        ),
+    ],
+    ids=[
+        "single-quoted-escaped-quote",
+        "double-quoted-escaped-quote",
+        "unterminated-quote",
+        "unquoted-with-space",
+        "password-before-user-secret-host",
+        "user-secret-host",
+        "passwd",
+        "passwd-upper",
+        "pwd",
+        "pgpassword",
+        "quoted-keeps-tail",
+    ],
+)
+def test_db_error_summary_redacts_password_forms(output, expected, secret):
+    summary = _summarize_db_error(output)
+
+    assert summary == f"{expected}\n"
+    assert secret not in summary
+
+
+def test_wait_for_db_reports_elapsed_seconds():
+    completed = _run_wait_for_db("OperationalError: down", 1)
+
+    assert "Database not ready, waiting... (0s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+    assert "Database not ready, waiting... (2s/4s): OperationalError: down" in (
+        completed.stdout
+    )
+
+
+def test_wait_for_db_prefers_the_cause_over_a_trailing_hint():
+    completed = _run_wait_for_db(
+        'FATAL:  database "tfc" does not exist\nHINT:  check PG_DB\n', 1
+    )
+
+    assert completed.returncode == 1
+    expected = 'Last database error: FATAL:  database "tfc" does not exist\n'
+    assert expected in completed.stdout
+
+
+def test_wait_for_db_without_output_still_times_out():
+    completed = _run_wait_for_db("", 1)
+
+    assert completed.returncode == 1
+    assert completed.stdout.count("Database not ready, waiting...") == 2
+    assert "ERROR: Database connection timeout after 4s" in completed.stdout
+    assert "Last database error: no output" in completed.stdout
+
+
+def test_wait_for_db_returns_when_database_is_ready():
+    completed = _run_wait_for_db("System check identified no issues (0 silenced).", 0)
+
+    assert completed.returncode == 0
+    assert "Database is ready!" in completed.stdout
+    assert "CONTINUED" in completed.stdout
+
+
 def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path):
     # The runtime signals only PID 1 (this script). A foreground granian never
     # saw SIGTERM: bash defers its trap until the child exits, so the pod was
