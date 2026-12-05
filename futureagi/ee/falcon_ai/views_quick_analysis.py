@@ -17,7 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ee.falcon_ai.llm_client import FalconLLMClient
+from ee.falcon_ai.llm_client import EmptyStreamError, FalconLLMClient
 from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
     QuickAnalysisResponseSerializer,
@@ -58,6 +58,10 @@ async def _run_analysis(prompt):
                 # finish_reason ends the choice, not the transport. Drain usage
                 # and gateway metadata through [DONE] before closing the loop.
 
+    # A drained stream with no text (only [DONE], usage metadata or whitespace)
+    # is a provider failure, not an empty analysis.
+    if not content.strip():
+        raise EmptyStreamError("LLM upstream returned no analysis text")
     return content
 
 
