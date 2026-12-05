@@ -3,6 +3,7 @@ import base64
 import threading
 import time
 import uuid
+from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
 
@@ -58,7 +59,7 @@ def _get_attachment_storage_client():
     Same backend, endpoint and credentials as the shared storage client, with
     short timeouts and one retry. The shared client is left unchanged.
     """
-    global _attachment_storage_client
+    global _attachment_storage_client  # noqa: PLW0603 - one client per process, built once under the lock
     with _attachment_storage_client_lock:
         if _attachment_storage_client is None:
             import urllib3
@@ -1218,7 +1219,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # Pick the images to read, in order, within the per-message caps.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + ATTACHMENT_LOAD_DEADLINE_SECONDS
-        reads = {}
+        reads: dict[uuid.UUID, Awaitable[str | None]] = {}
         over_limit = set()
         image_bytes = 0
         for f in files:
@@ -1232,7 +1233,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 continue
             image_bytes += f.size
             reads[f.id] = self._await_attachment_read(f, deadline)
-        encoded = dict(zip(reads, await asyncio.gather(*reads.values())))
+        encoded = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
 
         text_parts = []
         images = []
