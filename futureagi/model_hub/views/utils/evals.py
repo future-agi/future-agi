@@ -14,7 +14,9 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -405,14 +407,17 @@ def run_eval_func(
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
+        # An empty or unreadable result raises MissingEvalResult here, before
+        # anything is formatted as a pass or any usage is emitted.
+        raw_result = extract_raw_result(eval_result, template)
         response = {
-            "data": eval_result.eval_results[0].get("data"),
-            "failure": eval_result.eval_results[0].get("failure"),
-            "reason": eval_result.eval_results[0].get("reason"),
-            "runtime": eval_result.eval_results[0].get("runtime"),
-            "model": eval_result.eval_results[0].get("model"),
-            "metrics": eval_result.eval_results[0].get("metrics"),
-            "metadata": eval_result.eval_results[0].get("metadata"),
+            "data": raw_result["data"],
+            "failure": raw_result["failure"],
+            "reason": raw_result["reason"],
+            "runtime": raw_result["runtime"],
+            "model": raw_result["model"],
+            "metrics": raw_result["metrics"],
+            "metadata": raw_result["metadata"],
             "start_time": start_time,
             "end_time": end_time,
             "duration": end_time - start_time,
@@ -617,6 +622,10 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
+        if isinstance(e, MissingEvalResult):
+            # No result: record the error and reverse the reservation, so
+            # nothing is charged for an evaluation that produced no verdict.
+            record_eval_call_error(api_call_log_row, e)
         try:
             if api_call_log_row:
                 from tfc.ee_gates import jev_error_message

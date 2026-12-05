@@ -226,11 +226,15 @@ def score_eval_output(
     case as ``None`` instead of a hard 0.0."""
     if hasattr(value_or_result, "eval_results"):
         from evaluations.engine.formatting import (
+            MissingEvalResult,
             extract_raw_result,
             format_eval_value,
         )
 
-        raw = extract_raw_result(value_or_result, eval_template)
+        try:
+            raw = extract_raw_result(value_or_result, eval_template)
+        except MissingEvalResult:
+            return default_score
         value_or_result = format_eval_value(raw, eval_template)
 
     scalar = extract_eval_value(value_or_result)

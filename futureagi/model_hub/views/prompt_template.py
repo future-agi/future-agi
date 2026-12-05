@@ -55,6 +55,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -2901,15 +2902,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return value, response
 
         except Exception as e:
-            if api_call_log_row is not None:
-                try:
-                    api_call_log_row.status = APICallStatusChoices.ERROR.value
-                    config_dict = json.loads(api_call_log_row.config)
-                    config_dict.update({"output": {"output": None, "reason": str(e)}})
-                    api_call_log_row.config = json.dumps(config_dict)
-                    api_call_log_row.save()
-                except Exception:
-                    pass
+            record_eval_call_error(api_call_log_row, e)
             if input_too_large_refusal(e) is not None:
                 logger.warning(
                     "prompt_eval_input_too_large_not_sent",
@@ -2917,7 +2910,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             else:
                 logger.exception(f"{e} error")
-            raise e
+            raise
 
     def _setup_eval_params(
         self,

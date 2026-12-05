@@ -19,6 +19,7 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -1992,17 +1993,7 @@ def _execute_evaluation(
     except Exception as e:
         _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "trace": observation_span.trace,
             "observation_span": observation_span,
@@ -2014,6 +2005,9 @@ def _execute_evaluation(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,
@@ -4229,17 +4223,7 @@ def _execute_evaluation_for_trace(
     except Exception as e:
         _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "target_type": EvalTargetType.TRACE.value,
             "trace": trace,
@@ -4253,6 +4237,9 @@ def _execute_evaluation_for_trace(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,
@@ -4493,17 +4480,7 @@ def _execute_evaluation_for_session(
     except Exception as e:
         _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
-        try:
-            if api_call_log_row is not None:
-                api_call_log_row.status = APICallStatusChoices.ERROR.value
-                current_config = json.loads(api_call_log_row.config)
-                current_config.update(
-                    {"output": {"output": None, "reason": error_message}}
-                )
-                api_call_log_row.config = json.dumps(current_config)
-                api_call_log_row.save()
-        except Exception:
-            pass
+        record_eval_call_error(api_call_log_row, e, error_message)
         logger_kwargs = {
             "target_type": EvalTargetType.SESSION.value,
             "trace": None,
@@ -4518,6 +4495,9 @@ def _execute_evaluation_for_session(
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
             "output_str": "ERROR",
+            "output_bool": None,
+            "output_float": None,
+            "output_str_list": [],
             "error": True,
             "error_message": f"Error during evaluation: {error_message}",
             "custom_eval_config": custom_eval_config,
