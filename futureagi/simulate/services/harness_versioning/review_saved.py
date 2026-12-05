@@ -18,7 +18,7 @@ from simulate.services.harness_versioning.review_items import (
     saved_changes,
     whole_documents,
 )
-from simulate.services.harness_versioning.versions import proof_passes
+from simulate.services.harness_versioning.versions import _validation_status
 
 SUMMARY_ITEMS = 5
 
@@ -101,12 +101,9 @@ def carry_untouched_proofs(
     }
     if not kept:
         return
-    holding = [key for key, proof in kept.items() if proof_passes(proof)]
-    status = (
-        HarnessSuiteValidation.Status.PASSED
-        if len(kept) == len(earlier.proofs) and len(holding) == len(kept)
-        else HarnessSuiteValidation.Status.PARTIAL
-    )
+    # Read against every member of the suite, as `record_proofs` reads it: a case the parent never proved keeps the
+    # carried pair short of passed, and a pair none of whose carried proofs passes reads failed.
+    status = _validation_status(kept, [key for key, _ in members])
     HarnessSuiteValidation.no_workspace_objects.get_or_create(
         suite_version=suite_version,
         environment_version=version,

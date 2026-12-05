@@ -1346,7 +1346,8 @@ def test_a_change_touching_one_scenario_drops_only_its_proof_and_one_touching_al
     narrowed = HarnessSuiteValidation.no_workspace_objects.get(
         suite_version=suite, environment_version=other
     )
-    assert (narrowed.status, sorted(narrowed.proofs)) == ("partial", ["b"])
+    # Read against the suite's members, none of which the kept (older, unproved) entry is: failed, never passed.
+    assert (narrowed.status, sorted(narrowed.proofs)) == ("failed", ["b"])
     narrowed.delete()
     carry_untouched_proofs(
         parent, other, suite, [{"decision": "accepted", "affects": "all"}]
