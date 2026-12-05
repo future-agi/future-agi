@@ -47,7 +47,7 @@ function spansOf(columns) {
 const valueText = (column, model) =>
   column.kind === "anchor"
     ? formatLevel(column.shown, model.unit, model.digits)
-    : formatPart(column.shown, model.unit, model.digits);
+    : formatPart(column.shown, model.unit, model.partDecimals, true);
 
 function LeadLink({ leads, onOpen }) {
   const words = leads.lanes.map((lane) => LANE_WORD[lane] ?? lane).join(", ");
@@ -180,6 +180,7 @@ Waterfall.propTypes = {
     columns: PropTypes.array.isRequired,
     delta: PropTypes.number.isRequired,
     digits: PropTypes.number.isRequired,
+    partDecimals: PropTypes.number.isRequired,
     unit: PropTypes.string,
   }).isRequired,
   /** true for a change for the worse, false for the better, null if neither. */

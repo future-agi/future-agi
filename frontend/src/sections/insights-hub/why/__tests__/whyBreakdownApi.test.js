@@ -96,6 +96,16 @@ describe("partDigits and formatPart", () => {
   ])("writes %s %s at %s decimals as %s", (value, unit, digits, text) => {
     expect(formatPart(value, unit, digits)).toBe(text);
   });
+
+  it("keeps the trailing zeros when fixed, so parts read alike", () => {
+    expect(formatPart(-10.45, "%", 2, true)).toBe("−10.45");
+    expect(formatPart(-9.8, "%", 2, true)).toBe("−9.80");
+    expect(formatPart(-9.8, "%", 2)).toBe("−9.8");
+    expect(formatPart(120, "ms", 0, true)).toBe("+120 ms");
+    // A part that rounds to nothing reads "0", not "0.000000".
+    expect(formatPart(0, "%", 6, true)).toBe("0");
+    expect(formatPart(-1e-9, "%", 6, true)).toBe("0");
+  });
 });
 
 describe("the headline's rounding", () => {
@@ -211,6 +221,63 @@ describe("waterfallModel", () => {
     const shown = model.columns.map((c) => c.shown);
     expect(shown).toEqual([92.3, -29.5, -1.3, 61.5]);
     expect(Number((shown[0] + shown[1] + shown[2]).toFixed(1))).toBe(shown[3]);
+  });
+
+  it("writes a cause of 10 or more and a change under 10 at the same decimals", () => {
+    // The change needs two decimals (9.80), the cause one (10.4): both
+    // are written with two, not "−10.45" beside "−9.8".
+    const model = waterfallModel(
+      resultWith({
+        waterfall: waterfall(
+          92,
+          82.2,
+          [step("Prompt v2.4", -10.45, PROMPT_EVENT, "prompt")],
+          0.65,
+        ),
+      }),
+    );
+    expect(model.digits).toBe(2);
+    const cause = model.columns.find((c) => c.cause);
+    expect(cause.shown).toBe(-10.45);
+    expect(model.total).toBe(-9.8);
+    expect(model.partDecimals).toBe(2);
+    const text = (value) =>
+      formatPart(value, model.unit, model.partDecimals, true);
+    const parts = model.columns.filter((c) => c.kind !== "anchor");
+    expect(parts.map((c) => text(c.shown))).toEqual(["−10.45", "+0.65"]);
+  });
+
+  it("pads a part to the decimals another part needs", () => {
+    // −10.4 beside +0.65: "−10.40", not "−10.4".
+    const model = waterfallModel(
+      resultWith({
+        waterfall: waterfall(
+          92,
+          82.25,
+          [step("Prompt v2.4", -10.4, PROMPT_EVENT, "prompt")],
+          0.65,
+        ),
+      }),
+    );
+    expect(model.digits).toBe(2);
+    expect(model.partDecimals).toBe(2);
+    const text = (value) => formatPart(value, model.unit, 2, true);
+    const parts = model.columns.filter((c) => c.kind !== "anchor");
+    expect(parts.map((c) => text(c.shown))).toEqual(["−10.40", "+0.65"]);
+  });
+
+  it.each([
+    ["whole parts", -20, -11, 0],
+    ["a whole cause and no rest", -31, 0, 0],
+    ["parts that need a tenth", -30.24, -0.76, 1],
+  ])("writes %s with the decimals they need", (_label, d, rest, decimals) => {
+    const cause = step("Prompt v2.4", d, PROMPT_EVENT, "prompt");
+    const model = waterfallModel(
+      resultWith({ waterfall: waterfall(92, 61, [cause], rest) }),
+    );
+    // A change of 31 is written with a tenth; whole parts need none.
+    expect(model.digits).toBe(1);
+    expect(model.partDecimals).toBe(decimals);
   });
 
   it("leaves out a rest that rounds to nothing, but counts it", () => {

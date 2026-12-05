@@ -387,8 +387,10 @@ export function unitOf(result) {
   return isText(unit) ? unit : "";
 }
 
-function trim(value, digits) {
+// `fixed` keeps the trailing zeros, so numbers read at the same decimals.
+function trim(value, digits, fixed = false) {
   return Number(value.toFixed(digits)).toLocaleString("en-US", {
+    minimumFractionDigits: fixed ? digits : 0,
     maximumFractionDigits: digits,
   });
 }
@@ -593,6 +595,17 @@ export function partDigits(delta, unit) {
 
 const MAX_DECIMALS = 6;
 
+// The decimals `value`, already rounded to `digits`, is written with once
+// its trailing zeros go: 2 for −10.45, 1 for −10.4, 0 for −31.
+function decimalsUsed(value, digits) {
+  const size = Math.abs(value);
+  // From 1e21 up `toFixed` writes an exponent and no decimals.
+  if (size >= 1e21) return 0;
+  const text = size.toFixed(digits);
+  const point = text.indexOf(".");
+  return point === -1 ? 0 : text.slice(point + 1).replace(/0+$/, "").length;
+}
+
 // The decimals that write a number with three significant digits, as the
 // verdict's headline writes its points ("30.2 of 31 points").
 function headlineDecimals(value) {
@@ -649,12 +662,16 @@ export function formatLevel(value, unit, digits) {
   return `${sign}${size}`;
 }
 
-/** A signed part in its unit: "−30", "+2.5", "+120 ms", "+$0.015". */
-export function formatPart(value, unit, digits) {
+/**
+ * A signed part in its unit: "−30", "+2.5", "+120 ms", "+$0.015". With
+ * `fixed`, every part keeps `digits` decimals, so the parts of one change
+ * read alike: "−10.45" beside "+0.60", not "+0.6". Zero stays "0".
+ */
+export function formatPart(value, unit, digits, fixed = false) {
   if (!isNumber(value)) return "–";
   const rounded = Number(value.toFixed(digits));
   const sign = rounded < 0 ? "−" : rounded > 0 ? "+" : "";
-  const size = trim(Math.abs(rounded), digits);
+  const size = trim(Math.abs(rounded), digits, fixed && rounded !== 0);
   if (unit === "ms") return `${sign}${size} ms`;
   if (unit === "USD") return `${sign}$${size}`;
   return `${sign}${size}`;
@@ -692,8 +709,8 @@ function roundParts(values, causeIndex, total, digits) {
 
 /**
  * The waterfall from `result.waterfall`: `{ columns, delta, total, digits,
- * unit }`, or null with no measured part (a verdict on timing alone, or
- * nothing that moved) or no Before. The columns are Before, one per
+ * partDecimals, unit }`, or null with no measured part (a verdict on
+ * timing alone, or nothing that moved) or no Before. The columns are Before, one per
  * measured part (changes that landed together share one), what is not
  * explained, and After: `{ key, kind, label, value | d, shown, eventIds,
  * lanes, cause, head, leads }`.
@@ -705,7 +722,9 @@ function roundParts(values, causeIndex, total, digits) {
  * parts, the rest included, are rounded with the largest-remainder rule so
  * every printed part adds up to the printed change. Before is rounded to
  * the same decimals and After is that plus `total`, so the end bars agree
- * with the parts. The rest's column is left out when it rounds to nothing.
+ * with the parts. `partDecimals` are the most decimals a printed part
+ * needs, which every part is written with. The rest's column is left out
+ * when it rounds to nothing.
  * `head` marks the one column that carries colour: the cause, else the
  * changes that landed together, else the largest part.
  */
@@ -802,7 +821,12 @@ export function waterfallModel(result) {
     value: after,
     shown: afterShown,
   });
-  return { columns, delta, total, digits, unit };
+  // The parts are written with the most decimals any of them needs, so
+  // they read alike ("−10.45" beside "+0.60"), and whole parts stay whole.
+  const partDecimals = Math.max(
+    ...shown.map((value) => decimalsUsed(value, digits)),
+  );
+  return { columns, delta, total, digits, partDecimals, unit };
 }
 
 const DIFF_OPS = { "+": "add", "-": "del", " ": "same" };

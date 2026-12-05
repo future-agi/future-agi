@@ -248,7 +248,7 @@ function CausedSection({ result, sources, worse, onOpenLead }) {
       <CauseRows
         rows={rows}
         unit={model?.unit}
-        digits={model?.digits}
+        digits={model?.partDecimals}
         delta={model?.delta}
         worse={worse}
       />

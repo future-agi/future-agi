@@ -227,6 +227,71 @@ describe("What caused how much", () => {
     expect(barValues()).toEqual(["92.3%", "−29.5", "−1.3", "61.5%"]);
   });
 
+  it("writes every part at the same decimals when the cause is 10 or more and the change under 10", () => {
+    const waterfallFor = (after, rest) =>
+      waterfallOf(
+        92,
+        after,
+        [step("Prompt v2.4", -10.45, PROMPT_EVENT, "prompt")],
+        rest,
+      );
+    // A change of −9.8 beside a cause of −10.45: two decimals for both.
+    state.query = loaded(
+      breakdownExplanation({ result: { waterfall: waterfallFor(82.2, 0.65) } }),
+    );
+    const { unmount } = renderPage();
+    expect(barValues()).toEqual(["92%", "−10.45", "+0.65", "82.2%"]);
+    expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
+      /^−10\.45$/,
+    );
+    unmount();
+    // A part with a trailing zero keeps it: "+0.60", not "+0.6".
+    state.query = loaded(
+      breakdownExplanation({ result: { waterfall: waterfallFor(82.15, 0.6) } }),
+    );
+    const { unmount: unmountRest } = renderPage();
+    expect(barValues()).toEqual(["92%", "−10.45", "+0.60", "82.15%"]);
+    unmountRest();
+    // The cause row pads too: "−10.40" beside "+0.65", not "−10.4".
+    state.query = loaded(
+      breakdownExplanation({
+        result: {
+          waterfall: waterfallOf(
+            92,
+            82.25,
+            [step("Prompt v2.4", -10.4, PROMPT_EVENT, "prompt")],
+            0.65,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    expect(barValues()).toEqual(["92%", "−10.40", "+0.65", "82.25%"]);
+    expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
+      /^−10\.40$/,
+    );
+  });
+
+  it("keeps whole parts whole when the change is written with a tenth", () => {
+    state.query = loaded(
+      breakdownExplanation({
+        result: {
+          waterfall: waterfallOf(
+            92,
+            61,
+            [step("Prompt v2.4", -20, PROMPT_EVENT, "prompt")],
+            -11,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    expect(barValues()).toEqual(["92%", "−20", "−11", "61%"]);
+    expect(within(caused()).getByTestId("why-cause-points")).toHaveTextContent(
+      /^−20$/,
+    );
+  });
+
   it("colours the cause's bar only", () => {
     renderPage();
     const columns = [...waterfall().querySelectorAll("[data-kind]")];

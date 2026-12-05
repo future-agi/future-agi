@@ -136,7 +136,7 @@ function CauseRow({ row, unit, digits, delta, worse }) {
             flexShrink: 0,
           }}
         >
-          {formatPart(row.shown, unit, digits)}
+          {formatPart(row.shown, unit, digits, true)}
         </Typography>
         <Box sx={{ flex: 1 }} />
         {row.comparison && (
@@ -205,7 +205,7 @@ CauseRows.propTypes = {
     }),
   ).isRequired,
   unit: PropTypes.string,
-  /** The waterfall's decimals, so the points match its bars. */
+  /** The waterfall's partDecimals, so the points match its bars. */
   digits: PropTypes.number,
   /** The whole change, which way the parts pull. */
   delta: PropTypes.number,
