@@ -28,10 +28,17 @@ from typing import Any, Optional
 import httpx
 import structlog
 
+from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+from ee.evals.llm.agent_evaluator.context.first_message import (
+    count_feedback_examples,
+    fit_first_message,
+)
+from ee.falcon_ai.user_content import join_user_content
 from ee.licensing.activation_client import (
     MANAGED_STREAM_TIMEOUT_SECONDS,
     MAX_RETRY_AFTER_SECONDS,
 )
+from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 
 # One initial request and one shared transport/structured recovery, including
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
@@ -115,6 +122,26 @@ class GradingError(ValueError):
         super().__init__(USER_FACING_EVAL_FAILED)
         self.code = code
         self.diagnostics = diagnostics
+
+
+class InputTooLargeNotSent(GradingError, EvalConfigError):
+    """The evaluated input alone is over the first-message cap: refused unsent.
+
+    Raised before any model call, so no tokens are spent. It differs from
+    ``GradingError("input_too_large")``, which is raised after a model call
+    returned nothing. The message says why, since retrying cannot help, and
+    as an ``EvalConfigError`` callers show it to the user as it is; as a
+    ``GradingError`` it is still never a verdict.
+    """
+
+    def __init__(self, **diagnostics):
+        super().__init__(INPUT_TOO_LARGE_NOT_SENT, **diagnostics)
+        self.args = (
+            "This evaluation's input is too large to grade, so it was not "
+            f"graded and nothing was sent to the model. The filled-in prompt "
+            f"must stay under {PER_MESSAGE_CHARS_CAP:,} characters; shorten "
+            "the mapped input to grade it.",
+        )
 
 
 class ManagedGatewayRequiredError(ValueError):
@@ -1005,6 +1032,7 @@ class AgentEvaluator:
         )
 
         self._ground_truth_blocks = kwargs.pop("ground_truth_blocks", None) or []
+        self._examples_dropped: dict | None = None
 
         # 1. Build the rendered prompt from template + variables
         required_keys = kwargs.get("required_keys", [])
@@ -1080,7 +1108,12 @@ class AgentEvaluator:
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
 
-        # Inject few-shot feedback examples into the rendered prompt
+        # Few-shot feedback examples follow the rendered prompt. They are kept
+        # apart until the first message is fitted (`_run_agent`), where they
+        # give way first if the message would otherwise be cut.
+        few_shot_text = ""
+        few_shot_count = 0
+        row_data = ""
         if few_shots:
             few_shot_texts = []
             for block in few_shots if isinstance(few_shots, list) else [few_shots]:
@@ -1089,12 +1122,20 @@ class AgentEvaluator:
                 elif isinstance(block, str):
                     few_shot_texts.append(block)
             if few_shot_texts:
-                rendered_prompt += "\n\n".join(few_shot_texts) + "\n\n"
+                few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
+                # The producer's own count; reading the blocks is the
+                # fallback for a list that lost it on the way.
+                counted = getattr(few_shots, "example_count", None)
+                few_shot_count = (
+                    counted
+                    if isinstance(counted, int)
+                    else count_feedback_examples(few_shot_texts)
+                )
 
         logger.info(
             "agent_eval_prompt_rendered",
-            rendered_prompt_preview=rendered_prompt[:500],
-            rendered_prompt_length=len(rendered_prompt),
+            rendered_prompt_preview=(rendered_prompt + few_shot_text)[:500],
+            rendered_prompt_length=len(rendered_prompt) + len(few_shot_text),
             auto_context_roots=list(auto_roots) if auto_roots else [],
             has_alt_context=has_alt_context,
         )
@@ -1321,8 +1362,7 @@ class AgentEvaluator:
                     fit_row_to_context,
                 )
 
-                rendered_prompt += "\n\n## Row Data\n"
-                rendered_prompt += fit_row_to_context(
+                row_data = "\n\n## Row Data\n" + fit_row_to_context(
                     row_context, max_chars=_MAX_CONTEXT_CHARS
                 )
 
@@ -1397,6 +1437,9 @@ class AgentEvaluator:
         try:
             agent_result = self._run_agent(
                 rendered_prompt,
+                few_shot_text=few_shot_text,
+                few_shot_count=few_shot_count,
+                row_data=row_data,
                 image_urls=image_urls,
                 include_trace_explorer=(_has_trace_data or self._has_context_data),
                 llm_override=llm_override,
@@ -1471,7 +1514,7 @@ class AgentEvaluator:
         *,
         protect_runtime: bool = False,
     ) -> "EvalResult":
-        """Run Protect, validating grades but preserving runtime parse defaults."""
+        """Run Protect; unreadable runtime output is Failed, not an error."""
         from ee.protect.helper import ProtectHelper
 
         is_flash = call_type == "protect_flash"
@@ -1557,8 +1600,8 @@ class AgentEvaluator:
         )
 
         # Evaluation output must be readable to count as a grade. Runtime
-        # guardrails keep their historical Failed / Flash Passed defaults:
-        # raising here turns a verdict into an outage that fail_open can admit.
+        # guardrails instead read unreadable output as Failed (Protect and
+        # Flash): raising here turns a verdict into an outage fail_open admits.
         if not protect_runtime and not ProtectHelper.has_verdict(
             content, is_flash=is_flash
         ):
@@ -1578,8 +1621,17 @@ class AgentEvaluator:
         explanation = parsed.get("explanation", "")
         is_failure = label.lower() == "failed"
 
-        # Flip if reverse_output is set
-        if self._reverse_output:
+        # Flip if reverse_output is set, but only for a readable verdict: an
+        # unreadable reply defaults to Failed and must never flip to a pass.
+        readable = ProtectHelper.has_verdict(content, is_flash=is_flash)
+        if not readable:
+            is_failure = True
+            explanation = (
+                "Protect Flash returned no readable verdict."
+                if is_flash
+                else "Protect returned no readable verdict."
+            )
+        elif self._reverse_output:
             is_failure = not is_failure
 
         # Token usage from gateway response
@@ -1613,6 +1665,11 @@ class AgentEvaluator:
                 "model": alias,
                 "call_type": call_type,
                 "is_flash": is_flash,
+                # Whether the reply carried a readable verdict; guardrail
+                # runtime only reports a pass when it did.
+                "verdict_readable": ProtectHelper.has_verdict(
+                    content, is_flash=is_flash
+                ),
                 "token_usage": usage,
                 **{
                     k: v
@@ -1621,32 +1678,6 @@ class AgentEvaluator:
                 },
             },
         )
-
-    @staticmethod
-    def _rebuild_user_anchor_content(
-        eval_prompt: str,
-        gt_blocks: "list | None",
-        file_images: "list | None",
-    ) -> "str | list":
-        """Order user-anchor as [gt, text, media] when media or non-text gt rides along; concatenate text-only gt into the string otherwise so per-message truncation in ``EvalLLMClient._cap_single_message`` still applies."""
-        gt_blocks = gt_blocks or []
-        file_images = file_images or []
-        text_only_gt = bool(gt_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in gt_blocks
-        )
-        if not file_images and (not gt_blocks or text_only_gt):
-            if not gt_blocks:
-                return eval_prompt
-            gt_text = "\n\n".join(b["text"] for b in gt_blocks)
-            return gt_text + "\n\n" + eval_prompt
-        return [
-            *gt_blocks,
-            {"type": "text", "text": eval_prompt},
-            *file_images,
-        ]
 
     @staticmethod
     def _media_placeholder(value: str) -> "str | None":
@@ -2089,6 +2120,10 @@ class AgentEvaluator:
         eval_prompt: str,
         image_urls: list | None = None,
         include_trace_explorer: bool = False,
+        *,
+        few_shot_text: str = "",
+        few_shot_count: int = 0,
+        row_data: str = "",
         llm_override: dict | None = None,
         url_media_types: dict | None = None,
         url_to_key: dict | None = None,
@@ -2256,6 +2291,66 @@ class AgentEvaluator:
             kb_ids=getattr(self, "_effective_kb_ids", []),
         )
 
+        # Collect results without streaming
+        collected_events = []
+
+        async def collect_callback(event):
+            collected_events.append(event)
+
+        # Build OpenAI-compatible media content blocks from detected URLs.
+        #
+        # The evaluator always speaks one shape — OpenAI-compatible
+        # content blocks (``image_url``, ``input_audio``, ``file``). Any
+        # model-specific shaping lives in ``FalconLLMClient``. Keeping
+        # the evaluator shape-agnostic is the only way to avoid layering
+        # downstream knowledge into every caller.
+        #
+        # Media is always downloaded and base64-inlined (remote URL
+        # fetchers are unreliable against private S3/Vapi buckets).
+        file_images = _build_openai_media_blocks(
+            image_urls, url_media_types, url_to_key, strict_audio=True
+        )
+        # Kept separate from file_images so GT lands before the case prompt.
+        gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
+
+        # Decide once what the first user message holds, now that its parts
+        # are final (the media builder may return fewer blocks than URLs).
+        # Examples give way before the client's Layer 1 would cut the input;
+        # an input over the cap on its own is refused before any model call.
+        # The recovery below re-sends exactly this.
+        fitted = fit_first_message(
+            prompt=eval_prompt,
+            few_shot_text=few_shot_text,
+            few_shot_count=few_shot_count,
+            row_data=row_data,
+            ground_truth_blocks=gt_blocks,
+            media_blocks=file_images,
+        )
+        if fitted.refused:
+            # Logged here with its code: the evaluation boundary re-raises a
+            # configuration error before its GradingError handler would log.
+            logger.warning(
+                "agent_eval_input_too_large_not_sent",
+                error_code="input_too_large_not_sent",
+                eval_id=self._current_eval_id,
+                prompt_chars=len(fitted.prompt),
+                **(fitted.examples_dropped or {}),
+            )
+            raise InputTooLargeNotSent(
+                prompt_chars=len(fitted.prompt),
+                feedback_dropped=fitted.feedback_dropped,
+                ground_truth_dropped=fitted.ground_truth_dropped,
+            )
+        eval_prompt = fitted.prompt
+        gt_blocks = fitted.ground_truth_blocks
+        self._examples_dropped = fitted.examples_dropped
+        if fitted.examples_dropped:
+            logger.info(
+                "agent_eval_examples_dropped_to_fit",
+                eval_id=self._current_eval_id,
+                **fitted.examples_dropped,
+            )
+
         # Build system prompt for evaluation
         summary_type = self.summary_config.get("type", "concise")
         summary_custom = self.summary_config.get("custom", "")
@@ -2269,7 +2364,8 @@ class AgentEvaluator:
                 getattr(self, "_effective_kb_ids", []) if tools_allowed else []
             ),
             multi_choice=self._multi_choice,
-            has_ground_truth=bool(getattr(self, "_ground_truth_blocks", None)),
+            # From the fitted message: examples that gave way are not announced.
+            has_ground_truth=bool(gt_blocks),
         )
 
         # Append tool-and-data scaffolding (Context Reference + How to Use
@@ -2298,28 +2394,6 @@ class AgentEvaluator:
                 + "If a single `span_detail` fails, try the next ID; do "
                 + "not abandon the drill on one miss.\n"
             )
-
-        # Collect results without streaming
-        collected_events = []
-
-        async def collect_callback(event):
-            collected_events.append(event)
-
-        # Build OpenAI-compatible media content blocks from detected URLs.
-        #
-        # The evaluator always speaks one shape — OpenAI-compatible
-        # content blocks (``image_url``, ``input_audio``, ``file``). Any
-        # model-specific shaping lives in ``FalconLLMClient``. Keeping
-        # the evaluator shape-agnostic is the only way to avoid layering
-        # downstream knowledge into every caller.
-        #
-        # Media is always downloaded and base64-inlined (remote URL
-        # fetchers are unreliable against private S3/Vapi buckets).
-        file_images = _build_openai_media_blocks(
-            image_urls, url_media_types, url_to_key, strict_audio=True
-        )
-        # Kept separate from file_images so GT lands before the case prompt.
-        gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
 
         async def run_async():
             agent_result = await agent.run(
@@ -2441,7 +2515,7 @@ class AgentEvaluator:
                 # shape AgentLoop constructs internally: a list of
                 # content blocks with the text prompt followed by the
                 # media blocks.
-                user_anchor_content = AgentEvaluator._rebuild_user_anchor_content(
+                user_anchor_content = join_user_content(
                     eval_prompt,
                     gt_blocks,
                     file_images,
@@ -2727,6 +2801,13 @@ class AgentEvaluator:
                         }
                     ),
                 },
+                # Present only when examples gave way to fit the first message,
+                # so a verdict reached without them is visible.
+                **(
+                    {"examples_dropped": self._examples_dropped}
+                    if getattr(self, "_examples_dropped", None)
+                    else {}
+                ),
             }
         )
 

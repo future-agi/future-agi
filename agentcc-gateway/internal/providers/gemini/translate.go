@@ -1090,9 +1090,11 @@ func buildURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, model)
 }
 
-// isVertexAI detects Vertex AI base URLs.
+// isVertexAI detects Vertex AI base URLs: the global and regional
+// *aiplatform.googleapis.com hosts, and the eu/us multi-region
+// aiplatform.{eu|us}.rep.googleapis.com hosts.
 func isVertexAI(baseURL string) bool {
-	return strings.Contains(baseURL, "aiplatform.googleapis.com")
+	return strings.Contains(baseURL, "aiplatform.googleapis.com") || vertexMultiRegionURL(baseURL)
 }
 
 // buildVertexURL constructs the Vertex AI URL format.

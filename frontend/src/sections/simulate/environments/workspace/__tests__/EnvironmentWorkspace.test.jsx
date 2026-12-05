@@ -265,18 +265,14 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByText("Refund Copilot", { selector: "p" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Ready")).toBeInTheDocument();
-    [
-      "Overview",
-      "World & tools",
-      "Contract",
-      "Scenarios",
-      "Evaluations",
-      "Settings",
-    ].forEach((label) =>
+    ["Overview", "World", "Scenarios", "Evaluations"].forEach((label) =>
       expect(
         screen.getByRole("tab", { name: new RegExp(label) }),
       ).toBeInTheDocument(),
     );
+    expect(
+      screen.getByRole("button", { name: "Settings" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Runs/ })).toBeNull();
   });
 
@@ -808,6 +804,9 @@ describe("EnvironmentWorkspace route shell", () => {
       if (url.endsWith("/versions/")) {
         return { data: { agent: [], environment: [], suite: [] } };
       }
+      if (url.endsWith("/named-suites/")) {
+        return { data: { suites: [] } };
+      }
       if (url.endsWith("/run-plan/")) {
         return {
           data: {
@@ -828,7 +827,7 @@ describe("EnvironmentWorkspace route shell", () => {
     await user.click(first);
     await user.click(second);
     const runSelection = () =>
-      screen.getByText("Run simulation (2)", { selector: "button" });
+      screen.getByText("Run selected", { selector: "button" });
     await user.click(runSelection());
 
     const plan = () =>

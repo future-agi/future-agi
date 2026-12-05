@@ -2498,6 +2498,7 @@ def start_conversation_run(
         scenario_keys=[rows[number] for number in wanted],
         trials=trials,
         idempotency_key=f"conversation:{conversation.id}:{operation_id or uuid.uuid4().hex}",
+        apply_policy=True,
     )
     # The workflow id is the run's, so a retry after a lost response or a failed dispatch
     # reaches the same workflow rather than starting a second one.

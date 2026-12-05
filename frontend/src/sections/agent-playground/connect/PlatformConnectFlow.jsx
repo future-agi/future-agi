@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -16,9 +16,17 @@ import {
   nationalDigits,
 } from "src/sections/simulate/environments/components/phoneNumber";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
+import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
+import ConnectTracingProjectLine, {
+  HostedObservabilityRow,
+} from "./ConnectTracingProjectLine";
+import {
+  parseProjectLinkConflict,
+  tracingProjectRequestFields,
+} from "../connected/detail/autoTracerCatalog";
 
 // How each way saves its agent. Vapi, Retell and LiveKit take the labels the
 // build drawer uses for them; a phone number is the "others" provider.
@@ -32,10 +40,19 @@ const PLATFORMS = {
   livekit: {
     provider: "livekit_bridge",
     livekit: true,
+    needsPrompt: true,
     ...rosterEntry("livekit"),
     idLabel: "LiveKit agent name",
+    promptHelper:
+      "LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios only; it never changes the live agent.",
   },
-  phone: { provider: "others", phoneOnly: true },
+  phone: {
+    provider: "others",
+    phoneOnly: true,
+    needsPrompt: true,
+    promptHelper:
+      "We can't read the prompt of an agent behind a phone number, so paste it here. It seeds scenarios only; it never changes the live agent.",
+  },
 };
 
 const DEFAULT_CONCURRENCY = 5;
@@ -82,18 +99,37 @@ const refusalOf = (error) => {
 };
 
 /**
- * Connect a voice agent that runs on Vapi, Retell AI, a LiveKit project or a
- * phone number. It is saved to Agents and opens there; no environment is
- * built from here.
+ * Connect an agent that runs on Vapi, Retell AI, a LiveKit project or a phone
+ * number: voice, or chat on Retell. Standalone connections open Agents;
+ * embedded callers receive the mapped saved agent via `onConnected`.
  */
-export default function PlatformConnectFlow({ platform }) {
+export default function PlatformConnectFlow({
+  platform,
+  agentType,
+  modality = "voice",
+  onConnected,
+  onBusyChange,
+  prefillProjectId = null,
+  prefillProjectName = null,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const spec = PLATFORMS[platform];
+  const resolvedType =
+    agentType ?? (modality === "text" ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE);
+  const chat = resolvedType === AGENT_TYPES.CHAT && platform === "retell";
+  const spec = chat
+    ? {
+        ...PLATFORMS.retell,
+        ...HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.CHAT].find(
+          (entry) => entry.id === "retell_chat",
+        ),
+      }
+    : PLATFORMS[platform];
+  const isHostedPlatform = platform === "vapi" || platform === "retell";
   const [form, setForm] = useState({
     name: "",
     agentId: "",
@@ -105,7 +141,19 @@ export default function PlatformConnectFlow({ platform }) {
     contactNumber: "",
     inboundCalls: true,
     agentSpeaksFirst: false,
+    systemPrompt: "",
+    observabilityEnabled: true,
   });
+  const [tracingProject, setTracingProject] = useState(() =>
+    prefillProjectId
+      ? {
+          mode: "existing",
+          projectId: prefillProjectId,
+          existingName: prefillProjectName || undefined,
+        }
+      : { mode: "create", projectName: "" },
+  );
+  const [projectConflict, setProjectConflict] = useState(null);
   const [refusal, setRefusal] = useState(null);
   const submitting = useRef(false);
   const set = (field) => (value) => {
@@ -116,7 +164,7 @@ export default function PlatformConnectFlow({ platform }) {
     refusal?.field === field ? refusal.text : undefined;
 
   const dial = COUNTRY_BY_ISO[form.countryIso]?.dial || "";
-  const byPhone = spec.phoneOnly || form.simMode === "phone";
+  const byPhone = !chat && (spec.phoneOnly || form.simMode === "phone");
   /* The agent API takes 10 to 12 digits with the country code, a narrower
      range than the phone field allows, so a number it would refuse is
      caught here, before Connect agent. */
@@ -125,6 +173,8 @@ export default function PlatformConnectFlow({ platform }) {
     digits.length >= SAVED_DIGITS.min && digits.length <= SAVED_DIGITS.max;
   const phoneOk =
     !byPhone || (isValidPhoneNumber(dial, form.contactNumber) && savable);
+  const projectMissing =
+    tracingProject?.mode === "existing" && !tracingProject.projectId;
   const missing = [
     !form.name.trim() && "Name the agent",
     !spec.phoneOnly &&
@@ -139,20 +189,33 @@ export default function PlatformConnectFlow({ platform }) {
       (form.contactNumber.trim() && !savable
         ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
         : "Add a valid contact number"),
+    spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
+    projectMissing && "Pick a tracing project",
   ].filter(Boolean);
 
   const inbound = spec.phoneOnly || spec.livekit ? true : form.inboundCalls;
-  const payload = () =>
+  // How a call is placed means nothing to a chat agent.
+  const calls = chat
+    ? {}
+    : {
+        inbound,
+        target_speaks_first: form.agentSpeaksFirst,
+        contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
+      };
+  const payload = (confirmMove = false) =>
     Object.fromEntries(
       Object.entries({
-        agent_type: AGENT_TYPES.VOICE,
+        agent_type: chat ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE,
         agent_name: form.name.trim(),
         provider: spec.provider,
         languages: ["en"],
         commit_message: COMMIT_MESSAGE,
-        inbound,
-        target_speaks_first: form.agentSpeaksFirst,
-        contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
+        ...calls,
+        system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
+        ...(isHostedPlatform
+          ? { observability_enabled: form.observabilityEnabled }
+          : {}),
+        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
         ...(spec.livekit
           ? {
               livekit_agent_name: form.agentId.trim(),
@@ -176,36 +239,62 @@ export default function PlatformConnectFlow({ platform }) {
 
   const save = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async () =>
-      (await axios.post(endpoints.agentDefinitions.create, payload())).data,
+    mutationFn: async ({ confirmMove = false } = {}) =>
+      (
+        await axios.post(
+          endpoints.agentDefinitions.create,
+          payload(confirmMove),
+        )
+      ).data,
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
       enqueueSnackbar(
         data?.exists
-          ? "This agent is already connected"
+          ? data.message || "This agent is already connected"
           : `${form.name.trim()} connected`,
         { variant: data?.exists ? "info" : "success" },
       );
-      if (agentId) navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
-      else navigate(CONNECTED_AGENTS_PATH);
+      if (agentId && onConnected) onConnected(mapConnectedAgent(data.agent));
+      else if (agentId)
+        navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
+      else if (!onConnected) navigate(CONNECTED_AGENTS_PATH);
+      else
+        enqueueSnackbar(
+          "Your agent was saved, but its ID was missing. Close this panel and refresh the agent list.",
+          { variant: "error" },
+        );
     },
     onError: (error) => {
+      const conflict = parseProjectLinkConflict(error);
+      if (conflict) {
+        setProjectConflict(conflict);
+        return;
+      }
       const shown = refusalOf(error);
       if (shown) setRefusal(shown);
       else enqueueSnackbar(refusalText(error), { variant: "error" });
     },
   });
 
-  const submit = () => {
+  useEffect(() => {
+    onBusyChange?.(save.isPending);
+    return () => onBusyChange?.(false);
+  }, [save.isPending, onBusyChange]);
+
+  const submit = (confirmMove = false) => {
     if (submitting.current) return;
     submitting.current = true;
     setRefusal(null);
-    save.mutate(undefined, {
-      onSettled: () => {
-        submitting.current = false;
+    setProjectConflict(null);
+    save.mutate(
+      { confirmMove },
+      {
+        onSettled: () => {
+          submitting.current = false;
+        },
       },
-    });
+    );
   };
 
   const hint = !canConnect
@@ -232,6 +321,7 @@ export default function PlatformConnectFlow({ platform }) {
             onChange={set("agentId")}
             autoComplete="new-password"
             mono
+            helper={spec.idHelper}
             error={fieldError("agentId")}
             inputProps={{ "aria-label": spec.idLabel || "Agent ID" }}
           />
@@ -251,13 +341,17 @@ export default function PlatformConnectFlow({ platform }) {
           <Field
             label={spec.keyLabel || "API key"}
             required
-            placeholder="sk-…"
+            placeholder={spec.keyPlaceholder || "sk-…"}
             value={form.apiKey}
             onChange={set("apiKey")}
             type="password"
             autoComplete="new-password"
             mono
-            helper="Used only to call the agent on your behalf."
+            helper={
+              isHostedPlatform && form.observabilityEnabled
+                ? "Used to call the agent and pull its production calls."
+                : "Used only to call the agent on your behalf."
+            }
             error={fieldError("apiKey")}
             inputProps={{ "aria-label": spec.keyLabel || "API key" }}
           />
@@ -275,20 +369,68 @@ export default function PlatformConnectFlow({ platform }) {
             inputProps={{ "aria-label": "LiveKit API secret" }}
           />
         )}
-        <ContactInformation
-          mode={form.simMode}
-          onMode={set("simMode")}
-          countryIso={form.countryIso}
-          onCountryIso={set("countryIso")}
-          contactNumber={form.contactNumber}
-          onContactNumber={set("contactNumber")}
-          inboundCalls={inbound}
-          onInboundCalls={set("inboundCalls")}
-          agentSpeaksFirst={form.agentSpeaksFirst}
-          onAgentSpeaksFirst={set("agentSpeaksFirst")}
-          phoneOnly={!!spec.phoneOnly}
-          inboundOnly={!!spec.livekit}
-        />
+        {spec.needsPrompt && (
+          <Field
+            label="System prompt"
+            required
+            placeholder="You are a friendly returns agent for Acme…"
+            value={form.systemPrompt}
+            onChange={set("systemPrompt")}
+            multiline
+            helper={spec.promptHelper}
+            inputProps={{ "aria-label": "System prompt" }}
+          />
+        )}
+        {!chat && (
+          <ContactInformation
+            mode={form.simMode}
+            onMode={set("simMode")}
+            countryIso={form.countryIso}
+            onCountryIso={set("countryIso")}
+            contactNumber={form.contactNumber}
+            onContactNumber={set("contactNumber")}
+            inboundCalls={inbound}
+            onInboundCalls={set("inboundCalls")}
+            agentSpeaksFirst={form.agentSpeaksFirst}
+            onAgentSpeaksFirst={set("agentSpeaksFirst")}
+            phoneOnly={!!spec.phoneOnly}
+            inboundOnly={!!spec.livekit}
+          />
+        )}
+        {isHostedPlatform ? (
+          <HostedObservabilityRow
+            agentName={form.name}
+            observabilityEnabled={form.observabilityEnabled}
+            onObservabilityChange={set("observabilityEnabled")}
+            value={tracingProject}
+            onChange={(next) => {
+              setTracingProject(next);
+              setProjectConflict(null);
+            }}
+            prefillProjectId={prefillProjectId}
+            prefillProjectName={prefillProjectName}
+            disabled={save.isPending}
+            conflict={projectConflict}
+            busy={save.isPending}
+            onConfirmMove={() => submit(true)}
+          />
+        ) : (
+          <ConnectTracingProjectLine
+            agentName={form.name}
+            agentKind={spec.phoneOnly ? "phone" : "livekit"}
+            value={tracingProject}
+            onChange={(next) => {
+              setTracingProject(next);
+              setProjectConflict(null);
+            }}
+            prefillProjectId={prefillProjectId}
+            prefillProjectName={prefillProjectName}
+            disabled={save.isPending}
+            conflict={projectConflict}
+            busy={save.isPending}
+            onConfirmMove={() => submit(true)}
+          />
+        )}
       </Stack>
       {refusal?.banner && (
         <Alert severity="error" sx={{ mx: 2.5, mb: 1.5 }}>
@@ -316,8 +458,13 @@ export default function PlatformConnectFlow({ platform }) {
         <Button
           variant="contained"
           color="primary"
-          disabled={!canConnect || missing.length > 0 || save.isPending}
-          onClick={submit}
+          disabled={
+            !canConnect ||
+            missing.length > 0 ||
+            save.isPending ||
+            Boolean(projectConflict?.activePoller)
+          }
+          onClick={() => submit(false)}
           endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           sx={ACTION_SX}
         >
@@ -330,4 +477,11 @@ export default function PlatformConnectFlow({ platform }) {
 
 PlatformConnectFlow.propTypes = {
   platform: PropTypes.oneOf(["vapi", "retell", "livekit", "phone"]).isRequired,
+  agentType: PropTypes.oneOf([AGENT_TYPES.VOICE, AGENT_TYPES.CHAT]),
+  modality: PropTypes.oneOf(["voice", "text"]),
+  // Embedded drawers take the new agent back instead of opening it.
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
+  prefillProjectId: PropTypes.string,
+  prefillProjectName: PropTypes.string,
 };

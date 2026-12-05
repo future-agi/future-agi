@@ -1970,6 +1970,16 @@ export function PropertyPickerPaginationControl({
   );
 }
 
+// Enter/Space on a focusable non-button control clicks it, as on a native
+// button, so keyboard and pointer share one handler. Keys from nested
+// controls (e.g. a deletable chip) are left to those controls.
+const clickOnActivationKey = (event) => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  event.currentTarget.click();
+};
+
 function PropertyPicker({
   anchorEl,
   open,
@@ -3057,12 +3067,17 @@ function PropertyPicker({
                   data-filter-property-option={prop.id}
                   data-filter-property-category={prop.category}
                   data-filter-property-label={prop.name}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
                     onSelect(prop);
                     onClose();
                     setSearch("");
                     setCategory("all");
                   }}
+                  onKeyDown={clickOnActivationKey}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3253,6 +3268,9 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
+  const preserveValueWhitespace =
+    propertyCategory === "annotation" &&
+    ["categorical", "string"].includes(property?.type);
 
   // If the property declares its own static choices (e.g. the Project filter
   // on the cross-project user-detail page), use them directly. Skips both
@@ -3457,11 +3475,13 @@ function ValuePicker({
   ]);
 
   const selectedValues = useMemo(() => {
-    const normalized = normalizePickerValues(value);
+    const normalized = normalizePickerValues(value, {
+      preserveWhitespace: preserveValueWhitespace,
+    });
     return isCanonicalVoiceStatus
       ? normalizeVoiceCallStatus(normalized)
       : normalized;
-  }, [isCanonicalVoiceStatus, value]);
+  }, [isCanonicalVoiceStatus, preserveValueWhitespace, value]);
   const selectedValueTypes = useMemo(
     () =>
       selectedValues.map((_, index) =>
@@ -3487,7 +3507,9 @@ function ValuePicker({
     (val) => {
       // Use the shared helper to read the picker option's stable value
       // (handles both string and {value, label} object shapes).
-      const optionValue = getPickerOptionValue(val);
+      const optionValue = getPickerOptionValue(val, {
+        preserveWhitespace: preserveValueWhitespace,
+      });
       const optionType = getPickerOptionType(val);
       const selectedIndex = selectedIndexFor(optionValue, optionType);
       if (singleSelect) {
@@ -3516,6 +3538,7 @@ function ValuePicker({
       selectedValueTypes,
       selectedValues,
       onChange,
+      preserveValueWhitespace,
       singleSelect,
     ],
   );
@@ -3545,7 +3568,11 @@ function ValuePicker({
       )}
       <Box
         data-filter-value-trigger={property?.id || ""}
+        role="button"
+        tabIndex={0}
+        aria-expanded={Boolean(anchorEl)}
         onClick={(e) => setAnchorEl(e.currentTarget)}
+        onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -3818,7 +3845,9 @@ function ValuePicker({
               block — keeps a single source of truth for the "Specify"
               fallback (search did not match any fetched option). */}
           {filtered.map((opt) => {
-            const optionValue = getPickerOptionValue(opt);
+            const optionValue = getPickerOptionValue(opt, {
+              preserveWhitespace: preserveValueWhitespace,
+            });
             const optionType = getPickerOptionType(opt);
             const label = getPickerOptionLabel(opt);
             const secondaryLabel = getPickerOptionSecondaryLabel(opt, {
@@ -3831,7 +3860,13 @@ function ValuePicker({
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
+                tabIndex={0}
+                // A pointer press keeps focus where it was (the search
+                // field), so Escape still reaches the popover after the
+                // list re-renders; Tab still reaches the row.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleValue(opt)}
+                onKeyDown={clickOnActivationKey}
                 sx={{
                   display: "flex",
                   alignItems: "center",

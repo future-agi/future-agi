@@ -1,15 +1,28 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createTheme } from "@mui/material/styles";
 import { MarkerType } from "@xyflow/react";
-import { describe, expect, it } from "vitest";
-import AgentGraph, { buildFlowData } from "../AgentGraph";
+import { describe, expect, it, vi } from "vitest";
+import AgentGraph, {
+  AgentNode,
+  AggregateMemberCount,
+  buildFlowData,
+  collapsedGraphNotice,
+} from "../AgentGraph";
 import { AGGREGATION_POLLING_PAUSED_MESSAGE } from "src/utils/queryReadState";
 import { action } from "src/theme/palette";
 import {
   buildObservedOrderEdges,
   buildTraceGraph,
 } from "src/components/traceDetail/buildTraceGraph";
+
+// Handle needs a React Flow store and node id, so it is stubbed to let
+// AgentNode render on its own. Everything else stays real; no test here
+// queries handles or edges in the DOM.
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Handle: () => null,
+}));
 
 const canonicalNode = (id, type = "agent", metrics = {}) => ({
   id,
@@ -1058,5 +1071,166 @@ describe("AgentGraph As it ran rendering (TH-11549)", () => {
     );
 
     expect(container.querySelector(".react-flow")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Collapsed graphs: the producer caps visible nodes and folds the rest into
+// one "Other nodes" node carrying member_count.
+// ---------------------------------------------------------------------------
+
+const foldedNode = (memberCount = 37) =>
+  canonicalNode("aggregate:other", "aggregate", {
+    name: "Other nodes",
+    trace_count: null,
+    trace_count_exact: false,
+    is_aggregate: true,
+    member_count: memberCount,
+  });
+
+const collapsedGraph = (overrides = {}) => ({
+  nodes: [canonicalNode("agent:a"), foldedNode()],
+  edges: [
+    canonicalEdge("agent:a", "aggregate:other", {
+      trace_count: null,
+      trace_count_exact: false,
+      is_aggregate: true,
+    }),
+  ],
+  path_edges: [],
+  graph_collapsed: true,
+  graph_node_limit: 64,
+  omitted_node_count: 37,
+  ...overrides,
+});
+
+const COLLAPSED_NOTICE =
+  'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 37 more nodes.';
+
+describe("AgentGraph collapsed graph notice", () => {
+  it("shows the node limit and the folded node count when collapsed", () => {
+    render(
+      <AgentGraph data={collapsedGraph()} isLoading={false} isError={false} />,
+    );
+
+    expect(screen.getByRole("note")).toHaveTextContent(COLLAPSED_NOTICE);
+  });
+
+  it.each([
+    ["the graph is not collapsed", { graph_collapsed: false }],
+    [
+      "the collapse keys are missing",
+      {
+        graph_collapsed: undefined,
+        graph_node_limit: undefined,
+        omitted_node_count: undefined,
+      },
+    ],
+  ])("shows no notice when %s", (_, overrides) => {
+    const { container } = render(
+      <AgentGraph
+        data={collapsedGraph(overrides)}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(container.querySelector(".react-flow")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("shows no notice for a graph without any collapse keys", () => {
+    render(
+      <AgentGraph
+        data={{ ...twoNodeGraph(), path_edges: [] }}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("builds the notice text from the limit and the folded count", () => {
+    const singular = collapsedGraph({ omitted_node_count: 1 });
+
+    expect(collapsedGraphNotice(collapsedGraph())).toBe(COLLAPSED_NOTICE);
+    expect(collapsedGraphNotice(singular)).toBe(
+      'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 1 more node.',
+    );
+  });
+
+  it.each([
+    ["graph_collapsed is false", { graph_collapsed: false }],
+    ["graph_collapsed is missing", { graph_collapsed: undefined }],
+  ])("returns no notice text when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBeNull();
+  });
+
+  it.each([
+    ["the limit is missing", { graph_node_limit: undefined }],
+    ["the folded count is missing", { omitted_node_count: undefined }],
+    ["the folded count is zero", { omitted_node_count: 0 }],
+  ])("reports a collapsed graph as incomplete when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBe(
+      'This graph is incomplete. Some nodes are grouped into "Other nodes".',
+    );
+  });
+});
+
+describe("AgentGraph folded node member count", () => {
+  it("shows the member count next to the folded node name", () => {
+    render(<AgentNode data={foldedNode(37)} />);
+
+    const nameRow = screen.getByText("Other nodes").parentElement;
+    expect(
+      within(nameRow).getByText("37 nodes grouped here"),
+    ).toBeInTheDocument();
+    expect(within(nameRow).getByText("37")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
+  it("shows no member count on an ordinary node", () => {
+    render(<AgentNode data={canonicalNode("agent:a")} />);
+
+    expect(screen.getByText("a")).toBeInTheDocument();
+    expect(screen.queryByText(/grouped here/)).not.toBeInTheDocument();
+  });
+
+  it("keeps member_count and is_aggregate on the folded node data", () => {
+    const graph = buildFlowData(collapsedGraph());
+
+    expect(dataById(graph, "aggregate:other")).toEqual(
+      expect.objectContaining({ is_aggregate: true, member_count: 37 }),
+    );
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("member_count");
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("is_aggregate");
+  });
+
+  it("describes the count for screen readers", () => {
+    render(<AggregateMemberCount data={foldedNode(37)} />);
+
+    expect(screen.getByText("37 nodes grouped here")).toBeInTheDocument();
+    expect(screen.getByText("37")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("uses the singular for a folded node with one member", () => {
+    render(<AggregateMemberCount data={foldedNode(1)} />);
+
+    expect(screen.getByText("1 node grouped here")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an ordinary node", canonicalNode("agent:a")],
+    [
+      "a folded node without member_count",
+      { ...foldedNode(), member_count: undefined },
+    ],
+  ])("renders no member count for %s", (_, data) => {
+    const { container } = render(<AggregateMemberCount data={data} />);
+
+    expect(container).toBeEmptyDOMElement();
   });
 });
