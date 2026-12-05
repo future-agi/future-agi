@@ -59,12 +59,14 @@ def build_missing_input_eval_output_payload(
     return payload
 
 
-def record_missing_eval_input(call_execution, eval_config, error) -> dict:
-    """Store an eval refused for an empty input on the call, and return the row.
+def record_missing_eval_input(call_execution, eval_config, error) -> dict | None:
+    """Store an eval refused for an empty input on the call, and return what was stored.
 
     The eval itself is fine, so its config's status is left as it is. The row
     is not a verdict, so it goes through ``store_eval_row``: on a regrade of a
-    harness result column, the harness's own result keeps its place.
+    harness result column, the harness's own result keeps its place. The value
+    returned is the row the call now holds for the eval (the harness's own, when
+    one is put back from a placeholder), or None when nothing was written.
     """
     from simulate.utils.eval_summary import derive_kpi_output_type
     from simulate.utils.verdicts import store_eval_row
@@ -77,6 +79,9 @@ def record_missing_eval_input(call_execution, eval_config, error) -> dict:
     )
     if not call_execution.eval_outputs:
         call_execution.eval_outputs = {}
-    if store_eval_row(call_execution.eval_outputs, str(eval_config.id), payload):
-        call_execution.save(update_fields=["eval_outputs"])
-    return payload
+    key = str(eval_config.id)
+    if not store_eval_row(call_execution.eval_outputs, key, payload):
+        return None
+    call_execution.save(update_fields=["eval_outputs"])
+    stored: dict = call_execution.eval_outputs[key]
+    return stored
