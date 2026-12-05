@@ -15,6 +15,7 @@ def _make_llm(provider="openai"):
         from agentic_eval.core.llm.llm import LLM
 
         llm = LLM.__new__(LLM)
+        llm.is_judge = True
         llm.provider = provider
         llm.model_name = "gpt-4o"
         llm.temperature = 0.7
@@ -160,8 +161,10 @@ def test_stream_checks_assembled_text_not_usage_chunks(chunks):
         ("generation_id", "send_generate_prompt_activity_message"),
     ],
 )
-def test_empty_async_stream_sends_terminal_error(stream_type, sender):
+@pytest.mark.parametrize("judge", [False, True], ids=["generation", "judge"])
+def test_empty_async_stream_terminal_status(stream_type, sender, judge):
     llm = _make_llm()
+    llm.is_judge = judge
     ws_manager = AsyncMock()
 
     async def stream():
@@ -176,18 +179,20 @@ def test_empty_async_stream_sends_terminal_error(stream_type, sender):
             new_callable=AsyncMock,
             return_value=stream(),
         ) as create,
-        pytest.raises(EmptyCompletionError),
     ):
-        asyncio.run(
-            llm._get_completion_content_async(
-                [], streaming=True, type=stream_type, uuid="u1", ws_manager=ws_manager
-            )
+        completion = llm._get_completion_content_async(
+            [], streaming=True, type=stream_type, uuid="u1", ws_manager=ws_manager
         )
+        if judge:
+            with pytest.raises(EmptyCompletionError):
+                asyncio.run(completion)
+        else:
+            assert asyncio.run(completion) == ""
     create.assert_called_once()
     fallback.assert_not_called()
     activity = getattr(ws_manager, sender)
     statuses = [c.kwargs["status"] for c in activity.await_args_list]
-    assert statuses == ["started", "error"]
+    assert statuses == ["started", "error" if judge else "completed"]
     assert activity.await_args.kwargs["chunk"] == ""
 
 
@@ -227,6 +232,25 @@ def test_empty_http_completion_is_not_a_verdict(provider, choices):
             llm._get_completion_content([])
     post.assert_called_once()
     fallback.assert_not_called()
+
+
+def test_protect_reads_text_from_the_selected_choice():
+    llm = _make_llm("protect")
+    llm.protect_urls = {"toxicity": "https://judge.invalid"}
+    with patch("agentic_eval.core.llm.llm.requests.post") as post:
+        post.return_value.json.return_value = {
+            "choices": [
+                {
+                    "message": {"content": None},
+                    "text": "<label>Passed</label><explanation>OK</explanation>",
+                },
+                {"text": "<label>Failed</label>"},
+            ]
+        }
+        result = llm._handle_protect_completion({"model": "toxicity", "messages": []})
+    assert result["choices"] == ["Passed"]
+    assert result["explanation"] == "OK"
+    post.assert_called_once()
 
 
 class TestGetCompletionContentEmptyChoices:

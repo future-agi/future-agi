@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -131,6 +132,26 @@ class TestAIEvalWriterGeneration:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["prompt"] == generated
+
+    @pytest.mark.parametrize("contents", [[], [None], [""]])
+    def test_empty_upstream_is_not_a_bad_request(self, auth_client, contents):
+        from agentic_eval.core.llm.llm import LLM
+
+        choices = [SimpleNamespace(message=SimpleNamespace(content=t)) for t in contents]
+        upstream = SimpleNamespace(choices=choices)
+        with (
+            patch.object(LLM, "_init_client"),
+            patch.object(LLM, "_requires_managed_transport", return_value=True),
+            patch.object(LLM, "_try_gateway_completion", return_value=upstream) as create,
+            patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+        ):
+            response = auth_client.post(
+                "/model-hub/ai-eval-writer/",
+                {"description": "Check factual accuracy", "output_format": "prompt"},
+                format="json",
+            )
+        create.assert_called_once()
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
 
     def test_llm_failure_surfaces_as_5xx(self, auth_client):
         # An upstream model/gateway failure is not the client's fault: it must

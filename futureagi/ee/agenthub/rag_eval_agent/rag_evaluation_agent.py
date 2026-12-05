@@ -13,6 +13,7 @@ from ee.agenthub.text_eval_agent.prompts import (
     evaluation_instructions_generator_prompt,
     planning_instructions_generator_prompt,
 )
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 
 logging.basicConfig(level=logging.INFO)
@@ -31,6 +32,7 @@ class DataProcessor:
         else:
             _cfg = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
             self.llm = LLM(
+                is_judge=True,
                 model_name=_cfg.model_name,
                 temperature=_cfg.temperature,
                 max_tokens=_cfg.max_tokens,
@@ -139,6 +141,8 @@ class DataProcessor:
                 },
             }
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             self.counter += 1
             logging.error(f"Error while processing question {question}: {e}")

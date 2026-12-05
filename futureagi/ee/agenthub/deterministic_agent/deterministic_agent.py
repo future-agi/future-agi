@@ -198,13 +198,14 @@ class DeterministicAgent:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
                 self.llm = LLM(
+                    is_judge=True,
                     model_name=self.model_config.model_name,
                     temperature=self.model_config.temperature,
                     max_tokens=self.model_config.max_tokens,
                     provider=self.model_config.provider,
                 )
             else:
-                self.llm = LLM(model_name=model_name)
+                self.llm = LLM(model_name=model_name, is_judge=True)
 
     def _is_turing_model(self, model_name: Optional[str]) -> bool:
         # Keep legacy turing_* model aliases working via prefix fallback.

@@ -16,6 +16,7 @@ from ee.agenthub.rag_rank_eval_agent.prompts_v2 import (
     rag_analyze_subqueries_gain_prompt,
     rag_generate_subqueries_prompt,
 )
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 
 
@@ -25,6 +26,7 @@ class RagRankEval:
         self.criteria_breakdown = criteria_breakdown
         _cfg = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
         self.llm = LLM(
+            is_judge=True,
             model_name=_cfg.model_name,
             temperature=_cfg.temperature,
             max_tokens=_cfg.max_tokens,
@@ -167,6 +169,8 @@ class RagRankEval:
                 .replace("```", "")
             )
             return subqueries
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             logger.exception("rag_rank_generate_subqueries_failed", error=str(e))
 
@@ -210,6 +214,8 @@ class RagRankEval:
                 },
             }
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             logger.exception(e)
             traceback.print_exc()

@@ -140,6 +140,7 @@ class CustomPromptEvaluator(LLM):
         self._is_turing = ModelConfigs.is_turing(model) if model else False
 
         super().__init__(
+            is_judge=True,
             model_name=model,
             provider=self.provider,
             api_key=api_key,
