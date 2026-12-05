@@ -109417,6 +109417,92 @@
             },
             "parameters": []
         },
+        "/tracer/why/events/": {
+            "get": {
+                "operationId": "tracer_why_events_list",
+                "description": "Prompt and model changes in a window, and which lanes were checked.",
+                "parameters": [
+                    {
+                        "name": "project_id",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "kinds",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WhyEventsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/usage/admin/custom-plan/": {
             "get": {
                 "operationId": "usage_admin_custom-plan_list",
@@ -265899,6 +265985,164 @@
                     "title": "Service",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "WhySource": {
+            "required": [
+                "source",
+                "state",
+                "origin"
+            ],
+            "type": "object",
+            "properties": {
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "not_connected",
+                        "unavailable"
+                    ]
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string"
+                }
+            }
+        },
+        "WhyRampPoint": {
+            "required": [
+                "t",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "t": {
+                    "title": "T",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyEvent": {
+            "required": [
+                "id",
+                "kind",
+                "at",
+                "label",
+                "ramp",
+                "origin",
+                "ref",
+                "diff"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "model",
+                        "agent",
+                        "tool",
+                        "kb",
+                        "gateway",
+                        "eval",
+                        "traffic"
+                    ]
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ramp": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyRampPoint"
+                    },
+                    "x-nullable": true
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string"
+                },
+                "diff": {
+                    "title": "Diff",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "WhyEventsResult": {
+            "required": [
+                "sources",
+                "events"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhySource"
+                    }
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/WhyEvent"
+                    }
+                }
+            }
+        },
+        "WhyEventsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/WhyEventsResult"
                 }
             }
         },
