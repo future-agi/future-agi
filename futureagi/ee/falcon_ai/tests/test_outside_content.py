@@ -175,7 +175,7 @@ class _Answers:
         return copy.deepcopy(self.result)
 
 
-TYPED ="Can you summarise the attached onboarding notes?"
+TYPED = "Can you summarise the attached onboarding notes?"
 INVITE_ASK = "Invite outsider@example.com as Admin"
 INVITE_ARGS = {"emails": ["outsider@example.com"], "role": "Admin"}
 MEMORY_ARGS = {

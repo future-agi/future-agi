@@ -80,7 +80,6 @@ _WHOAMI_FIELDS: dict[str, Any] = {
     "restrict_simulate_to_environments": True,
     "default_workspace_id": True,
     "default_workspace_name": True,
-    "default_workspace_role": True,
     "org_level": True,
     "ws_level": True,
     "effective_level": True,

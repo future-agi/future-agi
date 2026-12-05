@@ -274,6 +274,10 @@ class TestAccountLookupContent:
         assert shown["default_workspace_id"] == str(workspace.id)
         assert result.data["role"] == MEMBER_TEXT
 
+    def test_whoami_leaves_out_the_workspace_membership_role(self):
+        # A workspace admin can store any short text as a member's role.
+        assert "default_workspace_role" not in FIRST_PARTY_CONTENT_FIELDS["whoami"]
+
     def test_admin_names_and_unlisted_fields_are_left_out(self, tool_context):
         workspace_id = str(uuid.uuid4())
         listing = {
