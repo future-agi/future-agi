@@ -483,9 +483,6 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
         Boolean(agentDetailQuery.data) ||
         Boolean(agentId && linkedByAgent[agentId])),
   );
-  const lacksTracingProject = Boolean(
-    agent && projectStateKnown && !waitingForProject && !effectiveProject,
-  );
   const {
     version,
     isLoading: versionLoading,
@@ -618,14 +615,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     !fitQuery.counted ||
     fitQuery.isFetching ||
     Boolean(blocked) ||
-    waitingForProject ||
-    lacksTracingProject ||
     submitting;
-  const runTip = lacksTracingProject
-    ? "Link a tracing project first"
-    : none
-      ? "Nothing can be measured yet — pair a world tool, or choose another world"
-      : "";
+  const runTip = none
+    ? "Nothing can be measured yet — pair a world tool, or choose another world"
+    : "";
 
   return (
     <StartCard title="Use it with your agent">
@@ -838,12 +831,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           <Tooltip
             arrow
             title={
-              canEdit
-                ? lacksTracingProject
-                  ? "Link a tracing project first"
-                  : noAgentTools
-                    ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
-                    : ""
+              canEdit && noAgentTools
+                ? "This agent has no tools of its own to pair with this world's. Add tools to it, or choose another agent."
                 : ""
             }
           >

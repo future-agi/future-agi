@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0031_orgapikey_coding_agent"),
-        ("simulate", "0142_agent_fix_lifecycle_fields"),
+        ("simulate", "0146_harness_benchmark_import_e2b_jobs"),
     ]
 
     operations = [

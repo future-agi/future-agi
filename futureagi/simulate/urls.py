@@ -21,6 +21,11 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
+from simulate.views.harness_quality_review import (
+    HarnessScenarioQualityReviewBulkView,
+    HarnessScenarioQualityReviewView,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -136,6 +141,7 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
@@ -207,9 +213,17 @@ router.register(
     basename="harness-scenario-tags",
 )
 router.register(
+    r"harness-environments/(?P<environment_id>[^/.]+)/named-suites",
+    HarnessNamedSuiteViewSet,
+    basename="harness-named-suites",
+)
+router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(
@@ -239,6 +253,16 @@ router.register(
 router.register(r"agent-skills", AgentSkillViewSet, basename="agent-skill")
 
 urlpatterns = [
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/quality-review/bulk/",
+        HarnessScenarioQualityReviewBulkView.as_view(),
+        name="harness-scenario-quality-review-bulk",
+    ),
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/<str:scenario_key>/quality-review/",
+        HarnessScenarioQualityReviewView.as_view(),
+        name="harness-scenario-quality-review",
+    ),
     path("api/", include(router.urls)),
     path(
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",

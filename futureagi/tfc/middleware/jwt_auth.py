@@ -19,7 +19,19 @@ AUTH_UNAVAILABLE_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
-AUTH_PATHS = {"/ws/connect/", "/ws/falcon-ai/"}
+# Routes whose browser clients send the credential in the subprotocol offer.
+# Matched exactly against the path with root_path removed; the query string is
+# not part of the ASGI path, so query parameters such as test_id and
+# workspace_id still reach the consumer unchanged.
+AUTH_PATHS = {
+    "/ws/connect/",
+    "/ws/falcon-ai/",
+    "/ws/prompt-stream/",
+    "/ws/simulation-updates/",
+}
+# Emitted once per handshake that authenticates with ``?token=``. Carries the
+# path only, never the token.
+QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
 
 
 class JWTAuthMiddleware:
@@ -65,7 +77,11 @@ class JWTAuthMiddleware:
                 token = unquote(protocols[1].removeprefix("bearer."))
         else:
             # Older clients and routes not yet migrated use the original handshake.
+            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
+            # the migrated paths; removing it is a separate, later change.
             token = parse_qs(scope["query_string"].decode()).get("token", [""])[0]
+            if token:
+                logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
 
         if token:
             auth_result = await self.get_user_from_token(token)

@@ -4,6 +4,10 @@ import math
 
 from rest_framework import serializers
 
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkTrialArtifactsSerializer,
+    HarnessBenchmarkVerdictSerializer,
+)
 from simulate.types import WORKER_SUBJECT_PREFIX
 
 _SHA256 = r"^sha256:[0-9a-f]{64}$"
@@ -200,13 +204,29 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
     scenario_id = serializers.UUIDField()
     scenario_attempt = serializers.IntegerField(min_value=1, max_value=2)
     world_index = serializers.IntegerField(min_value=0, max_value=7, allow_null=True)
-    status = serializers.ChoiceField(choices=("passed", "failed", "errored", "skipped"))
+    status = serializers.ChoiceField(
+        choices=(
+            "passed",
+            "failed",
+            "errored",
+            "skipped",
+            "completed",
+            "pending_grade",
+            "pending_grading",
+        )
+    )
     sub_goals = HarnessSubGoalSerializer(many=True)
     evaluations = serializers.JSONField()
     call = HarnessCallSerializer(allow_null=True)
     failure = HarnessFailureSerializer(allow_null=True)
     # Why a scenario was skipped, when the harness gave a reason.
     reason = serializers.CharField(required=False, max_length=500)
+    benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+        required=False, allow_null=True
+    )
+    benchmark_verdict = HarnessBenchmarkVerdictSerializer(
+        required=False, allow_null=True
+    )
     digest = serializers.RegexField(_SHA256)
 
     def validate_evaluations(self, value):
@@ -242,9 +262,13 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
                 )
         elif status == "errored" and attrs["failure"] is None:
             raise serializers.ValidationError("errored receipt requires failure")
-        elif status in {"passed", "failed"} and attrs["failure"] is not None:
+        elif (
+            status
+            in {"passed", "failed", "completed", "pending_grade", "pending_grading"}
+            and attrs["failure"] is not None
+        ):
             raise serializers.ValidationError(
-                "passed/failed receipt must not include failure"
+                "passed/failed/completed receipt must not include failure"
             )
         if status != "skipped" and attrs["world_index"] is None:
             raise serializers.ValidationError(
