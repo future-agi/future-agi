@@ -56,8 +56,11 @@ env:
   # measured at about 368 test-minutes; its two longest cases run about 19
   # minutes each against the real pass deadline, which bounds every shard.
   # Every leg also pays about 11 minutes before its first test (dependency
-  # install, the database migrate) and about 2.5 more while pytest collects
-  # the whole suite before it deselects. Three queue runs (27 Nov 2026) put
+  # install, the database migrate). Collecting the whole suite took about 2.5
+  # more; the plan job now assigns test files to legs once per run
+  # (futureagi/.ci/shard_plan.py) and each leg collects only its own files.
+  # Shard 1 of each suite still collects the whole suite once, as the
+  # reference inventory. Three queue runs (27 Nov 2026) put
   # the main suite at about 310 shard-minutes and Metrics at about 345: at
   # 24 and 16 legs, Metrics legs ran up to 41 minutes and main legs up to 29.
   # Metrics has one test with a 20.5-minute floor (test_duration_floors.json),
@@ -312,6 +315,9 @@ jobs:
     outputs:
       db_artifact: ${{ steps.saved-db.outputs.artifact }}
       db_recipe: ${{ steps.saved-db.outputs.recipe }}
+      # sha256 of the shard plan, empty when there is none (every leg then
+      # collects the whole suite and pytest-split picks its tests).
+      shard_plan: ${{ steps.shard-plan.outputs.sha256 }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
       CH25_DATABASE: test_tfc
@@ -385,6 +391,30 @@ jobs:
         # fast sample of a bimodal test would fill its group with other tests.
         # Applied once, here, so every shard plans from the same bytes.
         run: python3 -I futureagi/.ci/duration_floors.py apply futureagi/.ci/test_duration_floors.json futureagi/.test_durations
+      - name: Assign each leg its test files from the pinned timings
+        # Once per run, from the same bytes every leg downloads, so re-runs
+        # keep each test in its leg. A planner failure is not a red run: with
+        # no plan every leg collects the whole suite, as before, and
+        # pytest-split picks its tests.
+        id: shard-plan
+        env:
+          SHARDS: ${{ needs.changes.outputs.shards }}
+        run: |
+          out="$RUNNER_TEMP/shard-plan/shard-plan.json"
+          if python3 -I futureagi/.ci/shard_plan.py plan futureagi "$SHARDS" futureagi/.test_durations "$out"; then
+            echo "sha256=$(sha256sum "$out" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning title=Shard plan::No shard plan for this run. Every leg collects the whole suite and pytest-split picks its tests.'
+          fi
+      - name: Publish the shard plan
+        if: steps.shard-plan.outputs.sha256 != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shard-plan
+          path: ${{ runner.temp }}/shard-plan/shard-plan.json
+          # As long as the legs' copies in collected-ids-*, which the checks read.
+          retention-days: 3
+          if-no-files-found: error
       - name: Restore pinned Temporal archive
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -567,6 +597,31 @@ jobs:
           name: test-durations-plan
           path: futureagi
 
+      - name: Fetch this run's shard plan
+        # The plan job published a plan, so every leg must use it: one leg
+        # collecting the whole suite for pytest-split beside planned legs
+        # fails the collection check whatever it runs. A failed fetch fails
+        # this leg here, before any test, so "Re-run failed jobs" retries only
+        # this leg against the same plan. Only a run whose plan job published
+        # none (every leg alike) collects the whole suite.
+        if: needs.plan.outputs.shard_plan != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: shard-plan
+          path: ${{ runner.temp }}/shard-plan
+
+      - name: Require this run's shard plan
+        # The bytes the plan job published, or this leg fails before any test.
+        if: needs.plan.outputs.shard_plan != ''
+        env:
+          SHARD_PLAN_SHA256: ${{ needs.plan.outputs.shard_plan }}
+        run: |
+          plan="$RUNNER_TEMP/shard-plan/shard-plan.json"
+          if [[ ! -f $plan || $(sha256sum "$plan" | cut -d' ' -f1) != "$SHARD_PLAN_SHA256" ]]; then
+            echo "::error title=Shard plan::This run's shard plan '$SHARD_PLAN_SHA256' is missing or altered here. Re-run the failed jobs."
+            exit 1
+          fi
+
       - name: Exercise terminal recording with the installed shard pytest
         if: matrix.group == 1 && matrix.suite == 'main'
         run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest
@@ -591,8 +646,11 @@ jobs:
           # A failure in the independent inventory must not preempt the real shard.
           # The terminal verifier requires a successful exit as well as the inventory.
           status=0
+          # inventory-ids.txt: every test of the unsharded collection, before
+          # -m, which the legs' planned shares must partition.
           uv run pytest --collect-only -q --ignore=tests/stress -p collected_ids \
             --ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json" \
+            --ci-collected-ids="$RUNNER_TEMP/shard-receipt/inventory-ids.txt" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" > "$RUNNER_TEMP/collection.log" || status=$?
           printf '%s\n' "$status" > "$RUNNER_TEMP/shard-receipt/inventory-exit.txt"
           if [[ $status != 0 ]]; then tail -c 8192 "$RUNNER_TEMP/collection.log"; fi
@@ -606,6 +664,7 @@ jobs:
           SUITE_MARKERS: ${{ matrix.markers }}
           SUITE_SPLITS: ${{ matrix.splits }}
           DB_KEY: ${{ steps.db-key.outputs.key }}
+          SHARD_PLAN_SHA256: ${{ needs.plan.outputs.shard_plan }}
           PYTHONPATH: .ci
         run: |
           set -euo pipefail
@@ -613,11 +672,35 @@ jobs:
           ee=oss
           if [[ $IS_INTERNAL_RUN == true ]]; then ee=$(git -C ee/cloud rev-parse HEAD); fi
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          # With the run's shard plan, whose bytes match the plan job's digest,
+          # this leg collects only its own test files. When the plan job
+          # published none, every leg collects the whole suite as before, and
+          # pytest-split keeps this leg's group. A published plan this leg
+          # does not have fails the leg: alone on pytest-split it could never
+          # pass the collection check, and a re-run of this leg can.
+          plan="$RUNNER_TEMP/shard-plan/shard-plan.json"
+          selection=pytest-split
+          plan_sha=
+          select=(--splits "$SUITE_SPLITS" --group "$GROUP" --splitting-algorithm least_duration)
+          if [[ -n $SHARD_PLAN_SHA256 ]]; then
+            if ! [[ $SHARD_PLAN_SHA256 =~ ^[0-9a-f]{64}$ && -f $plan ]] ||
+                [[ $(sha256sum "$plan" | cut -d' ' -f1) != "$SHARD_PLAN_SHA256" ]]; then
+              echo "::error title=Shard plan::This run's shard plan '$SHARD_PLAN_SHA256' is missing or altered here. Re-run the failed jobs."
+              exit 1
+            fi
+            selection=files
+            plan_sha=$SHARD_PLAN_SHA256
+            cp "$plan" "$RUNNER_TEMP/shard-receipt/shard-plan.json"
+            select=(--ci-shard-plan="$plan" --ci-shard-suite="$SUITE" --ci-shard-group="$GROUP" --ci-shard-splits="$SUITE_SPLITS")
+          else
+            echo "::warning title=Shard plan::The plan job published no shard plan for this run. Every leg collects the whole suite and pytest-split picks its tests."
+          fi
           jq -nc --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg suite "$SUITE" \
             --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson group "$GROUP" --arg ee "$ee" --arg db "${DB_KEY:?}" \
             --arg matrix "$(printf %s "$SHARDS" | sha256sum | cut -d' ' -f1)" \
             --arg durations "$(sha256sum .test_durations | cut -d' ' -f1)" \
             --arg temporal "$(sha256sum "$TEMPORAL_TEST_SERVER" | cut -d' ' -f1)" \
+            --arg selection "$selection" --arg plan "$plan_sha" \
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
@@ -629,8 +712,7 @@ jobs:
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
-            --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
-            --splitting-algorithm least_duration \
+            "${select[@]}" \
             --durations-path .test_durations \
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
@@ -1141,11 +1223,17 @@ jobs:
           overwrite: true
 
   collection:
-    # pytest-split runs each test exactly once only when every shard collects
-    # the same test ids; a random value in an id lets a test run twice or
-    # never, with every job green. Each shard records what it collected
-    # (.ci/collected_ids.py) and this job compares the records. It runs
-    # whenever the shards ran, and the gate fails if it did not succeed then.
+    # Each shard records what it collected (.ci/collected_ids.py) and how it
+    # chose its tests. With the run's shard plan, each shard collected only
+    # its own files: the records of a suite must together hold every test of
+    # that suite's unsharded collection (its shard 1 records one) exactly
+    # once, each in the shard the plan gives it, and a shard may have run only
+    # tests it collected. Without the plan, pytest-split ran each test exactly
+    # once only if every shard collected the same test ids, so the records
+    # must be equal. Either way a random value in an id, which lets a test run
+    # twice or never with every job green, fails here. Mixed selections fail.
+    # It runs whenever the shards ran, and the gate fails if it did not
+    # succeed then.
     name: Every shard collected the same tests
     needs: [changes, test]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
@@ -1163,8 +1251,8 @@ jobs:
         env:
           SHARDS: ${{ needs.changes.outputs.shards }}
         run: |
-          python3 -I futureagi/.ci/check_collected_ids.py "$(jq '.include | length' <<<"$SHARDS")" \
-            "$RUNNER_TEMP"/collected/*/collected-ids.txt
+          python3 -I futureagi/.ci/check_collected_ids.py --legs "$(jq '.include | length' <<<"$SHARDS")" \
+            "$RUNNER_TEMP"/collected/*/
       - name: Name weight floors whose test no shard collected (warns only)
         if: ${{ !cancelled() }}
         run: python3 -I futureagi/.ci/duration_floors.py check futureagi/.ci/test_duration_floors.json "$RUNNER_TEMP"/collected/*/collected-ids.txt

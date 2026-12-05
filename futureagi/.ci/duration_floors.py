@@ -7,7 +7,9 @@ its group only while its weight is at least the sum of the suite's other
 weights divided by (splits - 1). The saved timings keep each test's LAST
 measured time (merge_test_durations.py), so a test that is slow in one dev run
 and fast in the next loses its weight to a single fast sample, and its group
-then fills with other tests as well. A floor keeps the weight up.
+then fills with other tests as well. A floor keeps the weight up. The shard
+plan (shard_plan.py) is made from the same floored timings with the same
+largest-first rule, so a floored test leads its leg there too.
 
     duration_floors.py apply FLOORS DURATIONS
     duration_floors.py check FLOORS RECORD [RECORD ...]

@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
-"""Fails unless every shard of a Backend CI run collected the same test ids in the same order.
+"""Fails unless the shards of a Backend CI run collected each test exactly once.
 
     check_collected_ids.py EXPECTED_SHARDS RECORD [RECORD ...]
 
+    check_collected_ids.py --legs EXPECTED_SHARDS DIRECTORY [DIRECTORY ...]
+
     check_collected_ids.py --terminal
 
+The first form fails unless every record holds the same test ids in the same
+order, which pytest-split needs when every shard collects the whole suite.
+--legs reads each shard's artifact directory: when the shards collected the
+whole suite it is the first form; when they collected only their files of the
+run's shard plan (shard_plan.py) it checks that the shares partition each
+suite's unsharded collection, every test in the leg the plan gives it.
 In Actions, --terminal also verifies artifact identity, checks the latest
 producer of each matrix leg and compares independent per-suite inventories
-with completed pytest protocols. The file-only mode checks collection order.
+with completed pytest protocols.
 """
 
 import collections
 import concurrent.futures
 import datetime
 import hashlib
+import importlib.util
 import io
 import itertools
 import json
@@ -24,6 +33,19 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+
+
+def _sibling(name):
+    # By path: python3 -I does not put this script's directory on sys.path.
+    spec = importlib.util.spec_from_file_location(
+        f"_ci_{name}", Path(__file__).with_name(f"{name}.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+shard_plan = _sibling("shard_plan")
 
 SHOWN = 40
 # The run-time skips that are expected, as rules: a test-file glob AND a reason
@@ -58,6 +80,8 @@ def file_digest(path):
 
 
 def main(argv):
+    if argv[1:2] == ["--legs"]:
+        return legs_main(argv[2:])
     if len(argv) < 3 or not argv[1].isdigit():
         sys.stderr.write(__doc__ or "")
         return 2
@@ -115,6 +139,184 @@ def main(argv):
         " After the fix, re-run all jobs: a re-run of the failed jobs reads the same records.\n"
     )
     return 1
+
+
+# How a leg chose its tests (receipt.json "selection"): it collected the whole
+# suite and pytest-split kept its group, or it collected only its files of the
+# run's shard plan. A receipt without the field predates the plan.
+SELECTIONS = ("pytest-split", "files")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def selection_of(receipt):
+    selection = receipt.get("selection", "pytest-split")
+    if selection not in SELECTIONS:
+        raise ValueError(f"unknown leg selection {selection!r}")
+    if selection == "files" and not HEX64.fullmatch(str(receipt.get("plan", ""))):
+        raise ValueError("a leg that collected its planned files names no plan digest")
+    return selection
+
+
+def legs_main(argv):
+    """check_collected_ids.py --legs EXPECTED_SHARDS DIRECTORY [DIRECTORY ...]"""
+    if len(argv) < 2 or not argv[0].isdigit():
+        sys.stderr.write(__doc__ or "")
+        return 2
+    expected, directories = int(argv[0]), [Path(path) for path in argv[1:]]
+    if len(directories) != expected or expected < 2:
+        sys.stdout.write(
+            f"::error title=Collection records::found {len(directories)} records for {expected} shards"
+            " (a check of fewer than two proves nothing)\n"
+        )
+        return 1
+    try:
+        receipts = [
+            json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
+            for directory in directories
+        ]
+        selections = [selection_of(receipt) for receipt in receipts]
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        sys.stdout.write(
+            f"::error title=Collection records::unreadable shard receipt: {annotation(exc)}\n"
+        )
+        return 1
+    if set(selections) == {"pytest-split"}:
+        return main(
+            ["check", str(expected)]
+            + [str(directory / "collected-ids.txt") for directory in directories]
+        )
+    if len(set(selections)) > 1:
+        sys.stdout.write(
+            f"::error title=Shards chose their tests differently::{selections.count('files')}"
+            f" of {expected} shards collected only their files of the shard plan, the"
+            " others collected the whole suite for pytest-split. The two selections"
+            " overlap, so a test can run twice or never. Re-run all jobs.\n"
+        )
+        return 1
+    try:
+        problems, tests = partition_problems(directories, receipts)
+    except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+        problems, tests = [f"unreadable shard record: {exc}"], 0
+    if not problems:
+        sys.stdout.write(
+            f"{expected} shards used shard plan {receipts[0]['plan'][:12]}: each suite's"
+            f" {tests} collected tests were collected exactly once, each by the shard"
+            " the plan gives it\n"
+        )
+        return 0
+    for problem in problems[:SHOWN]:
+        sys.stdout.write(problem + "\n")
+    if len(problems) > SHOWN:
+        sys.stdout.write(f"... and {len(problems) - SHOWN} more\n")
+    sys.stdout.write(
+        f"::error title=Shards did not partition the suite::{len(problems)} problems."
+        " Each test must be collected once, by the shard the shard plan gives it."
+        " A test id that differs between processes (a random value in a"
+        " parametrize list, such as uuid4()) is the usual cause: use a fixed value"
+        " or pass ids=. After the fix, re-run all jobs.\n"
+    )
+    return 1
+
+
+def _keys(lines):
+    return [line.partition(" ")[0] for line in lines]
+
+
+def partition_problems(directories, receipts):
+    """What keeps the planned shares from partitioning each suite's collection.
+
+    Each suite's shard 1 recorded the unsharded collection
+    (inventory-ids.txt); every suite's must be the same. Every shard's record
+    must hold only tests the plan gives that shard, the records of a suite
+    together must hold each test of the unsharded collection exactly once,
+    and a shard must have run (terminal.jsonl) only tests it collected.
+    Returns (problems, tests in the collection).
+    """
+    problems = []
+    plans = {receipt["plan"] for receipt in receipts}
+    if len(plans) != 1:
+        return [f"the shards used {len(plans)} different shard plans"], 0
+    (digest,) = plans
+    for directory in directories:
+        if file_digest(directory / "shard-plan.json") != digest:
+            problems.append(f"{directory.name}: its shard plan does not match its receipt")
+    if problems:
+        return problems, 0
+    plan = shard_plan.load(directories[0] / "shard-plan.json")
+    shards = collections.defaultdict(dict)
+    for directory, receipt in zip(directories, receipts, strict=True):
+        suite, group = receipt["suite"], receipt["group"]
+        if group in shards[suite]:
+            problems.append(f"two records for {suite} shard {group}")
+        shards[suite][group] = directory
+    references = {}
+    for suite, groups in sorted(shards.items()):
+        entry = shard_plan.suite_plan(plan, suite)
+        if sorted(groups) != list(range(1, entry["splits"] + 1)):
+            problems.append(
+                f"{suite}: records for shards {sorted(groups)}, the plan has {entry['splits']}"
+            )
+            continue
+        first = groups[1]
+        exit_file = first / "inventory-exit.txt"
+        if not exit_file.is_file() or exit_file.read_text(encoding="utf-8") != "0\n":
+            problems.append(
+                f"{suite}: the unsharded collection failed, so nothing shows what the shards had to collect"
+            )
+            continue
+        reference = read(first / "inventory-ids.txt")
+        if not reference:
+            problems.append(
+                f"{suite}: the unsharded collection holds no test; a run that collects nothing proves nothing"
+            )
+            continue
+        references[suite] = reference
+        labels = {}
+        for line in reference:
+            key, _, label = line.partition(" ")
+            labels.setdefault(key, label)
+        union = collections.Counter()
+        for group, directory in sorted(groups.items()):
+            collected = set()
+            for line in read(directory / "collected-ids.txt"):
+                key, _, label = line.partition(" ")
+                owner = shard_plan.leg_of(entry, shard_plan.file_of(label), key)
+                if owner != group:
+                    problems.append(
+                        f"{suite} shard {group} collected {label}, which the plan gives shard {owner}"
+                    )
+                union[key] += 1
+                collected.add(key)
+                labels.setdefault(key, label)
+            terminal = directory / "terminal.jsonl"
+            if terminal.is_file():
+                for line in terminal.read_text(
+                    encoding="utf-8", errors="surrogateescape"
+                ).splitlines():
+                    if not line:
+                        continue
+                    key, label = json.loads(line)[:2]
+                    if key[:24] not in collected:
+                        problems.append(
+                            f"{suite} shard {group} ran {label}, which it did not collect"
+                        )
+        expected = collections.Counter(_keys(reference))
+        for key in sorted(expected - union, key=labels.__getitem__):
+            problems.append(f"{suite}: no shard collected {labels[key]}")
+        for key, count in sorted((union - expected).items(), key=lambda kv: labels[kv[0]]):
+            problems.append(
+                f"{suite}: {labels[key]} was collected {count} more time(s) than the unsharded collection holds it"
+            )
+    # The suites' unsharded collections ran in separate processes, as the
+    # shards did before; the order no longer matters, the ids do.
+    records = list(references.values())
+    if len(records) > 1:
+        problems.extend(
+            f"in {count} of {len(records)} unsharded collections: {line.partition(' ')[2]}"
+            for line, count in differing(records)
+        )
+    tests = len(records[0]) if records else 0
+    return problems, tests
 
 
 def runtime_skips(rows):
@@ -910,6 +1112,7 @@ def verify_run():
                     or not re.fullmatch("oss|[0-9a-f]{40}", receipt["ee"])
                 ):
                     raise ValueError("incomplete dependency identities")
+                selection = selection_of(receipt)
                 if inventory is not None and malformed_inventory(inventory):
                     # One validation at ingest: a malformed row marks this suite
                     # partial and never reaches the skip evidence below.
@@ -933,7 +1136,13 @@ def verify_run():
             )
             identities.add(
                 (
-                    collection,
+                    # Shards that collected the whole suite must have collected
+                    # the same record. Shards that collected their planned files
+                    # each hold a different share: they must share the plan, and
+                    # the collection job proves the shares partition the suite.
+                    collection if selection == "pytest-split" else None,
+                    selection,
+                    receipt.get("plan", "") if selection == "files" else "",
                     receipt["ee"],
                     receipt["db"],
                     receipt["durations"],
