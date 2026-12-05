@@ -55,5 +55,5 @@ export const CHAT_FILES_COPY = {
   couldntApply: (n) => `${plural(n, "blocked item")} went to Couldn't apply.`,
   openSources: "Open Sources",
   rejected:
-    "Left the environment as it is. The files stay under World & tools, Sources, as Not saved yet.",
+    "Left the environment as it is. The files stay under World, Tools & data, Sources, as Not saved yet.",
 };

@@ -84,6 +84,39 @@ describe("RestoreVersionDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it.each([
+    ["a 403 status", { statusCode: 403, code: "permission_denied", message: "Write access is required." }],
+    ["a raw Axios 403", { response: { status: 403, data: { code: "permission_denied" } } }],
+  ])("explains a permission refusal (%s) instead of asking to try again", async (_, failure) => {
+    mocks.restore.mockRejectedValueOnce(failure);
+    const onClose = vi.fn();
+    render(<RestoreVersionDialog skill={skill} number={1} onClose={onClose} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restore as new version" }),
+    );
+    expect(
+      await screen.findByText("You don't have permission to restore versions of this skill. Ask a workspace admin for edit access. No labels have been moved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["access_revoked", { statusCode: 403, code: "access_revoked" }],
+    ["principal_not_supported", { statusCode: 403, code: "principal_not_supported" }],
+    ["a 403 with no code", { response: { status: 403, data: {} } }],
+  ])("keeps the existing message for another 403 (%s)", async (_, failure) => {
+    mocks.restore.mockRejectedValueOnce(failure);
+    render(<RestoreVersionDialog skill={skill} number={1} onClose={vi.fn()} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restore as new version" }),
+    );
+    expect(
+      await screen.findByText("Could not restore this version. Try again. No labels have been moved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
   it("does not mutate when canceled and disables confirmation while pending", () => {
     const onClose = vi.fn();
     const { rerender } = render(
