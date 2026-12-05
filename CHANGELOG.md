@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - **accounts:** Setting up, changing or removing an authenticator app, passkey or recovery codes, changing the organization's two-factor policy or SAML identity provider, reading the organization API key, creating or turning on an API key, connecting GitHub or Slack, and approving a connected app (MCP) now need you to be signed in to the web app. Requests made with an API key, or by a connected app on your behalf, get a 403 with the code `api_key_not_allowed` and change nothing. Reading the two-factor policy, passkeys and identity provider settings works as before.
+- **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
