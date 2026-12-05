@@ -910,3 +910,45 @@ def test_a_blocked_row_whose_kind_is_not_a_word_keeps_its_host_and_count(job, st
         {"host": "www.example.com", "via": "browser", "count": 1},
         {"host": "cdn.other.test", "via": "browser", "count": 2},
     ]
+
+
+@pytest.mark.django_db
+def test_a_lone_surrogate_in_the_file_s_text_is_served_never_a_failed_page(job, store):
+    # JSON lets a file escape half of a surrogate pair ("\ud800"); the answer is still written as UTF-8, so every
+    # served word is one UTF-8 can hold, and the rest of the file is shown as read.
+    from rest_framework.renderers import JSONRenderer
+
+    from simulate.serializers.call_detail_v3 import CallBrowserEvidenceSerializer
+
+    blocked = [{"host": "ads.\udc80example.net", "via": "browser\ud800"}]
+    shot = _shot(None, url="https://shop.example.com/\ud800", when="lo\udc80ad")
+    end = _file(job, store, _no_door_file(_browser(shot), blocked=blocked))
+
+    shown = be.browser_evidence(_call(job, end))
+    served = json.loads(JSONRenderer().render(CallBrowserEvidenceSerializer(shown).data))
+
+    assert served["state"] == "listed"
+    assert [(one["url"], one["when"]) for one in served["screenshots"]] == [
+        ("https://shop.example.com/?", "lo?ad")
+    ]
+    assert served["blocked"] == [
+        {"host": "ads.?example.net", "via": "browser?", "count": 1}
+    ]
+
+
+@pytest.mark.django_db
+def test_a_file_storage_cannot_give_is_logged_with_its_cause(job, store):
+    from structlog.testing import capture_logs
+
+    end = _file(job, store, _no_door_file(_browser()))
+    call = _call(job, end)
+
+    with (
+        patch.object(store, "get_object", side_effect=OSError("storage is down")),
+        capture_logs() as logs,
+    ):
+        be.browser_evidence(call)
+
+    (logged,) = [one for one in logs if one["event"] == "browser_evidence_unreadable"]
+    assert logged["why"] == "not_fetched"
+    assert logged["exc_info"] is True
