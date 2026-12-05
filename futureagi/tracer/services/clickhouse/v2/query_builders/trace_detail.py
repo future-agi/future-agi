@@ -15,6 +15,7 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
@@ -29,6 +30,7 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
+from tracer.utils.semantic_conventions import AttributeAliases
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -43,6 +45,50 @@ logger = structlog.get_logger(__name__)
 
 # Marks an exhausted iterator in the explicit-stack tree walk below.
 _EXHAUSTED = object()
+
+# Usage keys ingest reads into the token columns. The collector also accepts
+# the deprecated GenAI prompt/completion names.
+_TOKEN_USAGE_KEYS = (
+    *AttributeAliases.INPUT_TOKENS,
+    *AttributeAliases.OUTPUT_TOKENS,
+    *AttributeAliases.TOTAL_TOKENS,
+    "gen_ai.usage.prompt_tokens",
+    "gen_ai.usage.completion_tokens",
+)
+
+
+def _is_reported_count(value: Any) -> bool:
+    """True for a finite number or numeric string, the values ingest reads."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except ValueError:
+            return False
+    return isinstance(value, int | float) and math.isfinite(value)
+
+
+def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
+    """Return the stored total, or None for an llm span that reported no usage.
+
+    ``total_tokens`` is a non-null column that defaults to 0, so a span sent
+    without usage reads back like a measured zero. Only the usage keys kept in
+    the span attributes tell them apart. A span whose usage was moved aside
+    (``fi.usage.contribution`` = none) keeps its 0.
+    """
+    total = row.get("total_tokens")
+    if (
+        total != 0
+        or row.get("prompt_tokens")
+        or row.get("completion_tokens")
+        or str(row.get("observation_type") or "").lower() != "llm"
+        or span_attrs.get("fi.usage.contribution") == "none"
+    ):
+        return total
+    if any(_is_reported_count(span_attrs.get(key)) for key in _TOKEN_USAGE_KEYS):
+        return total
+    return None
 
 
 def _parse_output_str_list(raw) -> list[str]:
@@ -278,7 +324,7 @@ def retrieve_trace_detail_ch(
             "org_user_id": None,
             "prompt_tokens": row.get("prompt_tokens"),
             "completion_tokens": row.get("completion_tokens"),
-            "total_tokens": row.get("total_tokens"),
+            "total_tokens": _span_total_tokens(row, span_attrs),
             "response_time": None,
             "eval_id": None,
             "cost": (
