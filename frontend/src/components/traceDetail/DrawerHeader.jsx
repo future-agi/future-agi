@@ -138,6 +138,8 @@ const DrawerHeader = ({
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+        rowGap: 1,
         minHeight: 48,
       }}
     >
@@ -152,7 +154,7 @@ const DrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
@@ -164,7 +166,7 @@ const DrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
               whiteSpace: "nowrap",

@@ -9,16 +9,16 @@ import { HOST_API } from "src/config-global";
 import { AuthContext } from "./auth-context";
 import {
   clearTokens,
+  getRefreshToken,
   setRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
-import { identifyUser, resetUser } from "src/utils/Mixpanel";
 import { identifyPostHogUser, resetPostHogUser } from "src/utils/PostHog";
 import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
 import logger from "src/utils/logger";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import { resetAllUserStores } from "src/utils/auth/clearStores";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -141,7 +141,6 @@ export function AuthProvider({ children }) {
         if (user?.remember_me) {
           setRememberMe(user.remember_me);
         }
-        identifyUser(user);
         identifyPostHogUser(user);
         setUser({
           id: user?.id,
@@ -267,7 +266,6 @@ export function AuthProvider({ children }) {
     // Store user ID in sessionStorage for cross-tab user detection
     sessionStorage.setItem(SS_KEY_USER_ID, user.id);
 
-    identifyUser(user);
     identifyPostHogUser(user);
     setUser({
       id: user.id,
@@ -332,30 +330,36 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
+      // Sent with the logout so the server retires this session's refresh
+      // token too; read it before the local tokens are cleared.
+      const refreshToken = getRefreshToken();
       setSession(null);
       clearTokens();
-      resetUser();
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
-      useFalconStore.getState().resetAll();
+      resetAllUserStores();
       dispatch({
         type: "LOGOUT",
       });
       await axios.post(
         endpoints.auth.logout,
-        {},
+        refreshToken ? { refresh: refreshToken } : {},
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
         },
       );
-      queryClient.clear();
     } catch (error) {
       logger.error("Logout Error:", error);
       throw error; // Ensure errors are caught by caller
+    } finally {
+      // Also when the logout request fails (expired token, network error):
+      // the tab is signed out either way, and the next account signed in on
+      // it must not get the previous account's cached responses.
+      queryClient.clear();
     }
   }, [queryClient]);
 

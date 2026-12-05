@@ -1,115 +1,171 @@
 # fi-collector
 
-The FutureAGI OpenTelemetry Collector — production write path for the new
-ClickHouse 25.3 spans store. Replaces the entire
-`SDK → Django OTLP → Redis → Celery → PG → PeerDB → CH 24.10 → spans_mv` chain
-mandated to die by `PLAN_V2_NO_CDC.md`.
+A custom Go OTLP receiver and ClickHouse 25.3 writer for Future AGI's v2 spans
+schema. It uses OTel `pdata` and gRPC libraries, **not** the OpenTelemetry Collector
+service/processor/exporter framework or OCB. The writer uses **HTTP JSONEachRow**,
+not the native `clickhouse-go` protocol.
 
-```
-Customer SDK (OTLP / HTTP / gRPC)
-    → fi-collector  (this binary)
-       • OTLP receiver
-       • memory_limiter (backpressure)
-       • batch processor (10K spans / 5s)
-       • clickhouse25 exporter — splits OTel attrs into typed Maps + typed JSON,
-                                 writes via clickhouse-go native protocol
-    → ClickHouse 25.3 spans table
+```text
+SDK → OTLP/HTTP JSON or protobuf, or OTLP/gRPC
+    → authentication + usage check + byte leases
+    → converter (typed Maps + JSON overflow + GenAI hot columns)
+    → in-memory pending rows (retain accounted work leases)
+    → bounded concurrent flushers → ClickHouse HTTP JSONEachRow
+    → optional best-effort curated dimensions and configured sidecars
 ```
 
-No PG span-write path. No Redis buffer. No CDC. No `spans_mv`. The typed-Map split that used
-to run inside CH (and caused the OOMs) now runs in this Go binary at ingest
-time, with bounded per-batch memory.
+Default batch triggers are **5,000 rows or 5 seconds**, not a hard maximum batch
+size. Current ingestion uses byte leases from reading through synchronous writer
+and sidecar ownership. See the operational limits below before treating an OTLP
+acknowledgement as durable storage. A byte budget is not a hard RSS bound.
 
-## Two run modes
+## Layout and build
 
-### Observed attributes
+- `cmd/fi-collector`: custom entrypoint; YAML plus `FI_*` environment configuration.
+- `pkg/server`: HTTP/gRPC receivers, usage checks, byte admission and batching.
+- `exporter/clickhouse25exporter/converter.go`: OTLP-to-v2 row conversion.
+- `pkg/adapter`, `pkg/chwriter`: attribute splitting and HTTP inserts/retries.
+- `pkg/curatedwriter`, `pkg/observedcatalog`, `pkg/traceavailable`: sidecar paths.
+- `config/collector.yaml`: current configuration (no local/prod OCB configs).
+- `cmd/loadgen`: deterministic seeding tool; direct converter/writer by default,
+  optional OTLP/gRPC wire mode. Its manifest is not a loss/throughput benchmark.
+- `cmd/otlpbench`, `pkg/ingestbench`, `benchmark/`: bounded OTLP measurement and
+  independent persistence verification, reporting and sizing inputs.
 
-The collector durably enqueues attribute observations after source inserts and
-publishes them to one Kafka topic. `fi-property-catalog-consumer` writes two
-additive indexes; native metadata readers remain in place. See
-[OSS/local setup and recovery](PROPERTY_CATALOG_OSS.md) for Compose, credentials,
-storage preservation and bounded historical backfill.
+From this directory, with the Go toolchain declared in `go.mod`:
 
-### 1. Bundled with the FutureAGI backend (single docker compose up)
+```bash
+go build -o bin/fi-collector ./cmd/fi-collector
+go test ./...
+./bin/fi-collector --help
+```
 
-Both root Compose files at `future-agi/` run `fi-collector` next to Django,
-Postgres and ClickHouse: the default `docker-compose.yml` runs it inside the
-`app` container, and `docker-compose.distributed.yml` runs it as its own service. One
-`docker compose up` brings everything live; SDKs point at the collector
-instead of Django's `/v1/traces` endpoint.
+The relative output path works from a clean checkout: `go build` creates `bin/`
+if it does not exist. No absolute output path or prebuilt binary is required.
 
-### 2. Standalone (just collector + ClickHouse)
+To run against an existing local Future AGI stack, use `config/collector.yaml`.
+Set `FI_CH_URL` to the ClickHouse **HTTP** endpoint (not the native-protocol
+port), `FI_CH_DATABASE` to the database containing the v2 spans schema, and
+configure PostgreSQL authentication as described below. The YAML `clickhouse`
+and `db` hostnames belong to the container network; replace them with reachable
+endpoints when running the binary outside that network. Do not copy placeholder
+credentials from the YAML into a deployment.
+
+```bash
+# Still in fi-collector/; configure the database endpoints and auth first.
+FI_DEAD_LETTER_FILE=./dead_letter.jsonl \
+  ./bin/fi-collector --config config/collector.yaml
+```
+
+Set `FI_AUTH_REDIS_ADDR` for quota enforcement, usage metering, and cache
+invalidation. For self-hosted/local deployments without the Cloud usage-event
+consumer, set `USAGE_EVENTS_ENABLED=false` so its Redis stream does not grow
+undrained. See `config/collector.yaml` for the remaining settings.
+
+There is no Makefile or OCB install step. For real deployments, use the
+[root application Compose stack](../docker-compose.yml), which configures the
+collector alongside the rest of the platform. The fixture below is only for a
+local development smoke test; it is not a deployment or benchmark configuration.
+
+## Standalone development smoke test
 
 ```bash
 cd fi-collector/
-docker compose -f docker-compose.standalone.yml up
-# SDKs → http://localhost:4317 (gRPC) or http://localhost:4318 (HTTP)
-# ClickHouse 25.3 at localhost:18123 (HTTP) / 19000 (native)
+docker compose -f docker-compose.standalone.yml up --build --wait
+# SDKs → localhost:4317 (gRPC) or http://localhost:4318/v1/traces (HTTP)
+# ClickHouse 25.3 at localhost:8123 (HTTP) / 9000 (native)
+curl --fail http://localhost:9464/healthz
 ```
 
-Use this for testing the collector in isolation, or for deploying it as a
-sidecar in a non-FutureAGI environment.
+This rig is for
+**local development only**, not a production sidecar. Published ports bind to
+`127.0.0.1`; PostgreSQL has no published host port. The dedicated PostgreSQL
+volume is initialized from `test/standalone/seed.sql`, which supplies only the
+collector's auth/project/subscription tables, not the full platform schema.
+Do not apply that SQL to an existing platform database.
 
-## Why a custom OTel exporter
+Authentication is **not bypassed**: `FI_PG_WRITE` and `FI_PG_READ` point to the
+seeded database. Send the public local-test pair `X-Api-Key: standalone-api-key`
+and `X-Secret-Key: standalone-secret-key` (lowercase metadata keys for gRPC).
+The seed uses UUID organization/workspace/user IDs; projects are auto-created
+with UUID IDs by the normal resolver. Do not substitute human-readable IDs:
+ClickHouse's `org_id` and `project_id` columns require UUIDs.
 
-Off-the-shelf options considered:
+Each OTLP `ResourceSpans` must have a nonempty string **resource attribute**
+`project_name` (not merely a span attribute). Alternatively, `X-Project-Name`
+(`FI-Project-Name` alias, lowercase for gRPC) supplies the fallback for resources
+without one. Missing routing is rejected. An unknown name creates an Observe
+project in the authenticated workspace; clients must not invent `fi.project_id`
+or `fi.org_id` attributes.
 
-- **opentelemetry-collector-contrib's `clickhouseexporter`** — assumes its own
-  hardcoded schema (otel_traces / otel_logs / otel_metrics). Doesn't know
-  about typed Map columns, materialized hot LLM keys, the v2 schema's
-  PROJECTION shapes, or the `attributes_extra` typed JSON overflow tier.
-  Would require us to rebuild every dashboard query against its schema.
+### Export a span and verify storage
 
-- **Direct CH writer in Django** — keeps Python in the hot path, which is the
-  entire reason for moving off PG-as-write-target. Doesn't scale to 1B/day.
-
-- **Custom Go OTel exporter (this)** — uses the official OTel Collector
-  framework (receivers / processors / exporters / queue / retry / batching
-  all come for free); custom exporter component does ONE thing: take OTLP
-  span pdata and write a row matching `tracer/services/clickhouse/v2/schema/`
-  via the official `clickhouse-go/v2` native driver. Same code path SigNoz,
-  ClickStack, and Uptrace all use.
-
-## Layout
-
-```
-fi-collector/
-├── cmd/fi-collector/main.go               — ocb-generated entrypoint
-├── pkg/
-│   ├── adapter/                           — typed-Map split logic
-│   │   ├── adapter.go                     — port of pg_to_ch_adapter.py:split_attributes
-│   │   └── adapter_test.go                — table-driven tests pinning every branch
-│   └── chwriter/                          — CH 25.3 writer
-│       ├── writer.go                      — clickhouse-go/v2 batched bulk insert
-│       └── writer_test.go
-├── exporter/clickhouse25exporter/         — the OTel Collector component
-│   ├── config.go                          — yaml-config schema
-│   ├── factory.go                         — component registration with otelcol
-│   ├── exporter.go                        — OTLP traces → adapter → chwriter
-│   └── exporter_test.go
-├── config/
-│   ├── fi-collector-local.yaml            — local dev: OTLP → batch → clickhouse25
-│   └── fi-collector-prod.yaml             — prod: + memory_limiter, retry, queue
-├── builder-config.yaml                    — ocb manifest (which components to compile in)
-├── Dockerfile                             — scratch runtime, ~25 MiB image
-├── docker-compose.standalone.yml          — collector + CH only, for isolated testing
-├── Makefile                               — build / run / test / docker / bench
-├── go.mod / go.sum
-└── README.md                              — this file
-```
-
-## Build / run
-
-Local dev (against a CH 25.3 sidecar running at 127.0.0.1:19001):
+From a local Python environment, send an authenticated span and flush the SDK:
 
 ```bash
-make build               # ocb + go build → bin/fi-collector
-make run                 # bin/fi-collector --config config/fi-collector-local.yaml
-make test                # unit tests
-make bench               # benchmark adapter + writer
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-grpc
+python - <<'PY'
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider(resource=Resource.create({
+    "service.name": "standalone-smoke",
+    "project_name": "standalone-smoke",
+}))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+    endpoint="localhost:4317",
+    insecure=True,
+    headers=(("x-api-key", "standalone-api-key"),
+             ("x-secret-key", "standalone-secret-key")),
+)))
+with provider.get_tracer("standalone-smoke").start_as_current_span("standalone-smoke"):
+    pass
+provider.force_flush()
+provider.shutdown()
+PY
 ```
 
-For OCB (the OTel Collector builder): the Makefile installs it if missing.
+After the collector's batch flush (up to 5 seconds by default), verify an actual
+**span** row, not just a successful export response or a row in `traces`:
+
+```bash
+curl --fail --get 'http://localhost:8123/' --data-urlencode \
+  "query=SELECT trace_id, org_id, project_id, name FROM spans WHERE name = 'standalone-smoke' ORDER BY start_time DESC LIMIT 1 FORMAT PrettyCompact"
+```
+
+Expect `org_id = 00000000-0000-4000-8000-000000000001` and a nonzero UUID
+`project_id`. If no span appears, inspect the collector logs with
+`docker compose -f docker-compose.standalone.yml logs fi-collector` and the
+dead-letter file `/var/lib/fi-collector/dead_letter.jsonl` in its persistent volume.
+A successful request alone is not proof of a ClickHouse span insert.
+
+The rig omits Redis, so quota enforcement, billing emission and immediate
+key/project cache invalidation are unavailable (auth still uses PostgreSQL and
+TTL-bound caches). It does not provide platform UI, custom model pricing or
+simulation routing. Use the full platform stack for those features; hosted
+collectors must keep their existing auth database, private credentials and TLS
+configuration. Never reuse these public test credentials remotely.
+
+PostgreSQL init scripts run only on an empty `pg-data` volume. Ordinary
+`docker compose -f docker-compose.standalone.yml down` preserves the data.
+To reset this disposable rig after seed/schema changes, the following command
+**deletes all of this compose stack's database and dead-letter volumes**; do not
+run it against data you want to retain:
+
+```bash
+docker compose -f docker-compose.standalone.yml down -v
+docker compose -f docker-compose.standalone.yml up --build --wait
+```
+
+### Observed attributes
+
+Observed attributes are disabled by default. Configured direct mode writes the
+observed catalog from the collector; Kafka mode uses a durable observation spool
+and `fi-property-catalog-consumer`. That spool is for attribute observations after
+source inserts, **not a durable queue for incoming canonical span payloads**. See
+[OSS/local setup and recovery](PROPERTY_CATALOG_OSS.md).
 
 ## PostgreSQL authentication configuration
 
@@ -162,24 +218,33 @@ pass the variables and mounts to the collector process/container.
 Optional path to a litellm `model_prices_and_context_window.json` file. When set, the
 collector uses the file at this path to price token-based cost; when empty or unset, the
 collector falls back to an embedded snapshot of the litellm pricing table (current at build time).
-If the file at this path can't be read or parsed, the collector logs an error and falls back to
+If the file at this path can't be read or parsed, the collector logs a warning and falls back to
 the embedded snapshot rather than disabling token-based pricing.
 
 Use this to refresh pricing without rebuilding the collector:
 
 ```bash
 # Mount a newer pricing file (e.g., from a ConfigMap or shared volume)
-FI_PRICING_JSON=/etc/fi-collector/model_prices.json ./bin/fi-collector --config config/fi-collector-prod.yaml
+FI_PRICING_JSON=/etc/fi-collector/model_prices.json ./bin/fi-collector --config config/collector.yaml
 ```
+
+### FI_PRICING_CATALOGUE_URL and FI_PRICING_SYNC_INTERVAL
+
+The collector refreshes its pricing table at runtime from a reviewed catalogue. Unset
+`FI_PRICING_CATALOGUE_URL` uses the default (the catalogue on `main`); set it to an empty string to turn
+the sync off (air-gapped). `FI_PRICING_SYNC_INTERVAL` sets the period (default 24h, minimum 1h). A fetch
+that fails, does not parse, or is much smaller than the embedded table is ignored and the last good
+table stays. When `FI_PRICING_JSON` pins a file and no URL is set, the sync stays off.
 
 Refresh the embedded snapshot by re-vendoring `fi-collector/pkg/pricing/model_prices.json` at build
 time (this is a compile-time `//go:embed`):
 
 ```bash
-# Inside the repo
-curl -sSL https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json \
+# From the repository root (not fi-collector/)
+curl -fsSL https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json \
   -o fi-collector/pkg/pricing/model_prices.json
-make build
+cd fi-collector
+go build -o bin/fi-collector ./cmd/fi-collector
 ```
 
 **Note:** Token-based cost computation also includes a per-organization fallback (`CustomAIModel`)
@@ -280,6 +345,7 @@ minimum Standalone resources has not been measured, so leave headroom.
 | `FI_OTLP_MAX_CONNECTIONS` (`server.otlp_max_connections`) | 0 (no cap) | open connections per listener |
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
+| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on). The 5s default fits the 10s default stop grace of Docker Compose and supervisord; raise it only together with the grace |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes
@@ -321,23 +387,130 @@ a `google.rpc.Status` body in the request's media type (protobuf or JSON),
 with the same message as the gRPC status, so exporters can log why; 415 and
 405, and the auth middleware's refusals, stay text/plain.
 
-## Migration relationship
+## Measurement and durability boundaries
 
-- This component is the **steady-state writer**. After it's deployed, the
-  old `bulk_create_observation_span_task` (Celery), `PayloadStorage`
-  (Redis buffer), the PG `tracer_observation_span` table, all PeerDB infra,
-  the CH 24.10 `spans_mv`, and the entire `docker-compose.peerdb.yml`
-  CAN be deleted (per `PLAN_V2_NO_CDC.md` §4–5).
-- The **historical backfill** (one-shot, Python, lives in `planning/.../migration/scripts/`)
-  populates the new CH cluster with everything PG was holding at cutover
-  time. After this collector is live, new spans flow direct, and the
-  historical-data tooling is archived.
+Successful OTLP responses acknowledge in-memory enqueue before ClickHouse insertion.
+The byte budget bounds accounted ingestion ownership, not hard RSS, crash loss or
+exactly-once storage. Graceful shutdown closes enqueue before the final drain.
+The admin `/healthz` retains `ingest` and adds build/runtime/writer/limits and
+observational pending-plus-in-flight row counts (`admission`). These counts include
+synchronous sidecars; some counted rows may already be query-visible.
+`limits.admission_model` is `byte-leases-v1`; `max_pending_rows: 0` is a legacy
+receipt field, not an unbounded-memory configuration. `FI_MAX_PENDING_ROWS` is
+obsolete and rejected at startup. Use the byte-budget settings above. gRPC gzip
+remains disabled because its decompression cannot be covered by the wire leases;
+HTTP gzip is supported and budgeted.
 
-## Status
+The admin listener (`:9464` by default) also serves `/metrics` in the
+Prometheus text format, always with HTTP 200, even while `/healthz` answers
+503. It has no labels:
 
-This is the scaffolding + adapter + writer + exporter component, with
-tests. Production readiness needs:
+| Series | Type | When |
+|---|---|---|
+| `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
+| `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
+| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
+| `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
+| `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
+| `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
+| `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
 
-- Real load test (10K+ spans/sec sustained against a real CH cluster)
-- Integration with the root Compose files
-- Monitoring/metrics exporter for ops visibility
+While usage events are enabled, the collector also checks those counters every
+60 seconds and, only when the dropped or failed totals grew, logs one warning
+with the message `usage loss` and the fields `dropped_total`, `failed_total`,
+`dropped_delta`, `failed_delta` and `interval_seconds`.
+
+`/healthz` reports the two writer counters under `stats` too, as
+`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
+either is non-zero, the `/healthz` body also carries `"degraded": true` and
+`degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
+without loss both keys are absent. The counters are totals since the process
+started, so the body stays degraded until the collector restarts.
+
+Lost rows never change the `/healthz` status code, which stays 200 unless more
+than half of over 100 span batches failed. A 503 for lost rows would take the
+pod out of service while ClickHouse is down, the time rows are most likely to
+be lost, and the remaining pods would refuse more data, not less. Alert on the
+counters instead, with one rule per counter (the expressions are separate
+rules, not one query):
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows
+before its first scrape (for example, one that starts during a rollout while
+ClickHouse is down) first appears with a non-zero counter, so `increase()`
+reports nothing for that loss, while its `/healthz` body is degraded; the
+rules above fire only if the counter grows again. Add a rule per counter on
+the raw value as well; it fires for new series too, and, like the degraded
+body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules; use it,
+if at all, on the raw-value rules.
+
+### Replaying the dead-letter file
+
+Span rows ClickHouse did not take are appended to the dead-letter file
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
+replay command; replay with `clickhouse-client`, setting both input settings
+explicitly rather than relying on the server's or the user profile's
+defaults:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+A row that could not be JSON-encoded (a NaN or infinite number, an
+unsupported value) is written with those values as null and an extra
+`_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1`
+makes ClickHouse skip that field instead of refusing the line, and
+`input_format_null_as_default=1` stores each null as the column's default.
+With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an
+error, any column the target table does not have. Before replaying, check that
+the table has every column the dead-letter lines carry, apart from
+`_dead_letter_reason`.
+
+Rows of an insert whose response was HTTP 200 but unconfirmed may already be
+stored. Dead-letter lines carry no marker for that case, so reconcile the
+whole file against the table before replaying it.
+
+## End-to-end benchmark and current evidence
+
+See [benchmark design and runbook](benchmark/README.rst) for safe defaults, the
+OTLP/HTTP protobuf/JSON (optionally gzip) and uncompressed gRPC wire paths, per-request
+outcome accounting (acknowledged, partial, whole-request rejected, ambiguous),
+exact-ID ClickHouse verification that separates acknowledged-but-missing spans from
+rejected ones and can resume from a checkpoint, the measured collector settings for the 15k
+spans/s x 24h and 60k spans/s burst target profiles need (neither profile has been
+run), direct ClickHouse and authenticated application read probes, provenance
+recording, measurement limitations and an explicitly extrapolated sizing
+worksheet.
+
+The CLI is offline by default and requires `--execute` to send anything. Remote
+hosts need an exact allowlist and run-ID confirmation; larger load also needs a
+separate confirmation. It never starts/stops containers or inserts directly into
+ClickHouse. Unit/mock tests and a small real smoke do **not** establish capacity.
+The full-scale soak, burst, application read latency at that volume and measured
+hardware-specific sizing remain pending until run on provisioned infrastructure.
+
+Deploying this collector alone is not authorization to delete old ingestion or
+migration services. Cutover, reconciliation, rollback and historical backfill
+must be verified for each deployment separately.

@@ -1,32 +1,23 @@
-import React, { Suspense } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
-import {
-  Box,
-  IconButton,
-  Skeleton,
-  Stack,
-  Tab,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Tab } from "@mui/material";
+import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
-import ComingSoonChip from "src/sections/simulate/environments/components/ComingSoonChip";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import AgentDetailHeader, {
   AgentDetailHeaderSkeleton,
 } from "./AgentDetailHeader";
+import AgentReadingState from "./AgentReadingState";
 import AgentVersionSelect from "./AgentVersionSelect";
-import {
-  COMING_SOON_TABS,
-  DETAIL_TABS,
-  agentDetailPath,
-} from "./agentDetailTabs";
+import { DETAIL_TABS, agentDetailPath } from "./agentDetailTabs";
 import useAgentRoute from "./useAgentRoute";
 import ContentSkeleton from "src/components/content-skeleton";
 
 const errorText = (error) =>
-  error?.message || error?.detail || "Couldn't load this agent";
+  error?.message || error?.detail || "The request failed. Try again.";
 
 /**
  * A connected agent: header and tabs. Each tab is its own route rendered into
@@ -37,9 +28,22 @@ const errorText = (error) =>
 export default function AgentDetailLayout() {
   const navigate = useNavigate();
   const { search } = useLocation();
+  const tabSearch = useMemo(() => {
+    const v = new URLSearchParams(search).get("v");
+    return v ? `?v=${encodeURIComponent(v)}` : "";
+  }, [search]);
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
+  const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  const visibleTabs = useMemo(
+    () => DETAIL_TABS.filter((t) => t.id !== "epochs" || epochsAllowed),
+    [epochsAllowed],
+  );
   const match = useMatch(`${CONNECTED_AGENTS_PATH}/:agentId/:tab/*`);
   const tab = match?.params.tab;
+
+  // Outlives a change of tab, and no longer: it holds values typed on Values.
+  const valuesDraft = useState(null);
+  const tabContext = useMemo(() => ({ valuesDraft }), [valuesDraft]);
 
   const back = () => navigate(CONNECTED_AGENTS_PATH);
 
@@ -47,14 +51,17 @@ export default function AgentDetailLayout() {
   // that fails shows the error.
   if (query.isError && !agent) {
     return (
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ p: 2 }}>
+      <Box sx={{ p: 2 }}>
         <IconButton size="small" onClick={back} aria-label="Back">
-          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
         </IconButton>
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {errorText(query.error)}
-        </Typography>
-      </Stack>
+        <ErrorState
+          title="Couldn't load this agent"
+          detail={errorText(query.error)}
+          onRetry={() => query.refetch()}
+          sx={{ height: "auto", py: 8 }}
+        />
+      </Box>
     );
   }
 
@@ -87,7 +94,7 @@ export default function AgentDetailLayout() {
             agent={agent}
             onBack={back}
             onOpenEnvironments={() =>
-              navigate(`${agentDetailPath(agentId, "environments")}${search}`)
+              navigate(`${agentDetailPath(agentId, "environments")}${tabSearch}`)
             }
             action={
               versionId ? (
@@ -102,6 +109,7 @@ export default function AgentDetailLayout() {
         ) : (
           <AgentDetailHeaderSkeleton onBack={back} />
         )}
+        {agent && <AgentReadingState agent={agent} />}
         <Box
           sx={{
             borderBottom: "1px solid",
@@ -112,17 +120,17 @@ export default function AgentDetailLayout() {
         >
           <CustomTabs
             sx={{ boxShadow: "none" }}
-            value={DETAIL_TABS.some((t) => t.id === tab) ? tab : false}
+            value={visibleTabs.some((t) => t.id === tab) ? tab : false}
             onChange={(_, v) =>
-              navigate(`${agentDetailPath(agentId, v)}${search}`)
+              navigate(`${agentDetailPath(agentId, v)}${tabSearch}`)
             }
             variant="scrollable"
             scrollButtons={false}
           >
-            {DETAIL_TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <Tab key={t.id} value={t.id} label={tabLabel(t)} disableRipple />
             ))}
-            {COMING_SOON_TABS.map((label) => (
+            {/* {COMING_SOON_TABS.map((label) => (
               <Tab
                 key={label}
                 value={label}
@@ -135,7 +143,7 @@ export default function AgentDetailLayout() {
                   </Stack>
                 }
               />
-            ))}
+            ))} */}
           </CustomTabs>
         </Box>
         <Suspense
@@ -149,7 +157,7 @@ export default function AgentDetailLayout() {
               still scrolls the page. The bottom gap lives on the tab itself,
               so it shows after content that overflows. */}
           <Box sx={{ flex: "1 1 0", minHeight: 0, "& > *": { pb: 2 } }}>
-            <Outlet />
+            <Outlet context={tabContext} />
           </Box>
         </Suspense>
       </Box>

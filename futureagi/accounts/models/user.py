@@ -1,20 +1,28 @@
+import datetime
 import uuid
+from functools import partial
 
 from django.contrib.auth.models import (
     AbstractBaseUser,
     BaseUserManager,
     PermissionsMixin,
 )
-from django.db import models
+from django.db import models, transaction
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
+from tracer.services.derived_metrics.pg_response_hooks import (
+    PgResponseManagerMixin,
+    pg_response_save,
+)
 
 
-class CustomUserManager(BaseUserManager):
+class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")
@@ -36,12 +44,39 @@ class CustomUserManager(BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
+# ``User.deactivation_source`` for an account turned off through staff tooling:
+# unticking "active" in the Django admin records it (CustomUserAdmin).
+DEACTIVATION_SOURCE_STAFF = "staff"
+
+# When ``User.activated_at`` was added. An accepted invite that does not record
+# who accepted it (``OrganizationInvite.accepted_by``) is matched by address
+# only, and it outlives a deleted account with that address, so it counts as
+# history only for an account created before this. A refresh token, an
+# organization without an inviter and an invite this account accepted belong
+# to the row itself, so they count for any account.
+ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
+
+
 class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     email = models.EmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
+    # When the account was first active. Set by save() and never cleared, so an
+    # inactive account with this set was deactivated. One without it is an
+    # invitee or signup that has not been activated yet, or an account last
+    # active before this field existed; ``ever_activated`` tells them apart.
+    activated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # Who turned the whole account off: the organization's id, or
+    # DEACTIVATION_SOURCE_STAFF. Null for an account turned off any other way
+    # (or never turned off). Only that organization may turn it back on, and
+    # save() clears it once the account is active again. With
+    # ACCOUNT_REACTIVATE_UNSOURCED on, an account with none may be turned back
+    # on by the organization holding its only membership; never a staff one.
+    deactivation_source = models.CharField(
+        max_length=64, null=True, blank=True, editable=False
+    )
     is_staff = models.BooleanField(default=False)
     invited_by = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, default=None
@@ -110,6 +145,177 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return self.email
 
+    @pg_response_save
+    def save(self, *args, **kwargs):
+        if self.is_active:
+            # Stamp the first activation, and forget who turned the account off
+            # once it is active again. A partial save does this only when it
+            # writes ``is_active``, and then writes these fields too.
+            changes: dict[str, datetime.datetime | None] = {}
+            if self.activated_at is None:
+                changes["activated_at"] = timezone.now()
+            if self.deactivation_source is not None:
+                changes["deactivation_source"] = None
+            if changes:
+                update_fields = kwargs.get(
+                    "update_fields", args[3] if len(args) > 3 else None
+                )
+                if update_fields is None:
+                    for name, value in changes.items():
+                        setattr(self, name, value)
+                else:
+                    # Django accepts any iterable, including a single-use
+                    # generator.
+                    update_fields = frozenset(update_fields)
+                    if "is_active" in update_fields:
+                        for name, value in changes.items():
+                            setattr(self, name, value)
+                        update_fields |= frozenset(changes)
+                    if "update_fields" in kwargs:
+                        kwargs["update_fields"] = update_fields
+                    else:
+                        args = (*args[:3], update_fields, *args[4:])
+        return super().save(*args, **kwargs)
+
+    @property
+    def ever_activated(self):
+        """Whether the account has been active at some point.
+
+        ``activated_at`` records that. An account last active before that field
+        existed may have none, so its history stands in: a refresh token (it
+        signed in), an organization without an inviter (a signup that was
+        activated; a signup still waiting for its activation has no
+        organization yet), or an accepted invite.
+
+        Every accept records the accepting account in ``accepted_by``, and only
+        an active account accepts, so an invite this account accepted counts
+        for any account, at any address. An invite that another account
+        accepted never counts, even at this account's address: that address
+        may have been reused. An accepted invite without ``accepted_by`` was
+        accepted before that field existed (or by an account since deleted).
+        It names only an address, so it counts only for accounts created
+        before ACTIVATED_AT_INTRODUCED; a later account is stamped when it is
+        first active, and every invite it accepts records it.
+
+        Such an older invite cannot tell an account created before
+        ACTIVATED_AT_INTRODUCED and last active then from one that never was
+        active, at an address a since-deleted account accepted an invite with
+        before ``accepted_by`` existed. Both count as once active, so a
+        deactivated account is never taken for an invitee; the cost is that
+        the other one's invite link is refused too.
+        ``ever_activated_q`` is the same check as a filter.
+        """
+        if self.activated_at is not None:
+            return True
+        if self.invited_by_id is None and self.organization_id is not None:
+            return True
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        if AuthToken._base_manager.filter(
+            user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
+        ).exists():
+            return True
+        accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        if accepted_invites.filter(accepted_by_id=self.pk).exists():
+            return True
+        if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
+            return False
+        return accepted_invites.filter(
+            target_email__iexact=self.email, accepted_by__isnull=True
+        ).exists()
+
+    @classmethod
+    def ever_activated_q(cls):
+        """``ever_activated`` as a filter on User rows."""
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        refresh_tokens = AuthToken._base_manager.filter(
+            user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
+        )
+        accepted_invites = OrganizationInvite._base_manager.filter(
+            status=InviteStatus.ACCEPTED
+        )
+        own_accepted_invites = accepted_invites.filter(
+            accepted_by_id=models.OuterRef("pk")
+        ).values("pk")
+        unrecorded_accepted_invites = accepted_invites.filter(
+            target_email__iexact=models.OuterRef("email"),
+            accepted_by__isnull=True,
+        ).values("pk")
+        return (
+            models.Q(activated_at__isnull=False)
+            | models.Q(invited_by__isnull=True, organization__isnull=False)
+            | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(own_accepted_invites))
+            | (
+                models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
+                & models.Q(models.Exists(unrecorded_accepted_invites))
+            )
+        )
+
+    @property
+    def is_deactivated(self):
+        """Inactive after having been active: turned off, not awaiting a first
+        activation. Invite and activation links never turn it back on."""
+        return not self.is_active and self.ever_activated
+
+    def lock_row(self):
+        """Lock this account's row until the surrounding transaction ends.
+
+        A path that changes the account and its memberships together takes
+        the account row first and the membership rows after it, so two such
+        paths never wait on each other.
+        """
+        type(self).objects.select_for_update(no_key=True).filter(pk=self.pk).first()
+
+    def deactivate_account(self, source):
+        """Turn the whole account off on behalf of ``source``: an organization
+        id, or DEACTIVATION_SOURCE_STAFF.
+
+        Only an active account takes the source. One that is already off keeps
+        the source it has, so a later caller cannot claim it and turn it back
+        on. Returns whether this call turned the account off.
+        """
+        with transaction.atomic():
+            locked = (
+                type(self)
+                .objects.select_for_update(no_key=True)
+                .filter(pk=self.pk, is_active=True)
+                .first()
+            )
+            if locked is not None:
+                locked.is_active = False
+                locked.deactivation_source = str(source)
+                locked.save(update_fields=["is_active", "deactivation_source"])
+        self.refresh_from_db(fields=["is_active", "deactivation_source"])
+        return locked is not None
+
+    def update_config(self, **changes) -> None:
+        """Set these top-level ``config`` keys, merged into the stored row in
+        one UPDATE, and on this object.
+
+        A request's user object can be older than its row (the auth cache
+        hands out the one loaded at sign-in), so saving its whole ``config``
+        would put back keys other requests have changed since, such as the
+        email opt-outs.
+        """
+        stored = Coalesce(
+            models.F("config"), models.Value({}, output_field=models.JSONField())
+        )
+        merged = models.Func(
+            stored,
+            models.Value(changes, output_field=models.JSONField()),
+            arg_joiner=" || ",
+            template="(%(expressions)s)",
+            output_field=models.JSONField(),
+        )
+        type(self).objects.filter(pk=self.pk).update(config=merged)
+        self.config = {**(self.config or {}), **changes}
+
     # --- Multi-org helpers ---
 
     def get_membership(self, organization):
@@ -136,7 +342,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         # Users with deactivated memberships should NOT get this fallback.
         if self.organization_id and self.organization_id == organization.id:
             # Only use fallback if user has no membership records at all for this org
-            has_any_membership = OrganizationMembership.no_workspace_objects.filter(
+            has_any_membership = OrganizationMembership._base_manager.filter(
                 user=self, organization=organization
             ).exists()
             if not has_any_membership:
@@ -175,7 +381,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         # Users with deactivated memberships should NOT get this fallback.
         if self.organization_id and self.organization_id == target_org.id:
             # Only use fallback if user has no membership records at all for this org
-            has_any_membership = OrganizationMembership.no_workspace_objects.filter(
+            has_any_membership = OrganizationMembership._base_manager.filter(
                 user=self, organization=target_org
             ).exists()
             if not has_any_membership:
@@ -189,13 +395,13 @@ class User(AbstractBaseUser, PermissionsMixin):
             return False
 
         membership = self.get_membership(target_org)
-        if membership:
+        if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level_or_legacy >= Level.ADMIN
+            return membership.level >= Level.ADMIN
 
-        # Legacy fallback: no membership record exists for this org
-        role = self.get_organization_role(target_org)
+        # Without a numeric level, only an organization-wide role grants access.
+        role = membership.role if membership else self.get_organization_role(target_org)
         if not role:
             return False
 
@@ -317,9 +523,15 @@ class OrgApiKey(BaseModel):
             ("mcp", "MCP"),
             ("ingest", "Ingest"),
             ("coding_agent", "Coding agent"),
+            ("platform_emit", "Platform emit"),
         ],
     )
     enabled = models.BooleanField(default=True)
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional expiry timestamp. Null means the key never expires.",
+    )
     user = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -381,6 +593,17 @@ class OrgApiKey(BaseModel):
                     "workspace and agent."
                 ),
             ),
+            # The platform sends a workspace's spans to the collector with that
+            # workspace's own key, so concurrent first sends converge on one row.
+            models.UniqueConstraint(
+                fields=["organization", "workspace"],
+                condition=models.Q(type="platform_emit", deleted=False),
+                name="unique_platform_emit_api_key_per_org_workspace_not_deleted",
+                violation_error_message=(
+                    "Only one platform emit API key is allowed per organization "
+                    "and workspace."
+                ),
+            ),
         ]
 
     def __str__(self):
@@ -388,12 +611,58 @@ class OrgApiKey(BaseModel):
             return f"{self.organization.display_name} API Key"
         return f"{self.organization.name} API Key"
 
+    @property
+    def is_expired(self):
+        """True once ``expires_at`` has passed; keys without one never expire."""
+        return self.expires_at is not None and self.expires_at <= timezone.now()
+
     def save(self, *args, **kwargs):
         if not self.api_key:
             self.api_key = self.generate_api_key()
         if not self.secret_key:
             self.secret_key = self.generate_secret_key()
+        # Do not compare with a previous timestamp: concurrent full saves can
+        # restore an old value, and every persisted expiry must evict snapshots.
+        # Respect partial/deferred saves that do not write expires_at at all.
+        update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        if update_fields is not None:
+            # Django accepts any iterable, including a single-use generator.
+            update_fields = frozenset(update_fields)
+            if "update_fields" in kwargs:
+                kwargs["update_fields"] = update_fields
+            elif len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+        writes_expiry = (
+            "expires_at" not in self.get_deferred_fields()
+            if update_fields is None
+            else "expires_at" in update_fields
+        )
         super().save(*args, **kwargs)
+        if writes_expiry:
+            # A detached instance can force-update an existing row while its
+            # pre-save _state.adding is True. Invalidate creates too: a caller
+            # may already have cached a negative lookup for that credential.
+            from accounts.key_cache import publish_key_revocation
+
+            # A partial save may leave generated or edited credentials only in
+            # memory. Evict the pair actually stored with the persisted expiry.
+            if update_fields is not None:
+                api_key, secret_key = (
+                    type(self)
+                    .no_workspace_objects.using(self._state.db)
+                    .filter(pk=self.pk)
+                    .values_list("api_key", "secret_key")
+                    .get()
+                )
+            else:
+                api_key, secret_key = self.api_key, self.secret_key
+            # Admin saves run in an outer transaction. Publishing before commit
+            # lets a collector refill its cache from the old row. Snapshot the
+            # credentials now; a later edit of this Python object is irrelevant.
+            transaction.on_commit(
+                partial(publish_key_revocation, api_key, secret_key),
+                using=self._state.db,
+            )
 
     @staticmethod
     def generate_api_key():

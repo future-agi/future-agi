@@ -8,6 +8,12 @@ from simulate.serializers.harness_environment import (
     HarnessRunSummarySerializer,
     RunEnvironmentRefSerializer,
 )
+from simulate.serializers.websocket_fields import (
+    WebsocketHeadersField,
+    WebsocketUrlField,
+)
+from tfc.permissions.utils import cached_is_read_only_user
+from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 
 MASKED_CREDENTIAL_VALUE = "********"
 
@@ -25,6 +31,16 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
     livekit_config_json = serializers.SerializerMethodField()
     livekit_max_concurrency = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
+    websocket_url = WebsocketUrlField(
+        read_only=True,
+        allow_null=True,
+        help_text="WebSocket URL for real-time communication with the agent",
+    )
+    websocket_headers = WebsocketHeadersField(
+        read_only=True,
+        allow_null=True,
+        help_text="Headers to be sent to the websocket server",
+    )
 
     class Meta:
         model = AgentDefinition
@@ -106,6 +122,8 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         return creds.server_url if creds else ""
 
     def get_livekit_api_key(self, obj):
+        if cached_is_read_only_user(self.context):
+            return ""
         creds = self._get_livekit_creds(obj)
         return self._get_masked_api_key(creds)
 
@@ -124,6 +142,8 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         )
 
     def get_api_key(self, obj):
+        if cached_is_read_only_user(self.context):
+            return ""
         creds = self._get_latest_creds(obj)
         if creds and creds.provider_type != "livekit":
             return self._get_masked_api_key(creds)
@@ -144,11 +164,12 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     """
     Response serializer for POST /agent-definitions/create/.
-    Shape: {"message": "...", "agent": {...}}
+    Shape: {"message": "...", "agent": {...}, "exists": bool}
     """
 
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
+    exists = serializers.BooleanField(read_only=True)
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):
@@ -161,9 +182,40 @@ class AgentDefinitionEditResponseSerializer(serializers.Serializer):
     agent = AgentDefinitionResponseSerializer(read_only=True)
 
 
+class ObserveProjectRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class ObserveProjectDetailRefSerializer(ObserveProjectRefSerializer):
+    has_traces = serializers.BooleanField(read_only=True, allow_null=True)
+
+
+class ProductionProjectLinkedAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
+class ProductionProjectConflictResponseSerializer(
+    ApiErrorWithDetailsResponseSerializer
+):
+    linked_agent = ProductionProjectLinkedAgentSerializer(
+        required=False, allow_null=True, read_only=True
+    )
+    active_poller = serializers.BooleanField(required=False, read_only=True)
+
+
+class AgentFoundCheckSerializer(serializers.Serializer):
+    """Whether what the first reading found still waits to be confirmed, and when
+    it was."""
+
+    required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    done_at = serializers.DateTimeField(allow_null=True)
+
+
 class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     """
-    Response serializer for GET /agent-definitions/ (list).
+    Response serializer for one item in GET /agent-definitions/ (list).
     Includes latest_version and latest_version_id computed fields.
     All fields are read-only.
     """
@@ -178,7 +230,21 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     environment_count = serializers.IntegerField(
         source="_environment_count", read_only=True
     )
+    tested_by_environment = serializers.BooleanField(
+        source="_tested_by_environment", read_only=True
+    )
     environments = serializers.SerializerMethodField()
+    websocket_url = WebsocketUrlField(
+        read_only=True,
+        allow_null=True,
+        help_text="WebSocket URL for real-time communication with the agent",
+    )
+    websocket_headers = WebsocketHeadersField(
+        read_only=True,
+        allow_null=True,
+        help_text="Headers to be sent to the websocket server",
+    )
+    observe_project = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentDefinition
@@ -209,7 +275,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             "source",
             "version_count",
             "environment_count",
+            "tested_by_environment",
             "environments",
+            "observe_project",
         ]
         read_only_fields = fields
 
@@ -219,6 +287,17 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     def get_environments(self, obj) -> list[dict[str, str]]:
         return self.context.get("environments", {}).get(obj.id, [])
 
+    @swagger_serializer_method(
+        serializer_or_field=ObserveProjectRefSerializer(allow_null=True)
+    )
+    def get_observe_project(self, obj) -> dict[str, str] | None:
+        from simulate.services.agent_overview import observe_project
+
+        return observe_project(obj, getattr(obj, "_agent_kind", None))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
     def get_latest_version(self, obj):
         """Get the latest version number for the agent."""
         if hasattr(obj, "_latest_version"):
@@ -226,12 +305,26 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
         version = obj.latest_version
         return version.version_number if version else None
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.UUIDField(allow_null=True)
+    )
     def get_latest_version_id(self, obj):
         """Get the latest version id for the agent."""
         if hasattr(obj, "_latest_version_id"):
             return obj._latest_version_id
         version = obj.latest_version
         return version.id if version else None
+
+
+class AgentDefinitionListPaginatedResponseSerializer(serializers.Serializer):
+    """ExtendedPageNumberPagination envelope for agent-definition lists."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    total_pages = serializers.IntegerField()
+    current_page = serializers.IntegerField()
+    results = AgentDefinitionListResponseSerializer(many=True)
 
 
 class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer):
@@ -246,7 +339,17 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     agent_kind = serializers.CharField(read_only=True, allow_null=True)
     source = serializers.CharField(read_only=True, allow_null=True)
     environment_count = serializers.IntegerField(read_only=True)
+    tested_by_environment = serializers.BooleanField(read_only=True)
     observability_enabled = serializers.BooleanField(read_only=True)
+    observe_project = ObserveProjectDetailRefSerializer(read_only=True, allow_null=True)
+    connected = serializers.BooleanField(read_only=True)
+    managed_by = RunEnvironmentRefSerializer(read_only=True, allow_null=True)
+    managed_by_environment = serializers.BooleanField(read_only=True)
+    found_check = AgentFoundCheckSerializer(read_only=True)
+    source_checked_at = serializers.DateTimeField(read_only=True, allow_null=True)
+    source_check_interval_seconds = serializers.IntegerField(
+        read_only=True, allow_null=True
+    )
 
     class Meta(AgentDefinitionResponseSerializer.Meta):
         fields = [
@@ -257,7 +360,15 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "agent_kind",
             "source",
             "environment_count",
+            "tested_by_environment",
             "observability_enabled",
+            "observe_project",
+            "connected",
+            "managed_by",
+            "managed_by_environment",
+            "found_check",
+            "source_checked_at",
+            "source_check_interval_seconds",
         ]
         read_only_fields = fields
 
@@ -269,12 +380,17 @@ class AgentRunsResponseSerializer(serializers.Serializer):
 class AgentDefinitionBulkDeleteResponseSerializer(serializers.Serializer):
     """
     Response serializer for DELETE /agent-definitions/ (bulk delete).
-    Shape: {"message": "...", "agents_updated": N, "versions_updated": N}
+    Shape: {"message": "...", "agents_updated": N, "versions_updated": N,
+    "skipped_agent_ids": [...]}; an agent still used by an environment is
+    skipped and keeps its versions.
     """
 
     message = serializers.CharField(read_only=True)
     agents_updated = serializers.IntegerField(read_only=True)
     versions_updated = serializers.IntegerField(read_only=True)
+    skipped_agent_ids = serializers.ListField(
+        child=serializers.UUIDField(), read_only=True
+    )
 
 
 class AgentDefinitionDeleteResponseSerializer(serializers.Serializer):

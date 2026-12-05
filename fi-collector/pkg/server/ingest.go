@@ -100,6 +100,7 @@ func (r *rejection) grpcCode() codes.Code {
 }
 
 var (
+	rejectShutdown           = &rejection{reason: "shutdown", kind: rejectBusy, msg: "collector is shutting down; retry"}
 	rejectProjectUnavailable = &rejection{reason: "project_unavailable", kind: rejectBusy, msg: "project resolution temporarily unavailable, retry later"}
 	rejectHeap               = &rejection{reason: "heap", kind: rejectBusy,
 		msg: "server busy (memory), retry later"}
@@ -118,6 +119,10 @@ var (
 	// were tried, so a retry makes progress (auth.ErrTooManyNewProjects).
 	rejectNewProjects = &rejection{reason: "new_projects", kind: rejectBusy,
 		msg: fmt.Sprintf("more than %d new project names in one request; up to %d are added per request, retry", auth.MaxNewProjectsPerRequest, auth.MaxNewProjectsPerRequest)}
+	// rejectNewProjectVersions: the same for new project versions
+	// (auth.MaxNewProjectVersionsPerRequest, auth.ErrTooManyNewProjectVersions).
+	rejectNewProjectVersions = &rejection{reason: "new_project_versions", kind: rejectBusy,
+		msg: fmt.Sprintf("more than %d new project versions in one request; up to %d are added per request, retry", auth.MaxNewProjectVersionsPerRequest, auth.MaxNewProjectVersionsPerRequest)}
 )
 
 // quotaRejection is a request over its key's usage quota (HTTP 429, gRPC

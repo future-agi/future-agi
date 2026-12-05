@@ -2308,7 +2308,13 @@ def test_exact_refresh_has_a_dedicated_minimal_temporal_queue():
         _ACTIVITY_WRAPPERS,
     )
     from tfc.temporal.drop_in.workflow import TaskRunnerWorkflow
+    from tfc.temporal.sql_workbench import SQLExecutionWorkflow, SQLRetentionWorkflow
     from tracer.services import exact_aggregation_cache as cache_module
+    from tracer.sql_workbench.tasks import execute_sql, purge_expired_sql_results
+    from tracer.tasks.derived_metric import (
+        capture_derived_metric_snapshot,
+        compute_derived_metric,
+    )
     from tracer.tasks.exact_aggregation import (
         EXACT_AGGREGATION_TASK_QUEUE,
         refresh_exact_aggregation_snapshot,
@@ -2334,10 +2340,31 @@ def test_exact_refresh_has_a_dedicated_minimal_temporal_queue():
         metadata["schedule_to_start_timeout"] + metadata["time_limit"]
     )
     assert "tracer.tasks" in TEMPORAL_ACTIVITY_MODULES
-    assert get_workflows_for_queue(EXACT_AGGREGATION_TASK_QUEUE) == [TaskRunnerWorkflow]
-    assert get_activities_for_queue(EXACT_AGGREGATION_TASK_QUEUE) == [
-        _ACTIVITY_WRAPPERS[refresh_exact_aggregation_snapshot.name]
-    ]
+    assert set(get_workflows_for_queue(EXACT_AGGREGATION_TASK_QUEUE)) == {
+        TaskRunnerWorkflow,
+        SQLExecutionWorkflow,
+        SQLRetentionWorkflow,
+    }
+    # SQL workflows use this control queue but never its single scan slot.
+    # Derived metrics and saved-snapshot capture are native ClickHouse scans,
+    # so they run on the admitted exact-aggregation worker behind that slot.
+    admitted_tasks = (
+        refresh_exact_aggregation_snapshot,
+        compute_derived_metric,
+        capture_derived_metric_snapshot,
+    )
+    registered_activities = get_activities_for_queue(EXACT_AGGREGATION_TASK_QUEUE)
+    admitted_activities = {_ACTIVITY_WRAPPERS[task.name] for task in admitted_tasks}
+    assert {_ACTIVITY_REGISTRY[task.name]["queue"] for task in admitted_tasks} == {
+        EXACT_AGGREGATION_TASK_QUEUE
+    }
+    assert set(registered_activities) == admitted_activities
+    assert _ACTIVITY_WRAPPERS[execute_sql.name] in get_activities_for_queue(
+        "sql_workbench"
+    )
+    assert _ACTIVITY_WRAPPERS[
+        purge_expired_sql_results.name
+    ] in get_activities_for_queue("tasks_s")
     # Keep the activity registered on the former generic queue during rollout
     # so already-scheduled workflows can finish on an old queue worker. New
     # dispatches are asserted above to target only the admitted queue.
@@ -2351,9 +2378,7 @@ def test_exact_refresh_has_a_dedicated_minimal_temporal_queue():
         "agent_compass",
         "trace_ingestion",
     ):
-        assert _ACTIVITY_WRAPPERS[
-            refresh_exact_aggregation_snapshot.name
-        ] not in get_activities_for_queue(generic_queue)
+        assert admitted_activities.isdisjoint(get_activities_for_queue(generic_queue))
     assert (
         cache_module._refresh_dispatch_seconds()
         > EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS
@@ -2589,6 +2614,79 @@ def test_snapshot_key_changes_when_exact_query_contract_version_changes(monkeypa
 def test_snapshot_key_fails_closed_for_unknown_identity_types():
     with pytest.raises(TypeError, match="unsupported snapshot identity type"):
         snapshot_cache_key("test", {"bad": object()})
+
+
+@pytest.mark.unit
+def test_skill_snapshot_reads_as_miss_after_load_via_denylist_change(settings):
+    import hashlib
+
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "dashboard-query"
+    skill_filter = {
+        "column_id": "skill.version_id",
+        "filter_config": {
+            "col_type": "SKILL",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "v",
+        },
+    }
+    skill_identity = {
+        "workspace_id": "w",
+        "query_config": {"filters": [skill_filter]},
+    }
+    plain_identity = {"workspace_id": "w", "query_config": {"filters": []}}
+    payload = {
+        "metric_name": "traffic",
+        "data": [{"timestamp": "2026-08-01T00:00:00", "value": 4}],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    pending = {
+        **payload,
+        "data": [],
+        "query_complete": False,
+        "query_status": "pending",
+    }
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    keys = {}
+    for name, identity in (("skill", skill_identity), ("plain", plain_identity)):
+        # An empty denylist keeps the pre-B7 key byte for byte.
+        keys[name] = snapshot_cache_key(namespace, identity)
+        digest = hashlib.sha256(
+            cache_module._canonical_json(identity).encode("utf-8")
+        ).hexdigest()
+        assert keys[name] == (
+            f"exact-aggregation:v{cache_module._CACHE_VERSION}:{namespace}:{digest}"
+        )
+        publish_exact_snapshot(namespace, identity, payload)
+    assert read_exact_snapshot(namespace, skill_identity)["data"] == payload["data"]
+
+    # The denial only runs in SQL, on a miss: a SKILL snapshot computed under
+    # the old list must not be served.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.claude-code"]}
+    assert snapshot_cache_key(namespace, skill_identity) != keys["skill"]
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    probe = read_or_schedule_exact_snapshot(
+        namespace,
+        skill_identity,
+        refresh=False,
+        pending_payload=pending,
+        schedule_on_miss=False,
+    )
+    assert probe["query_status"] == "pending" and probe["data"] == []
+    # Identities that cannot read skill loads keep their snapshots.
+    assert snapshot_cache_key(namespace, plain_identity) == keys["plain"]
+    assert read_exact_snapshot(namespace, plain_identity)["data"] == payload["data"]
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert read_exact_snapshot(namespace, skill_identity) is None
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert snapshot_cache_key(namespace, skill_identity) == keys["skill"]
 
 
 @pytest.mark.unit
@@ -6315,7 +6413,10 @@ def test_public_filtered_graph_runs_direct_raw_reader_inline_without_scheduling(
     assert result["query_sampled"] is False
     assert result["query_exact"] is False
     assert result["query_provenance"] == "bounded_candidates"
-    assert exact_calls[0]["filters"] == _exact_multi_filters(start, end)
+    assert exact_calls[0]["filters"] == [
+        *_exact_multi_filters(start, end),
+        graph_dispatch._TRACE_TRAFFIC_ROOT_FILTER,
+    ]
 
 
 @pytest.mark.unit

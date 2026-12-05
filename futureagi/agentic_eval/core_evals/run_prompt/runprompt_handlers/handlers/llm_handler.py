@@ -84,6 +84,8 @@ class LLMHandler(BaseModelHandler):
             self.context,
             self.context.provider or "openai",
             self.context.api_key,
+            # A custom model is delegated to CustomModelHandler below.
+            custom_goes_to_http=True,
         )
 
         if streaming:
@@ -108,6 +110,8 @@ class LLMHandler(BaseModelHandler):
             self.context,
             self.context.provider or "openai",
             self.context.api_key,
+            # A custom model is delegated to CustomModelHandler below.
+            custom_goes_to_http=True,
         )
 
         if streaming:
@@ -891,7 +895,9 @@ class LLMHandler(BaseModelHandler):
 
         from .custom_model_handler import CustomModelHandler
 
-        custom_handler = CustomModelHandler(self.context)
+        # The constructor loads the model config from the database, which
+        # Django refuses to do on the event loop.
+        custom_handler = await sync_to_async(CustomModelHandler)(self.context)
         response = await custom_handler.execute_async(streaming=False)
 
         # Send the full response as a single chunk since custom models

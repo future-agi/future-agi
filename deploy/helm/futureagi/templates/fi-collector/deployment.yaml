@@ -37,8 +37,9 @@ spec:
       serviceAccountName: {{ include "futureagi.serviceAccountName" . }}
       automountServiceAccountToken: {{ include "futureagi.automountServiceAccountToken" . }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
-      # The preStop sleep, then the collector flushes its batches to ClickHouse.
-      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds | default 30 }}
+      # The preStop sleep, then the collector drains its batches to ClickHouse until
+      # FI_SHUTDOWN_DRAIN_TIMEOUT and dead-letters the rest (see _env.tpl).
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds | default 45 }}
       securityContext:
         {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 65532 "overrides" $c.podSecurityContext) | nindent 8 }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $c "spread" true "component" "fi-collector" "multi" (include "futureagi.multiReplica" $c))) "indent" 6) }}
@@ -54,7 +55,7 @@ spec:
               containerPort: 4318
               protocol: TCP
             - name: admin
-              containerPort: 9464
+              containerPort: {{ include "futureagi.collector.adminPort" . }}
               protocol: TCP
           {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $c.preStopSleepSeconds "native" true)) "indent" 10) }}
           env:

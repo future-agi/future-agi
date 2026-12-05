@@ -12,7 +12,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from accounts.utils import get_request_organization
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
     ConnectionStatus,
@@ -67,6 +66,91 @@ def _build_credentials(data: dict) -> dict:
     return {}
 
 
+def _resolve_host_url(service, host_url) -> str:
+    """Resolve the platform host once, so the host credentials are validated
+    against is the host that gets saved and later synced/exported to.
+
+    An omitted host falls back to the platform service's own default, which is
+    empty for platforms that either need an explicit host or don't use one.
+    The platform's normalizer then runs on the result, so a submitted host
+    the platform never calls (the PostHog placeholder) is not saved either.
+    """
+    default = getattr(service, "default_host_url", "")
+    fallback = default if isinstance(default, str) else ""
+    resolved = (host_url or "").strip() or fallback
+    normalize = getattr(service, "normalize_host_url", None)
+    if callable(normalize):
+        normalized = normalize(resolved)
+        if isinstance(normalized, str):
+            resolved = normalized
+    return resolved
+
+
+BACKFILL_START_FAILED_MESSAGE = (
+    "Could not start the initial sync. Use Sync Now to retry."
+)
+
+SYNC_IN_PROGRESS_MESSAGE = (
+    "Connection is already syncing. Please wait for the current sync to complete."
+)
+
+
+def _claim_for_sync(connection):
+    """Atomically move the connection to SYNCING before a sync is dispatched.
+
+    The UPDATE only matches while the row still has the status the caller read,
+    so of two overlapping requests exactly one claims it. SYNCING is also a
+    state the worker accepts, which is what lets Sync Now run an ERROR row.
+
+    Returns the claim's ``updated_at`` (the claim token), or None when another
+    request or the worker changed the row first.
+    """
+    claimed_at = datetime.now(UTC)
+    claimed = IntegrationConnection.no_workspace_objects.filter(
+        pk=connection.pk, status=connection.status, deleted=False
+    ).update(status=ConnectionStatus.SYNCING, updated_at=claimed_at)
+    return claimed_at if claimed else None
+
+
+def _release_sync_claim(connection, previous_status, claimed_at) -> None:
+    """Undo ``_claim_for_sync`` when no workflow was started for the claim.
+
+    Only this request's own claim is undone: once a worker has saved the row
+    (its save moves ``updated_at``), the status belongs to that worker even
+    when it is also SYNCING.
+    """
+    IntegrationConnection.no_workspace_objects.filter(
+        pk=connection.pk, status=ConnectionStatus.SYNCING, updated_at=claimed_at
+    ).update(status=previous_status, updated_at=datetime.now(UTC))
+
+
+def _dispatch_sync_response(connection, previous_status=None, claimed_at=None):
+    """Start the connection's sync workflow and build the Sync Now response.
+
+    The shared per-connection workflow id makes Temporal the judge of whether
+    a sync is already queued or running. When the caller claimed the row, the
+    claim is given back if no workflow was started for it.
+    """
+    from integrations.temporal.activities import dispatch_connection_sync
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+    try:
+        dispatch_connection_sync(str(connection.id))
+    except Exception as e:
+        if claimed_at is not None:
+            _release_sync_claim(connection, previous_status, claimed_at)
+        if is_workflow_already_started(e):
+            return _error_response(SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT)
+        logger.warning(
+            "Failed to dispatch sync activity",
+            connection_id=str(connection.id),
+            error=str(e),
+        )
+        return _error_response("Failed to trigger sync. Please try again.")
+
+    return _success_response({"message": "Sync triggered."})
+
+
 def _success_response(result, status_code=status.HTTP_200_OK):
     return Response({"status": True, "result": result}, status=status_code)
 
@@ -111,6 +195,9 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
+            platform = request.validated_query_data.get("platform")
+            if platform:
+                queryset = queryset.filter(platform=platform)
             total_count = queryset.count()
 
             page_number = request.validated_query_data.get("page_number", 0)
@@ -198,13 +285,21 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     "Workspace context is required to create an integration."
                 )
 
+            # The connection belongs to the organization authentication
+            # resolved for this request, and the workspace must be in it.
+            organization = getattr(request, "organization", None)
+            if organization is None or workspace.organization_id != organization.id:
+                return _error_response(
+                    "Organization context is required to create an integration."
+                )
+
             ensure_services_loaded()
 
             # 1. Validate credentials against the platform
             service = get_integration_service(data["platform"])
             credentials = _build_credentials(data)
             ca_cert = data.get("ca_certificate") or None
-            host_url = data.get("host_url") or ""
+            host_url = _resolve_host_url(service, data.get("host_url"))
 
             validation = service.validate_credentials(
                 host_url=host_url,
@@ -213,19 +308,17 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             )
 
             if not validation.get("valid"):
-                return _error_response(
-                    validation.get("error", "Invalid credentials.")
-                )
+                return _error_response(validation.get("error", "Invalid credentials."))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
             is_action_only = data["platform"] in ACTION_ONLY_PLATFORMS
-            if is_action_only and IntegrationConnection.objects.filter(
-                organization=organization,
-                workspace=workspace,
-                platform=data["platform"],
-            ).exists():
+            if (
+                is_action_only
+                and IntegrationConnection.objects.filter(
+                    organization=organization,
+                    workspace=workspace,
+                    platform=data["platform"],
+                ).exists()
+            ):
                 return _error_response(
                     f"{data['platform'].title()} is already connected for this workspace. "
                     "Edit the existing connection in Settings > Integrations to rotate keys."
@@ -250,17 +343,15 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 try:
                     project = Project.objects.get(
                         id=project_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                     )
                 except Project.DoesNotExist:
                     return _error_response("Selected project not found.")
             else:
                 project_name = data.get("new_project_name") or ext_project_name
-                _org = get_request_organization(request)
                 project = get_or_create_project(
                     project_name=project_name,
-                    organization_id=str(_org.id) if _org else None,
+                    organization_id=str(organization.id),
                     project_type="observe",
                     user_id=str(request.user.id),
                     workspace_id=str(workspace.id),
@@ -317,6 +408,24 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         connection_id=str(connection.id),
                         error=str(e),
                     )
+                    # Keep the connection (credentials and project mapping are
+                    # saved) but don't leave it BACKFILLING with nothing
+                    # running. ERROR shows the message on the detail page,
+                    # and Sync Now re-runs the still-pending backfill.
+                    #
+                    # A failed start RPC does not prove Temporal refused the
+                    # workflow: the start may have been accepted and the
+                    # worker may already have moved the row on. Only a row
+                    # still in its initial BACKFILLING state is marked, and
+                    # the response reports whatever the row now holds.
+                    IntegrationConnection.no_workspace_objects.filter(
+                        pk=connection.pk, status=ConnectionStatus.BACKFILLING
+                    ).update(
+                        status=ConnectionStatus.ERROR,
+                        status_message=BACKFILL_START_FAILED_MESSAGE,
+                        updated_at=datetime.now(UTC),
+                    )
+                    connection.refresh_from_db(using="default")
 
             result = IntegrationConnectionDetailSerializer(connection).data
             return _success_response(result, status.HTTP_201_CREATED)
@@ -368,7 +477,13 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
         try:
             instance = self.get_object()
             if instance.platform == IntegrationPlatform.SLACK:
-                return _error_response("Reconnect Slack through OAuth to change this connection.")
+                return _error_response(
+                    "Reconnect Slack through OAuth to change this connection."
+                )
+            if instance.platform == IntegrationPlatform.GITHUB:
+                return _error_response(
+                    "Reconnect GitHub through the GitHub App to change this connection."
+                )
             data = request.validated_data
 
             # Update display_name if provided
@@ -483,7 +598,7 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             ca_cert = data.get("ca_certificate") or None
 
             result = service.validate_credentials(
-                host_url=data.get("host_url") or "",
+                host_url=_resolve_host_url(service, data.get("host_url")),
                 credentials=credentials,
                 ca_certificate=ca_cert,
             )
@@ -527,10 +642,13 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 ConnectionStatus.SYNCING,
                 ConnectionStatus.BACKFILLING,
             ):
-                return _error_response(
-                    "Connection is already syncing. Please wait for the current sync to complete.",
-                    status.HTTP_409_CONFLICT,
-                )
+                # The row says a sync is under way, but a claim or backfill
+                # whose dispatch never ran (the API process stopped, or the
+                # workflow timed out in the queue) says the same. Ask Temporal
+                # instead of refusing: the start fails while this connection's
+                # workflow is queued or running, and otherwise runs the sync,
+                # which the worker accepts in both states.
+                return _dispatch_sync_response(instance)
 
             if instance.status == ConnectionStatus.PAUSED:
                 return _error_response(
@@ -546,20 +664,17 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                         f"Please wait {remaining} seconds before triggering another sync."
                     )
 
-            # Dispatch sync activity
-            try:
-                from integrations.temporal.activities import sync_integration_connection
-
-                sync_integration_connection.delay(str(instance.id))
-            except Exception as e:
-                logger.warning(
-                    "Failed to dispatch sync activity",
-                    connection_id=str(instance.id),
-                    error=str(e),
+            claimed_from = instance.status
+            claimed_at = _claim_for_sync(instance)
+            if claimed_at is None:
+                return _error_response(
+                    SYNC_IN_PROGRESS_MESSAGE, status.HTTP_409_CONFLICT
                 )
-                return _error_response("Failed to trigger sync. Please try again.")
 
-            return _success_response({"message": "Sync triggered."})
+            # A conflict here means a scheduled sync for this connection is
+            # queued or running; the claim is handed back unless that sync's
+            # worker has already taken the row over.
+            return _dispatch_sync_response(instance, claimed_from, claimed_at)
 
         except Http404:
             return _error_response(

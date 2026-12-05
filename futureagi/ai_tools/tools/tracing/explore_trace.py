@@ -18,6 +18,7 @@ from agentic_eval.core.utils.json_utils import strip_code_fence
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 
 class ExploreTraceInput(PydanticBaseModel):
@@ -51,20 +52,24 @@ class ExploreTraceTool(BaseTool):
         from tracer.models.trace import Trace
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access (Trace stays in PG; project__organization is the
-        # tenant scope check)
+        # Verify trace access (Trace stays in PG). The trace's project must be
+        # in the caller's organization and workspace; a trace outside them
+        # answers like an unknown id.
         try:
             trace = Trace.objects.select_related("project").get(
-                id=params.trace_id,
-                project__organization=context.organization,
+                project_scope_q(context), id=params.trace_id
             )
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
         # Load all spans from CH 25.3 — was ObservationSpan.objects.filter(
         # trace=, deleted=False).order_by("start_time", "created_at").
+        # Scoped to the verified trace's project: the same trace id can exist
+        # in another project or organization.
         with get_reader() as reader:
-            spans = reader.list_by_trace(str(trace.id))
+            spans = reader.list_by_trace(
+                str(trace.id), project_id=str(trace.project_id)
+            )
 
         if not spans:
             return ToolResult(
@@ -182,8 +187,10 @@ class ExploreTraceTool(BaseTool):
 
     def _sort_children(self, node):
         node["children"].sort(
-            key=lambda n: getattr(n["span"], "start_time", None)
-            or getattr(n["span"], "created_at", None)
+            key=lambda n: (
+                getattr(n["span"], "start_time", None)
+                or getattr(n["span"], "created_at", None)
+            )
         )
         for child in node["children"]:
             self._sort_children(child)
@@ -213,8 +220,10 @@ class ExploreTraceTool(BaseTool):
 
         roots = sorted(
             tree.values(),
-            key=lambda n: getattr(n["span"], "start_time", None)
-            or getattr(n["span"], "created_at", None),
+            key=lambda n: (
+                getattr(n["span"], "start_time", None)
+                or getattr(n["span"], "created_at", None)
+            ),
         )
         for i, root in enumerate(roots, start=1):
             walk(root, [i])
@@ -302,8 +311,10 @@ class ExploreTraceTool(BaseTool):
 
         roots = sorted(
             tree.values(),
-            key=lambda n: getattr(n["span"], "start_time", None)
-            or getattr(n["span"], "created_at", None),
+            key=lambda n: (
+                getattr(n["span"], "start_time", None)
+                or getattr(n["span"], "created_at", None)
+            ),
         )
         for i, root in enumerate(roots, start=1):
             walk(root, [i])

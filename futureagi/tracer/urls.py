@@ -16,6 +16,7 @@ from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
 from tracer.views.dataset import DatasetView
+from tracer.views.derived_metric import DerivedMetricRunViewSet, DerivedMetricViewSet
 from tracer.views.error_analysis import (
     TraceErrorAnalysisView,
     TraceErrorTaskView,
@@ -35,6 +36,7 @@ from tracer.views.feed import (
     FeedTrendsView,
     LinearTeamsView,
 )
+from tracer.views.feed.escalation_settings import FeedEscalationSettingsView
 from tracer.views.imagine_analysis import ImagineAnalysisView
 from tracer.views.insights import (
     InsightConfigDetailView,
@@ -73,6 +75,7 @@ from tracer.views.shared_link import (
     resolve_shared_issue_trace,
     resolve_shared_link,
 )
+from tracer.views.sql_query import SavedSQLQueryViewSet, SQLQueryViewSet
 from tracer.views.trace import GetUserCodeExampleView, TraceView, UsersView
 from tracer.views.trace_grouping import (
     AcknowledgeGroupingOutboxView,
@@ -103,8 +106,12 @@ from tracer.views.trace_severity import (
     ReserveSeverityView,
     SettleSeverityView,
 )
+from tracer.views.trace_skills import TraceSkillsView
 
 router = DefaultRouter()
+
+router.register(r"sql-query", SQLQueryViewSet, basename="sql-query")
+router.register(r"saved-sql-query", SavedSQLQueryViewSet, basename="saved-sql-query")
 
 router.register(r"project", ProjectView, basename="project")
 router.register(r"project-version", ProjectVersionView, basename="project-version")
@@ -129,8 +136,17 @@ router.register(r"replay-session", ReplaySessionView, basename="replay-session")
 router.register(r"saved-views", SavedViewViewSet, basename="saved-view")
 router.register(r"shared-links", SharedLinkViewSet, basename="shared-link")
 router.register(r"dashboard", DashboardViewSet, basename="dashboard")
+router.register(r"derived-metrics", DerivedMetricViewSet, basename="derived-metric")
+router.register(
+    r"derived-metric-runs", DerivedMetricRunViewSet, basename="derived-metric-run"
+)
 
 urlpatterns = [
+    path(
+        "trace/skill-projection/",
+        TraceSkillsView.as_view(),
+        name="trace-skill-projection",
+    ),
     path("alerts/", AlertView.as_view(), name="alerts"),
     path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),
     path(
@@ -392,6 +408,11 @@ urlpatterns = [
         name="trace-error-task",
     ),
     # Error Feed API
+    path(
+        "feed/escalation-settings/",
+        FeedEscalationSettingsView.as_view(),
+        name="feed-escalation-settings",
+    ),
     path("feed/issues/", FeedListView.as_view(), name="feed-issues-list"),
     path("feed/issues/stats/", FeedStatsView.as_view(), name="feed-issues-stats"),
     path(

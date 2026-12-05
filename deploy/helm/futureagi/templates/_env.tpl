@@ -156,6 +156,7 @@ is only port-forwarded). */ -}}
       "CHANNEL_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 3))
       "WEBSOCKET_ENDPOINT" (printf "http://%s:%v/call-websocket/" $backend $v.backend.service.port)
       "STORAGE_BACKEND" $storage
+      "STORAGE_BUNDLED" (ternary "true" "false" (eq $v.objectStorage.mode "bundled"))
       "MINIO_URL" (include "futureagi.url.objects" $root)
       "UPLOAD_BUCKET_NAME" $v.objectStorage.bucket
       "S3_REGION" $v.objectStorage.region
@@ -163,8 +164,8 @@ is only port-forwarded). */ -}}
       "TEMPORAL_HOST" (include "futureagi.temporal.address" $root)
       "TEMPORAL_NAMESPACE" $v.temporal.namespace
       "EXACT_AGGREGATION_TASK_QUEUE" (ternary "exact_aggregation" "tasks_xl" $v.worker.exactAggregation.enabled)
-      "AGENTCC_INTERNAL_URL" (printf "http://%s:%v" (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) $v.agentccGateway.service.port)
-      "AGENTCC_GATEWAY_INTERNAL_URL" (printf "http://%s:%v" (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) $v.agentccGateway.service.port)
+      "AGENTCC_INTERNAL_URL" (printf "%s://%s:%v" (ternary "http" "https" $v.agentccGateway.tls.httpEnabled) (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) (ternary $v.agentccGateway.service.port $v.agentccGateway.tls.servicePort $v.agentccGateway.tls.httpEnabled))
+      "AGENTCC_GATEWAY_INTERNAL_URL" (printf "%s://%s:%v" (ternary "http" "https" $v.agentccGateway.tls.httpEnabled) (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) (ternary $v.agentccGateway.service.port $v.agentccGateway.tls.servicePort $v.agentccGateway.tls.httpEnabled))
       "CODE_EXECUTOR_URL" (ternary (printf "http://%s:8060" (include "futureagi.component" (dict "root" $root "component" "code-executor"))) "" $v.codeExecutor.enabled)
       "CODE_EXECUTOR_LOCAL_FALLBACK" (toString $v.codeExecutor.localFallback)
       "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS" (toString $v.agentccGateway.allowPrivateProviderURLs)
@@ -188,6 +189,7 @@ a public URL, and every origin while it is only port-forwarded. */ -}}
 {{- end -}}
 {{- if and $cors (ne $cors "*") }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
 {{- if $csrf }}{{ $_ := set $plain "EXTRA_CSRF_ORIGINS" (join "," $csrf) }}{{ end -}}
+{{- with $v.urls.gateway }}{{ $_ := set $plain "AGENTCC_GATEWAY_PUBLIC_URL" . }}{{ end -}}
 {{- /* Django's pooled connection (PGBOUNCER_*) and read replica. PG_HOST stays
 the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 {{- $pooler := $v.postgres.pooler | default dict -}}
@@ -331,7 +333,7 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
       "PGSSLMODE" (ternary "disable" $v.postgres.external.sslMode (eq $v.postgres.mode "bundled"))
       "FI_GRPC_ADDR" ":4317"
       "FI_HTTP_ADDR" ":4318"
-      "FI_ADMIN_ADDR" ":9464"
+      "FI_ADMIN_ADDR" (include "futureagi.collector.adminAddr" $root)
       "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/dead_letter.jsonl"
       "USAGE_EVENTS_ENABLED" (toString $v.config.usageEvents)
       "FI_OBSERVED_CATALOG_MODE" $observedMode
@@ -343,6 +345,12 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- range $key, $name := dict "ingestBudgetMiB" "FI_INGEST_BUDGET_MIB" "maxBodyMiB" "FI_OTLP_MAX_BODY_MIB" "grpcMaxRecvMiB" "FI_GRPC_MAX_RECV_MIB" "maxConnections" "FI_OTLP_MAX_CONNECTIONS" -}}
 {{- with get $v.fiCollector $key -}}{{- $_ := set $plain $name (toString .) -}}{{- end -}}
 {{- end -}}
+{{- /* The drain deadline at shutdown leaves 15 s of the grace period, after the
+preStop sleep, for dead-letter writes and the Error Feed shutdown; at least 5 s.
+fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
+{{- $grace := $v.fiCollector.terminationGracePeriodSeconds | default 45 | int -}}
+{{- $preStop := $v.fiCollector.preStopSleepSeconds | default 0 | int -}}
+{{- $_ := set $plain "FI_SHUTDOWN_DRAIN_TIMEOUT" (printf "%ds" (max 5 (sub (sub $grace $preStop) 15))) -}}
 {{- if eq $observedMode "direct" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_URL" (get $plain "FI_CH_URL") -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_DATABASE" $v.clickhouse.propertyCatalogDatabase -}}
@@ -411,6 +419,10 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- /* The backend's own BASE_URL: the control plane names it in each
+       organization's Future AGI check, so the gateway connects to it the way
+       it connects for its own checks. */ -}}
+{{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}
@@ -423,6 +435,16 @@ redis.external.tls. */}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
+{{- if $g.tls.enabled -}}
+{{- $_ := set $plain "AGENTCC_HTTP_ENABLED" (toString $g.tls.httpEnabled) -}}
+{{- $_ := set $plain "AGENTCC_TLS_ENABLED" "true" -}}
+{{- $_ := set $plain "AGENTCC_TLS_PORT" (toString $g.tls.port) -}}
+{{- $_ := set $plain "AGENTCC_TLS_CERT_FILE" "/var/run/secrets/futureagi/tls/tls.crt" -}}
+{{- $_ := set $plain "AGENTCC_TLS_KEY_FILE" "/var/run/secrets/futureagi/tls/tls.key" -}}
+{{- $_ := set $plain "AGENTCC_TLS_MIN_VERSION" $g.tls.minVersion -}}
+{{- $_ := set $plain "AGENTCC_TLS_RELOAD_INTERVAL" $g.tls.reloadInterval -}}
+{{- if not $g.tls.httpEnabled }}{{ $_ := set $plain "HEALTHCHECK_URL" (printf "https://127.0.0.1:%v/healthz" $g.tls.port) }}{{ end -}}
+{{- end -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}

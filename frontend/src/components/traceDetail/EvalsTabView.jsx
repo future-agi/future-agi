@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Chip, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { enqueueSnackbar } from "notistack";
@@ -10,11 +10,12 @@ import EvalErrorLocalization from "./EvalErrorLocalization";
 import EvalStatusIndicator from "src/components/eval/EvalStatusIndicator";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { EVAL_STATUS, getEvalNonScoreStatus } from "src/utils/evalStatus";
+import { evalVerdict } from "./evalVerdict";
 
 // Kept locally so callers that don't supply an onFixWithFalcon handler still
 // see the informational toast — preserves pre-integration behavior.
 function defaultFixNotice() {
-  enqueueSnackbar("Fix with Falcon — not available in this view", {
+  enqueueSnackbar("Fix with AI isn’t available in this view", {
     variant: "info",
   });
 }
@@ -83,7 +84,8 @@ export function collectAllEvalsFromEntry(entry) {
 // to the textual label so we still hide Fix on those. Anything else (null
 // score, arbitrary label) is treated as not-passed and keeps the button.
 const isPassedEval = (ev) => {
-  if (ev?.score != null) return ev.score >= 50;
+  const verdict = evalVerdict(ev);
+  if (verdict !== null) return verdict;
   const rawLabel = (ev?.score_label || "").trim();
   const numericLabel = parseFloat(rawLabel.replace(/%$/, ""));
   if (Number.isFinite(numericLabel)) return numericLabel >= 50;
@@ -355,6 +357,13 @@ const EvalTableRow = ({
               variant="badge"
               dot={false}
             />
+          ) : typeof ev.passed === "boolean" ? (
+            <StatusBadge
+              role={ev.passed ? "success" : "danger"}
+              label={scoreLabel}
+              variant="badge"
+              dot={false}
+            />
           ) : (
             <Typography
               sx={{
@@ -409,7 +418,7 @@ const EvalTableRow = ({
       </Box>
 
       {/* Expanded area — markdown explanation + error localization +
-          Fix with Falcon. Renders whenever any of those pieces exist. */}
+          Fix with AI. Renders whenever any of those pieces exist. */}
       {expanded && canExpand && (
         <Box
           sx={{
@@ -467,7 +476,7 @@ const EvalTableRow = ({
             />
           )}
 
-          {/* Fix with Falcon — hidden for passed evals (nothing to fix);
+          {/* Fix with AI — hidden for passed evals (nothing to fix);
               shown for failed and unscored rows whenever expanded. */}
           {showFixWithFalcon && !isPassedEval(ev) && (
             <Button
@@ -486,7 +495,7 @@ const EvalTableRow = ({
               }}
               sx={{ alignSelf: "flex-start" }}
             >
-              Fix with Falcon
+              Fix with AI
             </Button>
           )}
         </Box>
@@ -507,7 +516,7 @@ EvalTableRow.propTypes = {
 
 /**
  * Main shared view. Renders:
- *  - summary bar (pass/fail counts, progress, optional "Fix with Falcon")
+ *  - summary bar (pass/fail counts, progress, optional "Fix with AI")
  *  - search + "Add Evals" toolbar
  *  - sticky table header + scrollable rows
  */
@@ -600,16 +609,17 @@ const EvalsTabView = ({
     />
   );
 
+  const counted = useMemo(() => list.filter((e) => !e.removed), [list]);
   const totalPass = useMemo(
-    () => list.filter((e) => e.score != null && e.score >= 50).length,
-    [list],
+    () => counted.filter((e) => evalVerdict(e) === true).length,
+    [counted],
   );
   const totalFail = useMemo(
-    () => list.filter((e) => e.score != null && e.score < 50).length,
-    [list],
+    () => counted.filter((e) => evalVerdict(e) === false).length,
+    [counted],
   );
   const passRate =
-    list.length > 0 ? Math.round((totalPass / list.length) * 100) : 0;
+    counted.length > 0 ? Math.round((totalPass / counted.length) * 100) : 0;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -659,8 +669,8 @@ const EvalsTabView = ({
                 mb: 0.5,
               }}
             >
-              <Typography sx={{ fontSize: 13, fontWeight: 600 }}>
-                {totalPass}/{list.length} passed
+              <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+                {totalPass}/{counted.length} passed
               </Typography>
               {totalFail > 0 && (
                 <Typography
@@ -704,7 +714,7 @@ const EvalsTabView = ({
           </Box>
         </Box>
 
-        {/* Summary-bar Fix with Falcon — hidden when every eval passed
+        {/* Summary-bar Fix with AI — hidden when every eval passed
             (nothing failing to escalate). Uses isPassedEval so unscored /
             label-based non-passes also keep the button visible (e.g. an
             eval with score=null and no Pass label still shows up as
@@ -730,7 +740,7 @@ const EvalsTabView = ({
             }}
             sx={{ mt: 1 }}
           >
-            Fix with Falcon
+            Fix with AI
           </Button>
         )}
       </Box>

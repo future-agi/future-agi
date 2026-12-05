@@ -4,6 +4,7 @@ Each case loads the settings module in a fresh interpreter with the variable
 set, since the value is fixed once the module has been imported.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -61,6 +62,67 @@ def test_any_other_usage_stream_cap_refuses_to_load(value):
     assert "ImproperlyConfigured: USAGE_EVENTS_MAX_LEN must be" in loaded.stderr
 
 
+# SKILLS_MAX_*: the Skills content bounds a self-hosted deployment may tune.
+# Blank keeps today's bound; a value outside its range refuses to start, as
+# does a file bound above the version bound or a version bound above the ZIP
+# bound. env_int's parsing of text and negatives is tested in test_env.py.
+_SKILLS_LIMITS = {
+    "SKILLS_MAX_FILES": (1, 1000),
+    "SKILLS_MAX_FILE_BYTES": (1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_VERSION_BYTES": (64 * 1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_ZIP_BYTES": (1024 * 1024, 25 * 1024 * 1024),
+    "SKILLS_MAX_IMPORT_SKILLS": (1, 100),
+    "SKILLS_MAX_TAGS": (1, 100),
+}
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_blank_skills_limits_are_the_defaults(value):
+    loaded = _load_settings(
+        list(_SKILLS_LIMITS), **dict.fromkeys(_SKILLS_LIMITS, value)
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "200 524288 2097152 10485760 50 20"
+
+
+def test_skills_limits_at_the_top_of_their_range_are_used():
+    env = {name: str(maximum) for name, (_, maximum) in _SKILLS_LIMITS.items()}
+    loaded = _load_settings(list(env), **env)
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == " ".join(env.values())
+
+
+# One interpreter per name; the message pins both ends of the range.
+@pytest.mark.parametrize("name", list(_SKILLS_LIMITS))
+def test_a_skills_limit_above_its_range_refuses_to_load(name):
+    minimum, maximum = _SKILLS_LIMITS[name]
+    loaded = _load_settings([name], **{name: str(maximum + 1)})
+    assert loaded.returncode != 0
+    assert (
+        f"ImproperlyConfigured: {name} must be between {minimum} and {maximum}"
+        in loaded.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "env, name",
+    [
+        (
+            {"SKILLS_MAX_FILE_BYTES": "1048576", "SKILLS_MAX_VERSION_BYTES": "524288"},
+            "SKILLS_MAX_FILE_BYTES",
+        ),
+        (
+            {"SKILLS_MAX_VERSION_BYTES": "2097152", "SKILLS_MAX_ZIP_BYTES": "1048576"},
+            "SKILLS_MAX_VERSION_BYTES",
+        ),
+    ],
+)
+def test_skills_limits_that_cannot_hold_each_other_refuse_to_load(env, name):
+    loaded = _load_settings([name], **env)
+    assert loaded.returncode != 0
+    assert f"ImproperlyConfigured: {name} must be at most" in loaded.stderr
+
+
 # FRONTEND_BASE_URL: the UI that links leaving the app point at (annotation
 # digests and discussions, rule-run emails, the MCP OAuth consent page).
 
@@ -115,13 +177,62 @@ def test_only_a_cloud_region_turns_on_cloud_defaults(
     assert loaded.stdout.splitlines()[-1] == f"{recaptcha} {channel_layer}"
 
 
+# Celery beat schedules a daily celery.backend_cleanup task while results expire
+# and the backend cannot expire them itself, as django-db cannot. No worker can
+# run it from the in-process memory:// broker, so beat must not schedule it there.
+_BROKERS = ("CELERY_BROKER_URL", "CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
+
+
+@pytest.mark.parametrize(
+    "brokers, entries",
+    [
+        ({"CELERY_BROKER_URL": "memory://"}, "[]"),
+        ({"CELERY_BROKER_URL": "amqp://u:p@mq:5672//"}, "['celery.backend_cleanup']"),
+        (dict.fromkeys(_BROKERS[1:], "amqp://mq//"), "['celery.backend_cleanup']"),
+    ],
+)
+def test_beat_schedules_result_cleanup_only_with_a_real_broker(brokers, entries):
+    env = {k: v for k, v in os.environ.items() if k not in _BROKERS}
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import importlib, os; from celery import Celery; "
+            "from celery.beat import Scheduler; "
+            "s = importlib.import_module(os.environ['DJANGO_SETTINGS_MODULE']); "
+            # A stand-in backend that, like django-db, cannot expire results.
+            "s.CELERY_RESULT_BACKEND = 'disabled'; "
+            "app = Celery(set_as_current=False); "
+            "app.config_from_object(s, namespace='CELERY'); "
+            "beat = Scheduler(app, lazy=True); beat.install_default_entries({}); "
+            "print(sorted(beat.schedule))",
+        ],
+        env={**env, "CELERY_RESULT_BACKEND": "disabled", **brokers},
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == entries
+
+
 # RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: orgs created at or after it see only
-# Environments in Simulate. Unset means no org is restricted, and a value that
-# is not a date-time refuses to start rather than silently restricting nobody.
+# Environments in Simulate. Unset means the first release with the restriction,
+# so self-hosted installs get it too; blank means no org is restricted, and a
+# value that is not a date-time refuses to start rather than silently
+# restricting nobody.
+
+
+def test_unset_simulate_cutoff_is_the_first_release_with_it(monkeypatch):
+    monkeypatch.delenv("RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", raising=False)
+    loaded = _load_settings(["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"])
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "2026-10-28 00:00:00+00:00"
 
 
 @pytest.mark.parametrize("value", ["", " "])
-def test_unset_simulate_cutoff_restricts_nobody(value):
+def test_blank_simulate_cutoff_restricts_nobody(value):
     loaded = _load_settings(
         ["RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"],
         RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF=value,
@@ -201,3 +312,55 @@ def test_an_unreadable_saml_switch_refuses_to_load(value):
     loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
     assert loaded.returncode != 0
     assert "SAML_LOGIN_ENABLED" in loaded.stderr
+
+
+# SKILLS_LOAD_VIA_DENYLIST is the B7 kill switch for skill loads: "*" or a
+# workspace UUID mapped to fi.skill.load.via values every reader drops. Blank
+# denies nothing. Anything unreadable refuses to start, so a typo cannot
+# silently leave a bad emitter's loads in every verdict.
+
+_WORKSPACE = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+
+
+@pytest.mark.parametrize("value", ["", " ", "{}"])
+def test_unset_load_via_denylist_is_empty(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "{}"
+
+
+def test_load_via_denylist_normalises_workspace_ids_and_values():
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"],
+        SKILLS_LOAD_VIA_DENYLIST=json.dumps(
+            {_WORKSPACE: ["lock", "host.codex", "lock"], "*": ["explicit"]}
+        ),
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == (
+        "{'*': ('explicit',), "
+        "'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa': ('host.codex', 'lock')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        '{"*": "host.codex"}',
+        '{"*": ["host.cursor"]}',
+        '{"*": [1]}',
+        '{"team": ["lock"]}',
+        '{"*": ["lock"], "*": ["explicit"]}',
+        f'{{"{_WORKSPACE}": ["lock"], "{_WORKSPACE.lower()}": ["explicit"]}}',
+    ],
+)
+def test_invalid_load_via_denylist_refuses_to_load(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode != 0
+    assert "ImproperlyConfigured: SKILLS_LOAD_VIA_DENYLIST must be" in loaded.stderr

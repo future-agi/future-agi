@@ -30,6 +30,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.ee_gates import jev_error_message
+from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
@@ -323,15 +324,56 @@ def _inject_ground_truth(
         return params
 
 
+_METADATA_ATTR = "metadata"
+_METADATA_PREFIX = "metadata."
+
+
+def _metadata_parent_value(span_attrs: dict, candidate: str, literal):
+    """Original JSON integer for a ``metadata.<key>`` number derived at ingest.
+
+    Ingest copies top-level scalars of the ``metadata`` JSON string into
+    typed ``metadata.<key>`` attributes. Numbers come back from ClickHouse
+    as floats, so ``{"retry_count": 3}`` reads as ``3.0`` and would render
+    as ``"3.0"``. When the literal is a float and the ``metadata`` parent
+    holds the same top-level key as an equal integer, return that integer
+    so the mapping renders as the sender wrote it. Anything else (a string,
+    bool or int literal, no parent, a different value) keeps the literal,
+    so a ``metadata.*`` attribute the sender set explicitly is unchanged.
+    """
+    if not candidate.startswith(_METADATA_PREFIX) or not isinstance(literal, float):
+        return literal
+    parent = span_attrs.get(_METADATA_ATTR)
+    if isinstance(parent, str):
+        try:
+            parent = json.loads(parent)
+        except (ValueError, RecursionError):
+            return literal
+    if not isinstance(parent, dict):
+        return literal
+    key = candidate[len(_METADATA_PREFIX) :]
+    if key not in parent:
+        return literal
+    original = parent[key]
+    # Python compares int and float exactly, so an integer past 2**53 never
+    # matches a float that only approximates it. ``bool`` is excluded.
+    if type(original) is not int or original != literal:
+        return literal
+    return original
+
+
 def _resolve_attr(span_attrs: dict, candidate: str):
     """Literal lookup → dotted walk → JSON-parsed parent walk on miss.
 
     Last step matches the dataset-eval resolver so the trace-eval path
     can resolve picker paths inside JSON-stringified ``input.value`` /
     ``output.value`` flat keys.
+
+    A literal ``metadata.<key>`` number derived from the ``metadata`` JSON
+    string resolves to the JSON value (``3``, not ``3.0``); see
+    ``_metadata_parent_value``.
     """
     if candidate in span_attrs:
-        return span_attrs[candidate]
+        return _metadata_parent_value(span_attrs, candidate, span_attrs[candidate])
     walked = _walk_dotted_path(span_attrs, candidate)
     if walked is not None:
         return walked
@@ -444,13 +486,14 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
-        if trace_id is None:
+        if trace_id is None or not project_id:
+            # Without the trace's project there is no tenant to read in: the
+            # same trace id can exist in another project or organization.
             _agg, _spans = {}, []
         else:
             with get_reader() as reader:
                 _ch_spans = reader.list_by_trace(
-                    str(trace_id),
-                    project_id=(str(project_id) if project_id is not None else None),
+                    str(trace_id), project_id=str(project_id)
                 )
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
@@ -509,6 +552,80 @@ def build_trace_context(trace, *, anchor_span_id: str | None = None) -> dict:
     return payload
 
 
+_SESSION_CONTEXT_TRACE_LIMIT = 100
+
+
+def _created_sort_key(value) -> tuple[bool, datetime]:
+    """Order traces by creation time, undated last, naive values read as UTC."""
+    if value is None:
+        return (True, datetime.min.replace(tzinfo=UTC))
+    if value.tzinfo is None:
+        return (False, value.replace(tzinfo=UTC))
+    return (False, value.astimezone(UTC))
+
+
+class _SpanDerivedTrace:
+    """A session trace with no Postgres ``Trace`` row, described by its spans.
+
+    Traces ingested through the collector exist only in ClickHouse. The
+    session context still lists them: the name of the root span (else the
+    earliest span), the earliest span start as the creation time.
+    """
+
+    error = None
+
+    def __init__(self, trace_id: str):
+        self.id = trace_id
+        self.created_at: datetime | None = None
+        self._root_name: str | None = None
+        self._earliest_name: str | None = None
+
+    @property
+    def name(self):
+        return self._root_name or self._earliest_name
+
+    def observe(self, span) -> None:
+        start = getattr(span, "start_time", None)
+        if not getattr(span, "parent_span_id", None) and self._root_name is None:
+            self._root_name = getattr(span, "name", None)
+        if start is not None and (
+            self.created_at is None
+            or _created_sort_key(start) < _created_sort_key(self.created_at)
+        ):
+            self.created_at = start
+            self._earliest_name = getattr(span, "name", None)
+
+
+def _session_trace_page(trace_qs, session_trace_ids, ch_spans):
+    """The session's live traces, oldest first, capped for the prompt.
+
+    Returns ``(page, trace_count)``. A trace with a live Postgres row keeps
+    that row; one without (collector ingestion writes ClickHouse only) is
+    described by its spans. ``session_trace_ids`` already holds only traces
+    with live spans.
+    """
+    pg_page = list(trace_qs.order_by("created_at")[:_SESSION_CONTEXT_TRACE_LIMIT])
+    pg_count = trace_qs.count()
+    if pg_count > len(pg_page):
+        pg_ids = {str(tid) for tid in trace_qs.values_list("id", flat=True)}
+    else:
+        pg_ids = {str(t.id) for t in pg_page}
+    span_derived = {
+        tid: _SpanDerivedTrace(tid)
+        for tid in dict.fromkeys(str(t) for t in session_trace_ids)
+        if tid not in pg_ids
+    }
+    for span in ch_spans:
+        derived = span_derived.get(str(span.trace_id))
+        if derived is not None:
+            derived.observe(span)
+    page = sorted(
+        [*pg_page, *span_derived.values()],
+        key=lambda t: _created_sort_key(getattr(t, "created_at", None)),
+    )
+    return page[:_SESSION_CONTEXT_TRACE_LIMIT], pg_count + len(span_derived)
+
+
 def _context_cost_coverage(subtotal: float, known: int, unknown: int) -> "CostCoverage":
     return {
         "status": "complete" if not unknown else "partial" if known else "unknown",
@@ -561,13 +678,6 @@ def build_session_context(session) -> dict | None:
             id__in=_session_trace_ids,
             deleted=False,
         )
-        # Cap at 100 traces for the in-prompt summary; the agent uses
-        # explore_trace for deeper drill-down.
-        traces_page = list(trace_qs.order_by("created_at")[:100])
-        trace_ids = [t.id for t in traces_page]
-        # Stringified, as a set, so the per-trace bucket lookups below stay
-        # O(1) and match the str trace_id CH returns on each span row.
-        _page_trace_id_strs = {str(tid) for tid in trace_ids}
 
         # Read from CH 25.3 (was three separate ObservationSpan.objects
         # queries: session-wide aggregate, per-trace aggregate, per-trace
@@ -598,6 +708,17 @@ def build_session_context(session) -> dict | None:
                     str(session_id),
                     project_id=(str(project_id) if project_id is not None else None),
                 )
+
+        # Cap at 100 traces for the in-prompt summary; the agent uses
+        # explore_trace for deeper drill-down. A trace with no Postgres row
+        # (collector ingestion writes ClickHouse only) is listed from its
+        # spans instead of being dropped (TH-11001).
+        traces_page, _trace_count = _session_trace_page(
+            trace_qs, _session_trace_ids, _ch_spans
+        )
+        # Stringified, as a set, so the per-trace bucket lookups below stay
+        # O(1) and match the str trace_id CH returns on each span row.
+        _page_trace_id_strs = {str(t.id) for t in traces_page}
 
         # Scope the proof to each trace, including descendant LLMs under
         # tokenless event-loop spans. Reuse the already-selected live rows.
@@ -759,7 +880,7 @@ def build_session_context(session) -> dict | None:
             "created_at": (
                 session.created_at.isoformat() if session.created_at else None
             ),
-            "trace_count": trace_qs.count(),
+            "trace_count": _trace_count,
             "total_spans": sess_agg["total_spans"] or 0,
             "error_count": sess_agg["error_count"] or 0,
             "total_tokens": sess_agg["total_tokens"] or 0,
@@ -1199,7 +1320,9 @@ def _execute_composite_on_span(
                 ),
                 project_id=project_id,
             )
-        custom_eval_config = CustomEvalConfig.objects.get(
+        # Primary: the config may have been created or edited a moment ago,
+        # and an eval-task run stamps the primary config's hash.
+        custom_eval_config = CustomEvalConfig.objects.using("default").get(
             id=custom_eval_config_id, deleted=False
         )
     except EvalTelemetryReadError:
@@ -1590,7 +1713,9 @@ def _execute_evaluation(
                 project_id=project_id,
             )
 
-        custom_eval_config = CustomEvalConfig.objects.get(
+        # Primary: the config may have been created or edited a moment ago,
+        # and an eval-task run stamps the primary config's hash.
+        custom_eval_config = CustomEvalConfig.objects.using("default").get(
             id=custom_eval_config_id, deleted=False
         )
     except EvalTelemetryReadError:
@@ -1672,6 +1797,7 @@ def _execute_evaluation(
         "reference_id": observation_span.id,
         "is_futureagi_eval": futureagi_eval,
         "custom_eval_config_id": str(custom_eval_config.id),
+        "project_id": str(observation_span.project_id),
         "mappings": run_params,
         "required_keys": list(run_params.keys()) if run_params else [],
         "span_id": str(observation_span.id),
@@ -1857,93 +1983,109 @@ def _execute_evaluation(
 
     # Persist EvalLogger result
     if logger_kwargs:
-        value = logger_kwargs.pop("value") if "value" in logger_kwargs else ""
-        log_id = logger_kwargs.pop("log_id") if "log_id" in logger_kwargs else None
-        from tracer.services.eval_tasks.entries import in_engine_write_mode
+        # Either entry point can fail after writing its result, including on
+        # the joined read-back. Roll back the partial result before the caller
+        # records an error. Experiment project updates share this savepoint;
+        # evaluator, billing and localization work stay outside it.
+        with transaction.atomic():
+            value = logger_kwargs.pop("value") if "value" in logger_kwargs else ""
+            log_id = logger_kwargs.pop("log_id") if "log_id" in logger_kwargs else None
+            from tracer.services.eval_tasks.entries import in_engine_write_mode
 
-        if in_engine_write_mode():
-            # Engine: land the result on the materialized entry. A PG get with
-            # ``select_related('observation_span')`` would inner-join a CH-only
-            # span (no PG row) and find nothing, so route through the entry.
-            eval_log = _persist_eval_logger(logger_kwargs)
-        else:
-            try:
-                eval_log = EvalLogger.objects.select_related(
-                    "observation_span",
-                    "observation_span__project",
-                    "observation_span__project__organization",
-                    "observation_span__project__workspace",
-                ).get(
-                    eval_task_id=eval_task_id,
-                    observation_span=observation_span,
-                    custom_eval_config=custom_eval_config,
+            if in_engine_write_mode():
+                # Engine: land the result on the materialized entry. A PG get with
+                # ``select_related('observation_span')`` would inner-join a CH-only
+                # span (no PG row) and find nothing, so route through the entry.
+                eval_log = _persist_eval_logger(logger_kwargs)
+            else:
+                try:
+                    # Primary: whether this result already has a row decides
+                    # between updating it and creating one.
+                    eval_log = (
+                        EvalLogger.objects.using("default")
+                        .select_related(
+                            "observation_span",
+                            "observation_span__project",
+                            "observation_span__project__organization",
+                            "observation_span__project__workspace",
+                        )
+                        .get(
+                            eval_task_id=eval_task_id,
+                            observation_span=observation_span,
+                            custom_eval_config=custom_eval_config,
+                        )
+                    )
+                    # Set each attribute from logger_kwargs
+                    for key, value in logger_kwargs.items():
+                        setattr(eval_log, key, value)
+                    # Save the changes
+                    eval_log.save()
+
+                except EvalLogger.DoesNotExist:
+                    eval_log = EvalLogger.objects.create(**logger_kwargs)
+                    # Primary: the row was written a moment ago.
+                    eval_log = (
+                        EvalLogger.objects.using("default")
+                        .select_related(
+                            "observation_span",
+                            "observation_span__project",
+                            "observation_span__project__organization",
+                            "observation_span__project__workspace",
+                        )
+                        .get(pk=eval_log.pk)
+                    )
+
+            if type == EXPERIMENT:
+                # updating project version config
+                project = observation_span.project
+                project_version = observation_span.project_version
+                project_version_config = project_version.config
+                project_config = project.config
+
+                if not project_config:
+                    project_config = get_default_project_version_config()
+
+                if not project_version_config:
+                    project_version_config = get_default_trace_config()
+
+                choices = (
+                    custom_eval_config.eval_template.choices
+                    if custom_eval_config.eval_template.choices
+                    else None
                 )
-                # Set each attribute from logger_kwargs
-                for key, value in logger_kwargs.items():
-                    setattr(eval_log, key, value)
-                # Save the changes
-                eval_log.save()
+                eval_template_config = custom_eval_config.eval_template.config or {}
+                output_type = (
+                    eval_template_config.get("output", "score")
+                    if eval_template_config
+                    else "score"
+                )
 
-            except EvalLogger.DoesNotExist:
-                eval_log = EvalLogger.objects.create(**logger_kwargs)
-                eval_log = EvalLogger.objects.select_related(
-                    "observation_span",
-                    "observation_span__project",
-                    "observation_span__project__organization",
-                    "observation_span__project__workspace",
-                ).get(pk=eval_log.pk)
+                eval_template_id = str(custom_eval_config.eval_template.id)
 
-        from model_hub.services.error_localizer_service import (
-            error_localizer_enabled,
-        )
+                if choices and output_type == EvalOutputType.CHOICES.value:
+                    for choice in choices:
+                        present_config = FieldConfig(
+                            id=str(custom_eval_config.id) + "**" + choice,
+                            name=f"Avg. {choice} ({custom_eval_config.name})",
+                            group_by="Evaluation Metrics",
+                            output_type=output_type,
+                            is_visible=True,
+                            reverse_output=eval_template_config.get(
+                                "reverse_output", False
+                            ),
+                            eval_template_id=eval_template_id,
+                        )
 
-        if error_localizer_enabled(custom_eval_config):
-            from model_hub.tasks.user_evaluation import (
-                trigger_error_localization_for_span,
-            )
+                        present_config = asdict(present_config)
 
-            trigger_error_localization_for_span(
-                eval_template=eval_model,
-                eval_logger=eval_log,
-                mapping=raw_mapping,
-                eval_explanation=logger_kwargs.get("eval_explanation", ""),
-                value=value,
-                log_id=str(log_id),
-                eval_config=getattr(custom_eval_config, "config", None),
-            )
-
-        if type == EXPERIMENT:
-            # updating project version config
-            project = observation_span.project
-            project_version = observation_span.project_version
-            project_version_config = project_version.config
-            project_config = project.config
-
-            if not project_config:
-                project_config = get_default_project_version_config()
-
-            if not project_version_config:
-                project_version_config = get_default_trace_config()
-
-            choices = (
-                custom_eval_config.eval_template.choices
-                if custom_eval_config.eval_template.choices
-                else None
-            )
-            eval_template_config = custom_eval_config.eval_template.config or {}
-            output_type = (
-                eval_template_config.get("output", "score")
-                if eval_template_config
-                else "score"
-            )
-
-            eval_template_id = str(custom_eval_config.eval_template.id)
-
-            if choices and output_type == EvalOutputType.CHOICES.value:
-                for choice in choices:
+                        if present_config not in project_config:
+                            project_config.append(present_config)
+                        if present_config not in project_version_config:
+                            project_version_config.append(present_config)
+                else:
                     present_config = FieldConfig(
-                        id=str(custom_eval_config.id) + "**" + choice,
-                        name=f"Avg. {choice} ({custom_eval_config.name})",
+                        id=str(custom_eval_config.id),
+                        name=f"Avg. {custom_eval_config.name}",
                         group_by="Evaluation Metrics",
                         output_type=output_type,
                         is_visible=True,
@@ -1952,40 +2094,51 @@ def _execute_evaluation(
                         ),
                         eval_template_id=eval_template_id,
                     )
-
                     present_config = asdict(present_config)
-
                     if present_config not in project_config:
                         project_config.append(present_config)
                     if present_config not in project_version_config:
                         project_version_config.append(present_config)
-            else:
-                present_config = FieldConfig(
-                    id=str(custom_eval_config.id),
-                    name=f"Avg. {custom_eval_config.name}",
-                    group_by="Evaluation Metrics",
-                    output_type=output_type,
-                    is_visible=True,
-                    reverse_output=eval_template_config.get("reverse_output", False),
-                    eval_template_id=eval_template_id,
-                )
-                present_config = asdict(present_config)
-                if present_config not in project_config:
-                    project_config.append(present_config)
-                if present_config not in project_version_config:
-                    project_version_config.append(present_config)
 
-            project.config = project_config
-            project_version.config = project_version_config
-            project.save()
-            project_version.save()
+                project.config = project_config
+                project_version.config = project_version_config
+                project.save()
+                project_version.save()
+
+        # Localization may inspect mapped media; keep that work outside the
+        # result/project savepoint and only run it for an accepted result.
+        from model_hub.services.error_localizer_service import (
+            error_localizer_enabled,
+        )
+
+        if eval_log is not None and error_localizer_enabled(custom_eval_config):
+            from model_hub.tasks.user_evaluation import (
+                trigger_error_localization_for_span,
+            )
+
+            # Primary: the localizer reads the result's span, which may have
+            # been ingested moments ago, and the result's eval config, which
+            # may have been created moments ago. The non-engine branch above
+            # already loaded the span from the primary; the engine's entry
+            # loads it lazily.
+            with force_primary():
+                trigger_error_localization_for_span(
+                    eval_template=eval_model,
+                    eval_logger=eval_log,
+                    observation_span=observation_span,
+                    mapping=raw_mapping,
+                    eval_explanation=logger_kwargs.get("eval_explanation", ""),
+                    value=value,
+                    log_id=str(log_id),
+                    eval_config=getattr(custom_eval_config, "config", None),
+                )
 
 
 def _create_error_eval_logger(
     observation_span: ObservationSpan,
     custom_eval_config: CustomEvalConfig,
-    eval_task_id: str,
-    error: Exception,
+    eval_task_id: str | None,
+    error: Exception | str,
 ):
     """
     Persist the outcome when an eval could not run for an observation span.
@@ -2032,10 +2185,15 @@ def _create_error_eval_logger(
     time_limit=3600,
     queue="tasks_s",
 )
+# Primary for the whole run: run_evaluation dispatches this for a config it has
+# just found on the primary, which may be seconds old, and the result this run
+# saves checks that config again (EvalLogger.save runs full_clean).
+@primary_required
 def evaluate_observation_span(
     observation_span_id=None,
     custom_eval_config_id=None,
     feedback_id=None,
+    project_id=None,
 ):
     if not observation_span_id or not custom_eval_config_id:
         raise ValueError(
@@ -2046,7 +2204,10 @@ def evaluate_observation_span(
         custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        observation_span = get_observation_span(
+            observation_span_id,
+            project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
+        )
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2089,9 +2250,12 @@ def evaluate_observation_span(
         return False
 
     except Exception as e:
+        # Keep unexpected failures visible, just like validation failures.
+        # Recording the result does not schedule an automatic retry.
         logger.exception(
             f"Exception during evaluation in evaluate_observation_span: {e}"
         )
+        _create_error_eval_logger(observation_span, custom_eval_config, None, str(e))
         return False
 
 
@@ -2104,12 +2268,16 @@ def _persist_eval_logger(logger_kwargs):
 
 
 def _write_eval_logger(
-    logger_kwargs, observation_span, custom_eval_config, eval_task_id
+    logger_kwargs, observation_span, custom_eval_config, eval_task_id, *, strict=False
 ):
     """Write composite eval results to EvalLogger.
 
     Composite evals return a logger_kwargs dict from _execute_composite_on_span
     but don't persist it internally (single evals do this in _execute_evaluation).
+
+    ``strict`` re-raises a failed write. The eval-task engine passes it: there
+    the write lands on the entry it is running, and a swallowed failure would
+    leave that entry looking like a completed run with no result.
     """
     logger_kwargs.pop("value", None)
     logger_kwargs.pop("log_id", None)
@@ -2121,6 +2289,66 @@ def _write_eval_logger(
         _persist_eval_logger(logger_kwargs)
     except Exception as e:
         logger.error(f"Failed to write composite eval logger: {e}")
+        if strict:
+            raise
+
+
+def _legacy_eval_span_project_id(project_id, custom_eval_config) -> str:
+    """The project a span-id-only eval activity reads its span in.
+
+    A span id is not unique across tenants, so the span read needs a project.
+    A direct caller passes the span's verified project; an activity queued
+    with only the span and config ids (run-evaluation fan-out, or a message
+    queued before ``project_id`` existed) reads in the config's project, the
+    project whose spans the config evaluates."""
+    if project_id:
+        return str(project_id)
+    return str(custom_eval_config.project_id)
+
+
+def _runner_span_project_id(observation_span_id, eval_tags) -> str:
+    """The project ``eval_observation_span_runner`` reads its span in.
+
+    The scheduler (``run_evals_on_spans``) dispatches spans it found in the
+    Postgres span table, whose row names the span's project. When that row
+    cannot be read, the project of the configs the version's eval tags name
+    is used: the version's configs belong to the version's project."""
+    from django.db import DatabaseError
+
+    try:
+        project_id = (
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(id=observation_span_id)
+            .values_list("project_id", flat=True)
+            .first()
+        )
+    except DatabaseError:
+        project_id = None
+    if project_id:
+        return str(project_id)
+    tags = eval_tags
+    if isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except json.JSONDecodeError:
+            tags = []
+    config_ids = [
+        tag.get("custom_eval_config_id")
+        for tag in tags or []
+        if isinstance(tag, dict) and tag.get("custom_eval_config_id")
+    ]
+    config_project = (
+        CustomEvalConfig.objects.filter(id__in=config_ids)
+        .values_list("project_id", flat=True)
+        .first()
+        if config_ids
+        else None
+    )
+    if config_project:
+        return str(config_project)
+    raise ObservationSpan.DoesNotExist(
+        f"No project found for span {observation_span_id}; refusing an unscoped read."
+    )
 
 
 def _redirect_retired_eval_task_activity(eval_task_id) -> bool:
@@ -2164,6 +2392,7 @@ def evaluate_observation_span_observe(
     custom_eval_config_id=None,
     eval_task_id=None,
     feedback_id=None,
+    project_id=None,
 ):
     if _redirect_retired_eval_task_activity(eval_task_id):
         return
@@ -2175,7 +2404,10 @@ def evaluate_observation_span_observe(
         custom_eval_config = CustomEvalConfig.objects.get(id=custom_eval_config_id)
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        observation_span = get_observation_span(
+            observation_span_id,
+            project_id=_legacy_eval_span_project_id(project_id, custom_eval_config),
+        )
     except CustomEvalConfig.DoesNotExist:
         raise ValueError(
             f"CustomEvalConfig with id {custom_eval_config_id} does not exist."
@@ -2185,11 +2417,17 @@ def evaluate_observation_span_observe(
             f"ObservationSpan with id {observation_span_id} does not exist."
         ) from None
 
-    if EvalLogger.objects.filter(
-        observation_span_id=observation_span_id,
-        custom_eval_config_id=custom_eval_config_id,
-        eval_task_id=eval_task_id,
-    ).exists():
+    # Primary: feedback re-evaluation retires the old result just before
+    # calling this; the replica may still show it live.
+    if (
+        EvalLogger.objects.using("default")
+        .filter(
+            observation_span_id=observation_span_id,
+            custom_eval_config_id=custom_eval_config_id,
+            eval_task_id=eval_task_id,
+        )
+        .exists()
+    ):
         # ``EvalLogger.objects`` is BaseModelManager — soft-deleted rows are
         # already excluded, so an explicit ``deleted=False`` would be a
         # tautology.
@@ -2247,46 +2485,21 @@ def evaluate_observation_span_observe(
 
         return True
     except ValueError as e:
-        # Expected validation failure (missing/invalid eval input). Persisted as
-        # a failed span below; WARNING keeps it out of the Sentry issue stream.
+        # Expected validation failure (missing/invalid eval input). WARNING
+        # keeps it out of the Sentry issue stream.
         logger.warning(
             f"Error during evaluation in evaluate_observation_span_observe: {e}"
         )
-        if eval_task_id:
-            try:
-                with transaction.atomic():
-                    eval_task = EvalTask.objects.select_for_update().get(
-                        id=eval_task_id
-                    )
-                    failed_spans = (
-                        eval_task.failed_spans if eval_task.failed_spans else []
-                    )
-
-                    failed_spans.append(
-                        {
-                            "observation_span_id": observation_span_id,
-                            "custom_eval_config_id": custom_eval_config_id,
-                            "error": str(e),
-                        }
-                    )
-
-                    eval_task.failed_spans = failed_spans
-                    eval_task.save(update_fields=["failed_spans", "updated_at"])
-            except EvalTask.DoesNotExist:
-                # Expected race: the EvalTask was deleted before this async task
-                # ran. Nothing to update; downgrade to warning.
-                logger.warning(f"EvalTask with id {eval_task_id} does not exist.")
-            except Exception as e:
-                logger.error(
-                    f"Error during updating failed spans in exception handling evaluate_observation_span_observe: {e}"
-                )
         _create_error_eval_logger(observation_span, custom_eval_config, eval_task_id, e)
 
         return False
     except Exception as e:
+        # Same gap as evaluate_observation_span (#2334): the sibling
+        # ValueError branch above records a failed-eval row, this one didn't.
         logger.exception(
             f"Exception during evaluation in evaluate_observation_span_observe: {e}"
         )
+        _create_error_eval_logger(observation_span, custom_eval_config, eval_task_id, e)
         return False
 
 
@@ -2298,7 +2511,12 @@ def evaluate_observation_span_observe(
     time_limit=3600,
     queue="tasks_s",
 )
+# Primary for the whole run: the scheduler (run_evals_on_spans) finds the span
+# on the primary and dispatches it at once, so the span, its eval configs and
+# the rows this run writes may not be on the replica yet.
+@primary_required
 def eval_observation_span_runner(observation_span_id, eval_tags):
+    observation_span = None
     try:
         # Goes via CH 25.3 when EVAL_SPAN_READ_SOURCE=clickhouse (CH 25.3
         # span point-read replaces the heavy JSONB select on tracer_observation_span);
@@ -2306,7 +2524,10 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         # in both modes — downstream `except` blocks unchanged.
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
-        observation_span = get_observation_span(observation_span_id)
+        observation_span = get_observation_span(
+            observation_span_id,
+            project_id=_runner_span_project_id(observation_span_id, eval_tags),
+        )
         if not observation_span or not eval_tags:
             return
 
@@ -2330,7 +2551,9 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
             ):
                 try:
                     evaluate_observation_span(
-                        observation_span.id, custom_eval_config_id
+                        observation_span.id,
+                        custom_eval_config_id,
+                        project_id=observation_span.project_id,
                     )
                 except Exception as e:
                     custom_eval_config = CustomEvalConfig.objects.get(
@@ -2358,6 +2581,10 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
     except Exception as e:
         traceback.print_exc()
         logger.error(f"Error during evaluation in eval_observation_span_runner: {e}")
+        if observation_span is None:
+            # The span did not load, so there is nothing to mark failed. Raise
+            # the load error so the activity retries it.
+            raise
         observation_span.eval_status = StatusType.FAILED.value
         observation_span.save()
 
@@ -3800,6 +4027,7 @@ def _execute_evaluation_for_trace(
         "reference_id": str(trace.id),
         "is_futureagi_eval": futureagi_eval,
         "custom_eval_config_id": str(custom_eval_config.id),
+        "project_id": str(trace.project_id),
         "mappings": run_params,
         "required_keys": list(run_params.keys()) if run_params else [],
         "trace_id": str(trace.id),
@@ -4058,6 +4286,7 @@ def _execute_evaluation_for_session(
         "reference_id": str(trace_session.id),
         "is_futureagi_eval": futureagi_eval,
         "custom_eval_config_id": str(custom_eval_config.id),
+        "project_id": str(trace_session.project_id),
         "mappings": run_params,
         "required_keys": list(run_params.keys()) if run_params else [],
         "session_id": str(trace_session.id),

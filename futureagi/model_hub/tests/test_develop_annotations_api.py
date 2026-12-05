@@ -13,6 +13,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from rest_framework import status
+
+# TestAnnotationSummaryView tests don't mock the EE entitlement, so they get
+# 403 in non-EE test environments. See PLAN.md. The legacy ``Annotations``
+# model is still exposed through generated frontend contracts, so these tests
+# lock its supported fallback behavior while unified ``Score`` remains the
+# canonical annotation store.
+from rest_framework.test import APIClient
+
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
 from model_hub.models import AIModel, AnnotationTask
@@ -24,14 +33,6 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from rest_framework import status
-
-# TestAnnotationSummaryView tests don't mock the EE entitlement, so they get
-# 403 in non-EE test environments. See PLAN.md. The legacy ``Annotations``
-# model is still exposed through generated frontend contracts, so these tests
-# lock its supported fallback behavior while unified ``Score`` remains the
-# canonical annotation store.
-from rest_framework.test import APIClient
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -849,6 +850,11 @@ class TestAnnotationsViewSetActions:
         self, auth_client, annotation, row, column
     ):
         """Falsy-but-valid annotation values should survive request validation."""
+        label = annotation.labels.get()
+        column.source_id = f"{annotation.id}-sourceid-{label.id}"
+        column.source = SourceChoices.ANNOTATION_LABEL.value
+        column.save()
+        annotation.columns.add(column)
         payload = {
             "label_values": [
                 {
@@ -866,6 +872,10 @@ class TestAnnotationsViewSetActions:
         )
 
         assert response.status_code == status.HTTP_200_OK
+        assert (
+            Cell.objects.get(row=row, column=column, dataset=annotation.dataset).value
+            == "0"
+        )
 
     def test_update_cells_missing_data(self, auth_client, annotation):
         """Test update_cells with missing label_values and response_field_values."""
@@ -1183,12 +1193,13 @@ class TestUserViewSet:
             str(user_id) for user_id in view.get_queryset().values_list("id", flat=True)
         }
 
-    def test_workspace_only_requester_without_org_membership_passes_gate(
+    def test_workspace_only_requester_without_org_membership_is_refused(
         self, organization, workspace
     ):
-        """A workspace member with no OrganizationMembership can still list
-        annotators — the access gate accepts workspace-based access, matching the
-        member-listing it guards (TH-6156)."""
+        """A workspace row with no OrganizationMembership row does not grant
+        access to the member list; only an active org membership does."""
+        from rest_framework.exceptions import NotFound
+
         from accounts.models.workspace import WorkspaceMembership
         from model_hub.views.develop_annotations import UserViewSet
         from tfc.constants.levels import Level
@@ -1200,7 +1211,7 @@ class TestUserViewSet:
             name="WS Only Requester",
             organization=None,
         )
-        # Deliberate drift: workspace access but NO OrganizationMembership row.
+        # Workspace access but NO OrganizationMembership row.
         WorkspaceMembership.no_workspace_objects.create(
             user=requester,
             workspace=workspace,
@@ -1218,11 +1229,8 @@ class TestUserViewSet:
             user=requester,
         )
 
-        # Must not raise NotFound, and the requester is a selectable annotator.
-        ids = {
-            str(user_id) for user_id in view.get_queryset().values_list("id", flat=True)
-        }
-        assert str(requester.id) in ids
+        with pytest.raises(NotFound):
+            list(view.get_queryset())
 
     def test_requesting_user_always_included_as_annotator(
         self, organization, workspace
@@ -1317,10 +1325,11 @@ class TestUserViewSet:
         """A deliberately removed org member (inactive OrganizationMembership) is
         rejected even if a stale active WorkspaceMembership lingers — the gate
         fails closed and never lets workspace drift resurrect access (TH-6156)."""
+        from rest_framework.exceptions import NotFound
+
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import WorkspaceMembership
         from model_hub.views.develop_annotations import UserViewSet
-        from rest_framework.exceptions import NotFound
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
@@ -1362,9 +1371,10 @@ class TestUserViewSet:
         """A workspace-only requester whose only membership is in a soft-deleted
         (or deactivated) workspace is rejected — a dead workspace's stale
         membership must not authorize (TH-6156)."""
+        from rest_framework.exceptions import NotFound
+
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from model_hub.views.develop_annotations import UserViewSet
-        from rest_framework.exceptions import NotFound
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
@@ -1402,19 +1412,21 @@ class TestUserViewSet:
         with pytest.raises(NotFound):
             list(view.get_queryset())
 
-    def test_workspace_only_requester_scoped_to_own_workspace_members(
+    def test_workspace_only_requester_with_other_active_org_is_refused(
         self, organization, workspace, user
     ):
-        """A workspace-only (drift) requester whose active workspace is a
-        different org is scoped to the members of the workspace(s) they belong to
-        — never the full org member list (TH-6156)."""
+        """A workspace-only requester (no org row) whose active workspace is in
+        a different org is refused; neither workspace peers nor org members are
+        listed."""
+        from rest_framework.exceptions import NotFound
+
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import WorkspaceMembership
         from model_hub.views.develop_annotations import UserViewSet
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
-        # Drift requester: workspace access in `workspace`, no org membership.
+        # Requester: workspace access in `workspace`, no org membership.
         requester = User.objects.create_user(
             email="drift-scoped-requester@example.com",
             password="testpassword123",
@@ -1428,7 +1440,7 @@ class TestUserViewSet:
             level=Level.WORKSPACE_MEMBER,
             is_active=True,
         )
-        # A peer sharing the same workspace — should be visible.
+        # A peer sharing the same workspace.
         ws_peer = User.objects.create_user(
             email="ws-peer@example.com",
             password="testpassword123",
@@ -1442,8 +1454,7 @@ class TestUserViewSet:
             level=Level.WORKSPACE_MEMBER,
             is_active=True,
         )
-        # An org member NOT in `workspace` — must NOT leak to a workspace-only
-        # requester.
+        # An org member NOT in `workspace`.
         org_only = User.objects.create_user(
             email="org-only-member@example.com",
             password="testpassword123",
@@ -1458,8 +1469,7 @@ class TestUserViewSet:
             is_active=True,
         )
 
-        # Active context is a *different* org, so the org-wide fallback branch is
-        # the one under test.
+        # Active context is a *different* org.
         other_org = Organization.objects.create(name="Other Active Org 2")
         other_ws = Workspace.objects.create(
             name="Other Active WS 2",
@@ -1477,13 +1487,175 @@ class TestUserViewSet:
             user=requester,
         )
 
+        with pytest.raises(NotFound):
+            list(view.get_queryset())
+
+    @staticmethod
+    def _workspace_member(
+        organization, workspace, /, *, email_prefix, org_row="active", **user_fields
+    ):
+        """A user with an active workspace row and the given org-row state.
+
+        ``org_row`` is one of ``active``, ``inactive``, ``soft_deleted`` (an
+        inactive row that was then soft-deleted), ``soft_deleted_active_flag``
+        or ``none``.
+        """
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        user_fields.setdefault("organization", None)
+        member = User.objects.create_user(
+            email=f"{email_prefix}-{uuid.uuid4().hex[:8]}@example.com",
+            password="testpassword123",
+            name=email_prefix,
+            **user_fields,
+        )
+        org_membership = None
+        if org_row != "none":
+            org_membership = OrganizationMembership.no_workspace_objects.create(
+                user=member,
+                organization=organization,
+                role=OrganizationRoles.MEMBER,
+                level=Level.MEMBER,
+                is_active=org_row in ("active", "soft_deleted_active_flag"),
+            )
+            if org_row.startswith("soft_deleted"):
+                org_membership.deleted = True
+                org_membership.save(update_fields=["deleted"])
+        linked_membership = org_membership if org_row == "active" else None
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+            organization_membership=linked_membership,
+        )
+        return member
+
+    @pytest.mark.parametrize(
+        "org_row", ["inactive", "soft_deleted", "soft_deleted_active_flag"]
+    )
+    def test_workspace_row_without_active_org_membership_lists_nothing(
+        self, organization, workspace, org_row
+    ):
+        """An active workspace row does not let a user whose org membership is
+        inactive or soft-deleted list the organization's members."""
+        peer = self._workspace_member(
+            organization, workspace, email_prefix="listed-peer"
+        )
+        requester = self._workspace_member(
+            organization, workspace, email_prefix="stale-requester", org_row=org_row
+        )
+        client = APIClient()
+        client.force_authenticate(user=requester)
+
+        response = client.get(f"/model-hub/organizations/{organization.id}/users/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        body = response.content.decode()
+        assert peer.email not in body
+        assert peer.name not in body
+
+    def test_legacy_fk_user_without_org_row_is_refused(self, organization, workspace):
+        """A legacy account (``user.organization`` set, no org-membership row)
+        with an active workspace row is refused, as by
+        ``User.can_access_organization``."""
+        from tfc.constants.roles import OrganizationRoles
+
+        peer = self._workspace_member(
+            organization, workspace, email_prefix="legacy-listed-peer"
+        )
+        requester = self._workspace_member(
+            organization,
+            workspace,
+            email_prefix="legacy-requester",
+            org_row="none",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        client = APIClient()
+        client.force_authenticate(user=requester)
+
+        response = client.get(f"/model-hub/organizations/{organization.id}/users/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert peer.email not in response.content.decode()
+
+    def test_active_member_with_workspace_row_lists_members(
+        self, organization, workspace
+    ):
+        peer = self._workspace_member(
+            organization, workspace, email_prefix="active-listed-peer"
+        )
+        requester = self._workspace_member(
+            organization, workspace, email_prefix="active-requester"
+        )
+        client = APIClient()
+        client.force_authenticate(user=requester)
+
+        response = client.get(f"/model-hub/organizations/{organization.id}/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        emails = {row["email"] for row in response.json()["results"]}
+        assert {peer.email, requester.email} <= emails
+
+    def test_workspace_picker_lists_only_active_org_members(
+        self, organization, workspace, user
+    ):
+        """The workspace member list offers only people queue create and
+        update accept: workspace members with an active membership of this
+        organization."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from model_hub.views.develop_annotations import UserViewSet
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        active = self._workspace_member(
+            organization, workspace, email_prefix="picker-active"
+        )
+        excluded = [
+            self._workspace_member(
+                organization,
+                workspace,
+                email_prefix=f"picker-{org_row}",
+                org_row=org_row,
+            )
+            for org_row in ("inactive", "soft_deleted", "none")
+        ]
+        # Inactive here but active in a second organization.
+        active_elsewhere = self._workspace_member(
+            organization,
+            workspace,
+            email_prefix="picker-active-elsewhere",
+            org_row="inactive",
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=active_elsewhere,
+            organization=Organization.objects.create(name="Picker Second Org"),
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        excluded.append(active_elsewhere)
+
+        view = UserViewSet()
+        view.kwargs = {"organization_id": str(organization.id)}
+        view.request = SimpleNamespace(
+            query_params={},
+            workspace=workspace,
+            organization=organization,
+            user=user,
+        )
+
         ids = {
             str(user_id) for user_id in view.get_queryset().values_list("id", flat=True)
         }
-        assert str(requester.id) in ids
-        assert str(ws_peer.id) in ids
-        # The org-wide member list must NOT leak to a workspace-scoped requester.
-        assert str(org_only.id) not in ids
+        assert str(active.id) in ids
+        assert str(user.id) in ids
+        assert not ids & {str(member.id) for member in excluded}
 
 
 # ==================== AnnotationSummaryView Tests ====================
