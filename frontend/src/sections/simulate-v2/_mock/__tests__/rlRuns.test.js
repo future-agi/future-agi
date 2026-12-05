@@ -39,6 +39,7 @@ import {
   testRunPatch,
   testingOf,
   TEST_RUN_MS,
+  notScoredHotspotOf,
 } from "../rlRuns";
 import {
   canLockSplit,
@@ -1008,5 +1009,19 @@ describe("earlier locks keep their scores", () => {
     const live = lock.runs.find((r) => r.id === "ckpt-12");
     expect(live.status).toBe("Cancelled");
     expect(lock.runs.filter((r) => r.status === "Running")).toEqual([]);
+  });
+});
+
+describe("one task causes most Not scored", () => {
+  it("flags the run whose grader kept failing on one task, and only that run", () => {
+    const runs = runsOf(env, state, LATER);
+    const flagged = runs.filter((r) => notScoredHotspotOf(r));
+    expect(flagged.map((r) => r.id)).toEqual(["ckpt-10"]);
+    const h = notScoredHotspotOf(flagged[0]);
+    expect(h.title).toBe("Scenario 2");
+    expect(h.notScored / h.of).toBeGreaterThanOrEqual(0.25);
+  });
+  it("says nothing when Not scored is rare", () => {
+    expect(notScoredHotspotOf({ perScenario: [], notScored: 0 })).toBe(null);
   });
 });

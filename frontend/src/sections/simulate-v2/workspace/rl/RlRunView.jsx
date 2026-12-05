@@ -30,6 +30,7 @@ import {
   deltaPts,
   logInputsOf,
   comparableRunsOf,
+  notScoredHotspotOf,
   passRulesOf,
   previousRunOf,
   rewardTextOf,
@@ -371,6 +372,7 @@ export default function RlRunView({
     () => passRulesOf(env, envState, run, prev),
     [env, envState, run, prev],
   );
+  const hotspot = notScoredHotspotOf(run);
   const shortcut = run.untagged
     ? false
     : !!testResultsOf(env, envState, runs).find((t) => t.run.id === run.id)
@@ -479,14 +481,45 @@ export default function RlRunView({
         </Stack>
       )}
 
+      {hotspot && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.5,
+            minHeight: 40,
+          }}
+        >
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{ color: "status.warning.fg", flexShrink: 0 }}
+          />
+          <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+            {`${hotspot.notScored} of ${hotspot.of} Not scored came from one task, "${hotspot.title}${variantOfScenarioId(hotspot.id) ? ` · ${variantOfScenarioId(hotspot.id)}` : ""}". Its grader or scenario needs a look, not the model. `}
+            <TextLink
+              onClick={() => openAttempts("unscored")}
+              sx={{ typography: "s2" }}
+            >
+              Open Not scored attempts.
+            </TextLink>
+          </Typography>
+        </Stack>
+      )}
+
       <MetricStrip
+        dense
         items={[
           {
             label: "Pass rate",
             value: pctText(run.passRate),
-            hint: prev
-              ? `${run.passed}/${run.scored} scored · vs ${prev.name}`
-              : `${run.passed}/${run.scored} scored`,
+            tooltip: prev
+              ? `${run.passed} of ${run.scored} scored attempts passed · change vs ${prev.name}`
+              : `${run.passed} of ${run.scored} scored attempts passed`,
             change: ptsText(delta) || null,
             trend: delta > 0 ? "better" : delta < 0 ? "worse" : "flat",
           },

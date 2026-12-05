@@ -9,6 +9,7 @@ import {
   varyPatch,
   varyTextOf,
 } from "../../_mock/rlRuns";
+import { currentAgentVersion } from "../../_mock/versions";
 import { KvRows, TextLink } from "./RlParts";
 import { pctText } from "./rlFormat";
 
@@ -19,8 +20,18 @@ const OUTLINE = { color: "text.primary", borderColor: "divider" };
   (what the first trained version has to beat) and whether grades vary
   (a task that always passes or always fails teaches nothing).
 */
-export default function RlCheckStep({ env, envState, patch, onReviewSplit }) {
+export default function RlCheckStep({
+  env,
+  envState,
+  patch,
+  onReviewSplit,
+  onConnectAgent,
+}) {
   const base = baselineOf(envState);
+  /* Both checks play the environment's own agent. With none connected (the
+     agent runs on the trainer's side), say why instead of a blank line. */
+  const noAgent = !currentAgentVersion(envState);
+  const NO_AGENT = "Needs an agent connected here · yours runs on your side";
   const vary = varyDoneOf(envState)
     ? varyTextOf(varyCheckOf(env, envState))
     : null;
@@ -40,18 +51,24 @@ export default function RlCheckStep({ env, envState, patch, onReviewSplit }) {
               >
                 {base
                   ? `${pctText(base.rate)} · ${base.passed}/${base.total} passed`
-                  : "Not run yet"}
+                  : noAgent
+                    ? NO_AGENT
+                    : "Not run yet"}
               </Typography>
             ),
-            action: patch && (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => patch(baselinePatch(env, envState))}
-                sx={OUTLINE}
-              >
-                Run test split now
-              </Button>
+            action: noAgent ? (
+              <TextLink onClick={onConnectAgent}>Connect agent</TextLink>
+            ) : (
+              patch && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => patch(baselinePatch(env, envState))}
+                  sx={OUTLINE}
+                >
+                  Run test split now
+                </Button>
+              )
             ),
           },
           {
@@ -80,7 +97,7 @@ export default function RlCheckStep({ env, envState, patch, onReviewSplit }) {
               </>
             ) : (
               <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-                3 tasks, 3 tries each
+                {noAgent ? NO_AGENT : "3 tasks, 3 tries each"}
               </Typography>
             ),
             action: (
@@ -88,7 +105,7 @@ export default function RlCheckStep({ env, envState, patch, onReviewSplit }) {
                 {vary?.warning && (
                   <TextLink onClick={onReviewSplit}>Review split</TextLink>
                 )}
-                {patch && (
+                {patch && !noAgent && (
                   <Button
                     size="small"
                     variant="outlined"
@@ -112,4 +129,5 @@ RlCheckStep.propTypes = {
   /* Null for a read-only viewer: no checks. */
   patch: PropTypes.func,
   onReviewSplit: PropTypes.func.isRequired,
+  onConnectAgent: PropTypes.func,
 };

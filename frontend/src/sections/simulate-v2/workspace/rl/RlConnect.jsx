@@ -36,8 +36,9 @@ import { driveFitOf, firstWayOf, rlWaysOf } from "../../_mock/rlWays";
 import { RlRefusal } from "../RlAccessParts";
 import { RlStepSheet } from "./RlBrowserParts";
 import { RlNewKeyDialog, RlSendToEngineerDialog } from "./RlKeyDialogs";
-import { CopyButton, KvRows, TextLink } from "./RlParts";
-import { plural } from "./rlFormat";
+import { CopyButton, Gate, KvRows, TextLink } from "./RlParts";
+import { permReasonsOf, plural } from "./rlFormat";
+import { useRoleGates } from "../../_mock/previewRole";
 
 const OUTLINE = {
   color: "text.primary",
@@ -60,6 +61,7 @@ export default function RlConnect({
   onKeyCreated,
 }) {
   const ways = rlWaysOf(env, envState);
+  const perm = permReasonsOf(useRoleGates());
   const [picked, setPicked] = useState(null);
   const drive = ways.find((w) => w.id === picked && w.enabled)
     ? picked
@@ -155,21 +157,24 @@ export default function RlConnect({
             </Box>
           )}
           {live && patch && (
-            <TextLink
-              onClick={() => {
-                patch(revokeKeyPatch(envState, key.id));
-                setChecked(null);
-                setRevealed(null);
-              }}
-              sx={{
-                ml: 1.5,
-                typography: "s3",
-                fontWeight: 400,
-                color: "text.tertiary",
-              }}
-            >
-              Revoke
-            </TextLink>
+            <Gate reason={perm.revoke}>
+              <TextLink
+                disabled={!!perm.revoke}
+                onClick={() => {
+                  patch(revokeKeyPatch(envState, key.id));
+                  setChecked(null);
+                  setRevealed(null);
+                }}
+                sx={{
+                  ml: 1.5,
+                  typography: "s3",
+                  fontWeight: 400,
+                  color: perm.revoke ? "text.disabled" : "text.tertiary",
+                }}
+              >
+                Revoke
+              </TextLink>
+            </Gate>
           )}
         </Typography>
         {checked && (
@@ -205,17 +210,20 @@ export default function RlConnect({
         </Button>
       ) : (
         patch && (
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={createKey}
-            startIcon={
-              <Iconify icon="solar:key-minimalistic-linear" width={14} />
-            }
-          >
-            Create key
-          </Button>
+          <Gate reason={perm.key}>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={!!perm.key}
+              onClick={createKey}
+              startIcon={
+                <Iconify icon="solar:key-minimalistic-linear" width={14} />
+              }
+            >
+              Create key
+            </Button>
+          </Gate>
         )
       )}
     </Stack>
@@ -355,7 +363,7 @@ export default function RlConnect({
                   <>
                     {`≈ ${cost.credits.toLocaleString()} credits per run`}
                     <Box component="span" sx={{ color: "text.tertiary" }}>
-                      {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each}`}
+                      {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each} · cancelled attempts are free`}
                     </Box>
                   </>
                 ),
@@ -383,6 +391,16 @@ export default function RlConnect({
                         · Isolated
                       </Box>
                     </Tooltip>
+                    <Box
+                      component="span"
+                      sx={{
+                        display: "block",
+                        typography: "s3",
+                        color: "text.tertiary",
+                      }}
+                    >
+                      {`Each session: starts within ${RL_SCALE.startMin} min · ends after ${RL_SCALE.idleMin} idle min or ${RL_SCALE.maxHours} h · ${RL_SCALE.requestMb} MB per request`}
+                    </Box>
                   </>
                 ),
               },

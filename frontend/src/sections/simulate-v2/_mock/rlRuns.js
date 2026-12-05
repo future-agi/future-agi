@@ -163,6 +163,8 @@ const RUN_SPECS = [
     end: 0.4,
     at: 5,
     perScenario: 20,
+    /* One task's grader kept failing in this run: most of its Not scored. */
+    flaky: 0.8,
   },
   {
     key: "ckpt-11",
@@ -311,9 +313,13 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
       ),
     );
     const u = rand();
+    const flaky = spec.flaky && scenarioId === train[2 % train.length];
     let attemptStatus;
     let reward;
-    if (u < 0.035) {
+    if (flaky && u >= 0.035 && u < 0.06 + spec.flaky) {
+      attemptStatus = "Grading error";
+      reward = null;
+    } else if (u < 0.035) {
       attemptStatus = "Cancelled";
       reward = null;
     } else if (u < 0.06) {
@@ -578,7 +584,8 @@ const withRuleText = (replay, attempt) => {
  */
 export const replayOf = (env, run, attempt) => {
   /* A browser environment replays page or screen steps, not a chat. */
-  if (isBrowserRlEnv(env)) return withRuleText(browserReplayOf(env, run, attempt), attempt);
+  if (isBrowserRlEnv(env))
+    return withRuleText(browserReplayOf(env, run, attempt), attempt);
   const rand = rngOf(`${env?.id}:${run.id}:r:${attempt.id}`);
   const tools = toolsOf(env);
   const failed = attempt.reward === 0;
@@ -776,7 +783,13 @@ export const isHttpsAddress = (text) => {
  * agent loop, for this and the earlier checkpoint that has no score yet, so
  * the two are compared fairly. No address, no model run.
  */
-export const testRunPatch = (env, envState, run, now = Date.now(), opts = {}) => {
+export const testRunPatch = (
+  env,
+  envState,
+  run,
+  now = Date.now(),
+  opts = {},
+) => {
   if (!canScoreOnTest(run)) return null;
   const targets = [run];
   const address = String(opts.address || "").trim();
@@ -928,15 +941,11 @@ export const varyTextOf = (check) => {
   const parts = [];
   if (fails)
     parts.push(
-      fails === 1
-        ? "1 task always fails"
-        : `${fails} tasks always fail`,
+      fails === 1 ? "1 task always fails" : `${fails} tasks always fail`,
     );
   if (passes)
     parts.push(
-      passes === 1
-        ? "1 task always passes"
-        : `${passes} tasks always pass`,
+      passes === 1 ? "1 task always passes" : `${passes} tasks always pass`,
     );
   const n = fails + passes;
   return {
@@ -963,8 +972,7 @@ export const varyDoneOf = (envState) => {
  * The smallest change in test score the split can tell apart: one test
  * scenario is 100/total points, and never less than 5 points.
  */
-export const closeCallPts = (total) =>
-  Math.max(5, total > 0 ? 100 / total : 0);
+export const closeCallPts = (total) => Math.max(5, total > 0 ? 100 / total : 0);
 
 /** Is this change smaller than the test split can tell apart? A change of
     nothing is "No change", not a close call. */
@@ -999,7 +1007,8 @@ export const testResultsOf = (env, envState, runs, now = Date.now()) => {
         )
         .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0] ||
       null;
-    const prev = prevRun || (base ? { name: STARTING_POINT, baseline: true } : null);
+    const prev =
+      prevRun || (base ? { name: STARTING_POINT, baseline: true } : null);
     const prevResult = prevRun ? tests[prevRun.id] : base;
     const delta =
       result && prevResult ? deltaPts(result.rate, prevResult.rate) : null;
@@ -1243,4 +1252,19 @@ export const passRulesOf = (env, envState, run, prev = null) => {
       return { ...r, rate, prevRate, delta: deltaPts(rate, prevRate) };
     })
     .sort((a, b) => (a.rate ?? 2) - (b.rate ?? 2));
+};
+
+/**
+ * Health check: one task causes most of a run's Not scored attempts (a
+ * grader or scenario problem, not the model). Null when Not scored is spread
+ * out or rare. { id, title, notScored, of }.
+ */
+export const notScoredHotspotOf = (run) => {
+  const rows = run?.perScenario || [];
+  if (rows.length < 4 || (run.notScored || 0) < 5) return null;
+  const top = rows
+    .map((r) => ({ ...r, ns: r.total - r.scored }))
+    .sort((a, b) => b.ns - a.ns)[0];
+  if (!top || top.ns < 5 || top.ns / run.notScored < 0.25) return null;
+  return { id: top.id, title: top.title, notScored: top.ns, of: run.notScored };
 };

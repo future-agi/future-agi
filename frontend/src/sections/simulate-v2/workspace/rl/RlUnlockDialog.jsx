@@ -14,7 +14,7 @@ export default function RlUnlockDialog({ envState, patch, version, onClose }) {
       title={`Unlock ${version}?`}
       content={
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {`Training runs on ${version} stop; its scores stay. Each scenario keeps its split.`}
+          {`Training runs on ${version} stop, and attempts still running end Not scored. Scores stay; each scenario keeps its split.`}
         </Typography>
       }
       action={

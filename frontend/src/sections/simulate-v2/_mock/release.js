@@ -346,7 +346,15 @@ export const activeKeyOf = (envState) => (envState?.rlKeys || [])[0] || null;
 /* ── at scale (T46; rl.md "What the environment must expose") ─────────────── */
 
 /** Live attempts at once per organisation (RL_MAX_LIVE_SANDBOXES), and what an attempt costs. */
-export const RL_SCALE = { limit: 20, creditsPerSession: 12 };
+export const RL_SCALE = {
+  limit: 20,
+  creditsPerSession: 12,
+  /* Per session: time to start, idle time, longest session, request size. */
+  startMin: 15,
+  idleMin: 15,
+  maxHours: 4,
+  requestMb: 2,
+};
 
 /** The isolation check (rl.md RL-2): sessions changing one record never share a world. */
 export const RL_ISOLATION =

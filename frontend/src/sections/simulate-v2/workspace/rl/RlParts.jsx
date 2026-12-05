@@ -396,3 +396,16 @@ FoldableChartCard.propTypes = {
   title: PropTypes.node.isRequired,
   children: PropTypes.node,
 };
+
+/* An action this role can't take: shown, disabled, with the reason on hover. */
+export function Gate({ reason, children }) {
+  if (!reason) return children;
+  return (
+    <Tooltip arrow title={reason}>
+      <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+        {children}
+      </Box>
+    </Tooltip>
+  );
+}
+Gate.propTypes = { reason: PropTypes.string, children: PropTypes.node };

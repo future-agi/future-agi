@@ -66,3 +66,18 @@ export const flashSx = (theme) => ({
   },
   animation: "rl-row-flash 2.4s ease-out 1",
 });
+
+/* Who may change RL setup: members lock and make keys; admins unlock and revoke. */
+export const RL_PERM = {
+  lock: "You don't have permission to lock a release · ask a workspace admin for Member access",
+  unlock: "Only a workspace admin can unlock",
+  key: "You don't have permission to create a key · ask a workspace admin for Member access",
+  revoke: "Only a workspace admin can revoke a key",
+};
+/** The reason each RL action is off for this role, or "" when allowed. */
+export const permReasonsOf = (gates) => ({
+  lock: gates.canEdit ? "" : RL_PERM.lock,
+  unlock: gates.isAdmin ? "" : RL_PERM.unlock,
+  key: gates.canEdit ? "" : RL_PERM.key,
+  revoke: gates.isAdmin ? "" : RL_PERM.revoke,
+});

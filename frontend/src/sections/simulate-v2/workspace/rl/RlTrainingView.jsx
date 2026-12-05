@@ -21,6 +21,7 @@ import {
   splitOf,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
+import { currentAgentVersion } from "../../_mock/versions";
 import { fairExamOf } from "../../_mock/fairExam";
 import { benchGraderOf } from "../../_mock/rlBenchmark";
 import {
@@ -55,8 +56,9 @@ import RlSplitDrawer from "./RlSplitDrawer";
 import RlTryStep from "./RlTryStep";
 import RlUnlockDialog from "./RlUnlockDialog";
 import useRlRuns from "./useRlRuns";
-import { TextLink } from "./RlParts";
-import { dateText, earlierLocksText, pctText } from "./rlFormat";
+import { Gate, TextLink } from "./RlParts";
+import { dateText, earlierLocksText, pctText, permReasonsOf } from "./rlFormat";
+import { useRoleGates } from "../../_mock/previewRole";
 
 const OUTLINE = {
   color: "text.primary",
@@ -153,6 +155,7 @@ Step.propTypes = {
 export default function RlTrainingView({ env, envState, patch, onGo }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const gates = useRoleGates();
   const locked = envState?.lockedRelease || null;
   const key = activeKeyOf(envState);
   const keyLive = !!key && !key.revokedAt;
@@ -478,6 +481,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const tests = testResultsOf(env, envState, runs, now);
   const running = runs.filter((r) => r.status === "Running").length;
   const bench = benchGraderOf(env);
+  const perm = permReasonsOf(gates);
   const credits = runs.reduce((n, r) => n + r.credits, 0);
 
   return (
@@ -610,9 +614,14 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               action={
                 locked
                   ? patch && (
-                      <TextLink onClick={() => setConfirm("unlock")}>
-                        Unlock
-                      </TextLink>
+                      <Gate reason={perm.unlock}>
+                        <TextLink
+                          disabled={!!perm.unlock}
+                          onClick={() => setConfirm("unlock")}
+                        >
+                          Unlock
+                        </TextLink>
+                      </Gate>
                     )
                   : null
               }
@@ -640,13 +649,13 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                     Review split
                   </TextLink>
                   {patch && (
-                    <Tooltip arrow title={lockHint}>
+                    <Tooltip arrow title={perm.lock || lockHint}>
                       <span>
                         <Button
                           size="small"
                           variant="contained"
                           color="primary"
-                          disabled={!canLock}
+                          disabled={!canLock || !!perm.lock}
                           onClick={() => {
                             setSetupOpen(true);
                             setConfirm("lock");
@@ -680,7 +689,9 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                       ]
                         .filter(Boolean)
                         .join(" · ")
-                    : "Starting score and grade check · optional"
+                    : currentAgentVersion(envState)
+                      ? "Starting score and grade check · optional"
+                      : "Needs an agent connected here · optional"
               }
               stateColor={vary?.warning ? "status.warning.fg" : undefined}
             >
@@ -690,6 +701,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                   envState={envState}
                   patch={patch}
                   onReviewSplit={openSplit}
+                  onConnectAgent={() => onGo("overview")}
                 />
               )}
             </Step>

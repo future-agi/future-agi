@@ -51,10 +51,11 @@ import { RlStepSheet } from "./RlBrowserParts";
 import RlExamDialog from "./RlExamDialog";
 import RlLockDialog from "./RlLockDialog";
 import RlUnlockDialog from "./RlUnlockDialog";
-import { CopyButton, KvRows, TextLink } from "./RlParts";
+import { CopyButton, Gate, KvRows, TextLink } from "./RlParts";
 import RlRunsTable from "./RlRunsTable";
 import RlTestTable from "./RlTestTable";
-import { dateText, earlierLocksText, plural } from "./rlFormat";
+import { dateText, earlierLocksText, permReasonsOf, plural } from "./rlFormat";
+import { useRoleGates } from "../../_mock/previewRole";
 
 const OUTLINE = {
   color: "text.primary",
@@ -79,6 +80,7 @@ export default function RlAfterLock({
   onGo,
   lockControls = true,
 }) {
+  const perm = permReasonsOf(useRoleGates());
   const locked = envState.lockedRelease;
   const shown = (label) => envLabelOf(env, envState, label);
   const version = shown(locked.version);
@@ -311,21 +313,26 @@ export default function RlAfterLock({
                       </Box>
                     )}
                     {key && !key.revokedAt && patch && (
-                      <TextLink
-                        onClick={() => {
-                          patch(revokeKeyPatch(envState, key.id));
-                          setChecked(null);
-                        }}
-                        sx={{
-                          ml: 1.5,
-                          typography: "s3",
-                          fontWeight: 400,
-                          fontFamily: "inherit",
-                          color: "text.tertiary",
-                        }}
-                      >
-                        Revoke
-                      </TextLink>
+                      <Gate reason={perm.revoke}>
+                        <TextLink
+                          disabled={!!perm.revoke}
+                          onClick={() => {
+                            patch(revokeKeyPatch(envState, key.id));
+                            setChecked(null);
+                          }}
+                          sx={{
+                            ml: 1.5,
+                            typography: "s3",
+                            fontWeight: 400,
+                            fontFamily: "inherit",
+                            color: perm.revoke
+                              ? "text.disabled"
+                              : "text.tertiary",
+                          }}
+                        >
+                          Revoke
+                        </TextLink>
+                      </Gate>
                     )}
                   </Typography>
                   {checked && (
@@ -367,17 +374,20 @@ export default function RlAfterLock({
               action: (
                 <Stack direction="row" spacing={1}>
                   {patch && (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => {
-                        patch(rlKeyPatch(envState, "train"));
-                        setChecked(null);
-                      }}
-                      sx={OUTLINE}
-                    >
-                      Create key
-                    </Button>
+                    <Gate reason={perm.key}>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={!!perm.key}
+                        onClick={() => {
+                          patch(rlKeyPatch(envState, "train"));
+                          setChecked(null);
+                        }}
+                        sx={OUTLINE}
+                      >
+                        Create key
+                      </Button>
+                    </Gate>
                   )}
                   <Button
                     size="small"
@@ -397,7 +407,7 @@ export default function RlAfterLock({
                 <>
                   {`≈ ${cost.credits.toLocaleString()} credits per run`}
                   <Box component="span" sx={{ color: "text.tertiary" }}>
-                    {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each}`}
+                    {` · ${cost.tasks} tasks × ${cost.perTask} attempts × ${cost.each} · cancelled attempts are free`}
                   </Box>
                 </>
               ),

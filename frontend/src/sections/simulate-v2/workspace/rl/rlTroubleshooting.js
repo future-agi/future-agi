@@ -29,6 +29,22 @@ export const TROUBLE_ROWS = [
     fix: "It needs an agent hosted from source. Host the agent here, or use the agent way.",
   },
   {
+    problem: "Session ended on its own",
+    fix: "It sat idle 15 min or ran 4 h. Start a new session; that attempt is Not scored.",
+  },
+  {
+    problem: "Request refused as too large",
+    fix: "Requests are capped at 2 MB. Send smaller tool results.",
+  },
+  {
+    problem: "Attempts ended when a key was revoked or the release unlocked",
+    fix: "Running attempts end Not scored and cost nothing. Create a key or lock again.",
+  },
+  {
+    problem: "One task causes most Not scored",
+    fix: "Its grader or scenario is the problem, not your model. Open its attempts, then fix or move the task.",
+  },
+  {
     problem: "Lock is stale",
     fix: "The environment changed since the lock. Lock the new version.",
   },
