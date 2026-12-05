@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { markAuthMethodPending } from "src/auth/last-auth-method";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
@@ -134,6 +135,7 @@ export default function JwtRegisterView() {
 
   const handleSsoLogin = () => {
     persistReturnTo();
+    markAuthMethodPending("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
@@ -364,11 +366,13 @@ export default function JwtRegisterView() {
   };
 
   const onSubmit = handleSubmit(async (data) => {
+    markAuthMethodPending("email");
     (await registerSuccess) ? handleLogin(data) : handleSignup(data);
   });
 
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
+    markAuthMethodPending(provider);
     setProviderWait(provider);
     try {
       const response = await axios.get(

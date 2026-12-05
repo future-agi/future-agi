@@ -29,6 +29,10 @@ import {
 } from "@simplewebauthn/browser";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
+  getLastAuthMethod,
+  markAuthMethodPending,
+} from "src/auth/last-auth-method";
+import {
   Alert,
   Button,
   Ic,
@@ -74,20 +78,7 @@ export default function JwtLoginView() {
   // Google / GitHub picked: the card waits while we hand over to the provider.
   const [providerWait, setProviderWait] = useState(null);
   const passkeyAbandoned = useRef(false);
-  const lastUsed = (() => {
-    try {
-      return localStorage.getItem("fagi.lastAuthMethod");
-    } catch {
-      return null;
-    }
-  })();
-  const rememberMethod = (m) => {
-    try {
-      localStorage.setItem("fagi.lastAuthMethod", m);
-    } catch {
-      /* storage off: no tag next time */
-    }
-  };
+  const lastUsed = getLastAuthMethod();
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
 
@@ -221,6 +212,7 @@ export default function JwtLoginView() {
 
   const onSubmit = handleSubmit(async (data) => {
     persistReturnTo();
+    markAuthMethodPending("email");
     setNotice(null);
     let token;
     try {
@@ -379,7 +371,7 @@ export default function JwtLoginView() {
       setNotice(null);
       setErrorMsg("");
       passkeyAbandoned.current = false;
-      rememberMethod("passkey");
+      markAuthMethodPending("passkey");
       setPasskeyLoading(true);
       // Get authentication options from server
       const optionsRes = await axiosInstance.post(
@@ -433,14 +425,14 @@ export default function JwtLoginView() {
 
   const handleSsoLogin = () => {
     persistReturnTo();
-    rememberMethod("sso");
+    markAuthMethodPending("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
 
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
-    rememberMethod(provider);
+    markAuthMethodPending(provider);
     setProviderWait(provider);
     trackEvent(Events.ssoLoginClicked, {
       [PropertyName.mode]: provider,
