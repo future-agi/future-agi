@@ -2155,12 +2155,35 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   );
 
   const refreshAll = useCallback(
-    ({ includeAggregations = true } = {}) => {
+    ({
+      includeAggregations = true,
+      listOnly = false,
+      inPlace = false,
+    } = {}) => {
       setLatestActive(true);
-      refreshPrimary(false, { includeAggregations });
-      refreshCompare(false, { includeAggregations });
+      // Call-log grids and the project-settings save re-read the loaded rows
+      // in place. No event is sent here, so a header Reload sends its own.
+      if (inPlace || projectSource === PROJECT_SOURCE.SIMULATOR) {
+        refreshPrimary(false, { includeAggregations });
+        refreshCompare(false, { includeAggregations });
+        return false;
+      }
+      trackEvent(Events.pObserveRefreshClicked);
+      // `manual` makes the grids reload a list-only refresh on any page.
+      window.dispatchEvent(
+        new CustomEvent(
+          listOnly ? OBSERVE_LIST_REFRESH_EVENT : "observe-refresh",
+          { detail: listOnly ? { observeId, manual: true } : { observeId } },
+        ),
+      );
+      if (includeAggregations) {
+        queryClient.invalidateQueries({
+          queryKey: ["llm-tracing-graph"],
+        });
+      }
+      return true;
     },
-    [refreshCompare, refreshPrimary],
+    [observeId, projectSource, queryClient, refreshCompare, refreshPrimary],
   );
 
   const columnKey = useMemo(() => {

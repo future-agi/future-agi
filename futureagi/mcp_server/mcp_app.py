@@ -14,6 +14,7 @@ from contextvars import ContextVar
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -80,8 +81,12 @@ class APIKeyExpired(Exception):
     """The key pair matched a key whose ``expires_at`` has passed."""
 
 
+class WorkspaceDenied(Exception):
+    """An unbound key named a workspace it may not use."""
+
+
 def _authenticate_and_set_context(
-    api_key: str, secret_key: str
+    api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
     """Authenticate via API key and set per-request context.
 
@@ -156,12 +161,28 @@ def _authenticate_and_set_context(
         )
         return None
 
-    workspace = (
-        org_api_key.workspace
-        or Workspace.objects.all()
-        .filter(organization=organization, is_default=True, is_active=True)
-        .first()
-    )
+    workspace = org_api_key.workspace
+    if workspace is None and workspace_id:
+        # An unbound key may name its target workspace, as on the REST API. The
+        # workspace must be active, in the key's organization and open to the
+        # acting user; otherwise refuse rather than write elsewhere.
+        try:
+            workspace = (
+                Workspace.objects.all()
+                .filter(id=workspace_id, organization=organization, is_active=True)
+                .first()
+            )
+        except (ValueError, ValidationError):
+            workspace = None
+        if workspace is None or not user.can_access_workspace(workspace):
+            logger.warning("mcp_auth_workspace_denied", org=str(organization))
+            raise WorkspaceDenied
+    if workspace is None:
+        workspace = (
+            Workspace.objects.all()
+            .filter(organization=organization, is_default=True, is_active=True)
+            .first()
+        )
 
     return _bind_context(
         MCPRequestContext(
@@ -630,8 +651,16 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
         try:
             context = await sync_to_async(_authenticate_and_set_context)(
-                api_key, secret_key
+                api_key, secret_key, headers_str.get("x-workspace-id") or None
             )
+        except WorkspaceDenied:
+            response = StarletteResponse(
+                content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
+                status_code=403,
+                headers={"Content-Type": "application/json"},
+            )
+            await response(scope, receive, send)
+            return
         except APIKeyExpired:
             response = StarletteResponse(
                 content=json.dumps(
