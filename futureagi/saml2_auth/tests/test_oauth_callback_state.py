@@ -436,10 +436,15 @@ def test_callback_under_an_api_path_prefix_still_gets_the_cookie(
 
 
 @pytest.mark.django_db
-def test_a_cookie_value_with_a_trailing_newline_is_not_reused(providers):
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_a_cookie_value_with_a_trailing_newline_is_not_reused(
+    providers, settings, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert browser_cookie_name() == name
     client = APIClient()
     start_oauth_login(client, "google")
-    name = browser_cookie_name()
     issued = client.cookies[name].value
     client.cookies[name] = issued + "\n"
     response = client.get(LOGIN_PATH, {"provider": "google"})
@@ -545,13 +550,44 @@ def test_state_shown_to_another_browser_still_completes_in_its_own(
 
 
 @pytest.mark.django_db
-def test_sign_ins_started_in_two_tabs_of_one_browser_both_complete(providers, owner):
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_sign_ins_started_in_two_tabs_of_one_browser_both_complete(
+    providers, owner, settings, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    assert browser_cookie_name() == name
     client = APIClient()
     first = _start(client, "google", providers)["state"]
+    value = client.cookies[name].value
     second = _start(client, "github", providers)["state"]
+    # The second start keeps the browser's cookie, so the first still matches.
+    assert client.cookies[name].value == value
     _signed_in(_callback(client, "github", second))
     _signed_in(_callback(client, "google", first))
     assert len(providers.token_exchanges()) == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_secure_start_does_not_reuse_a_stale_plain_cookie(
+    providers, owner, settings, provider
+):
+    settings.ENV_TYPE = "production"
+    settings.BASE_URL = HTTPS_BASE_URL
+    client = APIClient()
+    # A well-formed plain cookie, left from an http setup or set by another
+    # subdomain. A Secure-mode start reads only the __Host- name, so it issues
+    # a new value instead of reusing this one.
+    stale = "synthetic_stale_" + "0" * 27
+    assert len(stale) == 43
+    client.cookies[OAUTH_BROWSER_COOKIE] = stale
+    state = _start(client, provider, providers)["state"]
+    issued = client.cookies[OAUTH_BROWSER_COOKIE_SECURE].value
+    assert issued != stale
+    assert client.cookies[OAUTH_BROWSER_COOKIE].value == stale
+    _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
 
 
 @pytest.mark.django_db
