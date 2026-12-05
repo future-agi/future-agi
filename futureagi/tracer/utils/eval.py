@@ -19,6 +19,10 @@ from accounts.models.workspace import Workspace
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from common.utils.data_injection import normalize as _di_normalize
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
@@ -219,6 +223,49 @@ def _build_apicall_output(result, run_warnings):
     if run_warnings:
         payload["warnings"] = list(run_warnings)
     return payload
+
+
+def _report_eval_failure(error):
+    """A refusal of an input too large to grade is the input's size, not a
+    bug: one coded warning, no printed stack. Anything else prints as before."""
+    if input_too_large_refusal(error) is not None:
+        logger.warning(
+            "eval_input_too_large_not_sent", error_code=INPUT_TOO_LARGE_NOT_SENT
+        )
+        return
+    traceback.print_exc()
+
+
+def _with_fit_warnings(run_warnings, result):
+    """Add the Ground Truth warning when the judge sent none of its examples.
+
+    The run carried reference examples, so the pre-run check stayed quiet,
+    but the agent evaluator dropped every one to fit its first message
+    (``examples_dropped.ground_truth_kept == 0``): the result is uncalibrated
+    all the same.
+    """
+    metadata = getattr(result, "metadata", None)
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except json.JSONDecodeError:
+            metadata = None
+    dropped = (
+        (metadata or {}).get("examples_dropped") if isinstance(metadata, dict) else None
+    )
+    if not (
+        isinstance(dropped, dict)
+        and dropped.get("ground_truth")
+        and dropped.get("ground_truth_kept") == 0
+    ):
+        return run_warnings
+    warnings = list(run_warnings or [])
+    if not any(
+        isinstance(w, dict) and w.get("type") == GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE
+        for w in warnings
+    ):
+        warnings.append({"type": GROUND_TRUTH_NOT_APPLIED_WARNING_TYPE})
+    return warnings
 
 
 def _attach_warnings_to_metadata(response, output_metadata, run_warnings):
@@ -1872,6 +1919,7 @@ def _execute_evaluation(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         # Build the output payload up front so the run warnings ride on the
         # single save below, so a follow-up save cannot drop them if it were
@@ -1942,7 +1990,7 @@ def _execute_evaluation(
         }
 
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4099,6 +4147,7 @@ def _execute_evaluation_for_trace(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4163,7 +4212,7 @@ def _execute_evaluation_for_trace(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
@@ -4357,6 +4406,7 @@ def _execute_evaluation_for_session(
                 workspace_id=ws_id,
             )
         )
+        run_warnings = _with_fit_warnings(run_warnings, result)
 
         if api_call_log_row is not None:
             config_dict = json.loads(api_call_log_row.config)
@@ -4426,7 +4476,7 @@ def _execute_evaluation_for_session(
             "eval_type_id": eval_type_id,
         }
     except Exception as e:
-        traceback.print_exc()
+        _report_eval_failure(e)
         error_message = jev_error_message(e) or str(e)
         try:
             if api_call_log_row is not None:
