@@ -2209,7 +2209,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["SIMULATOR_PHONE_NUMBERS"]
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
-    text = "Caller numbers of the voice simulator, comma-separated; a value replaces the built-in list. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
@@ -2221,13 +2221,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["FI_SIMULATION_HEADER_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "The receiving trace collector uses this secret to verify the `X-FI-Simulation` request header when your agent's instrumentation records it on a span. A valid signature lets the collector mark the span as simulated traffic and read the run id from the header. If you deploy a hosted simulation runner, set the same secret on its worker so it signs HTTP chat simulation requests. Empty: the collector marks no span from that header unless `FI_SIMULATION_HEADER_ALLOW_UNSIGNED` is on."
+    text = "The receiving trace collector uses this secret to verify the `X-FI-Simulation` request header when your agent's instrumentation records it on a span. A valid signature lets the collector mark the span as simulated traffic and read the run id from the header. In Distributed, pass the secret to `fi-collector` in a Compose override. If you deploy a hosted simulation runner, set the same secret on its worker so it signs HTTP chat simulation requests. Empty: the collector marks no span from that header unless `FI_SIMULATION_HEADER_ALLOW_UNSIGNED` is on."
 
     [[part.section.row]]
     keys = ["FI_SIMULATION_HEADER_ALLOW_UNSIGNED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "Read by the trace collector, for local development: `true`, `1` or `yes` lets it accept an unsigned `X-FI-Simulation` header while `FI_SIMULATION_HEADER_SECRET` is empty. Ignored once that secret is set."
+    text = "Read by the trace collector, for local development: `true`, `1` or `yes` lets it accept an unsigned `X-FI-Simulation` header while `FI_SIMULATION_HEADER_SECRET` is empty. Ignored once that secret is set. In Distributed, pass this setting to `fi-collector` in a Compose override."
 
     [[part.section.row]]
     keys = ["OTEL_ENABLED"]
@@ -2465,7 +2465,7 @@ image is built.
     keys = ["VITE_INSIGHTS_HUB"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Read when the UI image is built, not when its container starts: pass it as a build argument of the `frontend` image (`--build-arg VITE_INSIGHTS_HUB=on`). Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
+    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Read when the UI image is built, not when its container starts: pass it as a build argument of the `frontend` image (`--build-arg VITE_INSIGHTS_HUB=on`). For Standalone, rebuild the Standalone image using that frontend image as `FRONTEND_IMAGE`, then deploy the rebuilt Standalone image. Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
