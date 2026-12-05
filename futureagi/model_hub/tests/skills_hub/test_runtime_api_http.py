@@ -1,6 +1,6 @@
 """Shared usage and comparison HTTP contracts against real ClickHouse."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -10,7 +10,7 @@ from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from model_hub.models.skills_hub import HubSkillLabelEvent
+from model_hub.models.skills_hub import HubSkillLabelEvent, HubSkillUsageDaily
 from model_hub.services.skills_hub import runtime_api, runtime_reads
 from model_hub.tests.skills_hub.test_runtime_usage import END, START, span
 from model_hub.tests.skills_hub.test_runtime_usage import (
@@ -98,6 +98,72 @@ def test_empty_usage(
         "denominator": 0,
     }
     assert result["diagnosis"]["state"] == "never_fetched"
+
+
+def fetch_bucket(skill, version, key, day, last_at):
+    return HubSkillUsageDaily.objects.create(
+        skill=skill,
+        version=version,
+        day=day,
+        channel="sdk",
+        consumer_key=f"credential:{key}",
+        consumer_label=f"{key} credential",
+        sdk_version="0.7.9",
+        sdk_language="python",
+        tracing_mode="on",
+        count=1,
+        last_at=last_at,
+    )
+
+
+def test_diagnosis_counts_only_fetches_inside_the_window(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+):
+    version = publish_skill(hub_skill).version
+    newer = publish_skill(
+        hub_skill,
+        files=make_skill_files(hub_skill.name, body="Second published contents."),
+    ).version
+    for key, row_version, day, last_at in (
+        ("inside", version, END.date(), END),
+        # The same consumer on another version is still one consumer.
+        ("inside", newer, END.date(), END - timedelta(minutes=5)),
+        # Same day as the window start, but every fetch came before it.
+        ("before-start", version, START.date(), START - timedelta(minutes=30)),
+        ("outside", version, START.date() - timedelta(days=30), END),
+    ):
+        fetch_bucket(hub_skill, row_version, key, day, last_at)
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "sdk_cannot_record"
+    assert len(diagnosis["consumers"]) == 1
+
+
+def test_fetches_only_before_the_window_are_not_never_fetched(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    version = publish_skill(hub_skill).version
+    day = START.date() - timedelta(days=10)
+    fetch_bucket(
+        hub_skill,
+        version,
+        "old-sdk",
+        day,
+        datetime.combine(day, time(9), tzinfo=UTC),
+    )
+    response = get(user, organization, workspace, params(hub_skill))
+    assert response.status_code == 200, response.data
+    diagnosis = response.data["result"]["diagnosis"]
+    assert diagnosis["state"] == "not_fetched_in_window"
+    assert diagnosis["consumers"] == []
 
 
 def test_live_usage_dedup_roots_and_costs(
