@@ -99,6 +99,36 @@ describe('ProductionMoveCard', () => {
     expect(screen.queryByRole('table', { name: 'Same agents before and after' })).toBeNull();
   });
 
+  it('says the same-agent rows count only loads of the moved-to version', () => {
+    const view = show(MOVE);
+    expect(screen.getByText('5 agents that loaded v4 after the move and were active before. After counts only v4 loads.')).toBeVisible();
+    view.unmount();
+    show({ ...MOVE, sameAgents: { ...MOVE.sameAgents, agents: 0 } });
+    expect(screen.getByText('No agent active before the move has loaded v4 yet. There is no same-agent comparison yet.')).toBeVisible();
+  });
+
+  describe('not enough data', () => {
+    const counts = (before, after) => ({ metrics: [{ metric: 'failed_requests', before: null, after: null, delta: null, lowSample: true, beforeTraces: before, afterTraces: after }] });
+    const closed = (overrides) => ({ ...MOVE, complete: true, soFar: false, verdict: 'not_enough_data', trigger: null, primaryAction: null, ...overrides });
+    const noSameAgents = { sameAgents: { ...MOVE.sameAgents, agents: 0 } };
+    it.each([
+      ['a first release', { fromVersion: null, fromVersionId: null, ...noSameAgents, allAgents: counts(0, 5000) }, 'There was no version before v4 to compare with', false],
+      ['a removal', { toVersion: null, toVersionId: null, ...noSameAgents, allAgents: counts(300, 0) }, 'This move has no new version to judge', false],
+      ['a short before side', { allAgents: counts(10, 500) }, 'v3 was loaded too few times before the move to compare', false],
+      ['a short moved-to side', { allAgents: counts(300, 12) }, 'v4 was loaded too few times after the move to judge it', true],
+    ])('badges %s by its cause', (_name, overrides, text, namesMovedTo) => {
+      show(closed(overrides));
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(screen.queryAllByText(/loaded too few times after the move/)).toHaveLength(namesMovedTo ? 1 : 0);
+    });
+
+    it('says a removal has no same-agent comparison instead of waiting for a new version', () => {
+      show(closed({ toVersion: null, toVersionId: null, ...noSameAgents, allAgents: counts(300, 0) }));
+      expect(screen.getByText('This move has no new version, so there is no same-agent comparison.')).toBeVisible();
+      expect(screen.queryByText(/has loaded the new version/)).toBeNull();
+    });
+  });
+
   it('shows only measured after-window values for the old-version control', () => {
     show(MOVE);
     const control = within(screen.getByRole('table', { name: 'v3 in the same period, 2 agents' }));
