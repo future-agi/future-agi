@@ -52,15 +52,23 @@ _URL_TYPE_TO_ARTIFACT: dict[str, str] = {
 DEFAULT_TIMEOUT_SECONDS = 60.0
 
 
-class VapiAuthError(Exception):
+class VapiArtifactHTTPError(Exception):
+    """An artifact response with a provider-specific failure meaning."""
+
+    def __init__(self, *args: object, status_code: int | None = None) -> None:
+        super().__init__(*args)
+        self.status_code = status_code
+
+
+class VapiAuthError(VapiArtifactHTTPError):
     """401 or 403 from Vapi."""
 
 
-class VapiArtifactNotReadyError(Exception):
+class VapiArtifactNotReadyError(VapiArtifactHTTPError):
     """404 from Vapi."""
 
 
-class VapiRateLimitError(Exception):
+class VapiRateLimitError(VapiArtifactHTTPError):
     """429 from Vapi."""
 
 
@@ -254,7 +262,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
@@ -282,7 +295,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
@@ -308,15 +326,18 @@ class VapiRecordingService:
                 status=status,
             )
             raise VapiAuthError(
-                f"Vapi returned {status} for {artifact_type} on {call_id}"
+                f"Vapi returned {status} for {artifact_type} on {call_id}",
+                status_code=status,
             )
         if status == 404:
             raise VapiArtifactNotReadyError(
-                f"Vapi returned 404 for {artifact_type} on {call_id}"
+                f"Vapi returned 404 for {artifact_type} on {call_id}",
+                status_code=status,
             )
         if status == 429:
             raise VapiRateLimitError(
-                f"Vapi returned 429 for {artifact_type} on {call_id}"
+                f"Vapi returned 429 for {artifact_type} on {call_id}",
+                status_code=status,
             )
         response.raise_for_status()
 
