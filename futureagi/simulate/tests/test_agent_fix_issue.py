@@ -959,18 +959,34 @@ def _expect_unlocked_reads(github):
 
 
 class TestRunEpoch:
+    def test_an_issue_no_longer_in_review_is_refused_without_a_tree_check(
+        self, environment, issue, user
+    ):
+        job, case = _in_review(environment, issue, user)
+        EvidenceImportCase.objects.filter(id=case.id).update(status="discarded")
+
+        with (
+            patch.object(jobs, "check_tree") as check,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        assert refused.value.code == "issue_epoch_not_in_review"
+        check.assert_not_called()
+
     @pytest.mark.parametrize("from_issue", [True, False], ids=["issue", "import"])
+    @pytest.mark.parametrize("pin_field", ["commit_sha", "ref"])
     def test_an_oversized_current_version_is_refused_before_creating_the_baseline(
-        self, environment, issue, user, settings, boundaries, from_issue
+        self, environment, issue, user, settings, boundaries, from_issue, pin_field
     ):
         settings.AGENT_FIX_MAX_TREE_FILES = 1
-        # The commit is stamped on the current version, not the environment payload.
+        # The current version supplies the pin, not the environment payload.
         commit = uuid.uuid4().hex + "a" * 8
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=environment.agent_version_id
         ).update(
             source_kind="github",
-            source={"repository": "acme/current", "commit_sha": commit},
+            source={"repository": "acme/current", pin_field: commit},
             preflight_status="passed",
         )
         made = _import(

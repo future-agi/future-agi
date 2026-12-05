@@ -410,12 +410,21 @@ def _variation_cases(scenarios: int) -> int:
     return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
 
 
+def _require_review(job: AgentFixIssueJob) -> None:
+    if issue_job_phase(job) != IssueJobPhase.REVIEW:
+        raise _refused(
+            "issue_epoch_not_in_review",
+            "Run Epoch goes on from drafted scenarios that wait for review.",
+        )
+
+
 def run_issue_job(
     job: AgentFixIssueJob, *, case_ids: list[str], launch: IssueLaunch, user: Any
 ) -> AgentFixIssueJob:
     """Run Epoch after the review: add the kept drafts to the environment's suite and
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
+    _require_review(job)
     try:
         tree_check = check_tree(baseline_tree(job.environment))
         return _run(
@@ -433,9 +442,7 @@ def run_issue_job(
 DRAFTING_BUSY = "Wait for drafting to finish, or stop it, then Run Epoch."
 
 
-def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
-    """Why Run Epoch cannot start from an import's review now; None when it can.
-    Read from the database only, as the review polls it."""
+def _drafting_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
     if (
         evidence_import.drafting_job_id is not None
         or evidence_import.cases.filter(
@@ -443,10 +450,16 @@ def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError 
         ).exists()
     ):
         return _refused("evidence_drafting_busy", DRAFTING_BUSY)
-    environment = evidence_import.environment
+    return None
+
+
+def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | None:
+    """Why Run Epoch cannot start from an import's review now; None when it can.
+    Read from the database only, as the review polls it."""
     return (
-        environment_blocker(environment)
-        or _active_epoch_refusal(environment)
+        _drafting_blocker(evidence_import)
+        or environment_blocker(evidence_import.environment)
+        or _active_epoch_refusal(evidence_import.environment)
         or _nothing_to_run(evidence_import)
     )
 
@@ -479,6 +492,8 @@ def run_import_epoch(
     Refused while a batch drafts or waits. A refusal keeps no job, so Run Epoch
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
+    if blocked := _drafting_blocker(evidence_import):
+        raise blocked
     tree_check = check_tree(baseline_tree(evidence_import.environment))
     try:
         with transaction.atomic():
@@ -488,11 +503,8 @@ def run_import_epoch(
             locked = EvidenceImport.no_workspace_objects.select_for_update(
                 of=("self",)
             ).get(id=evidence_import.id)
-            if (
-                locked.drafting_job_id is not None
-                or locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exists()
-            ):
-                raise _refused("evidence_drafting_busy", DRAFTING_BUSY)
+            if blocked := _drafting_blocker(locked):
+                raise blocked
             if import_open_job(locked) is not None:
                 raise _refused(
                     "evidence_import_in_epoch",
@@ -540,11 +552,7 @@ def _run(
             .select_related("environment_version", "suite_version")
             .get(id=job.environment_id)
         )
-        if issue_job_phase(locked) != IssueJobPhase.REVIEW:
-            raise _refused(
-                "issue_epoch_not_in_review",
-                "Run Epoch goes on from drafted scenarios that wait for review.",
-            )
+        _require_review(locked)
         cases = list(
             runnable_cases(locked.evidence_import)
             .filter(id__in=wanted)

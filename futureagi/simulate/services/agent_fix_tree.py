@@ -97,7 +97,7 @@ def _pinned_tree(job: HostedHarnessJob, source: Any) -> PinnedTree | None:
     if not isinstance(source, Mapping) or source.get("kind") != "github":
         return None
     repository = str(source.get("repository") or "")
-    commit = str(source.get("commit_sha") or "").lower()
+    commit = str(source.get("commit_sha") or source.get("ref") or "").lower()
     if not safe_repository(repository) or not _COMMIT.fullmatch(commit):
         return None
     return PinnedTree(job.organization_id, job.workspace_id, repository.lower(), commit)

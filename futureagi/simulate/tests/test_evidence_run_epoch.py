@@ -101,10 +101,14 @@ def test_run_epoch_waits_for_drafting_and_keeps_no_job(
 ):
     made, case = _reviewed(environment, project, statuses=("pending", "queued"))
 
-    with pytest.raises(HostedHarnessError) as refused:
+    with (
+        patch.object(jobs, "check_tree") as check,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
         jobs.run_import_epoch(made, case_ids=[str(case.id)], launch=LAUNCH, user=user)
 
     assert refused.value.code == "evidence_drafting_busy"
+    check.assert_not_called()
     assert not AgentFixIssueJob.no_workspace_objects.exists()
 
 
