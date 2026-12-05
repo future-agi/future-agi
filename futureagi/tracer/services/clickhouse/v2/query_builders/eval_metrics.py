@@ -9,7 +9,12 @@ the v2 rewriter at one boundary.
 
 from __future__ import annotations
 
+from typing import Any
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.services.clickhouse.query_builders.base import (
+    exact_datetime_bounds_in_sql,
+)
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     EvalMetricsQueryBuilder,
 )
@@ -33,6 +38,15 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
     # dashed UUIDs as String. Compare their textual forms so filtered eval
     # graphs do not fail with NO_COMMON_TYPE (Code 386).
     _EVAL_TRACE_ID_EXPR = "toString(raw_eval_logger.trace_id)"
+    # Request-window bounds this statement may carry with sub-second precision:
+    # the eval output window, a Session/Users candidate subquery, and the
+    # full-window membership snapshot.
+    _EXACT_REQUEST_BOUND_PARAMS = (
+        "start_date",
+        "end_date",
+        "snapshot_start_date",
+        "snapshot_end_date",
+    )
 
     def __init__(
         self,
@@ -43,6 +57,7 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
         user_trace_membership_sql: str | None = None,
         user_trace_membership_params: dict | None = None,
         annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+        trace_membership_identity_scope: str = "",
         **kwargs,
     ):
         if session_trace_membership_sql and user_trace_membership_sql:
@@ -56,11 +71,30 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
+        self.trace_membership_identity_scope = trace_membership_identity_scope
         super().__init__(*args, **kwargs)
         self.use_preaggregated = False
         self.observe_type = str(observe_type or "trace").strip().lower()
         if self.observe_type not in {"trace", "span"}:
             raise ValueError("observe_type must be trace or span")
+
+    def build(self) -> tuple[str, dict[str, Any]]:
+        """Build the exact eval graph statement at DateTime64(6) precision.
+
+        clickhouse-driver drops a bound datetime's microseconds. A sub-second
+        request bound would otherwise truncate the eval ``created_at`` window
+        and every membership window embedded in it; a one-microsecond window
+        would read as a complete zero. Whole-second windows keep the historical
+        statement text.
+        """
+
+        query, params = super().build()
+        return (
+            exact_datetime_bounds_in_sql(
+                query, params, self._EXACT_REQUEST_BOUND_PARAMS
+            ),
+            params,
+        )
 
     def _filter_fragment(self) -> str:
         """Build exact trace/span membership on direct-write latest rows."""
@@ -82,15 +116,40 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
             return ""
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             compile_exact_graph_filter_predicates,
+            filters_compare_empty_text,
         )
 
+        fractional_request = any(
+            getattr(bound, "microsecond", 0)
+            for bound in (self.start_date, self.end_date)
+        ) or filters_compare_empty_text(self.filters)
         extra_where, extra_params = compile_exact_graph_filter_predicates(
             self.filters,
             project_id=str(self.project_id),
             observe_type=self.observe_type,
             annotation_label_ids=self.annotation_label_ids,
+            # Whole-second requests without an empty-text operand retain the
+            # historical scalar subquery. Fractional requests and empty-text
+            # operands use the winner replay, so an obsolete empty value never
+            # passes.
+            exact_trace_membership=fractional_request,
+            trace_membership_identity_scope=(
+                self.trace_membership_identity_scope
+                if fractional_request and self.observe_type == "trace"
+                else ""
+            ),
         )
         self.params.update(extra_params)
+        if self.observe_type == "span" and any(
+            self.is_datetime_complement_filter(item) for item in self.filters
+        ):
+            # Select the scored span by its start time. The logger's created_at
+            # determines the output bucket, not whether the span was excluded.
+            exclusion, exclusion_params = self.bounded_datetime_exclusion_sql(
+                self.filters, param_prefix="eval_span_time_exclusion"
+            )
+            self.params.update(exclusion_params)
+            extra_where = " AND ".join(filter(None, (extra_where, exclusion)))
         if not extra_where:
             return ""
         # The outer eval window may be split on output-bucket boundaries by

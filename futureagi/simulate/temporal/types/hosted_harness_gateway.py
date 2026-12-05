@@ -17,13 +17,6 @@ class HostedHarnessGatewayOutput:
 
 
 @dataclass(frozen=True)
-class HostedHarnessAuthoringOutput:
-    ready: bool
-    state: str
-    detail: str | None = None
-
-
-@dataclass(frozen=True)
 class HostedHarnessAttemptInput:
     attempt_id: str
 
@@ -31,6 +24,23 @@ class HostedHarnessAttemptInput:
 @dataclass(frozen=True)
 class HostedHarnessLaunchOutput:
     attempt_id: str
+
+
+@dataclass(frozen=True)
+class HostedHarnessLaunchFailureInput:
+    job_id: str
+    # The launch's own failure, when it named one; empty keeps the generic message.
+    code: str = ""
+    message: str = ""
+    domain: str = ""
+    # False for a refusal no retry changes, whose own words a person then reads.
+    retryable: bool = True
+
+
+@dataclass(frozen=True)
+class HostedHarnessLaunchRecoveryOutput:
+    state: str
+    attempt_id: str | None = None
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,7 @@ from model_hub.models.choices import (
     AutomationRuleTriggerFrequency,
     QueueItemSourceType,
 )
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 
@@ -105,8 +106,10 @@ def _call_transcript_turns(call: Any) -> list[dict[str, Any]]:
         rows = getattr(call, "_displayable_transcripts", None)
         if rows is None:
             rows = list(
-                call.transcripts.filter(
-                    speaker_role__in=get_displayable_transcript_roles()
+                with_speakers(
+                    call.transcripts.filter(
+                        speaker_role__in=get_displayable_transcript_roles()
+                    )
                 ).order_by("start_time_ms")
             )
         return list(CallTranscriptSerializer(rows, many=True).data)
@@ -479,19 +482,26 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
         defaults={
             "organization": queue.organization,
             "workspace": queue.workspace,
+            # A tracer default queue is the source copy's project; stamp it as
+            # add_items does, so reads pinned to one copy can tell its notes
+            # from another copy's. Other default queues have no project.
+            "project_id": queue.project_id,
             "status": QueueItemStatus.PENDING.value,
         },
     )
     return item
 
 
-def resolve_source_object(source_type, source_id, organization=None, workspace=None):
+def resolve_source_object(
+    source_type, source_id, organization=None, workspace=None, project_id=None
+):
     """Look up a source object by type and ID.
 
     Tracer sources (trace / observation_span / trace_session) live only in
     ClickHouse — the tracer app is CH-native — so they resolve straight from CH and
     come back duck-typed (``.id`` / ``.project_id``); the CH resolver tenant-scopes
     them against the PG ``Project`` (which is not a tracer table), fail-closed.
+    ``project_id`` pins a trace / span id to the project it was opened from.
 
     Non-tracer source types (dataset_row / call_execution / prototype_run) are
     PG-backed models, verified to belong to *organization* / *workspace* (directly or
@@ -499,7 +509,11 @@ def resolve_source_object(source_type, source_id, organization=None, workspace=N
     """
     if source_type in _CH_NATIVE_SOURCE_TYPES:
         return _resolve_ch_source_object(
-            source_type, source_id, organization=organization, workspace=workspace
+            source_type,
+            source_id,
+            organization=organization,
+            workspace=workspace,
+            project_id=project_id,
         )
 
     model = get_source_model(source_type)
@@ -556,6 +570,63 @@ def _source_passes_tenant_gate(
     return True
 
 
+_MAX_SOURCE_SCOPE_PROJECTS = 4096
+
+
+def _tenant_scoped_project_ids(*, organization=None, workspace=None, project_id=None):
+    """Projects a CH trace / span id may resolve in, under the same gate as
+    :func:`_tenant_scoped_project`: ``[project_id]`` when it passes that gate,
+    otherwise every accessible project. FAIL CLOSED: an empty list denies.
+    """
+    if project_id:
+        project = _tenant_scoped_project(
+            project_id, organization=organization, workspace=workspace
+        )
+        return [str(project.id)] if project is not None else []
+    if organization is None:
+        return []
+    from tracer.models.project import Project
+
+    projects = Project.objects.filter(organization=organization)
+    if workspace is not None:
+        workspace_q = Q(workspace=workspace)
+        if getattr(workspace, "is_default", False):
+            workspace_q |= Q(workspace__isnull=True)
+        projects = projects.filter(workspace_q)
+    project_ids = [
+        str(value)
+        for value in projects.values_list("id", flat=True)[
+            : _MAX_SOURCE_SCOPE_PROJECTS + 1
+        ]
+    ]
+    if len(project_ids) > _MAX_SOURCE_SCOPE_PROJECTS:
+        logger.warning("ch_source_scope_too_large", organization=str(organization.pk))
+        return []
+    return project_ids
+
+
+def pinned_source_project_ids(
+    source_type, project_id, *, organization=None, workspace=None
+):
+    """Projects a read of a trace / span is pinned to, or ``None`` for no pin.
+
+    A trace / span id can exist in several projects; a detail drawer pins its
+    reads to the copy it shows with ``project_id``, under the gate the score
+    write applies (:func:`_tenant_scoped_project_ids`). A pin that fails the
+    gate yields ``[]``: the caller answers like a source with nothing on it.
+    Session ids are derived from their project and other sources have no tracer
+    project, so only traces / spans pin.
+    """
+    if not project_id or source_type not in (
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+    ):
+        return None
+    return _tenant_scoped_project_ids(
+        organization=organization, workspace=workspace, project_id=project_id
+    )
+
+
 def _tenant_scoped_project(project_id, *, organization=None, workspace=None):
     """Tenant gate for CH-resolved collector sources: return the PG ``Project`` for
     *project_id* iff accessible to the org/workspace, else ``None``. ``organization``
@@ -598,18 +669,37 @@ class _CHTraceSource:
 
 
 def _resolve_ch_source_object(
-    source_type, source_id, *, organization=None, workspace=None
+    source_type, source_id, *, organization=None, workspace=None, project_id=None
 ):
     """CH fallback for :func:`resolve_source_object` (collector data, no PG row).
     Returns a duck-typed CH object (``.id`` / ``.project_id``) or ``None``, tenant-
     verified against the PG ``Project``. CH errors are logged and denied (fail closed).
+
+    A trace / span id can exist in several projects (replays, re-imports, a shared
+    provider account). The read is restricted to the caller's projects — or to
+    ``project_id`` when the caller pins one — and the newest copy wins, as in the
+    trace-detail read, so a score never lands on another tenant's or an arbitrary
+    copy.
     """
+    if source_type in (
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+    ):
+        project_ids = _tenant_scoped_project_ids(
+            organization=organization, workspace=workspace, project_id=project_id
+        )
+        if not project_ids:
+            return None
+
     if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
         try:
             with get_reader() as reader:
-                span = reader.get(str(source_id))
+                span = reader.get(str(source_id), project_ids=project_ids)
+        except UnscopedSpanReadError:
+            raise  # a missing tenant scope is a bug, never a missing span
         except Exception as exc:  # narrow: any CH read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
@@ -645,7 +735,7 @@ def _resolve_ch_source_object(
         # Collector trace (no PG row): resolve its root span from CH for the
         # project_id, tenant-gate, and duck-type the trace so the add path
         # stores the soft trace_id. The item is annotated at this root span.
-        root_span = _ch_root_span_for_trace(source_id)
+        root_span = _ch_root_span_for_trace(source_id, project_ids=project_ids)
         if root_span is None:
             return None
         if (
@@ -704,17 +794,36 @@ def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
     )
 
 
-def _ch_span_for_item(span_id):
+def _queue_item_source_project_ids(item):
+    """Projects a queue item's CH trace / span may render from: the item's own
+    project when it was recorded at add time, else every project of the item's
+    org / workspace (the add path's scope), where the newest copy wins. A trace /
+    span id can exist in several projects and organizations, so a render read by
+    bare id would show an arbitrary tenant's copy. FAIL CLOSED: ``[]`` renders
+    the ``deleted`` sentinel."""
+    if item.project_id:
+        return [str(item.project_id)]
+    return _tenant_scoped_project_ids(
+        organization=item.organization, workspace=item.workspace
+    )
+
+
+def _ch_span_for_item(span_id, *, project_ids=None):
     """Best-effort CH point-read for a render path (preview/content). Returns the
     :class:`CHSpan` or ``None`` (genuinely-gone span OR CH error). FAIL OPEN on the
-    render (None → ``deleted`` sentinel) but logs — never raises into the page."""
+    render (None → ``deleted`` sentinel) but logs — never raises into the page.
+
+    ``project_ids`` restricts the read to those projects; the newest copy wins."""
     if not span_id:
         return None
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
-            return reader.get(str(span_id))
+            return reader.get(str(span_id), project_ids=project_ids)
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         logger.warning("ch_span_render_error", span_id=str(span_id), error=str(exc))
         return None
@@ -732,7 +841,7 @@ def _pick_conversation_root(root_spans):
     return root_spans[0]
 
 
-def _ch_root_span_for_trace(trace_id):
+def _ch_root_span_for_trace(trace_id, *, project_ids=None):
     """Best-effort CH read of a trace's root span (resolve/render path).
 
     Reads ONLY the parentless (root) spans, LEAN, via ``roots_by_trace_ids``: a
@@ -741,18 +850,34 @@ def _ch_root_span_for_trace(trace_id):
     shared cluster — this runs on every trace resolution. Prefers the conversation
     root, else the first parentless span; a trace with no parentless span in CH
     resolves to ``None`` (fail closed — never a full scan to find one root). FAIL
-    OPEN on CH error — logs, never raises into the page."""
+    OPEN on CH error — logs, never raises into the page.
+
+    ``project_ids`` restricts the read to those projects and takes the roots of
+    the one holding the newest copy of the trace (see ``newest_trace_project``)."""
     if not trace_id:
         return None
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
+            project_id = None
+            if project_ids is not None:
+                project_id = (
+                    project_ids[0]
+                    if len(project_ids) == 1
+                    else reader.newest_trace_project(str(trace_id), project_ids)
+                )
+                if project_id is None:
+                    return None
             roots = reader.roots_by_trace_ids(
                 [str(trace_id)],
                 include_heavy=False,
                 dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
+                project_id=project_id,
             )
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         logger.warning("ch_trace_render_error", trace_id=str(trace_id), error=str(exc))
         return None
@@ -778,6 +903,24 @@ def _ch_session_fields_for_item(session_id):
         return None
 
 
+def _ch_batch_read_failed(
+    exc: Exception, *, raise_on_error: bool, source_type: str, count: int, caller: str
+) -> None:
+    """Handle a failed :class:`CollectorSourceCache` batch read from inside its
+    ``except`` block: re-raise it on a write path (``raise_on_error``), else log
+    ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN."""
+    if raise_on_error:
+        raise exc  # the write fails; its request boundary logs it once
+    logger.warning(
+        "ch_bulk_resolve_failed",
+        source_type=source_type,
+        count=count,
+        error_type=type(exc).__name__,
+        caller=caller,
+        exc_info=True,
+    )
+
+
 def _batch_ch_spans(
     span_ids,
     *,
@@ -785,10 +928,12 @@ def _batch_ch_spans(
     include_heavy=True,
     caller="render",
     reject_ambiguous_ids=False,
+    raise_on_error=False,
 ):
     """Batch CH point-read for a render path: ``{str(id): CHSpan}`` over *span_ids*
     in one query. CH error → ``{}`` (FAIL OPEN — the per-item collector branch then
-    renders the ``deleted`` sentinel, same as a single-read miss). Backs
+    renders the ``deleted`` sentinel, same as a single-read miss), or re-raised with
+    ``raise_on_error`` (a write path, where a miss would drop data). Backs
     :class:`CollectorSourceCache` so list/export pages do one CH read, not one per item.
     ``project_id`` (optional) scopes the read to one tenant on the ``spans`` PK prefix;
     omit for prior behavior — see :func:`_batch_ch_trace_roots` on why not ``org_id``.
@@ -801,6 +946,7 @@ def _batch_ch_spans(
     if not span_ids:
         return {}
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
@@ -810,12 +956,14 @@ def _batch_ch_spans(
                 include_heavy=include_heavy,
                 dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
             )
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
-        logger.warning(
-            "ch_bulk_resolve_failed",
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=raise_on_error,
             source_type="span",
             count=len(span_ids),
-            error=str(exc),
             caller=caller,
         )
         return {}
@@ -854,7 +1002,9 @@ def _batch_ch_spans(
 _CH_TRACE_ID_BATCH = 500
 
 
-def _batch_ch_trace_roots(trace_ids, *, project_id=None, caller="render"):
+def _batch_ch_trace_roots(
+    trace_ids, *, project_id=None, caller="render", raise_on_error=False
+):
     """Batch CH read of each trace's root span for a render/availability path:
     ``{str(trace_id): CHSpan}`` over *trace_ids* (chunked, LEAN).
 
@@ -869,11 +1019,13 @@ def _batch_ch_trace_roots(trace_ids, *, project_id=None, caller="render"):
     an org filter would silently drop those roots and read them as "no root". When
     *project_id* is omitted the ``trace_ids`` are already tenant-scoped by the caller.
     CH error → ``{}`` (FAIL OPEN — the per-item branch then does its own point-read
-    or renders the ``deleted`` sentinel). Backs :class:`CollectorSourceCache` so a
-    list page over CH traces does one read per chunk, not one per item."""
+    or renders the ``deleted`` sentinel), or re-raised with ``raise_on_error``.
+    Backs :class:`CollectorSourceCache` so a list page over CH traces does one read
+    per chunk, not one per item."""
     if not trace_ids:
         return {}
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     ids = [str(t) for t in trace_ids]
     roots_by_trace: dict[str, list] = {}
@@ -891,12 +1043,14 @@ def _batch_ch_trace_roots(trace_ids, *, project_id=None, caller="render"):
                     dedup_via_limit_by=True,
                 ):
                     roots_by_trace.setdefault(str(span.trace_id), []).append(span)
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
-        logger.warning(
-            "ch_bulk_resolve_failed",
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=raise_on_error,
             source_type="trace",
             count=len(ids),
-            error=str(exc),
             caller=caller,
         )
         return {}
@@ -906,10 +1060,13 @@ def _batch_ch_trace_roots(trace_ids, *, project_id=None, caller="render"):
     }
 
 
-def _batch_ch_session_fields(session_ids, *, project_id=None, caller="render"):
+def _batch_ch_session_fields(
+    session_ids, *, project_id=None, caller="render", raise_on_error=False
+):
     """Batch CH read of session identity fields: ``{str(id): fields}`` in one query.
-    CH error → ``{}`` (FAIL OPEN). Companion to :func:`_batch_ch_spans`. ``project_id``
-    (optional) scopes the read to one tenant on the ``trace_sessions`` PK prefix."""
+    CH error → ``{}`` (FAIL OPEN), or re-raised with ``raise_on_error``. Companion
+    to :func:`_batch_ch_spans`. ``project_id`` (optional) scopes the read to one
+    tenant on the ``trace_sessions`` PK prefix."""
     if not session_ids:
         return {}
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
@@ -922,14 +1079,59 @@ def _batch_ch_session_fields(session_ids, *, project_id=None, caller="render"):
             or {}
         )
     except Exception as exc:
-        logger.warning(
-            "ch_bulk_resolve_failed",
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=raise_on_error,
             source_type="session",
             count=len(session_ids),
-            error=str(exc),
             caller=caller,
         )
         return {}
+
+
+def _newest_ch_source_projects(
+    span_ids, trace_ids, *, item, caller="render", raise_on_error=False
+):
+    """``({span_id: project_id}, {trace_id: project_id})`` for queue items added
+    before their project was recorded: the project holding each id's newest copy
+    among *item*'s tenant projects (:func:`_queue_item_source_project_ids`), read
+    LEAN and chunked like :func:`_batch_ch_trace_roots`. An id with no copy in
+    scope is absent. CH error → ``({}, {})`` (FAIL OPEN on the render: the items
+    show the ``deleted`` sentinel, never another tenant's copy), or re-raised with
+    ``raise_on_error``."""
+    if not span_ids and not trace_ids:
+        return {}, {}
+    project_ids = _queue_item_source_project_ids(item)
+    if not project_ids:
+        return {}, {}
+    from tracer.services.clickhouse.v2 import get_reader
+
+    span_projects, trace_projects = {}, {}
+    span_ids, trace_ids = list(span_ids), list(trace_ids)
+    try:
+        with get_reader() as reader:
+            for start in range(0, len(span_ids), _CH_TRACE_ID_BATCH):
+                span_projects.update(
+                    reader.newest_span_projects(
+                        span_ids[start : start + _CH_TRACE_ID_BATCH], project_ids
+                    )
+                )
+            for start in range(0, len(trace_ids), _CH_TRACE_ID_BATCH):
+                trace_projects.update(
+                    reader.newest_trace_projects(
+                        trace_ids[start : start + _CH_TRACE_ID_BATCH], project_ids
+                    )
+                )
+    except Exception as exc:
+        _ch_batch_read_failed(
+            exc,
+            raise_on_error=raise_on_error,
+            source_type="project",
+            count=len(span_ids) + len(trace_ids),
+            caller=caller,
+        )
+        return {}, {}
+    return span_projects, trace_projects
 
 
 class CollectorSourceCache:
@@ -941,7 +1143,8 @@ class CollectorSourceCache:
     list/export page (CH has no ORM prefetch). Build one cache per page with
     :meth:`for_items` and pass it as ``ch_cache=`` so the page does a single CH read
     per kind. A cache miss returns ``None`` → ``deleted`` sentinel, matching the
-    single-read fail-open.
+    single-read fail-open. A write path builds it with ``raise_on_error=True`` so a
+    CH error raises instead of reading as a miss.
     """
 
     __slots__ = ("_spans", "_sessions", "_trace_roots")
@@ -952,7 +1155,7 @@ class CollectorSourceCache:
         self._trace_roots = trace_roots or {}
 
     @classmethod
-    def for_items(cls, items):
+    def for_items(cls, items, *, caller="render", raise_on_error=False):
         """Collect the tracer source ids across *items* and batch-resolve each kind
         from CH. Traces resolve to their root span (LEAN), spans and sessions by soft id.
 
@@ -961,18 +1164,38 @@ class CollectorSourceCache:
         the whole multi-tenant table. A page's items can legitimately span projects
         (add-items only tenant-scopes the source), so a single queue-wide scope would
         drop off-project items and render them ``deleted`` — hence per-item project.
-        Items whose ``project_id`` is NULL (pre-denormalization rows) fall into one
-        unscoped group: correct, just unpruned. A page spans few distinct projects, so
-        this is a handful of scoped reads, not one per item. Empty id-sets short-circuit."""
-        # project_id (str, or None for pre-denorm rows) -> per-kind soft-id sets
+        A trace / span item whose ``project_id`` is NULL (added before it was
+        recorded) joins the group of the project holding the newest copy of its id
+        in the item's org / workspace (one lean read per kind): a trace / span id can
+        exist in several organizations, and an unscoped read renders whichever copy
+        it meets. Session items keep the unscoped NULL group (a session id is derived
+        from its project). A page spans few distinct projects, so this is a handful
+        of scoped reads, not one per item. Empty id-sets short-circuit.
+
+        ``raise_on_error`` re-raises a CH error from any of these reads (a write
+        path); by default the failed kind resolves empty (FAIL OPEN)."""
+
+        def _buckets(groups, key):
+            return groups.setdefault(
+                key, {"spans": set(), "sessions": set(), "traces": set()}
+            )
+
+        # project_id (str, or None for pre-denorm sessions) -> per-kind soft-id sets
         by_project: dict[object, dict] = {}
+        # (organization_id, workspace_id) -> soft-id sets of pre-denorm trace / span
+        # items, plus one item of the group to read the org / workspace from
+        unattributed: dict[tuple, dict] = {}
         for item in items or []:
             source_type = getattr(item, "source_type", None)
             pid = getattr(item, "project_id", None)
-            buckets = by_project.setdefault(
-                str(pid) if pid else None,
-                {"spans": set(), "sessions": set(), "traces": set()},
-            )
+            if pid or source_type == QueueItemSourceType.TRACE_SESSION.value:
+                buckets = _buckets(by_project, str(pid) if pid else None)
+            else:
+                buckets = _buckets(
+                    unattributed,
+                    (item.organization_id, getattr(item, "workspace_id", None)),
+                )
+                buckets.setdefault("item", item)
             if (
                 source_type == QueueItemSourceType.OBSERVATION_SPAN.value
                 and item.observation_span_id
@@ -986,15 +1209,31 @@ class CollectorSourceCache:
             elif source_type == QueueItemSourceType.TRACE.value and item.trace_id:
                 buckets["traces"].add(str(item.trace_id))
 
-        # A soft id belongs to exactly one project, so the per-group results never
-        # collide on merge. NULL-project group (project_id=None) is the prior read.
-        spans, sessions, trace_roots = {}, {}, {}
-        for pid, buckets in by_project.items():
-            spans.update(_batch_ch_spans(buckets["spans"], project_id=pid))
-            sessions.update(
-                _batch_ch_session_fields(buckets["sessions"], project_id=pid)
+        for buckets in unattributed.values():
+            span_projects, trace_projects = _newest_ch_source_projects(
+                buckets["spans"],
+                buckets["traces"],
+                item=buckets["item"],
+                caller=caller,
+                raise_on_error=raise_on_error,
             )
-            trace_roots.update(_batch_ch_trace_roots(buckets["traces"], project_id=pid))
+            for span_id, pid in span_projects.items():
+                _buckets(by_project, pid)["spans"].add(span_id)
+            for trace_id, pid in trace_projects.items():
+                _buckets(by_project, pid)["traces"].add(trace_id)
+
+        # One queue holds a source id once, so the per-group results never collide
+        # on merge. NULL-project group (project_id=None) holds sessions only.
+        spans, sessions, trace_roots = {}, {}, {}
+        strict = {"caller": caller, "raise_on_error": raise_on_error}
+        for pid, buckets in by_project.items():
+            spans.update(_batch_ch_spans(buckets["spans"], project_id=pid, **strict))
+            sessions.update(
+                _batch_ch_session_fields(buckets["sessions"], project_id=pid, **strict)
+            )
+            trace_roots.update(
+                _batch_ch_trace_roots(buckets["traces"], project_id=pid, **strict)
+            )
         return cls(spans=spans, sessions=sessions, trace_roots=trace_roots)
 
     def span(self, span_id):
@@ -1310,6 +1549,12 @@ def _get_source_workspace(obj):
     return None
 
 
+def source_belongs_to_item_organization(item, source):
+    """Whether *source* is owned by the queue item's organization."""
+    source_org = _get_source_organization(source)
+    return source_org is not None and source_org.pk == item.organization_id
+
+
 def _trace_preview_payload(root_span):
     """Grid payload for a trace, from its CH root span."""
     return {
@@ -1408,7 +1653,9 @@ def resolve_source_preview(item, *, ch_cache=None):
             root_span = (
                 ch_cache.trace_root(item.trace_id)
                 if ch_cache is not None
-                else _ch_root_span_for_trace(item.trace_id)
+                else _ch_root_span_for_trace(
+                    item.trace_id, project_ids=_queue_item_source_project_ids(item)
+                )
             )
             if root_span is None:
                 return {"type": "trace", "deleted": True}
@@ -1419,7 +1666,10 @@ def resolve_source_preview(item, *, ch_cache=None):
             ch_span = (
                 ch_cache.span(item.observation_span_id)
                 if ch_cache is not None
-                else _ch_span_for_item(item.observation_span_id)
+                else _ch_span_for_item(
+                    item.observation_span_id,
+                    project_ids=_queue_item_source_project_ids(item),
+                )
             )
             if ch_span is None:
                 return {"type": "observation_span", "deleted": True}
@@ -1438,7 +1688,7 @@ def resolve_source_preview(item, *, ch_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             return {
                 "type": "call_execution",
@@ -1549,7 +1799,9 @@ def resolve_source_content(item, *, ch_cache=None, cell_cache=None):
             root_span = (
                 ch_cache.trace_root(item.trace_id)
                 if ch_cache is not None
-                else _ch_root_span_for_trace(item.trace_id)
+                else _ch_root_span_for_trace(
+                    item.trace_id, project_ids=_queue_item_source_project_ids(item)
+                )
             )
             if root_span is None:
                 return {"type": "trace", "deleted": True}
@@ -1575,7 +1827,10 @@ def resolve_source_content(item, *, ch_cache=None, cell_cache=None):
             ch_span = (
                 ch_cache.span(item.observation_span_id)
                 if ch_cache is not None
-                else _ch_span_for_item(item.observation_span_id)
+                else _ch_span_for_item(
+                    item.observation_span_id,
+                    project_ids=_queue_item_source_project_ids(item),
+                )
             )
             if ch_span is None:
                 return {"type": "observation_span", "deleted": True}
@@ -1603,7 +1858,7 @@ def resolve_source_content(item, *, ch_cache=None, cell_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             call_meta = getattr(call, "call_metadata", {}) or {}
             provider = getattr(call, "provider_call_data", {}) or {}
@@ -3081,6 +3336,56 @@ def evaluate_rule(
         return _evaluate_rule_inner(rule, dry_run, user, cap)
 
 
+def _source_organization_q(source_type, model, organization):
+    """A filter that keeps only ``organization``'s rows of a source, or None.
+
+    Call executions have no organization, project or dataset of their own.
+    They belong to the organization of their test execution's run test, the
+    same owner the per-item check and the filtered selection use.
+    """
+    if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        return Q(test_execution__run_test__organization=organization)
+    if hasattr(model, "organization"):
+        return Q(organization=organization)
+    if hasattr(model, "project"):
+        return Q(project__organization=organization)
+    if hasattr(model, "dataset"):
+        return Q(dataset__organization=organization)
+    return None
+
+
+# The links :func:`_get_source_workspace` reads a call execution's workspace
+# from, in the same order.
+_CALL_EXECUTION_WORKSPACE_PATHS = (
+    "test_execution__run_test__workspace",
+    "test_execution__agent_definition__workspace",
+    "test_execution__agent_version__workspace",
+    "test_execution__simulator_agent__workspace",
+    "scenario__workspace",
+)
+
+
+def _filter_call_executions_to_workspace(qs, workspace):
+    """Keep the call executions the per-item add would accept for ``workspace``.
+
+    A call's workspace is the first one set along
+    ``_CALL_EXECUTION_WORKSPACE_PATHS``. It must equal ``workspace``; a call
+    with no workspace is kept only when ``workspace`` is the default one.
+    """
+    from django.db.models import UUIDField
+    from django.db.models.functions import Coalesce
+
+    qs = qs.alias(
+        _source_workspace_id=Coalesce(
+            *_CALL_EXECUTION_WORKSPACE_PATHS, output_field=UUIDField()
+        )
+    )
+    workspace_q = Q(_source_workspace_id=workspace.pk)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(_source_workspace_id__isnull=True)
+    return qs.filter(workspace_q)
+
+
 def _evaluate_rule_inner(rule, dry_run, user, cap):
     from model_hub.models.annotation_queues import QueueItem
 
@@ -3097,15 +3402,18 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
     if not fk_field:
         return {"matched": 0, "added": 0, "duplicates": 0, "error": "Invalid FK field"}
 
-    # Build Django queryset filters from conditions, scoped to the rule's org
+    # Build Django queryset filters from conditions, scoped to the rule's org.
+    # A source type with no known path to its organization matches nothing.
+    tenant = _source_organization_q(rule.source_type, model, rule.organization)
+    if tenant is None:
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": "Invalid source_type",
+        }
     qs = model.objects.all()
-    qs = qs.filter(deleted=False)
-    if hasattr(model, "organization"):
-        qs = qs.filter(organization=rule.organization)
-    elif hasattr(model, "project"):
-        qs = qs.filter(project__organization=rule.organization)
-    elif hasattr(model, "dataset"):
-        qs = qs.filter(dataset__organization=rule.organization)
+    qs = qs.filter(tenant, deleted=False)
 
     # Scope to the queue's project/dataset/agent_definition if set.
     queue = rule.queue
@@ -3123,6 +3431,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             qs = qs.filter(
                 test_execution__agent_definition_id=queue.agent_definition_id
             )
+    if queue.workspace_id and rule.source_type == "call_execution":
+        qs = _filter_call_executions_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +
@@ -3487,9 +3797,8 @@ def send_rule_completion_email(
     continue so the underlying queue writes (which succeeded) aren't rolled
     back.
     """
-    import os
-
     from tfc.utils.email import email_helper
+    from tfc.utils.email_unsubscribe import AUTOMATION_RULE_RUNS
 
     recipients = _rule_completion_recipients(
         rule, triggered_by_user_id=triggered_by_user_id
@@ -3503,10 +3812,8 @@ def send_rule_completion_email(
 
     queue = rule.queue
     queue_id = str(queue.id)
-    frontend_url = os.environ.get("FRONTEND_URL", "https://app.futureagi.com").rstrip(
-        "/"
-    )
-    queue_url = f"{frontend_url}/annotation-queues/{queue_id}"
+    # This install's UI: a self-hosted one never names app.futureagi.com.
+    queue_url = f"{settings.FRONTEND_BASE_URL}/annotation-queues/{queue_id}"
 
     triggered_by_name = "the rule schedule"
     if triggered_by_user_id:
@@ -3514,7 +3821,7 @@ def send_rule_completion_email(
 
         try:
             user = get_user_model().objects.get(pk=triggered_by_user_id)
-            triggered_by_name = user.get_full_name() or user.email or triggered_by_name
+            triggered_by_name = user.name or user.email or triggered_by_name
         except Exception:
             pass
 
@@ -3542,6 +3849,7 @@ def send_rule_completion_email(
                 "error_message": error_message or "",
             },
             to_email_list=recipients,
+            notification_category=AUTOMATION_RULE_RUNS,
         )
     except Exception as exc:
         logger.warning(

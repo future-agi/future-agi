@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from simulate.models import Scenarios
+from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
 
 
@@ -143,6 +144,24 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
             )
         return value.strip()
 
+    def validate_script_url(self, value):
+        """Refuse a URL the script fetch would never load: not http(s), with a
+        user name or password, naming a private or internal host as written,
+        or naming our upload bucket other than as an upload of the caller's
+        organization. The fetch checks the resolved address again every time."""
+        if value is None:
+            return value
+        request = self.context.get("request")
+        organization = None
+        if request is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+        problem = script_url_error(value, getattr(organization, "id", None))
+        if problem:
+            raise serializers.ValidationError(problem)
+        return value
+
     def validate_dataset_id(self, value):
         if not value:
             return value
@@ -257,9 +276,8 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 {"script_url": "script_url is required for script kind."}
             )
 
-        if (
-            source_type == Scenarios.SourceTypes.AGENT_DEFINITION
-            and not data.get("agent_definition_id")
+        if source_type == Scenarios.SourceTypes.AGENT_DEFINITION and not data.get(
+            "agent_definition_id"
         ):
             raise serializers.ValidationError(
                 {

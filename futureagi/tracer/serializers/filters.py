@@ -1,5 +1,6 @@
 import json
 import math
+from copy import deepcopy
 from typing import Any
 
 from rest_framework import serializers
@@ -10,6 +11,10 @@ from tfc.utils.api_serializers import (
     StrictInputSerializer,
 )
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField  # noqa: F401
+from tracer.serializers.usage_coverage import CostCoverageSerializer
+from tracer.services.clickhouse.graph_metric_statistic import (
+    METRIC_STATISTIC_CHOICES as OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
+)
 from tracer.utils.attribute_suggestion_contract import (
     TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES,
 )
@@ -25,14 +30,19 @@ from tracer.utils.filter_operators import (
     STRUCTURED_SPAN_ATTR_ALLOWED_OPS,
     filter_op_is_allowed,
     load_filter_contract,
+    normalize_col_type,
     normalize_filter_type,
     normalize_span_attribute_filter_type,
+    split_comma_joined_uuid_members,
     validate_json_map_filter_value,
 )
 from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
+
+# Serializer context key set only by validate_persisted_filter_list.
+PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
 
 FILTER_CONFIG_SCHEMA = {
     "type": "object",
@@ -50,7 +60,7 @@ FILTER_CONFIG_SCHEMA = {
         },
         "col_type": {
             "type": "string",
-            "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, ANNOTATION, or NORMAL.",
+            "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
         },
         "attribute_value_types": {
             "type": "array",
@@ -72,7 +82,7 @@ FILTER_ITEM_SCHEMA = {
     "properties": {
         "column_id": {
             "type": "string",
-            "description": "Column or attribute id to filter on.",
+            "description": "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
         },
         "property_id": {
             "type": "string",
@@ -90,16 +100,33 @@ FILTER_ITEM_SCHEMA = {
             "type": "string",
             "description": "Optional metric output type metadata used by eval and annotation filters.",
         },
+        "group": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+        },
         "filter_config": FILTER_CONFIG_SCHEMA,
     },
     "required": ["column_id", "filter_config"],
     "additionalProperties": False,
 }
 
-FILTER_LIST_SCHEMA = {
+FILTER_LIST_SCHEMA: dict[str, Any] = {
     "type": "array",
     "items": FILTER_ITEM_SCHEMA,
 }
+# The ordinary shared factory predates Runtime cohort correlation. Opt-in
+# readers get the extended field above; other consumers retain the old schema
+# and validation, rather than acquiring new operators just by importing it.
+STANDARD_FILTER_LIST_SCHEMA = deepcopy(FILTER_LIST_SCHEMA)
+_standard_item = STANDARD_FILTER_LIST_SCHEMA["items"]["properties"]
+del _standard_item["group"]
+_standard_item["filter_config"]["properties"]["col_type"]["description"] = (
+    "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, "
+    "ANNOTATION, or NORMAL. METRIC_FIELD uses the active version and requires an "
+    "authorized native-list context."
+)
 FILTER_LIST_QUERY_PARAM_SCHEMA = {
     "type": "string",
     "description": "JSON-encoded canonical filter list.",
@@ -573,11 +600,14 @@ class FilterItemField(serializers.JSONField):
         swagger_schema_fields = FILTER_ITEM_SCHEMA
 
     allow_session_numeric_membership = False
+    supports_skill_groups = True
+    allowed_item_keys = FILTER_ITEM_ALLOWED_KEYS
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
         if not isinstance(value, dict):
             raise serializers.ValidationError("Filter item must be an object.")
+        value = split_comma_joined_uuid_members(value)
 
         missing_keys = sorted(FILTER_ITEM_REQUIRED_KEYS - set(value))
         if missing_keys:
@@ -585,7 +615,7 @@ class FilterItemField(serializers.JSONField):
                 f"Missing filter item keys: {', '.join(missing_keys)}"
             )
 
-        extra_keys = sorted(set(value) - FILTER_ITEM_ALLOWED_KEYS)
+        extra_keys = sorted(set(value) - self.allowed_item_keys)
         if extra_keys:
             raise serializers.ValidationError(
                 f"Unknown filter item keys: {', '.join(extra_keys)}"
@@ -611,6 +641,41 @@ class FilterItemField(serializers.JSONField):
                 f"Unknown filter config keys: {', '.join(extra_config_keys)}"
             )
 
+        # Metric identity and context are authoritative. Do not send a new
+        # family through the older property codec or trust chip metadata.
+        is_metric = normalize_col_type(config.get("col_type")) == "METRIC_FIELD"
+        has_metric_identity = any(
+            isinstance(value.get(key), str) and value[key].startswith("metric_field:")
+            for key in ("column_id", "property_id")
+        )
+        if is_metric or has_metric_identity:
+            # Correlation groups and the SKILL family are Skills-only; a metric
+            # identity must not ride on either, stored or live.
+            if "group" in value:
+                raise serializers.ValidationError(
+                    "group is supported only for SKILL filters."
+                )
+            if config.get("col_type") == "SKILL":
+                raise serializers.ValidationError(
+                    "SKILL filters cannot carry a metric field identity."
+                )
+            from tracer.services.derived_metrics.predicates import (
+                MetricFilterError,
+                validate_metric_filter_structure,
+                validate_scoped_metric_filter,
+            )
+
+            config["col_type"] = normalize_col_type(config.get("col_type"))
+            config["filter_type"] = normalize_filter_type(config.get("filter_type"))
+            try:
+                # Stored filters opt in explicitly (validate_persisted_filter_list);
+                # their definition and scope are rechecked when a list reads them.
+                if self.context.get(PERSISTED_METRIC_FILTER_CONTEXT_KEY) is True:
+                    return validate_metric_filter_structure(value)
+                return validate_scoped_metric_filter(value, context=self.context)
+            except MetricFilterError as exc:
+                raise serializers.ValidationError(str(exc), code=exc.code) from exc
+
         property_id = value.get("property_id")
         if property_id is not None:
             if not isinstance(property_id, str) or not property_id.strip():
@@ -626,6 +691,21 @@ class FilterItemField(serializers.JSONField):
                 )
             except ValueError as exc:
                 raise serializers.ValidationError(str(exc)) from exc
+
+        if self.supports_skill_groups and config.get("col_type") == "SKILL":
+            from tracer.services.clickhouse.query_builders.filters import (
+                validate_skill_filter_item,
+            )
+
+            try:
+                validate_skill_filter_item(value)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
+            return value
+        if "group" in value:
+            raise serializers.ValidationError(
+                "group is supported only for SKILL filters."
+            )
 
         filter_value = config.get("filter_value")
         attribute_value_types = config.get("attribute_value_types")
@@ -668,6 +748,11 @@ class FilterItemField(serializers.JSONField):
             if not isinstance(filter_value, list) or not filter_value:
                 raise serializers.ValidationError(
                     f"{filter_op!r} requires a non-empty filter_value list."
+                )
+            # Split UUID members can outgrow the bound checked before parsing.
+            if len(filter_value) > FILTER_LIST_MAX_VALUES:
+                raise serializers.ValidationError(
+                    f"{filter_op!r} supports at most {FILTER_LIST_MAX_VALUES} values."
                 )
         elif filter_op not in NO_VALUE_FILTER_OPS and "filter_value" not in config:
             raise serializers.ValidationError(f"{filter_op!r} requires filter_value.")
@@ -933,6 +1018,15 @@ class FilterListField(serializers.ListField):
         parsed = parse_filter_list_payload(data)
         validate_filter_list_complexity(parsed)
         validated = super().to_internal_value(parsed)
+        if self.child.supports_skill_groups:
+            from tracer.services.clickhouse.query_builders.filters import (
+                validate_skill_filter_groups,
+            )
+
+            try:
+                validate_skill_filter_groups(validated)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
         _check_filter_json_size(
             json.dumps(validated, ensure_ascii=False, separators=(",", ":"))
         )
@@ -983,13 +1077,20 @@ class FilterListQueryParamField(serializers.CharField):
     class Meta:
         swagger_schema_fields = FILTER_LIST_QUERY_PARAM_SCHEMA
 
+    def _validate_list(self, field_class, data):
+        field = field_class()
+        # A detached Field has no serializer root. Preserve the authorized
+        # context instead of losing it at this query-string adapter boundary.
+        field._context = self.context
+        return field.run_validation(data)
+
     def to_internal_value(self, data):
-        return FilterListField().run_validation(data)
+        return self._validate_list(FilterListField, data)
 
 
 class SessionFilterListQueryParamField(FilterListQueryParamField):
     def to_internal_value(self, data):
-        return SessionFilterListField().run_validation(data)
+        return self._validate_list(SessionFilterListField, data)
 
 
 class BoundedFilterListQueryParamField(FilterListQueryParamField):
@@ -999,15 +1100,17 @@ class BoundedFilterListQueryParamField(FilterListQueryParamField):
         swagger_schema_fields = BOUNDED_FILTER_LIST_QUERY_PARAM_SCHEMA
 
     def to_internal_value(self, data):
-        return BoundedFilterListField().run_validation(data)
+        return self._validate_list(BoundedFilterListField, data)
 
 
 class SessionBoundedFilterListQueryParamField(BoundedFilterListQueryParamField):
     def to_internal_value(self, data):
-        return SessionBoundedFilterListField().run_validation(data)
+        return self._validate_list(SessionBoundedFilterListField, data)
 
 
 class JsonObjectQueryParamField(serializers.Field):
+    swagger_empty_input_default = "{}"
+
     class Meta:
         swagger_schema_fields = JSON_OBJECT_QUERY_PARAM_SCHEMA
 
@@ -1150,7 +1253,14 @@ class ObserveGraphDataRequestSerializer(StrictInputSerializer):
         default="day",
     )
     property = serializers.CharField(
-        required=False, allow_blank=True, default="average"
+        required=False,
+        allow_blank=True,
+        default="average",
+        help_text=(
+            "Accepted for older clients and ignored for SYSTEM_METRIC graphs: "
+            "each system metric has one statistic, named by the response's "
+            "metric_statistic. Latency is always the mean (avg) span latency."
+        ),
     )
     req_data_config = ObserveGraphMetricConfigField()
 
@@ -1177,11 +1287,41 @@ class ObserveGraphDataPointSerializer(serializers.Serializer):
     timestamp = serializers.CharField()
     value = serializers.FloatField(allow_null=True)
     primary_traffic = serializers.FloatField(required=False, allow_null=True)
+    cost_coverage = CostCoverageSerializer(required=False)
+
+
+class SkillVersionGraphPointSerializer(ObserveGraphDataPointSerializer):
+    traces = serializers.IntegerField()
+    incomplete = serializers.IntegerField()
+
+
+class SkillVersionGraphSeriesSerializer(serializers.Serializer):
+    version_id = serializers.UUIDField()
+
+    def get_fields(self):
+        return {
+            **super().get_fields(),
+            "label": serializers.CharField(),
+            "data": SkillVersionGraphPointSerializer(many=True),
+        }
 
 
 class ObserveGraphDataResultSerializer(serializers.Serializer):
+    split_by = serializers.ChoiceField(choices=("skill_version",), required=False)
+    series = SkillVersionGraphSeriesSerializer(many=True, required=False)
+    totals_note = serializers.CharField(required=False)
     metric_name = serializers.CharField(allow_blank=True)
     name = serializers.CharField(required=False, allow_blank=True)
+    metric_statistic = serializers.ChoiceField(
+        choices=(*OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES, "p95"),
+        required=False,
+        help_text=(
+            "Statistic of the published system-metric series per bucket. "
+            "Latency is always the mean (avg) of span latency, filtered or "
+            "not. "
+            "Absent for eval and annotation series."
+        ),
+    )
     data = ObserveGraphDataPointSerializer(
         many=True,
         help_text=(
@@ -1404,15 +1544,53 @@ class EvalTaskFiltersField(serializers.JSONField):
 
         for filter_list_key in ("filters", "span_attributes_filters"):
             if filter_list_key in value:
-                value[filter_list_key] = BoundedFilterListField().run_validation(
-                    value[filter_list_key]
-                )
+                field = BoundedFilterListField()
+                task_context = self.context.get("metric_filter_context", "task")
+                if not str(task_context).startswith("task"):
+                    task_context = "task"
+                field._context = {  # type: ignore[attr-defined]  # Field.context reads root._context
+                    **self.context,
+                    "project_id": self.context.get("project_id"),
+                    "metric_filter_context": task_context,
+                }
+                value[filter_list_key] = field.run_validation(value[filter_list_key])
 
         return value
 
 
+class StandardFilterItemField(FilterItemField):
+    supports_skill_groups = False
+    allowed_item_keys = FILTER_ITEM_ALLOWED_KEYS - {"group"}
+
+    class Meta:
+        swagger_schema_fields = STANDARD_FILTER_LIST_SCHEMA["items"]
+
+
+class StandardFilterListField(FilterListField):
+    child = StandardFilterItemField()
+
+    class Meta:
+        swagger_schema_fields = STANDARD_FILTER_LIST_SCHEMA
+
+
 def filter_list_field(**kwargs):
+    return StandardFilterListField(**kwargs)
+
+
+def skill_filter_list_field(**kwargs):
     return FilterListField(**kwargs)
+
+
+def validate_persisted_filter_list(value):
+    """Validate a filter list for storage (saved views), outside any list request.
+
+    Metric fields are checked for identity, family, operator and value shape
+    only; the list that later reads the stored filter resolves the active
+    definition and authorized scope again. List requests must not use this.
+    """
+    field = FilterListField()
+    field._context = {PERSISTED_METRIC_FILTER_CONTEXT_KEY: True}  # type: ignore[attr-defined]  # Field.context reads root._context
+    return field.run_validation(value)
 
 
 def filter_list_query_param_field(**kwargs):

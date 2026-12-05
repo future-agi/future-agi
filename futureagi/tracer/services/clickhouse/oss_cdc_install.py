@@ -39,6 +39,9 @@ from tracer.services.clickhouse import oss_native_bootstrap as native
 from tracer.services.clickhouse.oss_cdc_inventory import InventoryPending
 from tracer.services.clickhouse.oss_cdc_source import inspect_source
 from tracer.services.clickhouse.v2 import apply_schema
+from tracer.services.clickhouse.v2.apply_schema_rewriter import (
+    with_dictionary_credentials,
+)
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
 
 
@@ -393,34 +396,53 @@ def run(
             autogenerate_session_id=False,
         )
         stack.callback(raw.close)
-        derived = (
-            upgrade.migration_file("cdc_002_usage_eval_fields.sql")
-            if config.include_usage_schema
-            else None
-        )
+        migrations = [
+            upgrade.migration_file(name)
+            for name in core.migration_names(
+                include_usage_schema=config.include_usage_schema
+            )
+            if name
+            != upgrade.MIGRATION_NAME  # cdc001 is never applied to source-owned mirrors
+        ]
+        receipts = {(m.path.name, m.sha256) for m in migrations}
         declarations, _ = core._definitions(
             config.destination.database,
             include_usage_schema=config.include_usage_schema,
         )
-        allowed = {
-            core._tokens(statement)
-            for statement in (
-                *((core._LEDGER_DDL,) if derived else ()),
+
+        def packaged(statements, dictionaries):
+            """Exact allowed token streams. Dictionaries carry the connecting
+            credentials in their CLICKHOUSE source (added at apply time, only
+            with a password); with a password their CREATE OR REPLACE form is
+            allowed too, to re-create one that was created without them."""
+            forms = [*statements]
+            if config.ch_password:
+                forms.extend(core.replace_dictionary_ddl(ddl) for ddl in dictionaries)
+            return {
+                core._tokens(
+                    with_dictionary_credentials(sql, config.ch_user, config.ch_password)
+                )
+                for sql in forms
+            }
+
+        allowed = packaged(
+            (
+                core._LEDGER_DDL,
                 *(declarations[name] for name in core.DEPENDENT),
                 *(
-                    apply_schema.split_statements(derived.path.read_text())
-                    if derived
-                    else ()
+                    sql
+                    for migration in migrations
+                    for sql in apply_schema.split_statements(migration.path.read_text())
                 ),
-            )
-        }
+            ),
+            (declarations[name] for name in core.DEPENDENT if name.endswith("_dict")),
+        )
         if phase == "native":
-            allowed = {
-                core._tokens(statement)
-                for statement in native.native_definitions(
-                    config.destination.database
-                ).values()
-            }
+            definitions = native.native_definitions(config.destination.database)
+            allowed = packaged(
+                definitions.values(),
+                (ddl for name, ddl in definitions.items() if name.endswith("_dict")),
+            )
 
         class Client:
             def query(self, statement, parameters=None, settings=None):
@@ -452,20 +474,15 @@ def run(
                     raise InstallError("apply was not requested")
                 if (
                     phase != "cdc"
-                    or derived is None
                     or table != "schema_versions"
                     or column_names != ["filename", "sha256", "applied_by", "notes"]
                     or len(rows) != 1
-                    or rows[0]
-                    != [
-                        derived.path.name,
-                        derived.sha256,
-                        "oss-cdc-bootstrap",
-                        "schema-topology/v1/local",
-                    ]
+                    or len(rows[0]) != 4
+                    or tuple(rows[0][:2]) not in receipts
+                    or rows[0][2:] != ["oss-cdc-bootstrap", "schema-topology/v1/local"]
                 ):
                     raise InstallError(
-                        "only the verified derived migration receipt may be inserted"
+                        "only the verified packaged migration receipt may be inserted"
                     )
                 deadline.remaining()
                 return raw.insert(table, rows, column_names=column_names)
@@ -504,7 +521,10 @@ def run(
                     "applied": False,
                 }
             created = native.bootstrap_native(
-                client, database=config.destination.database
+                client,
+                database=config.destination.database,
+                ch_user=config.ch_user,
+                ch_password=config.ch_password,
             )
             return {"ready": True, "created_objects": list(created), "applied": True}
         if wait_for_mirrors:
@@ -524,7 +544,13 @@ def run(
                 "derived_upgrade_required": not before.upgrade_recorded,
                 "applied": False,
             }
-        result = core.bootstrap_cdc(client, **arguments, applied_by="oss-cdc-bootstrap")
+        result = core.bootstrap_cdc(
+            client,
+            **arguments,
+            applied_by="oss-cdc-bootstrap",
+            ch_user=config.ch_user,
+            ch_password=config.ch_password,
+        )
         return {
             "ready": True,
             "applied": True,

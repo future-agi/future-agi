@@ -16,10 +16,33 @@ type Config struct {
 	PGWrite     string        `yaml:"pg_write"`
 	PGRead      string        `yaml:"pg_read"`
 	RedisAddr   string        `yaml:"redis_addr"`
+	RedisPass   string        `yaml:"redis_password"`
 	CacheTTL    time.Duration `yaml:"cache_ttl"`
 	WarmTTL     time.Duration `yaml:"warm_ttl"`
 	PGPoolRead  int           `yaml:"pg_pool_read"`
 	PGPoolWrite int           `yaml:"pg_pool_write"`
+	// PIIMaxAge is the longest a project's PII redaction setting is served
+	// after it was read from the primary; an older reading is not fresh, and
+	// callers redact. 0 → 30s.
+	PIIMaxAge time.Duration `yaml:"pii_max_age"`
+	// UsageEvents controls billing events on the usage:events Redis stream
+	// (USAGE_EVENTS_ENABLED). Unset means on, as before this setting existed.
+	// Only Future AGI Cloud runs their consumer, so self-hosted installs set
+	// it to false: without a consumer the stream only grows until Redis is
+	// full.
+	UsageEvents *bool `yaml:"usage_events"`
+	// UsageEventsMaxLen caps that stream (USAGE_EVENTS_MAX_LEN); 0 → default.
+	UsageEventsMaxLen int64 `yaml:"usage_events_max_len"`
+	// MaxProjectVersionKeys caps the distinct project versions one request
+	// resolves (FI_MAX_PROJECT_VERSION_KEYS); the rest stay unversioned.
+	// 0 or below → MaxProjectVersionKeysPerRequest.
+	MaxProjectVersionKeys int `yaml:"max_project_version_keys"`
+}
+
+// UsageEventsOn reports whether the collector writes usage events: unless
+// configured otherwise, it does.
+func (c Config) UsageEventsOn() bool {
+	return c.UsageEvents == nil || *c.UsageEvents
 }
 
 // EndpointFromEnv builds a PostgreSQL URL from separate endpoint fields. No
@@ -89,5 +112,17 @@ func (c *Config) defaults() {
 	}
 	if c.PGRead == "" {
 		c.PGRead = c.PGWrite
+	}
+	if c.PIIMaxAge == 0 {
+		c.PIIMaxAge = defaultPIIMaxAge
+	}
+	// defaults cannot refuse a value, so an out-of-range PIIMaxAge is clamped
+	// to [minPIIMaxAge, CacheTTL] instead. The floor wins when CacheTTL is
+	// below it, so the refresh loop never runs more often than every 500ms.
+	if c.PIIMaxAge > c.CacheTTL {
+		c.PIIMaxAge = c.CacheTTL
+	}
+	if c.PIIMaxAge < minPIIMaxAge {
+		c.PIIMaxAge = minPIIMaxAge
 	}
 }

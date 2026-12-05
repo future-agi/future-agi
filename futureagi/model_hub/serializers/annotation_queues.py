@@ -7,6 +7,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 from rest_framework.fields import empty
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
@@ -35,7 +36,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_preview,
 )
 from tfc.utils.serializer_fields import JsonValueField
-from tracer.serializers.filters import StrictInputSerializer, filter_list_field
+from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
 
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
@@ -262,6 +263,20 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
                     flat=True,
                 )
             }
+            if self.instance:
+                attached_archived = self.instance.queue_labels.filter(
+                    deleted=False,
+                    label__deleted=True,
+                    label_id__in=label_ids,
+                )
+                if organization:
+                    attached_archived = attached_archived.filter(
+                        label__organization=organization
+                    )
+                visible.update(
+                    str(label_id)
+                    for label_id in attached_archived.values_list("label_id", flat=True)
+                )
             if requested - visible:
                 raise serializers.ValidationError(
                     {
@@ -273,9 +288,16 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
             if workspace:
+                # A workspace row counts only alongside an active membership of
+                # the workspace's organization, as in the central RBAC helpers.
+                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                    organization_id=workspace.organization_id,
+                    is_active=True,
+                ).values("user_id")
                 visible = {
                     str(user_id)
                     for user_id in WorkspaceMembership.no_workspace_objects.filter(
+                        Q(user_id__in=org_member_ids),
                         workspace=workspace,
                         is_active=True,
                         user_id__in=annotator_ids,
@@ -348,7 +370,10 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
         to_remove = existing - incoming
         if to_remove:
-            queue.queue_labels.filter(label_id__in=to_remove).update(deleted=True)
+            # Archived labels are hidden in settings, not detached from the queue.
+            queue.queue_labels.filter(
+                label_id__in=to_remove, label__deleted=False
+            ).update(deleted=True)
 
         to_add = incoming - existing
         if to_add:
@@ -690,7 +715,7 @@ class SelectionSerializer(StrictInputSerializer):
         choices=sorted(SUPPORTED_SELECTION_SOURCE_TYPES)
     )
     project_id = serializers.UUIDField()
-    filter = filter_list_field(required=False, default=list)
+    filter = skill_filter_list_field(required=False, default=list)
     # exclude_ids are compared against the resolver's string-cast IDs, so
     # accept any string (UUIDs for trace/session/call_execution, hex for
     # observation_span).
@@ -893,6 +918,16 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
     )
     source_id = serializers.CharField(required=False, allow_blank=True)
     sources = QueueSourceListQueryParamField(required=False, allow_blank=True)
+    project_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Tracer project the trace / span was opened from. The same id can "
+            "exist in several projects; when supplied, only that project's "
+            "queue items are listed."
+        ),
+    )
 
     def validate(self, attrs):
         sources = attrs.get("sources") or []
@@ -1474,7 +1509,7 @@ class AutomationRuleScopeSerializer(StrictInputSerializer):
 
 class AutomationRuleConditionsSerializer(StrictInputSerializer):
     operator = serializers.ChoiceField(choices=["and"], required=False, default="and")
-    filter = filter_list_field(required=False)
+    filter = skill_filter_list_field(required=False)
     scope = AutomationRuleScopeSerializer(required=False)
     # `rules` is the deprecated ORM-field rule shape. Keep it typed for
     # existing saved rules while new UI/API writes use `filter`.

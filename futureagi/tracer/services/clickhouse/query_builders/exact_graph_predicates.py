@@ -21,10 +21,12 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
+    SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
     normalize_filter_op,
@@ -33,6 +35,11 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
     compile_span_attribute_row_predicate,
+    internal_boolean_filter_value,
+    is_internal_simulation_marked_filter,
+    is_internal_simulator_call_filter,
+    is_internal_trace_root_filter,
+    simulator_call_root_predicate,
 )
 from tracer.utils.filter_operators import normalize_span_attribute_filter_type
 
@@ -74,6 +81,10 @@ class ExactGraphRowPredicatePlan:
     # excluded range and then incorrectly aggregate the excluded sibling too.
     contribution_predicates: tuple[str, ...]
     params: dict[str, Any]
+    # The private trace-root leaf (a voice call) restricts contributions to the
+    # trace's root. Until ClickHouse merges them, a re-polled root has several
+    # live physical versions, and a raw read must count that call once.
+    root_contribution: bool = False
 
 
 def _filter_parts(item: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -617,6 +628,8 @@ def compile_exact_graph_row_predicates(
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+    skill_window: SkillEvidenceWindow | None = None,
+    skill_window_bounds: tuple[datetime, datetime] | None = None,
 ) -> ExactGraphRowPredicatePlan:
     """Compile graph filters without adding another physical ``spans`` read.
 
@@ -643,8 +656,39 @@ def compile_exact_graph_row_predicates(
     required_matches: list[bool] = []
     match_condition_groups: list[tuple[tuple[int, bool], ...]] = []
     contribution_predicates: list[str] = []
+    root_contribution = False
     bound_params: dict[str, Any] = {}
+    from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+
+    # Compile ALL skill leaves together before the ordinary per-leaf path.
+    # Splitting them here would turn same-load correlation into sibling matches.
+    skill_filters = [item for item in filters or [] if is_skill_filter(item)]
+    if skill_filters:
+        # Only SKILL leaves belong to the correlated predicate. Admission still
+        # uses the enclosing graph's frozen endpoints and every time exclusion.
+        if skill_window is None and skill_window_bounds is not None:
+            skill_window = SkillEvidenceWindow.from_bounds(
+                *skill_window_bounds, filters
+            )
+        skill_builder = ClickHouseFilterBuilderV2(
+            project_id=project_id,
+            query_mode=normalized_observe_type,
+            skill_window=skill_window,
+        )
+        skill_predicate, skill_params = skill_builder.translate(skill_filters)
+        skill_predicate, skill_params = _namespace_params(
+            skill_predicate,
+            skill_params,
+            filter_index="skills",
+        )
+        predicates.append(skill_predicate)
+        output_window_only.append(False)
+        required_matches.append(True)
+        match_condition_groups.append(((0, True),))
+        bound_params.update(skill_params)
     for filter_index, original_item in enumerate(filters or []):
+        if is_skill_filter(original_item):
+            continue
         column_id, config_key, config = _filter_parts(original_item)
         filter_type = str(config.get("filter_type") or config.get("filterType") or "")
         if BaseQueryBuilder.is_datetime_filter(original_item) and filter_type in {
@@ -663,7 +707,23 @@ def compile_exact_graph_row_predicates(
         # Explicit property provenance wins over legacy name aliases here,
         # before the native relation adapters bypass the shared compiler.
         is_raw_attribute = normalized_col_type == "SPAN_ATTRIBUTE"
-        if not is_raw_attribute and column_id == "has_eval":
+        if is_internal_simulator_call_filter(original_item):
+            if normalized_observe_type != "trace":
+                raise UnsupportedFilterShapeError(
+                    "the simulator-call leaf requires a trace graph"
+                )
+            # The Voice list's simulation filter: False excludes simulator
+            # roots; True isolates only simulator roots.
+            want_simulated = internal_boolean_filter_value(original_item)
+            simulator_root, simulator_params = simulator_call_root_predicate()
+            relation_requirements = [(simulator_root, want_simulated, simulator_params)]
+        elif is_internal_simulation_marked_filter(original_item):
+            from tracer.services.simulation_visibility import marked_row_sql
+
+            want_simulated = internal_boolean_filter_value(original_item)
+            marked_span = marked_row_sql(map_column="attrs_string")
+            relation_requirements = [(marked_span, want_simulated, {})]
+        elif not is_raw_attribute and column_id == "has_eval":
             relation_predicate, required, relation_params = _compile_has_eval_filter(
                 config=config,
                 project_id=project_id,
@@ -815,11 +875,18 @@ def compile_exact_graph_row_predicates(
                 f"graph filter {column_id!r} produced an unsupported relation"
             )
 
+        # The private conversation-root invariant (voice calls) is a root leaf
+        # exactly like the root-only system metrics.
         if (
             normalized_observe_type == "trace"
             and builder is not None
-            and normalized_col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}
-            and _is_root_only_system_metric(builder, column_id)
+            and (
+                (
+                    normalized_col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}
+                    and _is_root_only_system_metric(builder, column_id)
+                )
+                or is_internal_trace_root_filter(original_item)
+            )
         ):
             predicate = (
                 f"(parent_span_id IS NULL OR parent_span_id = '') AND ({predicate})"
@@ -834,6 +901,14 @@ def compile_exact_graph_row_predicates(
         if duplicate_params:  # pragma: no cover - namespace invariant
             raise AssertionError(f"duplicate graph bind params: {duplicate_params}")
         bound_params.update(predicate_params)
+        if normalized_observe_type == "trace" and is_internal_trace_root_filter(
+            original_item
+        ):
+            # A voice call is its conversation root: only that row
+            # contributes, so traffic counts calls and latency/cost/tokens/
+            # errors are the call's own, as list_voice_calls reports them.
+            contribution_predicates.append(predicate)
+            root_contribution = True
         predicates.append(predicate)
         output_window_only.append(structured_attribute)
         required_matches.append(True)
@@ -860,6 +935,7 @@ def compile_exact_graph_row_predicates(
         match_condition_groups=tuple(match_condition_groups),
         contribution_predicates=tuple(contribution_predicates),
         params=bound_params,
+        root_contribution=root_contribution,
     )
 
 

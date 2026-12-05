@@ -11,6 +11,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
+from agentic_eval.core_evals.run_prompt.available_models import (
+    VERTEX_SDK_MISSING_MESSAGE,
+    vertex_ai_sdk_available,
+    vertex_model_requires_sdk,
+)
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
@@ -34,6 +39,15 @@ from model_hub.serializers.custom_models import (
 )
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    MODEL_PROVIDER_MISMATCH,
+    bedrock_api_keys,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    model_name_provider_mismatch,
+)
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 from tfc.utils.api_contracts import validated_request
@@ -45,9 +59,70 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 logger = structlog.get_logger(__name__)
 
 
+BEDROCK_MODEL_ID_MESSAGE = (
+    "Enter the exact Bedrock model ID or supported inference-profile ID, "
+    "not a display name such as Claude."
+)
+
+_BEDROCK_FAMILY_LABELS = {
+    "claude",
+    "my claude",
+    "gpt",
+    "llama",
+    "titan",
+    "nova",
+    "mistral",
+    "command",
+}
+
+
+def invalid_bedrock_model_id(model_name) -> bool:
+    """A Bedrock model_name is an invocation ID, not a display label.
+
+    Family names such as "Claude" reach LiteLLM Invoke with no vendor and
+    fail as Unknown provider=None. Reject those before any provider call.
+    Real IDs contain a vendor separator (dot, slash, or colon) and never
+    contain whitespace, so "Claude 3.5 Sonnet" is a label even with a dot.
+    A route prefix does not turn a label into an ID: "bedrock/Claude" is
+    still the family name.
+    """
+    if not isinstance(model_name, str):
+        return True
+    stripped = model_name.strip()
+    if not stripped or stripped != model_name or len(stripped) > 255:
+        return True
+    if not stripped.isprintable() or any(char.isspace() for char in stripped):
+        return True
+    if stripped.rsplit("/", 1)[-1].lower() in _BEDROCK_FAMILY_LABELS:
+        return True
+    return not any(separator in stripped for separator in (".", "/", ":"))
+
+
+def _vertex_sdk_missing(provider, model_name) -> bool:
+    """A Vertex AI model litellm can only call through the ``vertexai`` SDK,
+    on an image built without it (the optional ``gcp`` extra)."""
+    return (
+        str(provider or "").strip().lower() == "vertex_ai"
+        and vertex_model_requires_sdk(model_name, "vertex_ai")
+        and not vertex_ai_sdk_available()
+    )
+
+
 def _restore_plain_key_config_for_save(ai_model):
     if ai_model.key_config:
         ai_model.key_config = ai_model.actual_json
+
+
+def _rename_credential_error(ai_model, new_model_name):
+    """The message when a custom model may not take ``new_model_name``.
+
+    A rename keeps the saved credentials, so they are checked again, and the
+    new name may not point to another provider than the model's own.
+    """
+    provider = str(ai_model.provider or "").strip().lower()
+    if provider != "custom" and model_name_provider_mismatch(new_model_name, provider):
+        return MODEL_PROVIDER_MISMATCH
+    return custom_model_credential_error(provider, ai_model.actual_json or {})
 
 
 def _custom_ai_model_queryset(request):
@@ -174,23 +249,50 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            # Every check below, validation and the saved row use one spelling,
+            # so "Vertex_AI" cannot skip the Vertex AI branch.
+            model_provider = str(model_provider).strip().lower()
 
             if (
                 str(model_provider).strip().lower() == "bedrock"
                 or str(model_provider).strip().lower() == "sagemaker"
             ):
-                if (
-                    not all(
-                        key in config_json
-                        for key in [
-                            "aws_access_key_id",
-                            "aws_secret_access_key",
-                            "aws_region_name",
-                        ]
+                if str(model_provider).strip().lower() == "bedrock" and (
+                    invalid_bedrock_model_id(model_name)
+                ):
+                    return self._gm.bad_request(
+                        {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
                     )
-                ) and (not key):
+                # A Bedrock API key comes with its region: in config_json as
+                # {"key"|"api_key", "aws_region_name"}, or as the top-level key
+                # with the region in config_json, which is then saved with it.
+                # It is the bearer token and wins over AWS keys at run time, so
+                # it is what is validated; two different keys are refused.
+                bedrock_key = None
+                if model_provider == "bedrock":
+                    bedrock_keys = bedrock_api_keys(config_json, key)
+                    if len(bedrock_keys) > 1:
+                        return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                    bedrock_key = bedrock_keys[0] if bedrock_keys else None
+                has_aws_fields = all(
+                    field in config_json
+                    for field in (
+                        "aws_access_key_id",
+                        "aws_secret_access_key",
+                        "aws_region_name",
+                    )
+                )
+                if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
-                if not key:
+                if bedrock_key:
+                    # Validated and saved as the same key and region.
+                    api_key_params = {
+                        "key": bedrock_key,
+                        "aws_region_name": config_json.get("aws_region_name"),
+                    }
+                    if key:
+                        config_json = {**config_json, "key": key}
+                elif has_aws_fields:
                     api_key_params = {
                         "aws_access_key_id": config_json["aws_access_key_id"],
                         "aws_secret_access_key": config_json["aws_secret_access_key"],
@@ -236,6 +338,8 @@ class CustomAIModelCreateView(APIView):
                     "vertex_ai/"
                 ):
                     model_name = f"vertex_ai/{model_name}"
+                if _vertex_sdk_missing(model_provider, model_name):
+                    return self._gm.bad_request(VERTEX_SDK_MISSING_MESSAGE)
                 if (not config_json) and (not key):
                     return self._gm.bad_request(get_error_message("MISSING_JSON_KEY"))
                 if not key:
@@ -248,11 +352,25 @@ class CustomAIModelCreateView(APIView):
             elif str(model_provider).strip().lower() == "openai":
                 if not config_json:
                     return self._gm.bad_request(get_error_message("MISSING_OPENAI_KEY"))
-                api_key_params = {"api_key": config_json["key"]}
+                api_key_params = {"api_key": config_json.get("key")}
                 if config_json.get("api_base"):
                     api_key_params.update({"api_base": config_json["api_base"]})
 
+            if model_provider != "custom" and model_name_provider_mismatch(
+                model_name, model_provider
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             config_copy = config_json.copy()
+            # Check both what is validated now and what later runs read back.
+            for credentials in (api_key_params, config_copy):
+                credential_error = custom_model_credential_error(
+                    model_provider, credentials
+                )
+                if credential_error:
+                    return self._gm.bad_request(credential_error)
+                if disallowed_credential_fields(credentials):
+                    return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
+
             res = validate_model_working(
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
@@ -341,6 +459,17 @@ class CustomAIModelDetailsView(APIView):
             if output_token_cost is not None:
                 ai_model.output_token_cost = output_token_cost
             if new_model_name:
+                if str(
+                    ai_model.provider or ""
+                ).strip().lower() == "bedrock" and invalid_bedrock_model_id(
+                    new_model_name
+                ):
+                    return self._gm.bad_request(
+                        {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
+                    )
+                rename_error = _rename_credential_error(ai_model, new_model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
             _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
@@ -563,31 +692,70 @@ class EditCustomModel(APIView):
             key = data.get("key", None)
 
             model = _custom_ai_model_queryset(request).get(id=model_id)
+            # Check the ID only when it is about to be saved or sent to the
+            # provider. A cost-only edit of an older row leaves it untouched,
+            # as the details update does.
+            checks_model_id = bool(model_name or key or config_json)
+            if model_name and not (key or config_json):
+                # A rename alone keeps the saved credentials: check them and
+                # the new name's provider.
+                rename_error = _rename_credential_error(model, model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
+            elif (
+                model_name
+                and str(model.provider or "").strip().lower() != "custom"
+                and model_name_provider_mismatch(model_name, model.provider)
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             if not model_name:
                 model_name = model.user_model_id
+            if (
+                checks_model_id
+                and str(model.provider or "").strip().lower() == "bedrock"
+                and invalid_bedrock_model_id(model_name)
+            ):
+                return self._gm.bad_request({"model_name": [BEDROCK_MODEL_ID_MESSAGE]})
+            if (key or config_json) and _vertex_sdk_missing(model.provider, model_name):
+                return self._gm.bad_request(VERTEX_SDK_MISSING_MESSAGE)
             if key or config_json:
+                if key:
+                    validation_params = {"api_key": key}
+                else:
+                    validation_config = (
+                        config_json.copy()
+                        if isinstance(config_json, dict)
+                        else config_json
+                    )
+                    validation_params = (
+                        {"config_json": validation_config}
+                        if model.provider in ["vertex_ai", "custom"]
+                        else validation_config
+                    )
+                # Check both what is validated now and what is saved below:
+                # with key and config_json both sent, config_json is saved.
+                to_check = [validation_params]
+                if key and config_json:
+                    to_check.append(config_json)
+                is_bedrock = str(model.provider or "").strip().lower() == "bedrock"
+                saved_config = config_json if isinstance(config_json, dict) else {}
+                if is_bedrock and len(bedrock_api_keys(saved_config, key)) > 1:
+                    # The key validated now must be the key saved and run.
+                    return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                for credentials in to_check:
+                    credential_error = custom_model_credential_error(
+                        model.provider, credentials
+                    )
+                    if credential_error:
+                        return self._gm.bad_request(credential_error)
+                    if disallowed_credential_fields(credentials):
+                        return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:
-                    if key:
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key={"api_key": key},
-                            provider=model.provider,
-                        )
-                    else:
-                        validation_config = (
-                            config_json.copy()
-                            if isinstance(config_json, dict)
-                            else config_json
-                        )
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key=(
-                                {"config_json": validation_config}
-                                if model.provider in ["vertex_ai", "custom"]
-                                else validation_config
-                            ),
-                            provider=model.provider,
-                        )
+                    res = validate_model_working(
+                        model_name=model_name,
+                        api_key=validation_params,
+                        provider=model.provider,
+                    )
 
                     if isinstance(res, Exception):
                         return self._gm.bad_request(

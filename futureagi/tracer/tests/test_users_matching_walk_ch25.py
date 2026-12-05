@@ -12,6 +12,7 @@ walks several slices and the cursor is resumed twice.
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -64,6 +65,8 @@ def seeded_tables(ch_client):
             start_time DateTime64(6, 'UTC'),
             trace_id String,
             id String,
+            name String DEFAULT '',
+            parent_span_id String DEFAULT '',
             end_user_id Nullable(UUID),
             end_time Nullable(DateTime64(6, 'UTC')),
             attrs_string Map(LowCardinality(String), String),
@@ -237,18 +240,38 @@ class _LiveExecutor:
         server_execution_cap_ms=None,
     ):
         self.statements.append(query)
+        started = monotonic()
         rows, columns = self.client.execute(
             _bind(query, self.tables), params or {}, with_column_types=True
         )
+        elapsed_ms = (monotonic() - started) * 1000.0
         names = [name for name, _type in columns]
         return SimpleNamespace(
             data=[dict(zip(names, row, strict=True)) for row in rows],
             columns=names,
-            query_time_ms=1.0,
+            query_time_ms=elapsed_ms,
         )
 
 
-def _manager(*, value="gold", window_start=WINDOW_START, project=PROJECT):
+@pytest.mark.unit
+@pytest.mark.parametrize("elapsed_seconds", [0.0, 0.025, 1.25])
+def test_live_executor_reports_measured_query_time(elapsed_seconds):
+    client = SimpleNamespace(
+        execute=lambda *args, **kwargs: ([(7,)], [("value", "UInt64")])
+    )
+    executor = _LiveExecutor(
+        client, ("fixture_spans", "fixture_users", "fixture_remap")
+    )
+    with patch(f"{__name__}.monotonic", side_effect=(50.0, 50.0 + elapsed_seconds)):
+        result = executor.execute_ch_query("SELECT 7 AS value")
+    assert result.query_time_ms == pytest.approx(elapsed_seconds * 1000)
+    assert result.data == [{"value": 7}]
+    assert result.columns == ["value"]
+
+
+def _manager(
+    *, value="gold", window_start=WINDOW_START, window_end=WINDOW_END, project=PROJECT
+):
     return UsersListManager(
         organization_id=ORGANIZATION,
         allowed_project_ids=[project],
@@ -259,7 +282,7 @@ def _manager(*, value="gold", window_start=WINDOW_START, project=PROJECT):
                 "filter_config": {
                     "filter_type": "datetime",
                     "filter_op": "between",
-                    "filter_value": [window_start.isoformat(), WINDOW_END.isoformat()],
+                    "filter_value": [window_start.isoformat(), window_end.isoformat()],
                 },
             },
             {
@@ -289,9 +312,12 @@ def _read_page(
     cursor=None,
     value="gold",
     window_start=WINDOW_START,
+    window_end=WINDOW_END,
     project=PROJECT,
 ):
-    manager = _manager(value=value, window_start=window_start, project=project)
+    manager = _manager(
+        value=value, window_start=window_start, window_end=window_end, project=project
+    )
     executor = _LiveExecutor(ch_client, tables)
     with (
         patch(SERVICE, return_value=executor),
@@ -337,6 +363,40 @@ def test_two_page_cursor_publishes_every_member_once_in_matching_order(
     # witness is stale). C moved, F tombstoned, G uncurated: never published.
     assert pages == [["delta", "alpha"], ["hotel", "echo-old"], ["bravo"]]
     assert read.seen_rows == 5
+
+
+def test_a_sparse_recent_window_publishes_its_page_in_one_request_live(
+    ch_client, seeded_tables
+):
+    """Live: the window ends 80 days after the seeded activity (dev D3's shape).
+
+    The first slice is empty and the tail needs more one-day slices than the
+    statement budget holds, so the costed probe runs; its row is the tail's
+    newest witnessed row (bravo's stale hour-40 version), and the walk resumes
+    just above it instead of returning an empty checkpoint. The one request
+    publishes the page the three-day window publishes, in the same order.
+    """
+    read, executor = _read_page(
+        ch_client,
+        seeded_tables,
+        page_size=25,
+        window_end=WINDOW_END + timedelta(days=80),
+    )
+
+    assert [row["user_id"] for row in read.payload["table"]] == [
+        "delta",
+        "alpha",
+        "hotel",
+        "echo-old",
+        "bravo",
+    ]
+    assert read.has_more is False and read.payload["query_status"] == "complete"
+    statements = executor.statements
+    assert "AS raw_end_user_id" in statements[0]
+    assert statements[1].lstrip().startswith("EXPLAIN ESTIMATE")
+    assert "AS witnessed" in statements[2]
+    assert "AS raw_end_user_id" in statements[3]
+    assert len(statements) < walk.USER_LIST_WALK_MAX_STATEMENTS
 
 
 def test_a_tied_instant_pages_by_resolved_id_on_live_clickhouse(
@@ -463,7 +523,8 @@ def test_empty_thirty_day_tail_is_proven_by_one_costed_existence_statement(
     assert len(statements) == 3, [s.split()[0] for s in statements]
     assert "AS raw_end_user_id" in statements[0]
     assert statements[1].lstrip().startswith("EXPLAIN ESTIMATE")
-    assert "AS witnessed" in statements[2] and "LIMIT 1" in statements[2]
+    assert "AS witnessed" in statements[2]
+    assert "ORDER BY start_time DESC" in statements[2] and "LIMIT 1" in statements[2]
 
     builder = UserListQueryBuilderV2(
         organization_id=ORGANIZATION,
@@ -482,6 +543,9 @@ def test_empty_thirty_day_tail_is_proven_by_one_costed_existence_statement(
             filters=_manager(value=value).filters,
             search="",
             empty_scope=False,
+        )
+        candidate.walk_witness = next(
+            w for w in candidate.matching_activity_witnesses() if w.family == "raw"
         )
         sql, params = candidate.build_matching_activity_existence_estimate_query(
             range_start=WINDOW_START, range_end=WINDOW_END

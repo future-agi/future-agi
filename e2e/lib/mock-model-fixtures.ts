@@ -1,4 +1,5 @@
-import { test as base, expect, request } from '@playwright/test';
+import { expect, request } from '@playwright/test';
+import { test as base } from './skills-screenshot-redaction';
 import { E2E } from './env';
 import { provisionActor, type TestActor } from './provisioning';
 import { authInitScript } from './auth';
@@ -36,7 +37,8 @@ export const test = base.extend<{
     await use(context);
   },
   probe: async ({ actor }, use) => {
-    const probe = new StateProbe({ api: actor.api, pgUrl: E2E.pgUrl, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase });
+    const probe = new StateProbe({ api: actor.api, pgUrl: E2E.pgUrl, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
+      chPassword: E2E.chPassword });
     try { await use(probe); } finally { await probe.dispose(); }
   },
   mockModel: async ({ actor, probe, managedMock }, use, testInfo) => {

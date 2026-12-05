@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 APPLICATION_SECRETS = (
     "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "PG_PASSWORD",
-    "MINIO_ROOT_PASSWORD", "RABBITMQ_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
@@ -148,10 +148,12 @@ else:
             + "".join(f"      {key}: ${{{key}:?missing}}\n" for key in expected)
         )
         # Resolve outside the fake PATH. Only parse config: never a daemon call.
-        command = shutil.which("docker")
-        self.assertIsNotNone(command)
+        try:
+            from .compose_test_tools import compose_command
+        except ImportError:
+            from compose_test_tools import compose_command
         rendered = subprocess.run(
-            [command, "compose", "--env-file", str(self.config), "-f", str(fixture),
+            [*compose_command(), "--env-file", str(self.config), "-f", str(fixture),
              "config", "--format", "json"],
             env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
             text=True, capture_output=True, timeout=20,

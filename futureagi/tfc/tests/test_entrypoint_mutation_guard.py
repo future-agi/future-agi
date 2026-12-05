@@ -1,5 +1,8 @@
 import os
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -101,7 +104,12 @@ def test_entrypoint_cloud_deployment_defaults_to_mutation_free(cloud_deployment)
 
 @pytest.mark.parametrize(
     ("service_type", "mutation_mode"),
-    [("backend", "disabled"), ("backend", "operator"), ("bootstrap", "disabled")],
+    [
+        ("backend", "disabled"),
+        ("backend", "operator"),
+        ("bootstrap", "disabled"),
+        ("temporal-schedules", "disabled"),
+    ],
 )
 def test_entrypoint_hosted_false_requires_dedicated_operator_job(
     service_type, mutation_mode
@@ -219,7 +227,12 @@ def test_entrypoint_mutation_free_setup_and_schedule_registration_are_guarded():
         'if [ "$NO_STARTUP_DB_MUTATIONS" = "true" ]; then'
     )
     mutating_branch = startup_block.index("    else\n", mutation_free_branch)
-    for mutation in ("create_cache_table", "run_migrations", "seed_system_evals"):
+    for mutation in (
+        "create_cache_table",
+        "run_migrations",
+        "seed_system_evals",
+        "seed_ready_environments",
+    ):
         assert mutation not in startup_block[mutation_free_branch:mutating_branch]
         assert mutation in startup_block[mutating_branch:]
     schedule_block = source[schedule_boundary : source.index("# Start the appropriate")]
@@ -249,6 +262,7 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         in source
     )
     assert "python manage.py seed_system_evals" in source
+    assert "python manage.py seed_ready_environments" in source
 
 
 def test_entrypoint_mutation_free_backend_still_collects_static_assets():
@@ -299,3 +313,174 @@ def test_single_bootstrap_registrar_cannot_succeed_without_schedules(
         == calls
     )
     assert ("CONTINUED" in completed.stdout) == (exit_code == 0)
+
+
+def _run_schedule_registrar(
+    *, guard: str, result: int = 0, register: str | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run registration and the service dispatch exactly as the image does."""
+    source = ENTRYPOINT.read_text()
+    block = source[source.index("should_register_temporal_schedules()") :]
+    register_line = (
+        "" if register is None else f"REGISTER_TEMPORAL_SCHEDULES={register}\n"
+    )
+    return subprocess.run(
+        ["bash"],
+        input=(
+            f"set -e\nSERVICE_TYPE=temporal-schedules\nENV_TYPE=prod\n"
+            f"NO_STARTUP_DB_MUTATIONS={guard}\n{register_line}"
+            f'python() {{ echo "SCHEDULE_CALL:$*"; return {result}; }}\n'
+            f"{block}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("guard", ["true", "false"])
+@pytest.mark.parametrize("register", [None, "true", "false"])
+def test_schedule_registrar_registers_every_deploy_without_db_mutations(
+    guard, register
+):
+    # Production pods run with NO_STARTUP_DB_MUTATIONS=true, which is why
+    # sweep-stranded-eval-tasks (v1.41.2) was never created there. The
+    # one-shot registrar must register regardless, and exactly once.
+    completed = _run_schedule_registrar(guard=guard, register=register)
+
+    assert completed.returncode == 0, completed.stdout
+    assert completed.stdout.count("SCHEDULE_CALL:") == 1
+    assert "SCHEDULE_CALL:manage.py register_temporal_schedules\n" in completed.stdout
+    assert "Temporal schedule registration completed" in completed.stdout
+    assert "Unknown SERVICE_TYPE" not in completed.stdout
+
+
+def test_schedule_registrar_fails_the_job_when_registration_fails():
+    completed = _run_schedule_registrar(guard="true", result=7)
+
+    assert completed.returncode == 1
+    assert "Temporal schedule registration failed" in completed.stdout
+    assert "Temporal schedule registration completed" not in completed.stdout
+
+
+@pytest.mark.parametrize("guard", ["true", "false"])
+def test_schedule_registrar_startup_touches_no_database(guard):
+    completed = subprocess.run(
+        ["bash"],
+        input=(
+            "FAST_STARTUP=false\n"
+            f"NO_STARTUP_DB_MUTATIONS={guard}\n"
+            "SERVICE_TYPE=temporal-schedules\n"
+            "ENV_TYPE=prod\n"
+            'wait_for_db() { echo "DB:wait_for_db"; }\n'
+            'collect_static() { echo "DB:collect_static"; }\n'
+            'validate_django() { echo "DB:validate_django"; }\n'
+            'create_cache_table() { echo "DB:create_cache_table"; }\n'
+            'run_migrations() { echo "DB:run_migrations"; }\n'
+            'python() { echo "DB:python $*"; }\n'
+            f"{_startup_source()}\n"
+        ),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0
+    assert "DB:" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("env_type", "args", "wait_status", "register_status", "expected_status"),
+    [
+        ("production", [], 0, 0, 0),
+        ("development", [], 0, 0, 0),  # even with schedule registration enabled
+        ("staging", [], 17, 0, 17),
+        ("prod", [], 0, 23, 23),
+        ("prod", ["--verbosity=2"], 0, 0, 64),
+    ],
+    ids=["hosted", "local", "unreachable", "registration-failed", "extra-argument"],
+)
+def test_search_attribute_registrar_only_waits_and_registers(
+    tmp_path, env_type, args, wait_status, register_status, expected_status
+):
+    # Exercise the full entrypoint with an isolated backend directory. Record
+    # every management command, including any unexpected DB or schedule setup.
+    calls = tmp_path / "calls"
+    calls.touch()
+    (tmp_path / "python").symlink_to(sys.executable)
+    helpers = tmp_path / "tfc/management/commands"
+    helpers.mkdir(parents=True)
+    (helpers / "bootstrap_install.py").write_text(
+        "def endpoint(value, default_port):\n"
+        "    assert value == 'registrar-host:8723' and default_port == 7233\n"
+        "    return 'registrar-host', 8723\n"
+        "def wait_tcp(name, host, port, timeout, log):\n"
+        "    assert (host, port) == ('registrar-host', 8723) and 0 < timeout <= 600\n"
+        "    with open('calls', 'a') as f: print('wait', file=f)\n"
+        f"    if {wait_status}: raise SystemExit({wait_status})\n"
+    )
+    (tmp_path / "manage.py").write_text(
+        "import sys\nwith open('calls', 'a') as f: print(*sys.argv[1:], file=f)\n"
+        f"sys.exit({register_status})\n"
+    )
+    source = ENTRYPOINT.read_text().replace("cd /app/backend", 'cd "$PWD"')
+    completed = subprocess.run(
+        ["bash", "-c", source, "entrypoint.sh", *args],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "SERVICE_TYPE": "temporal-search-attributes",
+            "ENV_TYPE": env_type,
+            "TEMPORAL_HOST": "registrar-host:8723",
+            "REGISTER_TEMPORAL_SCHEDULES": "true",
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed.returncode == expected_status, (completed.stdout, completed.stderr)
+    expected_calls = [] if args else ["wait"]
+    if not args and not wait_status:
+        expected_calls.append("register_eval_task_search_attributes")
+    assert calls.read_text().splitlines() == expected_calls
+
+
+def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path):
+    # The runtime signals only PID 1 (this script). A foreground granian never
+    # saw SIGTERM: bash defers its trap until the child exits, so the pod was
+    # SIGKILLed with requests in flight at the end of the grace period.
+    stub = tmp_path / "granian"
+    stub.write_text(
+        "#!/bin/bash\n"
+        "trap 'echo GRANIAN_TERM; exit 0' TERM\n"
+        "echo GRANIAN_UP\n"
+        "for _ in $(seq 1 50); do sleep 0.1; done\n"
+        "echo GRANIAN_EXITED_UNSIGNALLED\n"
+    )
+    stub.chmod(0o755)
+    source = ENTRYPOINT.read_text()
+    script = tmp_path / "backend.sh"
+    script.write_text(
+        "set -e\nSERVICE_TYPE=backend\nENV_TYPE=prod\nNO_STARTUP_DB_MUTATIONS=true\n"
+        "ENABLE_HTTP=true\nENABLE_GRPC=false\nGRANIAN_WORKERS=1\nGRANIAN_THREADS=1\n"
+        f"{source[source.index('should_register_temporal_schedules()') :]}"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    process = subprocess.Popen(
+        ["bash", str(script)], stdout=subprocess.PIPE, text=True, env=env
+    )
+    try:
+        for line in process.stdout:
+            if line.strip() == "GRANIAN_UP":
+                break
+        time.sleep(0.3)  # let the script reach its wait, as a pod would
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=10)
+    finally:
+        process.kill()
+
+    assert "GRANIAN_TERM" in output
+    assert "GRANIAN_EXITED_UNSIGNALLED" not in output
+    assert process.returncode == 0

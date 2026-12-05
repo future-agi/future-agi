@@ -15,10 +15,17 @@ const h = vi.hoisted(() => ({
   setStorage: vi.fn(),
   observeId: "project-1",
   pathname: "/dashboard/observe/project-1/llm-tracing",
+  projectDetail: null,
 }));
 
 vi.mock("@tanstack/react-query", () => ({
+  keepPreviousData: (prev) => prev,
   useMutation: h.useMutation,
+  useQuery: () => ({
+    data: { items: [], total: 0 },
+    isLoading: false,
+    isError: false,
+  }),
   useQueryClient: () => ({ invalidateQueries: h.invalidateQueries }),
 }));
 
@@ -36,8 +43,12 @@ vi.mock("src/routes/hooks/use-url-state", () => ({
   useUrlState: (_key, initial) => [initial, vi.fn()],
 }));
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ authenticated: true, role: "Owner" }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
-  useGetProjectDetails: () => ({ data: null }),
+  projectDetailQueryKey: (id) => ["project-detail", id],
+  useGetProjectDetails: () => ({ data: h.projectDetail }),
 }));
 vi.mock("../LLMTracing/common", () => ({
   useProjectList: () => ({ data: [], isLoading: false }),
@@ -90,9 +101,11 @@ const renderHeader = (refreshData = vi.fn()) => {
 describe("ObserveHeader exact aggregation refresh state", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.useMutation.mockReturnValue({ mutate: vi.fn(), isPending: false });
     h.getStorage.mockReturnValue(false);
     h.observeId = "project-1";
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = null;
   });
 
   afterEach(() => vi.useRealTimers());
@@ -160,68 +173,62 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       once: true,
     });
 
-    fireEvent.click(screen.getByTestId("mdi:refresh").closest("button"));
+    fireEvent.click(
+      screen.getByTestId("solar:refresh-linear").closest("button"),
+    );
 
     expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
     expect(aggregationRefresh).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Last updated on/i)).not.toBeInTheDocument();
   });
 
-  it("keeps reload disabled until every exact aggregation poll settles", () => {
-    renderHeader();
+  const setAggregationRefreshing = (sourceId, refreshing) => {
+    window.dispatchEvent(
+      new CustomEvent("observe-aggregation-refresh-state", {
+        detail: { observeId: "project-1", sourceId, refreshing },
+      }),
+    );
+  };
+
+  it("keeps grid reload available while exact aggregations refresh", () => {
+    // A revisit's background revalidation must not lock the grids' Reload
+    // for the whole exact read. While any aggregation refreshes, Reload
+    // reloads rows only; the charts keep polling their own refresh.
+    const refreshData = renderHeader();
+    const aggregationRefresh = vi.fn();
+    const listRefresh = vi.fn();
+    window.addEventListener("observe-refresh", aggregationRefresh);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
 
     act(() => {
-      window.dispatchEvent(
-        new CustomEvent("observe-aggregation-refresh-state", {
-          detail: {
-            observeId: "project-1",
-            sourceId: "primary",
-            refreshing: true,
-          },
-        }),
-      );
-      window.dispatchEvent(
-        new CustomEvent("observe-aggregation-refresh-state", {
-          detail: {
-            observeId: "project-1",
-            sourceId: "compare",
-            refreshing: true,
-          },
-        }),
-      );
+      setAggregationRefreshing("primary", true);
+      setAggregationRefreshing("compare", true);
     });
 
+    const rowsOnly = screen.getByRole("button", {
+      name: "Reload rows (charts are refreshing)",
+    });
+    expect(rowsOnly).toBeEnabled();
+    fireEvent.click(rowsOnly);
+    expect(refreshData).toHaveBeenCalledWith({ includeAggregations: false });
+    expect(listRefresh).toHaveBeenCalledOnce();
+    expect(aggregationRefresh).not.toHaveBeenCalled();
+
+    act(() => setAggregationRefreshing("primary", false));
     expect(
-      screen.getByRole("button", { name: "Refreshing data" }),
-    ).toBeDisabled();
+      screen.getByRole("button", {
+        name: "Reload rows (charts are refreshing)",
+      }),
+    ).toBeEnabled();
 
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent("observe-aggregation-refresh-state", {
-          detail: {
-            observeId: "project-1",
-            sourceId: "primary",
-            refreshing: false,
-          },
-        }),
-      );
-    });
-    expect(
-      screen.getByRole("button", { name: "Refreshing data" }),
-    ).toBeDisabled();
+    act(() => setAggregationRefreshing("compare", false));
+    const reload = screen.getByRole("button", { name: "Reload data" });
+    expect(reload).toBeEnabled();
+    fireEvent.click(reload);
+    expect(aggregationRefresh).toHaveBeenCalledOnce();
 
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent("observe-aggregation-refresh-state", {
-          detail: {
-            observeId: "project-1",
-            sourceId: "compare",
-            refreshing: false,
-          },
-        }),
-      );
-    });
-    expect(screen.getByRole("button", { name: "Reload data" })).toBeEnabled();
+    window.removeEventListener("observe-refresh", aggregationRefresh);
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
   });
 
   it("keeps 10-second auto refresh scoped to list data", () => {
@@ -305,5 +312,32 @@ describe("ObserveHeader exact aggregation refresh state", () => {
         name: "Exact CSV export is temporarily unavailable",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows Agent: not linked · Link an agent in the header when the project has no linked agent", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: null,
+    };
+    renderHeader();
+
+    expect(screen.getByText("Agent: not linked")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Link an agent" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the linked agent link in the header when linked_agent is present", () => {
+    h.projectDetail = {
+      id: "project-1",
+      name: "billing-prod",
+      linked_agent: { id: "agent-42", name: "Billing Bot" },
+    };
+    renderHeader();
+
+    expect(
+      screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
+    ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
   });
 });

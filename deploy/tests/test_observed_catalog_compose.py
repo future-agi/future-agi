@@ -33,15 +33,22 @@ DEV_OVERLAY_ENV = {
 
 
 def compose(
-    *overlays: str, base_file: str = "docker-compose.yml", **overrides: str
+    *overlays: str,
+    base_file: str = "docker-compose.distributed.yml",
+    env_file: str = os.devnull,
+    **overrides: str,
 ) -> dict:
     # Do not inherit credentials, .env contents or another running project's
     # transport configuration. 'config' does not contact the Docker daemon.
     env = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME")}
-    if "docker-compose.dev.yml" in overlays:
+    if "docker-compose.distributed.dev.yml" in overlays:
         env.update(DEV_OVERLAY_ENV)
     env.update(overrides)
-    args = ["docker", "compose", "--env-file", os.devnull, "-f", base_file]
+    try:
+        from .compose_test_tools import compose_command
+    except ImportError:
+        from compose_test_tools import compose_command
+    args = [*compose_command(), "--env-file", env_file, "-f", base_file]
     for overlay in overlays:
         args.extend(["-f", overlay])
     result = subprocess.run(
@@ -111,7 +118,7 @@ class ComposeContractTests(unittest.TestCase):
             "PGSSLCERT": "/run/certs/client.pem",
             "PGSSLKEY": "/run/certs/client.key",
         }
-        for overlays in ((), ("docker-compose.dev.yml",),
+        for overlays in ((), ("docker-compose.distributed.dev.yml",),
                          ("e2e/stack/docker-compose.e2e.yml",)):
             with self.subTest(overlays=overlays):
                 env = compose(*overlays, **tls)["services"]["fi-collector"]["environment"]
@@ -129,8 +136,6 @@ class ComposeContractTests(unittest.TestCase):
                 "AGENTCC_ADMIN_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
-                "RABBITMQ_USER",
-                "RABBITMQ_PASSWORD",
                 "PROPERTY_CATALOG_API_PASSWORD",
                 "PROPERTY_CATALOG_CONSUMER_PASSWORD",
             )
@@ -141,7 +146,7 @@ class ComposeContractTests(unittest.TestCase):
         )
         for overlays in (
             (),
-            ("docker-compose.dev.yml",),
+            ("docker-compose.distributed.dev.yml",),
             ("deploy/docker-compose.production.yml",),
             ("e2e/stack/docker-compose.e2e.yml",),
         ):
@@ -187,7 +192,7 @@ class ComposeContractTests(unittest.TestCase):
     def test_cdc_destination_matches_the_native_analytics_database(self):
         for overlays in (
             (),
-            ("docker-compose.dev.yml",),
+            ("docker-compose.distributed.dev.yml",),
             ("e2e/stack/docker-compose.e2e.yml",),
         ):
             for database in ("default", "analytics_custom"):
@@ -210,7 +215,7 @@ class ComposeContractTests(unittest.TestCase):
     def test_cdc_setup_uses_fixed_api_initializer_not_legacy_shell(self):
         for overlays in (
             (),
-            ("docker-compose.dev.yml",),
+            ("docker-compose.distributed.dev.yml",),
             ("e2e/stack/docker-compose.e2e.yml",),
         ):
             for overrides in (
@@ -226,7 +231,7 @@ class ComposeContractTests(unittest.TestCase):
                         services["peerdb-init"]["entrypoint"],
                         ["python", "-m", "tracer.services.clickhouse.oss_cdc_setup"],
                     )
-                    if "docker-compose.dev.yml" in overlays:
+                    if "docker-compose.distributed.dev.yml" in overlays:
                         self.assertEqual(
                             services["backend"]["environment"][
                                 "NO_STARTUP_DB_MUTATIONS"
@@ -243,7 +248,7 @@ class ComposeContractTests(unittest.TestCase):
     def test_new_cdc_mirrors_preserve_nulls_without_an_operator_setting(self):
         for overlays in (
             (),
-            ("docker-compose.dev.yml",),
+            ("docker-compose.distributed.dev.yml",),
             ("e2e/stack/docker-compose.e2e.yml",),
         ):
             with self.subTest(overlays=overlays):
@@ -261,7 +266,7 @@ class ComposeContractTests(unittest.TestCase):
                     )
 
     def test_default_and_dev_dependencies_are_complete(self):
-        for overlays in ((), ("docker-compose.dev.yml",)):
+        for overlays in ((), ("docker-compose.distributed.dev.yml",)):
             with self.subTest(overlays=overlays):
                 config = compose(*overlays)
                 services = config["services"]
@@ -383,7 +388,7 @@ class ComposeContractTests(unittest.TestCase):
             runner.split("SERVICES=(", 1)[1].split(")", 1)[0],
         )
 
-    def test_e2e_manages_exact_aggregation_worker_without_other_worker_profiles(self):
+    def test_e2e_manages_exact_aggregation_and_sql_workers_without_other_worker_profiles(self):
         # Parse only the literal list; never execute the harness or Compose.
         runner = (ROOT / "bin/e2e").read_text()
         services = shlex.split(
@@ -395,17 +400,25 @@ class ComposeContractTests(unittest.TestCase):
                 "frontend",
                 "backend",
                 "worker",
+                "worker-reading",
                 "worker-exact-aggregation",
+                "worker-sql-workbench",
+                "code-executor",
+                "link-canary",
+                "link-worker-canary",
                 "postgres",
                 "clickhouse",
                 "redis",
-                "rabbitmq",
                 "minio",
                 "temporal",
                 "agentcc-gateway",
                 "fi-collector",
                 "fi-property-catalog-consumer",
                 "mock-llm",
+                "mock-slack",
+                "mock-daytona",
+                "mock-google",
+                "skills-fakes",
                 "peerdb-server",
                 "peerdb-flow-worker",
                 "peerdb-flow-snapshot-worker",
@@ -455,7 +468,7 @@ class ComposeContractTests(unittest.TestCase):
                 "vertical_merge_algorithm_min_bytes_to_activate",
             ],
         )
-        for overlays in ((), ("docker-compose.dev.yml",)):
+        for overlays in ((), ("docker-compose.distributed.dev.yml",)):
             other = compose(*overlays)["services"]["clickhouse"]
             self.assertNotIn(target, [v["target"] for v in other["volumes"]])
 
@@ -473,6 +486,53 @@ class ComposeContractTests(unittest.TestCase):
         base = compose()["services"]["temporal"]["environment"]
         self.assertTrue(settings.keys().isdisjoint(base))
 
+    def test_hosted_simulator_google_credentials_fall_back_to_worker_values(self):
+        # Synthetic host paths only; 'config' never reads the files.
+        key_target = "/app/backend/Hosted_Simulator_Creds.json"
+        worker_target = "/app/backend/Vertex_AI_Creds.json"
+        worker_key = "/compose-contract/google/worker.json"
+        simulator_key = "/compose-contract/google/simulator.json"
+        worker = {
+            "GOOGLE_APPLICATION_CREDENTIALS": worker_key,
+            "GOOGLE_CLOUD_PROJECT": "compose-contract-worker-project",
+        }
+        explicit = {
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS": simulator_key,
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT": "compose-contract-simulator-project",
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION": "europe-west4",
+        }
+        # (case, overrides, simulator mount source, project, location, worker mount source)
+        for name, overrides, source, project, location, worker_source in (
+            ("fallback", worker, worker_key,
+             "compose-contract-worker-project", "global", worker_key),
+            # Worker values are set too, so 'explicit wins' cannot pass by fallback.
+            ("explicit", {**worker, **explicit}, simulator_key,
+             "compose-contract-simulator-project", "europe-west4", worker_key),
+            ("unset", {}, "/dev/null", "", "global", "/dev/null"),
+        ):
+            with self.subTest(case=name):
+                runner = compose(COMPOSE_PROFILES="workers", **overrides)["services"][
+                    "worker-simulation-runner"
+                ]
+                env = runner["environment"]
+                # The child always gets the in-container path, never the host path.
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"], key_target
+                )
+                self.assertEqual(env["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"], project)
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"], location
+                )
+                mounts = {mount["target"]: mount for mount in runner["volumes"]}
+                for target, expected in (
+                    (key_target, source),
+                    (worker_target, worker_source),
+                ):
+                    mount = mounts[target]
+                    self.assertEqual(mount["type"], "bind")
+                    self.assertEqual(mount["source"], expected)
+                    self.assertTrue(mount["read_only"])
+
 
 class ProductionCatalogContractTests(unittest.TestCase):
     def setUp(self):
@@ -484,8 +544,6 @@ class ProductionCatalogContractTests(unittest.TestCase):
                 "AGENTCC_ADMIN_TOKEN",
                 "PG_PASSWORD",
                 "MINIO_ROOT_PASSWORD",
-                "RABBITMQ_USER",
-                "RABBITMQ_PASSWORD",
             )
         }
         # Distinct synthetic inputs, including characters needing shell/SQL care.
@@ -518,7 +576,8 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "worker-simulation-runner": "futureagi/future-agi-simulation-runner:contract-test",
         }
         for name in ("backend", "postgres-schema-bootstrap", "clickhouse-native-bootstrap",
-                     "clickhouse-cdc-bootstrap", "peerdb-init", "peerdb-temporal-init"):
+                     "clickhouse-cdc-bootstrap", "metrics-schema-bootstrap", "peerdb-init",
+                     "peerdb-temporal-init"):
             expected[name] = "futureagi/future-agi:contract-test"
         for name in services:
             if name.startswith("worker") and name != "worker-simulation-runner":
@@ -551,11 +610,28 @@ class ProductionCatalogContractTests(unittest.TestCase):
             "peerdb-temporal-init": [],
             "peerdb-init": ["--wait-for-mirrors", "--timeout", "900"],
             "clickhouse-cdc-bootstrap": ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"],
+            "metrics-schema-bootstrap": ["--check", "--advisory"],
         }
         for name, command in expected.items():
             self.assertEqual(services[name]["command"], command)
         for name in ("postgres-schema-bootstrap", "backend", "worker", "worker-exact-aggregation"):
             self.assertEqual(services[name]["environment"]["NO_STARTUP_DB_MUTATIONS"], "true")
+
+    def test_blank_simulate_cutoff_in_the_env_file_reaches_the_app(self):
+        key = "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF"
+        for line, expected in (("", "2026-10-28T00:00:00Z"), (f"{key}=\n", "")):
+            with self.subTest(line=line), tempfile.NamedTemporaryFile("w") as env_file:
+                env_file.write(line)
+                env_file.flush()
+                services = compose(
+                    "deploy/docker-compose.production.yml",
+                    env_file=env_file.name,
+                    **self.env,
+                )["services"]
+                for name in ("backend", "worker", "serving"):
+                    self.assertEqual(
+                        services[name]["environment"].get(key), expected, name
+                    )
 
     def test_live_and_backfill_services_share_default_and_overridden_extraction_limits(self):
         for overlays in ((), ("deploy/docker-compose.production.yml",)):
@@ -612,7 +688,8 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     for name in services
                     if name == "backend" or name.startswith("worker")
                 }
-                self.assertEqual(len(runtimes), 10)
+                self.assertIn("worker-sql-workbench", runtimes)
+                self.assertEqual(len(runtimes), 11)
                 for name in sorted(runtimes):
                     with self.subTest(runtime=name):
                         runtime = services[name]["environment"]
@@ -651,8 +728,19 @@ class ProductionCatalogContractTests(unittest.TestCase):
         bootstrap = services["property-catalog-clickhouse-bootstrap"]
         self.assertFalse(bootstrap.get("command"))
         env = bootstrap["environment"]
+        # ClickHouse's default user provisions the index's users, with the
+        # password ClickHouse itself is given.
         self.assertNotIn("CLICKHOUSE_USER", env)
-        self.assertNotIn("CLICKHOUSE_PASSWORD", env)
+        self.assertEqual(env["CLICKHOUSE_PASSWORD"], "")
+        for password in ("generated-ch-password", "with $dollar"):
+            with self.subTest(password=password):
+                services = compose(CH_PASSWORD=password)["services"]
+                bootstrap = services["property-catalog-clickhouse-bootstrap"]
+                given = bootstrap["environment"]["CLICKHOUSE_PASSWORD"]
+                clickhouse = services["clickhouse"]["environment"]
+                # Compose config escapes dollars; never print credentials.
+                self.assertTrue(given == password.replace("$", "$$"))
+                self.assertTrue(given == clickhouse["CLICKHOUSE_PASSWORD"])
         for name, value in (
             ("PROPERTY_CATALOG_API_PASSWORD", "oss-observed-reader-local-only"),
             ("PROPERTY_CATALOG_CONSUMER_PASSWORD", "oss-observed-writer-local-only"),
@@ -664,11 +752,12 @@ class IntegrationHarnessContractTests(unittest.TestCase):
     def test_fixture_has_only_bounded_loopback_dependencies(self):
         config = compose(base_file="fi-collector/test/observed-catalog/compose.yml")
         services = config["services"]
-        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres"})
+        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres", "redis"})
         for name, published in (
             ("clickhouse", "18143"),
             ("kafka", "19094"),
             ("postgres", "15543"),
+            ("redis", "16379"),
         ):
             service = services[name]
             self.assertGreater(int(service["mem_limit"]), 0)
@@ -688,17 +777,31 @@ class BootstrapContractTests(unittest.TestCase):
         client.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
+            "query = sys.argv[sys.argv.index('--query') + 1] if '--query' in sys.argv else ''\n"
+            "marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
+            "if marker:\n"
+            "    count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1\n"
+            "    open(marker, 'w').write(str(count))\n"
+            "    if count < int(os.environ.get('CATALOG_TEST_READY_AFTER', '1')):\n"
+            "        print('Code: 210. Connection refused', file=sys.stderr); sys.exit(210)\n"
+            "if query == 'SELECT 1': sys.exit(0)\n"
+            "if '--param_password' in sys.argv and os.environ.get('CATALOG_TEST_USER_ERROR'):\n"
+            "    print('Code: 497. ' + os.environ['PROPERTY_CATALOG_CONSUMER_PASSWORD'], file=sys.stderr)\n"
+            "    sys.exit(241)\n"
             "with open(os.environ['CATALOG_TEST_RECORD'], 'a') as output:\n"
             "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if '--multiquery' in sys.argv: sys.stdin.read()\n"
             "if '--format' in sys.argv: print(os.environ.get('CATALOG_TEST_SCHEMA_MATCH', '1'))\n"
             "if '--query' in sys.argv:\n"
-            "    query = sys.argv[sys.argv.index('--query') + 1]\n"
             "    denied = os.environ.get('CATALOG_TEST_DENY_TABLE')\n"
             "    if denied and query.startswith('SELECT ') and denied in query: sys.exit(77)\n"
         )
         client.chmod(0o700)
+        sleep = self.directory / "sleep"
+        sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CATALOG_TEST_DELAYS"\n')
+        sleep.chmod(0o700)
         self.env = {
+            "CATALOG_TEST_DELAYS": str(self.directory / "delays"),
             "PATH": str(self.directory) + os.pathsep + os.defpath,
             "CATALOG_TEST_RECORD": str(self.record),
             "PROPERTY_CATALOG_SOURCE_DATABASE": "source_spans",
@@ -723,6 +826,46 @@ class BootstrapContractTests(unittest.TestCase):
                 result = self.run_bootstrap(*args)
                 self.assertEqual(result.returncode, 64)
                 self.assertFalse(self.record.exists())
+
+    def test_bootstrap_waits_for_native_server_before_schema_queries(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="3"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "delays").read_text().split(), ["1", "2"])
+        first = self.queries()[0]
+        self.assertEqual(
+            first[first.index("--query") + 1],
+            "CREATE DATABASE IF NOT EXISTS `property_catalog`",
+        )
+
+    def test_readiness_timeout_reports_probe_and_server_error(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="31"
+        )
+        self.assertEqual(result.returncode, 210)
+        self.assertIn("SELECT 1", result.stderr)
+        self.assertIn("Code: 210. Connection refused", result.stderr)
+        self.assertIn("59s budget", result.stderr)
+        self.assertEqual(marker.read_text(), "8")
+        self.assertEqual(
+            (self.directory / "delays").read_text().split(), list("1245555")
+        )
+        self.assertFalse(self.record.exists())
+
+    def test_failed_user_statement_reports_error_code_but_not_password(self):
+        result = self.run_bootstrap(
+            CATALOG_TEST_USER_ERROR="1",
+            PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example",
+        )
+        self.assertEqual(result.returncode, 241)
+        self.assertIn(
+            "CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr
+        )
+        self.assertIn("497", result.stderr)
+        self.assertNotIn("private-example", result.stdout + result.stderr)
 
     def test_check_only_validates_schema_and_reads_both_indexes_with_reader(self):
         password = "reader '\"\\$${not_an_env}\n\t ü"

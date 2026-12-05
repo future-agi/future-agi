@@ -12,6 +12,7 @@ from unittest import mock
 import pytest
 from clickhouse_driver.errors import NetworkError, ServerException
 from django.conf import settings as django_settings
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 
@@ -114,6 +115,41 @@ def get_result(response):
     return data.get("result", data)
 
 
+@pytest.fixture
+def session_detail_aliases(observe_project):
+    from tracer.tests._ch_seed import _get_ch_client
+    from tracer.tests.test_session_trace_ids_prefilter import _remap, _span
+
+    project = str(observe_project.id)
+    other_project = str(uuid.uuid4())
+    members = [
+        str(TraceSession.objects.create(project=observe_project, name=name).id)
+        for name in ("old-a", "old-b", "new", "plain")
+    ]
+    a, b, new, plain = members
+    traces = [str(uuid.uuid4()) for _ in members]
+    now = timezone.now()
+    with _get_ch_client() as client:
+        try:
+            _remap(client, a, new)
+            _remap(client, b, new)
+            for sid, tid in zip(members, traces, strict=True):
+                _span(client, project, sid, tid, start_time=now, total_tokens=10)
+            _span(client, other_project, new, str(uuid.uuid4()), start_time=now)
+            yield {a: traces[:3], b: traces[:3], new: traces[:3], plain: traces[3:]}
+        finally:
+            client.command(
+                "ALTER TABLE spans DELETE WHERE project_id IN %(ids)s "
+                "SETTINGS mutations_sync=2",
+                parameters={"ids": (project, other_project)},
+            )
+            client.command(
+                "ALTER TABLE trace_session_id_remap DELETE WHERE old_id IN %(ids)s "
+                "SETTINGS mutations_sync=2",
+                parameters={"ids": (a, b)},
+            )
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestTraceSessionRetrieveAPI:
@@ -134,6 +170,36 @@ class TestTraceSessionRetrieveAPI:
         data = get_result(response)
         assert "session_metadata" in data
         assert data["session_metadata"]["session_id"] == str(trace_session.id)
+
+    def test_query_reads_session_aliases_once(
+        self, auth_client, session_detail_aliases, monkeypatch
+    ):
+        from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+
+        analytics = mock.Mock(wraps=V2AnalyticsQueryService())
+        monkeypatch.setattr(
+            "tracer.views.trace_session.V2AnalyticsQueryService", lambda: analytics
+        )
+        for sid, traces in session_detail_aliases.items():
+            ordered = sorted(traces)
+            for offset in range(0, len(ordered), 2):
+                analytics.reset_mock()
+                response = auth_client.post(
+                    f"/tracer/trace-session/{sid}/query/",
+                    {"page_number": offset // 2, "page_size": 2},
+                    format="json",
+                )
+                assert response.status_code == status.HTTP_200_OK
+                queries = [c.args[0] for c in analytics.execute_ch_query.call_args_list]
+                assert sum("trace_session_id_remap" in q for q in queries) == 1
+                result = get_result(response)
+                metadata = result["session_metadata"]
+                assert metadata["session_id"] == sid
+                assert metadata["total_traces"] == len(ordered)
+                assert metadata["total_tokens"] == 10 * len(ordered)
+                page = [r["trace_id"] for r in result["response"]]
+                assert page == ordered[offset : offset + 2]
+                assert result["next"] == (offset + 2 < len(ordered))
 
     def test_retrieve_session_not_found(self, auth_client):
         """Retrieve non-existent session returns error."""
@@ -646,6 +712,48 @@ class TestTraceSessionGraphAPI:
         assert filters[-1]["filter_config"]["filter_value"] == [session_id]
         pg_trace_manager.assert_not_called()
 
+    def test_session_latency_response_names_the_mean(
+        self, auth_client, observe_project
+    ):
+        # Unmarked, so only the stamp can name the statistic.
+        snapshot = {
+            "metric_name": "latency",
+            "data": [{"timestamp": "2026-06-18T00:00:00", "value": 120.0}],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=mock.Mock(supports_per_query_read_settings=True),
+            ),
+            # Below the stamped public entry point, so the real stamp runs.
+            # An unfiltered latency graph is an exact snapshot (here, a
+            # cached one), never the rollup.
+            mock.patch(
+                "tracer.services.clickhouse.session_graph."
+                "read_or_schedule_exact_snapshot",
+                return_value=snapshot,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/trace-session/get_session_graph_data/",
+                {
+                    "project_id": str(observe_project.id),
+                    "interval": "day",
+                    "property": "average",
+                    "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
+                    "filters": [],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        payload = get_result(response)
+        assert payload["metric_statistic"] == "mean"
+        assert payload["data"][0]["value"] == 120.0
+
     def test_session_system_graph_dispatches_exact_snapshot(self):
         project_id = str(uuid.uuid4())
         analytics = mock.Mock()
@@ -680,7 +788,7 @@ class TestTraceSessionGraphAPI:
                 req_data_config={"id": "cost", "type": "SYSTEM_METRIC"},
             )
 
-        assert graph == exact_graph
+        assert graph == {**exact_graph, "metric_statistic": "mean"}
         namespace, identity = exact_read.call_args.args
         assert namespace == "observe-session-system-graph"
         assert identity == {
@@ -688,6 +796,9 @@ class TestTraceSessionGraphAPI:
             "filters": filters,
             "interval": "day",
             "metric_id": "cost",
+            # 3 retired snapshots without latest-live monetary coverage; 4
+            # retires those read with whole-second window bounds.
+            "payload_version": 4,
         }
         assert exact_read.call_args.kwargs["refresh"] is False
         pending = exact_read.call_args.kwargs["pending_payload"]
@@ -704,7 +815,8 @@ class TestTraceSessionGraphAPI:
     @pytest.mark.parametrize(
         "metric_id",
         [
-            "latency",
+            # Not latency: an unfiltered latency graph is an exact snapshot
+            # (test_session_date_only_latency_is_an_exact_snapshot).
             "cost",
             "tokens",
             "error_rate",
@@ -749,6 +861,45 @@ class TestTraceSessionGraphAPI:
         )
         assert query_call.kwargs["settings"]["max_threads"] == 4
         assert "max_rows_to_read" not in query_call.kwargs["settings"]
+
+    def test_session_date_only_latency_is_an_exact_snapshot(self):
+        """The rollup holds per-session t-digest states and no latency sum, so
+        an unfiltered session latency graph takes the exact snapshot with its
+        empty filter set and publishes the same mean as a filtered one."""
+
+        analytics = mock.Mock()
+        pending = {
+            "metric_name": "latency",
+            "data": [],
+            "query_complete": False,
+            "query_status": "pending",
+            "query_sampled": False,
+            "query_refreshing": True,
+        }
+        # Inline off: an affordable scope is otherwise computed inline from the
+        # same exact statement (test_session_graph_inline); this pins the
+        # background snapshot's identity.
+        with (
+            override_settings(SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS=0),
+            mock.patch(
+                "tracer.services.clickhouse.session_graph.read_or_schedule_exact_snapshot",
+                return_value=pending,
+            ) as exact_read,
+        ):
+            graph = fetch_session_graph_ch(
+                analytics=analytics,
+                project_id=str(uuid.uuid4()),
+                filters=[],
+                interval="day",
+                req_data_config={"id": "latency", "type": "SYSTEM_METRIC"},
+            )
+
+        analytics.execute_ch_query.assert_not_called()
+        namespace, identity = exact_read.call_args.args
+        assert namespace == "observe-session-system-graph"
+        assert identity["filters"] == []
+        assert identity["metric_id"] == "latency"
+        assert graph == {**pending, "metric_statistic": "mean"}
 
     def test_session_avg_traces_uses_bounded_candidates_without_pending(self):
         project_id = str(uuid.uuid4())
@@ -1057,7 +1208,7 @@ class TestTraceSessionGraphAPI:
                 refresh=True,
             )
 
-        assert graph == pending
+        assert graph == {**pending, "metric_statistic": "count"}
         assert exact_read.call_args.kwargs["refresh"] is True
         analytics.execute_ch_query.assert_not_called()
 
@@ -1115,6 +1266,8 @@ class TestTraceSessionGraphAPI:
         assert payload["query_complete"] is False
         assert payload["query_status"] == "degraded"
         assert payload["query_error_code"] == error_code
+        # The view builds this envelope itself; it still names its statistic.
+        assert payload["metric_statistic"] == "count"
         rendered = str(response.data)
         assert "secret" not in rendered
         assert "secret SQL" not in rendered
@@ -2004,7 +2157,9 @@ class TestTraceSessionWorkspaceScopeAPI:
         for sql in (page_sql, count_sql):
             assert "candidate_root_identities AS" in sql
             assert "latest_roots AS" in sql
-            assert "sum(total_tokens) AS total_tokens" in sql
+            assert "sum(usage_total_tokens) AS member_total_tokens" in sql
+            assert "LEFT JOIN session_usage USING (project_id, session_id)" in sql
+            assert "max(member_total_tokens) AS total_tokens" in sql
             assert "HAVING total_tokens >" in sql
         for call in analytics.execute_ch_query.call_args_list:
             assert (
@@ -2392,57 +2547,6 @@ class TestTraceSessionOverlayWritePath:
         assert "trace_session_id_remap" in sql
         assert "WHERE any_id IN %(ids)s" in sql
 
-    def test_retrieve_clickhouse_binds_canonical_requested_session_id(
-        self, observe_project
-    ):
-        requested_id = str(uuid.uuid4())
-        survivor_id = str(uuid.uuid4())
-        bound_session_ids = []
-        analytics = mock.Mock()
-
-        def execute_ch_query(query, params, timeout_ms):
-            if "WHERE any_id IN %(ids)s" in query:
-                return mock.Mock(
-                    data=[{"any_id": requested_id, "survivor_id": survivor_id}]
-                )
-            if "trace_session_id_remap" in query:
-                return mock.Mock(data=[])
-            if "count(DISTINCT trace_id)" in query:
-                bound_session_ids.append(params.get("session_group_ids"))
-                return mock.Mock(
-                    data=[
-                        {
-                            "session_start": None,
-                            "session_end": None,
-                            "total_cost": 0,
-                            "total_tokens": 0,
-                            "total_traces": 0,
-                        }
-                    ]
-                )
-            if "GROUP BY trace_id" in query:
-                bound_session_ids.append(params.get("session_group_ids"))
-                return mock.Mock(data=[])
-            raise AssertionError(f"unexpected ClickHouse query: {query}")
-
-        analytics.execute_ch_query.side_effect = execute_ch_query
-
-        with mock.patch(
-            "tracer.views.trace_session.get_session_navigation",
-            return_value=(None, None),
-        ):
-            response = TraceSessionView()._retrieve_clickhouse(
-                mock.Mock(),
-                requested_id,
-                observe_project.id,
-                analytics,
-                {"page_number": 0, "page_size": 10},
-            )
-
-        assert response.status_code == status.HTTP_200_OK
-        expected_group = (survivor_id,)
-        assert bound_session_ids == [expected_group, expected_group]
-
     def test_retrieve_clickhouse_scans_spans_scoped_to_session_group(
         self, observe_project
     ):
@@ -2455,10 +2559,7 @@ class TestTraceSessionOverlayWritePath:
         analytics = mock.Mock()
 
         def execute_ch_query(query, params, timeout_ms):
-            if "WHERE any_id IN %(ids)s" in query:
-                return mock.Mock(data=[])
-            # Session-id canonicalization scan (_expand_session_group): no
-            # aliases, so the requested id stands alone.
+            # No aliases: the requested ID stands alone.
             if "FROM trace_session_id_remap" in query:
                 return mock.Mock(data=[])
             if "FROM spans" in query and (
@@ -2558,23 +2659,35 @@ class TestTraceSessionOverlayWritePath:
 
         assert name_map[sid] == "renamed-via-2b"
 
-    def test_overlay_upsert_failure_rolls_back_trace_session(self, trace_session):
+    @pytest.mark.parametrize("existing_overlay", [False, True])
+    def test_overlay_upsert_failure_rolls_back_trace_session(
+        self, trace_session, existing_overlay
+    ):
         """Atomicity: a failing overlay upsert rolls back the TraceSession write.
 
         The overlay is PG (same DB as TraceSession), so ``perform_update`` wraps
-        ``save()`` + the overlay ``update_or_create`` in ONE
+        ``save()`` + the locked overlay ``get_or_create``/``save`` in ONE
         ``transaction.atomic()`` — both-or-neither. We drive ``perform_update``
         directly (the exact code under test) so the assertion targets the
         transactional guarantee, not DRF's exception-to-status mapping: a raw
         ``RuntimeError`` is not an ``APIException`` and would otherwise propagate
         through the test client unconverted. Force the overlay upsert to raise,
         then assert the legacy TraceSession row is UNCHANGED (the save did not
-        stick) and NO overlay row was created.
+        stick), and the overlay was neither created nor changed.
         """
         from tracer.serializers.trace_session import TraceSessionSerializer
 
         original_name = trace_session.name
+        original_bookmarked = trace_session.bookmarked
         assert original_name != "renamed-via-2b"
+        overlay = None
+        if existing_overlay:
+            overlay = TraceSessionOverlay.objects.create(
+                trace_session_id=trace_session.id,
+                project_id=trace_session.project_id,
+                display_name="previous rename",
+                bookmarked=True,
+            )
 
         view = TraceSessionView()
         serializer = TraceSessionSerializer(
@@ -2584,22 +2697,46 @@ class TestTraceSessionOverlayWritePath:
         )
         assert serializer.is_valid(), serializer.errors
 
+        save_overlay = TraceSessionOverlay.save
+        writes = []
+
+        def fail_overlay_save(instance, *args, **kwargs):
+            # Let get_or_create and the actual update persist first, then fail
+            # inside the transaction. This targets the shared save edge rather
+            # than a manager method the production path no longer calls.
+            save_overlay(instance, *args, **kwargs)
+            if "display_name" in (kwargs.get("update_fields") or ()):
+                writes.append(instance.pk)
+                assert (
+                    TraceSession.objects.get(pk=trace_session.pk).name
+                    == "renamed-via-2b"
+                )
+                assert (
+                    TraceSessionOverlay._base_manager.get(pk=instance.pk).display_name
+                    == "renamed-via-2b"
+                )
+                raise RuntimeError("overlay write boom")
+
         with mock.patch.object(
-            TraceSessionOverlay.objects,
-            "update_or_create",
-            side_effect=RuntimeError("overlay write boom"),
+            TraceSessionOverlay, "save", autospec=True, side_effect=fail_overlay_save
         ):
             with pytest.raises(RuntimeError, match="overlay write boom"):
                 view.perform_update(serializer)
+        assert len(writes) == 1
 
-        # The atomic() block rolled the TraceSession save back with the failed
-        # overlay upsert (shared transaction) — re-read straight from the DB.
+        # The atomic() block rolled both writes back — re-read from the DB.
         fresh = TraceSession.objects.get(id=trace_session.id)
         assert fresh.name == original_name
-        # No overlay row leaked.
-        assert not TraceSessionOverlay.objects.filter(
-            trace_session_id=trace_session.id
-        ).exists()
+        assert fresh.bookmarked == original_bookmarked
+        if overlay is None:
+            assert not TraceSessionOverlay._base_manager.filter(
+                trace_session_id=trace_session.id
+            ).exists()
+        else:
+            overlay.refresh_from_db()
+            assert overlay.display_name == "previous rename"
+            assert overlay.bookmarked is True
+            assert overlay.deleted is False
 
 
 @pytest.mark.integration

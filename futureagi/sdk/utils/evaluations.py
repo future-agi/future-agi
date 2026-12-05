@@ -1,6 +1,14 @@
 import json
+import uuid
+from typing import Any
 
 import structlog
+
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_rate_limited
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
@@ -8,9 +16,14 @@ from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _get_billing_event_type,
+)
 from tracer.utils.inline_evals import trigger_inline_eval
 from tfc.constants.api_calls import APICallStatusChoices
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
@@ -18,9 +31,16 @@ except ImportError:
 
 
 class StandaloneEvaluationError(Exception):
-    """Custom exception for errors during standalone evaluation."""
+    """Custom exception for errors during standalone evaluation.
 
-    pass
+    In a batch, the loop sets ``completed_results`` (the earlier items' results,
+    already graded and charged) and ``failed_index`` (this item, not charged).
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.completed_results: list[Any] | None = None
+        self.failed_index: int | None = None
 
 
 def _log_and_deduct_cost_for_standalone_eval(
@@ -41,7 +61,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         "error_localizer": False,
     }
 
-    api_call_type = _get_api_call_type(model)
+    api_call_type = _get_api_call_type(model, template=eval_template)
 
     try:
         from ee.usage.services.metering import check_usage
@@ -51,7 +71,9 @@ def _log_and_deduct_cost_for_standalone_eval(
     if check_usage is not None:
         usage_check = check_usage(str(user.organization.id), api_call_type)
         if not usage_check.allowed:
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            from ee.usage.exceptions import UsageLimitExceeded
+
+            raise UsageLimitExceeded(usage_check)
 
     if model:
         log_config.update({"model": str(model)})
@@ -72,6 +94,8 @@ def _log_and_deduct_cost_for_standalone_eval(
         if not api_call_log_row:
             raise ValueError("API call not allowed : Error validating the api call.")
 
+        raise_if_rate_limited(api_call_log_row)
+
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError(f"API call not allowed: {api_call_log_row.status}")
 
@@ -86,7 +110,7 @@ def _log_and_deduct_cost_for_standalone_eval(
 
 def _run_evaluation(run_params, eval_model, eval_instance, runner):
     """
-    This is a simplified version of _run_evaluation from tracer/utils/eval.py
+    This is a simplified version of _execute_evaluation from tracer/utils/eval.py
     It runs the evaluation and returns the result.
     """
     # Apply the shared empty-input rules so the SDK path is consistent
@@ -96,9 +120,7 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     # partial_input warning attached to the response.
     from model_hub.utils.eval_input_validation import validate_eval_inputs
 
-    partial_input_warning, run_params = validate_eval_inputs(
-        eval_model, run_params
-    )
+    partial_input_warning, run_params = validate_eval_inputs(eval_model, run_params)
 
     result = eval_instance.run(**run_params)
     output_type = eval_model.config.get("output", "score")
@@ -169,9 +191,16 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     # historical per-key strict behaviour.
     from model_hub.utils.eval_input_validation import validate_eval_inputs
 
-    partial_input_warning, inputs = validate_eval_inputs(
-        eval_template, dict(inputs) if inputs else {}, mapped_keys=(inputs or {}).keys()
-    )
+    try:
+        partial_input_warning, inputs = validate_eval_inputs(
+            eval_template,
+            dict(inputs) if inputs else {},
+            mapped_keys=(inputs or {}).keys(),
+        )
+    except ValueError as exc:
+        # Validation runs before metering/engine execution; expose the same
+        # typed 400 as other invalid standalone inputs, not a retryable 500.
+        raise StandaloneEvaluationError(str(exc)) from exc
 
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
@@ -209,17 +238,30 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             )
         )
     except Exception as e:
-        logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+        from tfc.ee_gates import jev_error_message
 
-        api_call_log_row.status = APICallStatusChoices.ERROR.value
-        config_dict = json.loads(api_call_log_row.config)
-        config_dict.update(
-            {
-                "output": {"output": None, "reason": str(e)},
-            }
-        )
-        api_call_log_row.config = json.dumps(config_dict)
-        api_call_log_row.save()
+        if input_too_large_refusal(e) is not None:
+            logger.warning(
+                "Standalone Eval | Refused: input too large to grade",
+                user_id=str(user.id),
+                error_code=INPUT_TOO_LARGE_NOT_SENT,
+            )
+        else:
+            logger.exception(f"Standalone Eval | Failed: user: {user.id}, error: {e}")
+
+        if api_call_log_row is not None:
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            config_dict = json.loads(api_call_log_row.config)
+            config_dict.update(
+                {
+                    "output": {
+                        "output": None,
+                        "reason": jev_error_message(e) or str(e),
+                    },
+                }
+            )
+            api_call_log_row.config = json.dumps(config_dict)
+            api_call_log_row.save()
 
         raise StandaloneEvaluationError(e)  # noqa: B904
 
@@ -290,17 +332,37 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             credits = billing_config.calculate_ai_credits(actual_cost)
 
             api_call_type = _get_api_call_type(model)
-            if emit is not None and UsageEvent is not None:
+            evaluator = getattr(result, "evaluator", None)
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and not _emit_jev_usage(
+                    evaluator,
+                    org_id=str(user.organization.id),
+                    run_id=(
+                        str(api_call_log_row.log_id)
+                        if api_call_log_row
+                        else str(uuid.uuid4())
+                    ),
+                )
+            ):
                 emit(
                     UsageEvent(
                         org_id=str(user.organization.id),
-                        event_type=api_call_type,
+                        event_type=_get_billing_event_type(
+                            api_call_type,
+                            model,
+                            getattr(result, "model_used", None),
+                            evaluator=evaluator,
+                        ),
                         amount=credits,
                         properties={
                             "source": "standalone_v2",
                             "source_id": str(eval_template.id),
                             "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id) if api_call_log_row else None,
+                            "log_id": str(api_call_log_row.log_id)
+                            if api_call_log_row
+                            else None,
                             **token_usage_properties(token_usage),
                         },
                     )
@@ -337,18 +399,25 @@ def _create_evaluation(
     trace_eval,
     custom_eval_name,
     span_id,
+    *,
+    workspace=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
     """
+    from tfc.middleware.workspace_context import get_current_organization
+
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
 
+    # The request's organization and workspace, as the async path stores: the
+    # span check, result lookup and inline eval all use them.
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=user.organization,
+        organization=get_current_organization() or user.organization,
+        workspace=workspace,
         eval_template=eval_template,
         input_data=inputs,
         eval_config=eval_config,
@@ -400,6 +469,7 @@ def _run_standalone_eval(
         trace_eval,
         custom_eval_name,
         span_id,
+        workspace=workspace,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id
@@ -407,6 +477,33 @@ def _run_standalone_eval(
     trigger_inline_eval(evaluation)
 
     return formatted_result
+
+
+NOT_GRADED = "not_graded"
+REFUSED_IN_BATCH_NOTE = (
+    "This item was not charged and will be refused again as it is; the batch's "
+    "other items were handled on their own."
+)
+
+
+def _refused_batch_entry(eval_template, refusal):
+    """A batch item the agent evaluator refused as too large to grade.
+
+    It has a graded entry's keys, with no output, no runtime and no stored
+    evaluation, plus ``status`` (``not_graded``; a graded entry has no status)
+    and the refusal's code under ``error_code``. Callers read each entry's
+    status inside the 200.
+    """
+    return {
+        "status": NOT_GRADED,
+        "name": eval_template.name,
+        "reason": f"{refusal} {REFUSED_IN_BATCH_NOTE}",
+        "runtime": 0,
+        "output": None,
+        "output_type": eval_template.config.get("output", "score"),
+        "eval_id": None,
+        "error_code": INPUT_TOO_LARGE_NOT_SENT,
+    }
 
 
 def _run_batched_standalone_eval(
@@ -421,7 +518,7 @@ def _run_batched_standalone_eval(
     custom_eval_name,
     span_id,
 ):
-    results = []
+    results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
         raise ValueError("Inputs must be a list")
 
@@ -430,18 +527,36 @@ def _run_batched_standalone_eval(
 
     for i in range(num_items):
         input_item = {key: inputs[key][i] for key in keys}
-        result = _run_standalone_eval(
-            eval_template,
-            input_item,
-            model,
-            user,
-            workspace,
-            eval_config,
-            error_localizer_enabled,
-            trace_eval,
-            custom_eval_name,
-            span_id,
-        )
+        try:
+            result = _run_standalone_eval(
+                eval_template,
+                input_item,
+                model,
+                user,
+                workspace,
+                eval_config,
+                error_localizer_enabled,
+                trace_eval,
+                custom_eval_name,
+                span_id,
+            )
+        except StandaloneEvaluationError as failure:
+            refusal = input_too_large_refusal(failure)
+            if refusal is None:
+                # The batch stops here: earlier items were graded and charged,
+                # this one was not charged, and later ones are not run.
+                failure.completed_results = results
+                failure.failed_index = i
+                raise
+            # Refused before any model call and not charged: the item is its own
+            # entry and the batch goes on. A 400 would be resent by the SDK
+            # client, grading and charging the earlier items again.
+            results.append(_refused_batch_entry(eval_template, refusal))
+            continue
+        except EvaluationDenied as denial:
+            denial.completed_results = results
+            denial.failed_index = i
+            raise
         results.append(result)
 
     return results
@@ -465,7 +580,10 @@ def _run_protect(
         protect_inputs["call_type"] = "protect_flash" if protect_flash else "protect"
 
         api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
-            user, eval_template, True, protect_inputs,
+            user,
+            eval_template,
+            True,
+            protect_inputs,
             model="protect_flash" if protect_flash else "protect",
             workspace=workspace,
         )
@@ -477,6 +595,9 @@ def _run_protect(
                     inputs=protect_inputs,
                     config_overrides=config or {},
                     model="protect_flash" if protect_flash else None,
+                    # SDK v1 is also the gateway's runtime guardrail API.
+                    # Preserve its verdict defaults, not evaluation errors.
+                    protect_runtime=True,
                     organization_id=str(user.organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
                 )
@@ -501,7 +622,9 @@ def _run_protect(
             "name": eval_template.name,
             "reason": result.reason or "",
             "runtime": result.runtime or 0,
-            "output": result.value or "",
+            # A missing verdict stays None: "" would read as a value, not
+            # as "no verdict". Other falsy values keep the old "" shape.
+            "output": None if result.value is None else (result.value or ""),
             "output_type": result.output_type or "",
             "eval_id": sdk_uuid,
         }
@@ -590,6 +713,8 @@ def _run_protect(
 
         logger.info(f"Protect Eval | Completed: user: {user.id}")
         return formatted
+    except EvaluationDenied:
+        raise
     except Exception as e:
         logger.exception(f"Protect Eval | Failed: user: {user.id}, error: {e}")
         raise e

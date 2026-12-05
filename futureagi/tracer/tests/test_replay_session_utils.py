@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime
 from unittest.mock import MagicMock, patch
@@ -5,8 +6,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from model_hub.models.choices import StatusType
+from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.utils.replay_session import (
     _build_trace_query,
+    _chspan_to_legacy_dict,
+    _extract_transcripts_from_spans,
+    _extract_voice_trace_original_config,
     _get_transcripts_from_session_query,
     _get_transcripts_from_trace_query,
     _update_agent_definition,
@@ -16,6 +21,8 @@ from tracer.utils.replay_session import (
     get_system_prompt,
     get_transcripts,
 )
+
+_PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 
 
 @pytest.mark.unit
@@ -206,11 +213,14 @@ class TestGetAgentSuggestions:
 
         mock_get_agent_def_from_sessions.return_value = None
 
-        with patch(
-            "tracer.utils.replay_session._get_next_replay_scenario_version",
-            return_value=1,
-        ), patch(
-            "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+        with (
+            patch(
+                "tracer.utils.replay_session._get_next_replay_scenario_version",
+                return_value=1,
+            ),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+            ),
         ):
             exists, suggestions, agent_def = get_agent_suggestions(
                 mock_project, "trace", [str(uuid.uuid4())], False
@@ -233,11 +243,14 @@ class TestGetAgentSuggestions:
 
         mock_get_agent_def_from_sessions.return_value = None
 
-        with patch(
-            "tracer.utils.replay_session._get_next_replay_scenario_version",
-            return_value=1,
-        ), patch(
-            "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+        with (
+            patch(
+                "tracer.utils.replay_session._get_next_replay_scenario_version",
+                return_value=1,
+            ),
+            patch(
+                "tracer.utils.replay_session._is_voice_trace_query", return_value=False
+            ),
         ):
             exists, suggestions, agent_def = get_agent_suggestions(
                 mock_project, "trace", [], False
@@ -613,6 +626,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Turn 1 input",
                 "output": "Turn 1 output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": uuid.uuid4(),
@@ -620,6 +634,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Turn 2 input",
                 "output": "Turn 2 output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -631,12 +646,15 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
@@ -656,6 +674,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "S1 Input",
                 "output": "S1 Output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": uuid.uuid4(),
@@ -663,6 +682,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "S2 Input",
                 "output": "S2 Output",
                 "created_at": now,
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -674,12 +694,15 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
@@ -710,6 +733,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Late",
                 "output": "Late out",
                 "created_at": datetime(2025, 1, 2, tzinfo=None),
+                "project_id": _PROJECT_ID,
             },
             {
                 "id": trace_id_early,
@@ -717,6 +741,7 @@ class TestGetTranscriptsFromSessionQuery:
                 "input": "Early",
                 "output": "Early out",
                 "created_at": datetime(2025, 1, 1, tzinfo=None),
+                "project_id": _PROJECT_ID,
             },
         ]
 
@@ -732,18 +757,229 @@ class TestGetTranscriptsFromSessionQuery:
         mock_reader.__enter__ = lambda s: s
         mock_reader.__exit__ = MagicMock(return_value=False)
 
-        with patch(
-            "tracer.services.clickhouse.v2.get_reader",
-            return_value=mock_reader,
-        ), patch(
-            "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
-            return_value=set(),
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
         ):
             result = _get_transcripts_from_session_query(mock_queryset)
 
         turns = result[str(session_id)]
         assert turns[0]["input"] == "Early"
         assert turns[1]["input"] == "Late"
+
+    @staticmethod
+    def _run_ordering(trace_rows, root_starts):
+        mock_queryset = MagicMock()
+        mock_queryset.values.return_value = trace_rows
+        mock_reader = MagicMock()
+        mock_reader.per_trace_root_span_start_times.return_value = root_starts
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+        with (
+            patch(
+                "tracer.services.clickhouse.v2.get_reader",
+                return_value=mock_reader,
+            ),
+            patch(
+                "tracer.utils.replay_session.trace_ids_with_simulator_call_execution_id",
+                return_value=set(),
+            ),
+        ):
+            result = _get_transcripts_from_session_query(mock_queryset)
+        return result, mock_reader.per_trace_root_span_start_times
+
+    def test_root_span_read_is_pinned_to_the_traces_project(self):
+        """The same trace id can exist in another project, whose earlier root
+        span would decide this session's order; the CH read is pinned to the
+        project of the (tenant-filtered) trace rows, and its times win over
+        ``created_at``. The live-CH half (a foreign earlier root does not
+        decide) is in test_span_reader_tenancy_ch25.py."""
+        session_id, first, second = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": name,
+                "output": "out",
+                "created_at": created,
+                "project_id": uuid.UUID(_PROJECT_ID),
+            }
+            for tid, name, created in (
+                (second, "Second", datetime(2025, 1, 1)),
+                (first, "First", datetime(2025, 1, 2)),
+            )
+        ]
+
+        result, read = self._run_ordering(
+            trace_rows,
+            {str(first): datetime(2025, 1, 3), str(second): datetime(2025, 1, 4)},
+        )
+
+        read.assert_called_once_with(
+            [str(second), str(first)], project_ids=[_PROJECT_ID]
+        )
+        assert [t["input"] for t in result[str(session_id)]] == ["First", "Second"]
+
+    def test_rows_without_a_project_skip_the_unscoped_read(self):
+        """No project to pin: no CH read at all (an empty ``project_ids``
+        reads every project); order falls back to ``created_at``."""
+        session_id, early, late = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        trace_rows = [
+            {
+                "id": tid,
+                "session_id": session_id,
+                "input": name,
+                "output": "out",
+                "created_at": created,
+                "project_id": None,
+            }
+            for tid, name, created in (
+                (late, "Late", datetime(2025, 1, 2)),
+                (early, "Early", datetime(2025, 1, 1)),
+            )
+        ]
+
+        result, read = self._run_ordering(trace_rows, {})
+
+        read.assert_not_called()
+        assert [t["input"] for t in result[str(session_id)]] == ["Early", "Late"]
+
+
+# A vapi call payload as the collector stores it: a JSON string in the CH
+# spans row's ``attrs_string`` (dev: every conversation span since July).
+_VAPI_RAW_LOG = {
+    "id": "call-1",
+    "assistantId": "asst-1",
+    "type": "inboundPhoneCall",
+    "phoneCallProvider": "twilio",
+    "phoneNumber": {"number": "+15550100001"},
+    "assistant": {
+        "id": "asst-1",
+        "model": {"model": "gpt-4o", "messages": []},
+    },
+    "messages": [
+        {"role": "system", "message": "You are a clinic receptionist."},
+        {"role": "bot", "message": "Hello, how can I help?"},
+        {"role": "user", "message": "When do you open?"},
+        {"role": "bot", "message": "We open at nine."},
+    ],
+}
+
+
+def _ch_conversation_span(raw_log_json: str) -> CHSpan:
+    return CHSpan(
+        id="0d54f84ac36455d6",
+        project_id=str(uuid.uuid4()),
+        trace_id=str(uuid.uuid4()),
+        parent_span_id="",
+        name="call",
+        observation_type="conversation",
+        operation_name="",
+        start_time=datetime(2026, 9, 22, 16, 27, 36),
+        end_time=None,
+        latency_ms=0,
+        model="",
+        provider="openai",
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        cost=0.0,
+        status="OK",
+        status_message="",
+        org_id=None,
+        project_version_id=None,
+        end_user_id=None,
+        trace_session_id=None,
+        prompt_version_id=None,
+        prompt_label_id=None,
+        custom_eval_config_id=None,
+        input="",
+        output="",
+        tags="[]",
+        span_events="",
+        metadata="{}",
+        resource_attrs="{}",
+        attributes_extra="{}",
+        attrs_string={"raw_log": raw_log_json, "gen_ai.system": "vapi"},
+    )
+
+
+@pytest.mark.unit
+class TestVoiceRawLogFromClickHouse:
+    """Replay reads conversation spans from ClickHouse, where ``raw_log`` is a
+    JSON string, not the dict the PG-era readers expected."""
+
+    def _read_first_span_config(self, span):
+        mock_reader = MagicMock()
+        mock_reader.list_by_trace.return_value = [span]
+        mock_reader.__enter__ = lambda s: s
+        mock_reader.__exit__ = MagicMock(return_value=False)
+        trace_query = MagicMock()
+        trace_query.values_list.return_value.first.return_value = (
+            span.trace_id,
+            span.project_id,
+        )
+
+        with patch(
+            "tracer.services.clickhouse.v2.get_reader", return_value=mock_reader
+        ):
+            config = _extract_voice_trace_original_config(trace_query)
+        # The span read is pinned to the trace's own project.
+        mock_reader.list_by_trace.assert_called_once_with(
+            span.trace_id, project_id=str(span.project_id)
+        )
+        return config
+
+    def test_original_config_reads_a_json_string_raw_log(self):
+        span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+
+        config = self._read_first_span_config(span)
+
+        assert config is not None
+        assert config["assistant_id"] == "asst-1"
+        assert config["inbound"] is True
+        assert config["description"] == "You are a clinic receptionist."
+        assert config["first_message"] == "Hello, how can I help?"
+        assert config["contact_number"] == "+15550100001"
+        assert config["model"] == "gpt-4o"
+
+    def test_a_redacted_caller_number_is_no_contact_number(self):
+        # A redacting project stores the caller's number as a token; with no
+        # phoneNumber object there is no number to replay.
+        raw_log = {
+            key: value for key, value in _VAPI_RAW_LOG.items() if key != "phoneNumber"
+        }
+        raw_log["customer"] = {"number": "<PHONE_NUMBER>"}
+        span = _ch_conversation_span(json.dumps(raw_log))
+
+        config = self._read_first_span_config(span)
+
+        assert config is not None
+        assert config["contact_number"] == ""
+
+    def test_unparseable_raw_log_has_no_config(self):
+        span = _ch_conversation_span("{not json")
+
+        assert self._read_first_span_config(span) is None
+
+    def test_transcripts_fall_back_to_a_json_string_raw_log(self):
+        # No provider_transcript / flattened transcript keys on the span: the
+        # turns only exist in raw_log.messages.
+        span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+
+        transcripts = _extract_transcripts_from_spans([_chspan_to_legacy_dict(span)])
+
+        assert transcripts == {
+            span.trace_id: [
+                {"input": "When do you open?", "output": "We open at nine."}
+            ]
+        }
 
 
 @pytest.mark.unit
@@ -912,6 +1148,7 @@ class TestResolveAgentDefinitionForProject:
 
     def test_empty_and_no_providers_returns_none(self, project):
         from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
         result = _resolve_agent_definition_for_project(project)
         assert result is None
 

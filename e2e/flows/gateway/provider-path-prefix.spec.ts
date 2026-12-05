@@ -3,7 +3,7 @@ import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// Root docker-compose.yml AGENTCC_ADMIN_TOKEN default. This flow talks to the
+// docker-compose.distributed.yml AGENTCC_ADMIN_TOKEN default. This flow talks to the
 // managed E2E gateway's admin read endpoint to prove Django pushed the value.
 const GATEWAY_ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
 const UI_READY = 60_000;
@@ -82,13 +82,17 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   });
 
   await page.goto('/dashboard/gateway/providers/config');
-  const providerCard = page.locator('.MuiCard-root').filter({ hasText: providerName });
+  // Each provider is a flat panel holding its name and its Edit/Remove buttons.
+  const providerCard = page.locator('div').filter({ hasText: providerName })
+    .filter({ has: page.getByTitle('Edit provider') }).last();
   await expect(providerCard).toBeVisible({ timeout: UI_READY });
   await providerCard.getByTitle('Edit provider').click();
 
   const prefixInput = page.getByLabel('API Path Prefix');
   await expect(prefixInput).toHaveValue('/openai/v1', { timeout: UI_READY });
   await prefixInput.fill('');
+  // A new prefix sends the stored key to a new path, so it is entered again.
+  await page.getByLabel(/^API Key/).fill(`e2e-key-next-${suffix}`);
   await page.getByPlaceholder(/type manually/i).fill(manuallyAddedModel);
   await page.getByPlaceholder(/type manually/i).press('Enter');
   await expect(page.getByRole('button', { name: 'Save Changes' })).toBeEnabled({ timeout: UI_READY });

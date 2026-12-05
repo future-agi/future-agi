@@ -2,28 +2,46 @@
 
 The collector's ClickHouse exporter is the sole writer of CH ``spans`` (legacy
 PG->CH CDC chain dropped by default), so any span that must appear in observe
-exports through it. Resolves the org's system ingest key and ships OTLP spans.
+exports through it. Resolves the org's system key for the platform's own
+emission, and an agent's write-only ``ingest`` key for its sandbox, and ships
+OTLP spans.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import uuid
+from typing import Any, NamedTuple
 
 import structlog
 
 logger = structlog.get_logger(__name__)
 
 # Per-org system key reused to authenticate span emission to the collector.
-_INGEST_KEY_NAME = "system_org_key"
+_SYSTEM_KEY_NAME = "system_org_key"
+
+# Names an agent's sandbox key for operators reading the table or the logs.
+_EXPORT_KEY_NAME = "simulation_export_key"
+
+# Per-workspace key the platform sends one workspace's spans with.
+_WORKSPACE_EMIT_KEY_NAME = "platform_emit_key"
+_WORKSPACE_EMIT_KEY_TYPE = "platform_emit"
 
 
-def resolve_ingest_credentials(
+class ExportCredentials(NamedTuple):
+    api_key: str
+    secret_key: str
+    enabled: bool
+
+
+def resolve_system_emit_credentials(
     organization_id: str, workspace_id: str | None
 ) -> tuple[str, str] | None:
-    """Resolve the org-scoped (api_key, secret_key) for span emission.
+    """Resolve the org's system (api_key, secret_key) for the platform's own emission.
 
     Reuses the org's system key (one per org); else creates it carrying the
-    workspace so the collector resolves projects there.
+    workspace so the collector resolves projects there. The system key acts as
+    the organisation: never hand it to customer code, which gets
+    ``get_or_create_export_credentials`` instead.
     """
     if not organization_id:
         return None
@@ -40,7 +58,7 @@ def resolve_ingest_credentials(
     }
     try:
         key, _ = OrgApiKey.no_workspace_objects.get_or_create(
-            defaults={"workspace_id": workspace_id, "name": _INGEST_KEY_NAME},
+            defaults={"workspace_id": workspace_id, "name": _SYSTEM_KEY_NAME},
             **lookup,
         )
     except IntegrityError:
@@ -54,6 +72,115 @@ def resolve_ingest_credentials(
     return key.api_key, key.secret_key
 
 
+def resolve_workspace_emit_credentials(
+    organization_id: str, workspace_id: str | None
+) -> tuple[str, str] | None:
+    """Resolve the (api_key, secret_key) for one workspace's platform spans.
+
+    The collector files spans under the key's workspace, or the org's default
+    workspace when the key has none, and creates a missing project name there.
+    The org's system key is one per org, so a project in any other workspace
+    needs this key, which names the project's own workspace. It cannot call the
+    API and is never listed to users.
+    """
+    if not organization_id or not workspace_id:
+        return None
+    from django.db import IntegrityError
+
+    from accounts.models.user import OrgApiKey
+
+    # IntegrityError catch re-fetches the winner of a create/create race.
+    # Disabled keys are returned as-is so the collector surfaces the misconfig.
+    lookup = {
+        "organization_id": organization_id,
+        "workspace_id": workspace_id,
+        "type": _WORKSPACE_EMIT_KEY_TYPE,
+        "deleted": False,
+    }
+    key: OrgApiKey | None
+    try:
+        key, _ = OrgApiKey.no_workspace_objects.get_or_create(
+            defaults={"name": _WORKSPACE_EMIT_KEY_NAME, "user": None},
+            **lookup,
+        )
+    except IntegrityError:
+        key = (
+            OrgApiKey.no_workspace_objects.filter(**lookup)
+            .order_by("created_at")
+            .first()
+        )
+    if key is None:
+        return None
+    return key.api_key, key.secret_key
+
+
+def _default_workspace_id(organization_id: str) -> str | None:
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
+
+
+def get_or_create_export_credentials(
+    *,
+    organization_id: str | None,
+    workspace_id: str | None,
+    agent_definition_id: str | uuid.UUID | None,
+) -> ExportCredentials | None:
+    """Return the write-only key one agent's simulated runs export with.
+
+    The process runs untrusted customer code, so it gets the agent's own
+    ``ingest`` key, which the API refuses, never the system key. The collector
+    files spans under the key's workspace and routes them by its agent, which
+    is why both are required. The key is created on the agent's first launch,
+    unless a deleted key exists. A non-UUID agent id raises ``ValueError``.
+
+    When ``enabled`` is False, do not hand the pair to the sandbox: an operator
+    stopped the export. Deleting does not rotate the key; to replace a leaked
+    pair, delete the row for good or edit the pair.
+    """
+    if not organization_id or not workspace_id or not agent_definition_id:
+        return None
+    from accounts.models.user import OrgApiKey
+
+    agent_id = str(uuid.UUID(str(agent_definition_id)))
+    lookup = {
+        "organization_id": organization_id,
+        "workspace_id": workspace_id,
+        "simulation_agent_id": agent_id,
+        "type": "ingest",
+    }
+    # An operator who disabled or deleted the key has stopped the export, and
+    # minting a new key would undo that. One read sees live and deleted rows
+    # alike (``_base_manager`` also ignores the request's workspace context;
+    # the lookup names both ids), so a delete cannot slip between a check and
+    # a create. A live row sorts first. A deleted key stays stopped until
+    # someone restores it.
+    key = (
+        OrgApiKey._base_manager.filter(**lookup)
+        .order_by("deleted", "-created_at")
+        .first()
+    )
+    if key is None:
+        # Two first launches of one agent race on the unique constraint;
+        # ``get_or_create`` itself re-reads the winner's row when its insert
+        # loses.
+        key, _ = OrgApiKey.no_workspace_objects.get_or_create(
+            **lookup,
+            deleted=False,
+            defaults={"name": f"{_EXPORT_KEY_NAME} {agent_id}", "user": None},
+        )
+    return ExportCredentials(
+        key.api_key, key.secret_key, key.enabled and not key.deleted
+    )
+
+
 def emit_spans_to_collector(
     spans: list[dict[str, Any]],
     *,
@@ -62,11 +189,24 @@ def emit_spans_to_collector(
     organization_id: str,
     workspace_id: str | None,
     service_name: str = "fi-simulation",
+    workspace_key: bool = False,
+    resource_attributes: dict[str, Any] | None = None,
 ) -> int:
-    """Export ``spans`` to the collector. Best-effort: returns count exported, 0 on failure."""
+    """Export ``spans`` to the collector; returns the count exported, 0 on failure.
+
+    Best-effort. With ``workspace_key``, the spans go with the key of
+    ``workspace_id`` (or of the org's default workspace when it is None), so
+    the collector resolves ``project_name`` in that workspace; otherwise with
+    the org's system key.
+    """
     if not spans:
         return 0
-    credentials = resolve_ingest_credentials(organization_id, workspace_id)
+    if workspace_key:
+        # A project with no workspace belongs to the org's default workspace.
+        workspace_id = workspace_id or _default_workspace_id(organization_id)
+        credentials = resolve_workspace_emit_credentials(organization_id, workspace_id)
+    else:
+        credentials = resolve_system_emit_credentials(organization_id, workspace_id)
     if credentials is None:
         logger.warning("collector_emit_no_credentials", organization_id=organization_id)
         return 0
@@ -80,4 +220,5 @@ def emit_spans_to_collector(
         api_key=api_key,
         secret_key=secret_key,
         service_name=service_name,
+        resource_attributes=resource_attributes,
     )

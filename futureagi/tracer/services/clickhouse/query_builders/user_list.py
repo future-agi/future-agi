@@ -1,25 +1,160 @@
 """ClickHouse query builder for Observe end-user list and detail metrics."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal, NamedTuple
 
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.services.clickhouse.list_cursor import canonical_filter_leaf
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
 )
-from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
+from tracer.services.clickhouse.query_builders.filters import (
+    ClickHouseFilterBuilder,
+    EvalFilterMetadata,
+)
+from tracer.services.clickhouse.query_builders.trace_usage import (
+    SUMMARY_NAME,
+    usage_aggregate_sql,
+    usage_coverage_sql,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     literal_survivor_map_subquery,
     resolved_id_expr,
     survivor_map_subquery,
 )
+from tracer.services.users_walk_witness import canonical_picked_text_values
+
+# Native span dimensions the Users table has no per-user aggregate for.
+# ``SYSTEM_METRIC_MAP`` resolves each of these to a physical ``spans`` column,
+# and none of them has an ``OUTPUT_FILTER_MAP`` entry, so a Users filter on one
+# is answered from the user's own spans — the same any-span population the
+# users graph aggregates — instead of being looked up in the span attribute
+# maps, where a native column has no key and every user reads NULL.
+USER_NATIVE_SPAN_DIMENSIONS: dict[str, str] = {
+    column_id: ClickHouseFilterBuilder.SYSTEM_METRIC_MAP[column_id]
+    for column_id in (
+        "status",
+        "model",
+        "provider",
+        "observation_type",
+        "span_kind",
+        "node_type",
+        "name",
+        "span_name",
+        "trace_name",
+    )
+}
+
+
+class MembershipTerm(NamedTuple):
+    """One ``countIf(alias) <comparison>`` term of a user membership condition.
+
+    ``> 0`` is an existence term, ``= 0`` an absence term
+    (``exact_graph_reads.compile_user_membership_leaf``).
+    """
+
+    alias: str
+    predicate: str
+    comparison: Literal["> 0", "= 0"]
 
 
 class UnsupportedBoundedUserListQuery(ValueError):
     """Raised when an exact user page cannot use the bounded query path."""
+
+
+@dataclass(frozen=True)
+class MatchingActivityWitness:
+    """The one physical-row predicate the matching-activity walk discovers on.
+
+    ``family`` is ``raw`` (a span-attribute leaf, served by the deployed key
+    and value blooms) or ``native`` (a native span-dimension leaf, the users
+    graph's own per-span flag). ``sql``/``params`` are the predicate every
+    slice, instant, existence and estimate statement puts in ``WHERE``. A raw
+    witness names its attribute ``key`` and ``kind`` (``text``, ``canonical_text``,
+    ``number`` or ``boolean``); a native one the filter index of its leaf (``leaf_index``)
+    and its column (``key``, display only). ``index_pruned`` says whether a skip index
+    is known to serve the predicate, so an empty slice costs only its fixed
+    overhead; it is False for a native witness (only ``idx_status`` serves one
+    of them, and not by design).
+
+    ``identity`` is the leaf as the signed cursor binds it
+    (``canonical_filter_leaf``): the same for every request a cursor admits,
+    whatever position the leaf holds in it. ``leaf_index`` is only the
+    namespace of the leaf's parameters in this request. The choice among
+    witnesses ranks on ``identity``, never on position, and the walk binds
+    the chosen one into its cursor (``users_matching_walk``). It is left out
+    of equality: the predicate is what a witness is.
+    """
+
+    family: Literal["raw", "native"]
+    key: str
+    kind: Literal["text", "canonical_text", "number", "boolean", "native"]
+    sql: str
+    params: dict[str, Any] = field(default_factory=dict)
+    leaf_index: int | None = None
+    index_pruned: bool = True
+    identity: str = field(default="", compare=False)
+
+
+# How selective a walk witness is expected to be, most selective first
+# (``witness_selectivity_rank``). A witness the page's matches are rare
+# under, but that matches most users, finds the same users again in every
+# slice: each request certifies them, rejects them and publishes nothing, for
+# as many requests as the window has slices. The static rank guesses the
+# rarest leaf from what it asks for, without reading anything:
+#
+# 0  a raw text equality/``in``: a value of a key the user chose, served by
+#    the key and value blooms;
+# 1  ``status`` equal to ERROR alone: errors are the exception by definition;
+# 2  a span or trace name: one per operation, the widest native vocabulary;
+# 3  a model;
+# 4  a provider or an observation type (a handful of values), and a raw
+#    number or boolean (a range, or one of two values);
+# 5  a native pattern (``contains``, ``starts_with``, ``ends_with``);
+# 6  ``status`` with OK or UNSET among its values: what almost every span is;
+# 7  a native negation or null test: every span without the named value,
+#    or with any value at all.
+#
+# The rank is a guess: a common raw value (``env = production``) outranks a
+# rare ``status = ERROR``. So it only orders the walk's measured choice, which
+# falls back to it (``users_matching_walk._choose_witness`` states the rule).
+_WITNESS_RANK_NATIVE_EQUALITY = {
+    "name": 2,
+    "trace_name": 2,
+    "model": 3,
+    "provider": 4,
+    "observation_type": 4,
+}
+_WITNESS_RANK_DENSE_STATUS = frozenset({"ok", "unset"})
+_WITNESS_RANK_PATTERN_OPS = frozenset({"contains", "starts_with", "ends_with"})
+
+
+def witness_selectivity_rank(
+    item: dict[str, Any], witness: MatchingActivityWitness
+) -> int:
+    """The static selectivity rank of ``witness``, the witness of leaf ``item``."""
+
+    if witness.family == "raw":
+        return 0 if witness.kind == "text" else 4
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    operation = config.get("filter_op") or config.get("filterOp")
+    if operation in {"equals", "in"}:
+        if witness.key == "status":
+            raw = config.get("filter_value", config.get("filterValue"))
+            values = raw if isinstance(raw, (list, tuple)) else [raw]
+            dense = any(
+                str(value).strip().lower() in _WITNESS_RANK_DENSE_STATUS
+                for value in values
+            )
+            return 6 if dense else 1
+        return _WITNESS_RANK_NATIVE_EQUALITY.get(witness.key, 4)
+    if operation in _WITNESS_RANK_PATTERN_OPS:
+        return 5
+    return 7
 
 
 # The page metrics ``build_requested_page_metric_queries`` reads, one
@@ -88,6 +223,84 @@ def _touched_survivor_map_subquery(
         )
         GROUP BY any_id
     """
+
+
+def _latest_user_usage_sql(*, include_num_sessions: bool = False) -> str:
+    """Select usage, ownership and compact flags from ONE physical winner.
+
+    Attribute maps are inspected at the source, never retained in aggregate
+    state. Wrapping nullable fields in the row tuple also prevents argMax from
+    reviving an older non-null owner/end time.
+    """
+    coverage = usage_coverage_sql(
+        attrs="spans.attrs_string", prefix="spans.", include_summary=True
+    )
+    known_fact = """(
+        spans.total_tokens > 0 OR spans.prompt_tokens > 0
+        OR spans.completion_tokens > 0 OR spans.observation_type = 'llm'
+        OR spans.cost != 0 OR spans.attrs_string['fi.usage.scope'] = 'turn'
+        OR spans.attrs_string['fi.cost.kind'] IN ('provider_reported', 'estimated')
+    )"""
+    fields = (
+        ("end_user_id", "spans.end_user_id"),
+        ("start_time", "spans.start_time"),
+        ("end_time", "spans.end_time"),
+        ("cost", "spans.cost"),
+        ("total_tokens", "spans.total_tokens"),
+        ("prompt_tokens", "spans.prompt_tokens"),
+        ("completion_tokens", "spans.completion_tokens"),
+        ("is_deleted", "spans.is_deleted"),
+        ("coverage", coverage),
+        ("known_cost_fact", known_fact),
+        ("parent_span_id", "spans.parent_span_id"),
+        ("name", f"if(spans.name = '{SUMMARY_NAME}', '{SUMMARY_NAME}', '')"),
+        (
+            "trace_session_id",
+            "spans.trace_session_id"
+            if include_num_sessions
+            else "CAST(NULL, 'Nullable(UUID)')",
+        ),
+        ("observation_type", "spans.observation_type"),
+    )
+    return ",\n".join(
+        [
+            "argMax(tuple("
+            + ", ".join(value for _, value in fields)
+            + "), spans._version) AS latest_usage_state",
+            "id AS latest_id",
+            *(
+                f"tupleElement(latest_usage_state, {index}) AS latest_{name}"
+                for index, (name, _) in enumerate(fields, 1)
+            ),
+        ]
+    )
+
+
+def _user_trace_usage_sql() -> str:
+    """Keep one complete usage array and summary proof per user/trace."""
+    return usage_aggregate_sql(
+        prefix="latest_",
+        coverage="latest_coverage",
+        known_cost_fact="latest_known_cost_fact",
+    )
+
+
+def _user_trace_metrics_projection() -> str:
+    """Explicit projection of the materialized singleton tuple (CH 25)."""
+    return ",\n".join(
+        f"tupleElement(trace_metrics, {index}) AS {column}"
+        for index, column in enumerate(
+            (
+                "known_cost_subtotal",
+                "known_cost_fact_count",
+                "unknown_cost_fact_count",
+                "usage_total_tokens",
+                "usage_prompt_tokens",
+                "usage_completion_tokens",
+            ),
+            1,
+        )
+    )
 
 
 class UserListQueryBuilder(BaseQueryBuilder):
@@ -268,6 +481,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         # treats `project_ids=[]` as falsy and would otherwise drop project
         # scoping entirely, re-introducing a cross-workspace leak.)
         self.empty_scope = empty_scope
+        # The witness the matching-activity walk chose for this page, set once
+        # by the walk (``UsersListManager.matching_activity_walk_applies``
+        # decides it); every slice, instant and probe statement reads it and
+        # none recomputes it.
+        self.walk_witness: MatchingActivityWitness | None = None
 
     def _finite_end_user_map(
         self,
@@ -478,31 +696,88 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 return witness, params
         return "", {}
 
-    def matching_activity_witness(
-        self,
-    ) -> tuple[str, str, str, dict[str, Any]] | None:
-        """The scalar witness the walk discovers on: ``(key, kind, sql, params)``.
+    def matching_activity_witnesses(self) -> list[MatchingActivityWitness]:
+        """Every witness the walk may discover on, the most selective first.
 
-        The walk prefers exactly the witness the seeded candidate page would
-        have used, so both paths admit the same raw superset; when the page
-        has none it takes the first witness that qualifies the walk alone (a
-        boolean typed-map witness, or a positive equality whose missing-key
-        default the graph witness declines). It needs the key to read that
-        filter's certified order key back from the page enrichment. ``kind``
-        is ``text``, ``number`` or ``boolean``.
+        Raw span-attribute witnesses (``_scalar_user_witnesses``) and native
+        leaves with an existence term (``_native_user_witnesses``), ranked by
+        ``witness_selectivity_rank`` (a static order: the walk's measured
+        choice costs its candidates in it and falls back to it), then a raw
+        witness before a native one (the
+        blooms serve it, so an empty slice costs only its overhead), then one
+        the seeded page could seed on before one that qualifies the walk
+        alone, then the least ``identity``. Never by position in the request:
+        the cursor binds the filters without their order, so every request a
+        cursor admits ranks them the same. Whether the walk accepts a raw
+        witness is the manager's decision
+        (``UsersListManager.matching_activity_walk_applies``); which accepted
+        one it walks is the walk's (``users_matching_walk._choose_witness``).
         """
-        chosen = None
+        ranked: list[tuple[int, int, bool, str, MatchingActivityWitness]] = []
         for item, kind, witness, params, seedable in self._scalar_user_witnesses():
-            found = (
-                str(item.get("column_id") or item.get("columnId")),
-                kind,
-                witness,
-                params,
+            found = MatchingActivityWitness(
+                family="raw",
+                key=str(item.get("column_id") or item.get("columnId")),
+                kind=kind,
+                sql=witness,
+                params=params,
+                index_pruned=kind != "canonical_text",
+                identity=canonical_filter_leaf(item),
             )
-            if seedable:
-                return found
-            chosen = chosen or found
-        return chosen
+            rank = witness_selectivity_rank(item, found)
+            ranked.append((rank, 0, not seedable, found.identity, found))
+        for item, found in self._native_user_witnesses():
+            rank = witness_selectivity_rank(item, found)
+            ranked.append((rank, 1, False, found.identity, found))
+        ranked.sort(key=lambda entry: entry[:4])
+        return [entry[-1] for entry in ranked]
+
+    def _native_user_witnesses(
+        self,
+    ) -> Iterator[tuple[dict[str, Any], MatchingActivityWitness]]:
+        """Native leaves whose graph condition has an existence term, in filter order.
+
+        Each leaf comes with its witness.
+
+        A native leaf decides membership with the users graph's own condition
+        (``compile_user_membership_leaf``). When that condition holds a term
+        ``countIf(flag) > 0``, every member has a latest live span satisfying
+        ``flag``, and that span's latest version is a physical row satisfying
+        it at the same ``start_time``: the flag is an exhaustive physical-row
+        witness, and the member's newest such span is its order key. The rest
+        of the condition (a negation's ``countIf(forbidden) = 0``) and every
+        other leaf are decided at certification over the whole window. A
+        condition that is one absence term (``is_null`` without a family:
+        ``countIf(present) = 0``) is witnessed by ``NOT present``
+        (``_native_witness_flag``); its order key is then the
+        member's newest latest live span. The terms come from the compiler as
+        data, never from parsing its SQL.
+        """
+        for index, item in enumerate(self.filters):
+            if self._is_date_filter(item):
+                continue
+            column = self.native_span_dimension(item)
+            if column is None:
+                continue
+            _flags, _condition, params, existence = (
+                self.native_span_dimension_membership(item, index=index)
+            )
+            if existence is None:
+                continue
+            _alias, predicate = existence
+            yield (
+                item,
+                MatchingActivityWitness(
+                    family="native",
+                    key=column,
+                    kind="native",
+                    sql=f"({predicate})",
+                    params=dict(params),
+                    leaf_index=index,
+                    index_pruned=False,
+                    identity=canonical_filter_leaf(item),
+                ),
+            )
 
     def _scalar_user_witnesses(self):
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -517,6 +792,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 self._is_date_filter(item)
                 or self._is_relation_filter(item)
                 or self._is_output_filter(item)
+                # A native span column has no attribute-map witness: seeding
+                # it as one acquires only users carrying a same-named raw
+                # attribute, which is nobody.
+                or self.native_span_dimension(item)
                 or (
                     item.get("column_id") == "eval_score"
                     and self._filter_col_type(item) != "SPAN_ATTRIBUTE"
@@ -533,6 +812,26 @@ class UserListQueryBuilder(BaseQueryBuilder):
             if len(plans) != 1:
                 continue
             plan = plans[0]
+            if (
+                plan.scope == "any"
+                and not plan.exclude_group_matches
+                and canonical_picked_text_values(item)
+            ):
+                # Raw equality is not exhaustive for canonical JSON/boolean
+                # strings. Discover by presence in bounded time slices, then
+                # certify values and their newest matching time in Python.
+                yield (
+                    item,
+                    "canonical_text",
+                    "mapContains(attrs_string, %(canonical_text_key)s)",
+                    {
+                        "canonical_text_key": str(
+                            item.get("column_id") or item.get("columnId")
+                        )
+                    },
+                    False,
+                )
+                continue
             operation = config.get("filter_op") or config.get("filterOp")
             witness = plan.raw_graph_value_witness_predicate or ""
             seedable = bool(witness)
@@ -550,8 +849,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             raw_values = config.get("filter_value", config.get("filterValue"))
             values = raw_values if isinstance(raw_values, list) else [raw_values]
             # Users canonicalizes boolean/JSON-looking text and uses Python's
-            # Unicode lower(). Do not narrow those domains with a raw string
-            # comparison. Unsupported shapes keep the complete existing path.
+            # Unicode lower(). Do not narrow those domains with raw equality.
+            # Unsupported shapes keep the complete existing path.
             plain_text = (
                 (config.get("filter_type") or config.get("filterType"))
                 in {"text", "string"}
@@ -650,7 +949,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """
         if limit <= 0:
             raise ValueError("matching activity slice limit must be positive")
-        params = self._matching_activity_range_params(slice_start, slice_end)
+        params = self._witnessed_range_params(slice_start, slice_end)
         params["slice_user_limit"] = int(limit)
         keyset = ""
         if before is not None:
@@ -703,7 +1002,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """
         if limit <= 0:
             raise ValueError("matching activity instant limit must be positive")
-        params = self._matching_activity_range_params(
+        params = self._witnessed_range_params(
             instant, instant + timedelta(microseconds=1)
         )
         params["slice_user_limit"] = int(limit)
@@ -737,32 +1036,72 @@ class UserListQueryBuilder(BaseQueryBuilder):
         return query, params
 
     def build_matching_activity_existence_query(
-        self, *, range_start: Any, range_end: Any
+        self,
+        *,
+        range_start: Any,
+        range_end: Any,
+        witness: MatchingActivityWitness | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """Whether any witnessed row lies in ``[range_start, range_end)``.
+        """The newest witnessed row's time in ``[range_start, range_end)``, if any.
 
-        The same scan shape as a slice, with no aggregation and ``LIMIT 1``:
-        it stops at the first witnessed row, and for a value the blooms
-        exclude everywhere it reads nothing but index marks. The walk uses it
-        to prove a long empty tail in one statement instead of one statement
-        per day; a row proves only existence, never a position. It is issued
-        only after ``build_matching_activity_existence_estimate_query`` has
-        costed it: nothing else bounds a statement wider than the slice cap
-        (application reads carry no server row, byte or time cap).
+        The same scan shape as a slice, with no aggregation: the newest row
+        (``ORDER BY start_time DESC LIMIT 1``) of the rows the blooms leave,
+        and for a value the blooms exclude everywhere it reads nothing but
+        index marks. The walk uses it to prove a long empty tail in one
+        statement instead of one statement per day, and when the tail is not
+        empty, to prove the range above its newest row empty: every slice
+        reads this predicate, so none would find a row there. It reads every
+        row its estimate counts, as the ``LIMIT 1`` existence statement it
+        replaced already did on dev (52,158 rows and 127 MiB for both), so it
+        is issued only after ``build_matching_activity_existence_estimate_query``
+        has costed it: nothing else bounds a statement wider than the slice
+        cap (application reads carry no server row, byte or time cap).
+        ``witness`` names a witness other than the walk's (``walk_witness``).
         """
-        params = self._matching_activity_range_params(range_start, range_end)
+        params = self._witnessed_range_params(range_start, range_end, witness=witness)
         query = f"""
-        SELECT 1 AS witnessed
+        SELECT start_time AS witnessed
         FROM spans
         PREWHERE {self._matching_activity_range_predicate()}
         WHERE {params.pop("_witness_sql")}
+        ORDER BY start_time DESC
+        LIMIT 1
+        {_SEEDED_PAGE_READ_SETTINGS}
+        """
+        return query, params
+
+    def build_matching_activity_presence_query(
+        self, *, range_start: Any, range_end: Any
+    ) -> tuple[str, dict[str, Any]]:
+        """Whether any span with a user lies in ``[range_start, range_end)``.
+
+        The slice and existence statements' own range predicate - project,
+        time terms, ``isNotNull(end_user_id)``, the empty-scope guard - with
+        the same parameters and NO witness, ``LIMIT 1``. Every witnessed row
+        a slice or existence statement could return satisfies it, so no row
+        here proves those statements would return none over the same range;
+        a row proves nothing about any witness. ``isNotNull(end_user_id)`` is
+        answered through the projection keyed by end user, so a scope with no
+        end users reads only boundary granules. The walk sends it once per
+        request, when the existence statement's estimate does not license
+        that statement, under a server cap.
+        """
+        params = self._matching_activity_range_params(range_start, range_end)
+        query = f"""
+        SELECT 1 AS present
+        FROM spans
+        PREWHERE {self._matching_activity_range_predicate()}
         LIMIT 1
         {_SEEDED_PAGE_READ_SETTINGS}
         """
         return query, params
 
     def build_matching_activity_existence_estimate_query(
-        self, *, range_start: Any, range_end: Any
+        self,
+        *,
+        range_start: Any,
+        range_end: Any,
+        witness: MatchingActivityWitness | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """``EXPLAIN ESTIMATE`` of the existence statement, text for text.
 
@@ -778,10 +1117,12 @@ class UserListQueryBuilder(BaseQueryBuilder):
         analysis costs - the index granules of every selected part, read at
         the caller's thread count and cache state - which is why the walk
         runs it under the existence statement's own read settings and
-        inside the probe's wall.
+        inside the probe's wall. ``witness`` costs a witness other than the
+        walk's: the walk's choice among its eligible witnesses estimates each
+        one over the whole window before it walks any.
         """
         query, params = self.build_matching_activity_existence_query(
-            range_start=range_start, range_end=range_end
+            range_start=range_start, range_end=range_end, witness=witness
         )
         return "EXPLAIN ESTIMATE\n" + query.lstrip(), params
 
@@ -819,27 +1160,39 @@ class UserListQueryBuilder(BaseQueryBuilder):
     def _matching_activity_range_params(
         self, range_start: Any, range_end: Any
     ) -> dict[str, Any]:
+        """The parameters of ``_matching_activity_range_predicate``."""
         if range_start is None or range_end is None or range_start >= range_end:
             raise ValueError("matching activity slice is invalid")
-        witness = self.matching_activity_witness()
-        if witness is None:
-            raise UnsupportedBoundedUserListQuery(
-                "user list filters carry no scalar span attribute witness"
-            )
-        _key, _kind, witness_sql, witness_params = witness
         params: dict[str, Any] = {
-            **witness_params,
             "slice_start_date": range_start,
             "slice_end_date": range_end,
             "slice_start_us": _unix_microseconds(range_start),
             "slice_end_us": _unix_microseconds(range_end),
-            "_witness_sql": witness_sql,
         }
         if self.project_ids is not None:
             params["project_ids"] = tuple(self.project_ids)
         else:
             params["project_id"] = self.project_id
         return params
+
+    def _witnessed_range_params(
+        self,
+        range_start: Any,
+        range_end: Any,
+        *,
+        witness: MatchingActivityWitness | None = None,
+    ) -> dict[str, Any]:
+        """The range parameters, the witness's own and its SQL (``_witness_sql``).
+
+        ``witness`` defaults to the walk's (``walk_witness``).
+        """
+        range_params = self._matching_activity_range_params(range_start, range_end)
+        witness = witness if witness is not None else self.walk_witness
+        if witness is None:
+            raise UnsupportedBoundedUserListQuery(
+                "the matching-activity walk chose no witness for this page"
+            )
+        return {**witness.params, **range_params, "_witness_sql": witness.sql}
 
     def _matching_activity_range_predicate(self) -> str:
         return f"""{self._project_predicate("spans")}
@@ -917,6 +1270,68 @@ class UserListQueryBuilder(BaseQueryBuilder):
             return f"{alias}.project_id IN %(project_ids)s"
         return f"{alias}.project_id = %(project_id)s"
 
+    def _curated_user_ctes(self) -> str:
+        """Canonical curated membership and labels, shared by exact admissions."""
+        resolved_curated_eu = resolved_id_expr("eu.end_user_id", "eu_remap")
+        empty_scope_filter = "AND 0 = 1" if self.empty_scope else ""
+        canonical_search_filter = (
+            "WHERE positionCaseInsensitive(user_id, %(search)s) > 0"
+            if self.search
+            else ""
+        )
+        end_user_filter = (
+            "AND eu.end_user_id = toUUID(%(end_user_id)s)" if self.end_user_id else ""
+        )
+        candidate_end_user_filter = (
+            "HAVING end_user_id IN %(candidate_end_user_ids)s"
+            if self.candidate_end_user_ids
+            else ""
+        )
+        candidate_curated_filter = (
+            "AND eu.end_user_id IN %(candidate_scan_end_user_ids)s"
+            if self.candidate_end_user_ids
+            else ""
+        )
+        return f"""
+        filtered_end_users_raw AS (
+            SELECT
+                eu.project_id,
+                eu.end_user_id,
+                eu.user_id,
+                eu.user_id_type,
+                eu.user_id_hash,
+                eu.first_seen,
+                eu.version
+            FROM end_users AS eu FINAL
+            WHERE eu.organization_id = toUUID(%(org_id)s)
+              AND eu.is_deleted = 0
+              AND notEmpty(eu.user_id)
+              AND {self._project_predicate("eu")}
+              {empty_scope_filter}
+              {candidate_curated_filter}
+              {end_user_filter}
+        ),
+        filtered_end_users AS (
+            SELECT
+                {resolved_curated_eu} AS end_user_id,
+                argMax(eu.user_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id,
+                argMax(eu.user_id_type, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_type,
+                argMax(eu.user_id_hash, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_hash,
+                min(eu.first_seen) AS first_seen,
+                argMax(eu.project_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS project_id
+            FROM filtered_end_users_raw AS eu
+            LEFT JOIN eu_survivor_map AS eu_remap
+                ON eu.end_user_id = eu_remap.any_id
+            GROUP BY end_user_id
+            {candidate_end_user_filter}
+        ),
+        searched_end_users AS (
+            SELECT *
+            FROM filtered_end_users
+            {canonical_search_filter}
+        )
+        """.strip()
+
     def _candidate_page_ctes(
         self,
         *,
@@ -961,25 +1376,6 @@ class UserListQueryBuilder(BaseQueryBuilder):
         output_where, output_params = self._output_where()
         self.params.update(output_params)
 
-        empty_scope_filter = "AND 0 = 1" if self.empty_scope else ""
-        canonical_search_filter = (
-            "WHERE positionCaseInsensitive(user_id, %(search)s) > 0"
-            if self.search
-            else ""
-        )
-        end_user_filter = (
-            "AND eu.end_user_id = toUUID(%(end_user_id)s)" if self.end_user_id else ""
-        )
-        candidate_end_user_filter = (
-            "HAVING end_user_id IN %(candidate_end_user_ids)s"
-            if self.candidate_end_user_ids
-            else ""
-        )
-        candidate_curated_filter = (
-            "AND eu.end_user_id IN %(candidate_scan_end_user_ids)s"
-            if self.candidate_end_user_ids
-            else ""
-        )
         final_filter = f"WHERE {output_where}" if output_where else ""
         if label_witness:
             self.params.update(label_witness_params or {})
@@ -1028,7 +1424,6 @@ class UserListQueryBuilder(BaseQueryBuilder):
             self.params.update(finite_map_params)
         else:
             eu_map = survivor_map_subquery("end_user_id_remap")
-        resolved_curated_eu = resolved_id_expr("eu.end_user_id", "eu_remap")
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         scalar_ctes = ""
         candidate_span_filter = (
@@ -1088,26 +1483,25 @@ class UserListQueryBuilder(BaseQueryBuilder):
         # resurrect an older version.  The first scan is only an identity
         # superset.  The second scan replays *all* versions of each selected
         # immutable identity and applies user/deletion predicates afterward.
-        embedded_session_state = (
-            "argMax(tuple(trace_session_id), _version).1 AS latest_trace_session_id,"
-            if self.include_num_sessions
-            else ""
-        )
         if self.include_num_sessions:
             # This presentation-only count deliberately skips canonical
             # session-remap folding. The manager labels it approximate and
             # never uses it to decide num_sessions filter membership.
             embedded_session_projection = """
-            uniqExactIf(
+            uniqExactIfState(
                 latest_trace_session_id,
                 isNotNull(latest_trace_session_id)
                 AND latest_trace_session_id != toUUID(
                     '00000000-0000-0000-0000-000000000000'
                 )
-            ) AS num_sessions,
+            ) AS session_count_state,
             """
+            merged_session_projection = (
+                "uniqExactIfMerge(session_count_state) AS num_sessions,"
+            )
         else:
-            embedded_session_projection = "toUInt64(0) AS num_sessions,"
+            embedded_session_projection = ""
+            merged_session_projection = "toUInt64(0) AS num_sessions,"
         # With scalar acquisition, the final INNER JOIN already applies this
         # dimension membership. Repeating it here expands the witness/dimension
         # CTE branch again. Keep it for unseeded reads to bound aggregation.
@@ -1185,15 +1579,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
             toStartOfHour(start_time) AS identity_hour,
             trace_id,
             id,
-            argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
-            argMax(start_time, _version) AS latest_start_time,
-            argMax(tuple(end_time), _version).1 AS latest_end_time,
-            argMax(cost, _version) AS latest_cost,
-            argMax(total_tokens, _version) AS latest_total_tokens,
-            argMax(prompt_tokens, _version) AS latest_prompt_tokens,
-            argMax(completion_tokens, _version) AS latest_completion_tokens,
-            {embedded_session_state}
-            argMax(is_deleted, _version) AS latest_is_deleted
+            {_latest_user_usage_sql(include_num_sessions=self.include_num_sessions)}
         FROM spans
         PREWHERE {self._project_predicate("spans")}
           AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
@@ -1206,15 +1592,17 @@ class UserListQueryBuilder(BaseQueryBuilder):
             trace_id,
             id
     ),
-    exact_usage AS (
+    user_trace_usage AS (
+        SELECT project_id, trace_id, end_user_id, last_active,
+            {"session_count_state," if self.include_num_sessions else ""}
+            {_user_trace_metrics_projection()}
+        FROM (
         SELECT
+            project_id,
+            trace_id,
             {resolved_latest_eu} AS end_user_id,
             {embedded_session_projection}
-            sum(latest_cost) AS total_cost,
-            sum(toInt64(latest_total_tokens)) AS total_tokens,
-            sum(toInt64(latest_prompt_tokens)) AS input_tokens,
-            sum(toInt64(latest_completion_tokens)) AS output_tokens,
-            uniqExact(trace_id) AS num_traces,
+            {_user_trace_usage_sql()},
             max(latest_end_time) AS last_active
         FROM latest_candidate_spans
         LEFT JOIN eu_survivor_map AS span_eu_remap
@@ -1223,54 +1611,39 @@ class UserListQueryBuilder(BaseQueryBuilder):
           AND latest_start_time >= fromUnixTimestamp64Micro(%(user_window_start_us)s, 'UTC')
           AND latest_start_time < fromUnixTimestamp64Micro(%(user_window_end_us)s, 'UTC')
           {usage_user_filter}
+        GROUP BY project_id, trace_id, end_user_id
+        )
+        ARRAY JOIN trace_usage_metrics AS trace_metrics
+    ),
+    exact_usage AS (
+        SELECT
+            end_user_id,
+            {merged_session_projection}
+            sum(known_cost_subtotal) AS total_cost,
+            sum(known_cost_fact_count) AS known_cost_fact_count,
+            sum(unknown_cost_fact_count) AS unknown_cost_fact_count,
+            sum(toInt64(usage_total_tokens)) AS total_tokens,
+            sum(toInt64(usage_prompt_tokens)) AS input_tokens,
+            sum(toInt64(usage_completion_tokens)) AS output_tokens,
+            uniqExact(trace_id) AS num_traces,
+            max(last_active) AS last_active
+        FROM user_trace_usage
         GROUP BY end_user_id
     )
         """
         ctes = f"""
         eu_survivor_map AS ({eu_map}),
         {scalar_ctes}
-        filtered_end_users_raw AS (
-            SELECT
-                eu.project_id,
-                eu.end_user_id,
-                eu.user_id,
-                eu.user_id_type,
-                eu.user_id_hash,
-                eu.first_seen,
-                eu.version
-            FROM end_users AS eu FINAL
-            WHERE eu.organization_id = toUUID(%(org_id)s)
-              AND eu.is_deleted = 0
-              AND notEmpty(eu.user_id)
-              AND {self._project_predicate("eu")}
-              {empty_scope_filter}
-              {candidate_curated_filter}
-              {end_user_filter}
-        ),
-        filtered_end_users AS (
-            SELECT
-                {resolved_curated_eu} AS end_user_id,
-                argMax(eu.user_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id,
-                argMax(eu.user_id_type, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_type,
-                argMax(eu.user_id_hash, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_hash,
-                min(eu.first_seen) AS first_seen,
-                argMax(eu.project_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS project_id
-            FROM filtered_end_users_raw AS eu
-            LEFT JOIN eu_survivor_map AS eu_remap
-                ON eu.end_user_id = eu_remap.any_id
-            GROUP BY end_user_id
-            {candidate_end_user_filter}
-        ),
-        searched_end_users AS (
-            SELECT *
-            FROM filtered_end_users
-            {canonical_search_filter}
-        ),
+        {self._curated_user_ctes()},
         {usage_ctes},
         base_rows AS (
             SELECT
                 eu.user_id AS user_id,
                 coalesce(xu.total_cost, 0) AS total_cost,
+                xu.known_cost_fact_count AS known_cost_fact_count,
+                xu.unknown_cost_fact_count AS unknown_cost_fact_count,
+                if(xu.unknown_cost_fact_count = 0, xu.total_cost,
+                    CAST(NULL, 'Nullable(Float64)')) AS complete_cost,
                 coalesce(xu.total_tokens, 0) AS total_tokens,
                 coalesce(xu.input_tokens, 0) AS input_tokens,
                 coalesce(xu.output_tokens, 0) AS output_tokens,
@@ -1327,6 +1700,9 @@ class UserListQueryBuilder(BaseQueryBuilder):
         SELECT
             user_id,
             total_cost,
+            known_cost_fact_count,
+            unknown_cost_fact_count,
+            complete_cost,
             total_tokens,
             input_tokens,
             output_tokens,
@@ -1734,6 +2110,168 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
+    def native_span_dimension_membership(
+        self, item: dict[str, Any], *, index: int
+    ) -> tuple[tuple[str, ...], str, dict[str, Any], tuple[str, str] | None]:
+        """The users graph's membership SQL for native leaf ``index``.
+
+        The per-span flags, the per-user condition over them, their
+        parameters and the leaf's witness flag, compiled once by the graph's
+        own compiler (``compile_user_membership_leaf``) under a namespace
+        unique to the leaf. For a SYSTEM_METRIC leaf that is
+        ``countIf(<span predicate>) > 0``: a user matches when ANY latest live
+        span in the window satisfies the span compiler's predicate, which
+        treats ``''`` as null on these non-nullable text columns and compares
+        case-insensitively. The witness flag is ``_native_witness_flag`` of
+        the condition's terms.
+        """
+
+        # exact_graph_reads imports this module; resolve it at call time.
+        from tracer.services.clickhouse.exact_graph_reads import (
+            compile_user_membership_leaf,
+        )
+
+        project_id = self.project_id or (self.project_ids or [""])[0]
+        flags, condition, params, terms = compile_user_membership_leaf(
+            item, project_id=str(project_id), namespace=f"native_leaf_{index}"
+        )
+        return flags, condition, params, self._native_witness_flag(terms)
+
+    @staticmethod
+    def _native_witness_flag(
+        terms: tuple[MembershipTerm, ...],
+    ) -> tuple[str, str] | None:
+        """``(alias, predicate)`` of a native leaf's witness flag.
+
+        The first term of the graph's condition for the leaf that is
+        ``countIf(alias) > 0``.
+
+        A condition that is one absence term, ``countIf(present) = 0`` (an
+        ``is_null`` without a family), has a witness too: a member has a
+        latest live span in the window (the graph answers no row, and no
+        match, for a user without one) and ``present`` holds for none of
+        them, so its newest latest live span satisfies ``NOT present``, and
+        that span's latest version is a physical row satisfying it at the
+        same ``start_time``. The flag is ``NOT ifNull((present), 0)``: exactly
+        the spans ``countIf(present)`` does not count, a NULL included. Its
+        alias, ``<present alias>_absent``, is not among the leaf's own flags;
+        a statement that projects it adds it (``build_native_span_dimension_query``).
+        ``None`` for any other condition with no existence term.
+        """
+
+        for term in terms:
+            if term.comparison == "> 0":
+                return term.alias, term.predicate
+        if len(terms) == 1 and terms[0].comparison == "= 0":
+            alias, predicate, _comparison = terms[0]
+            return f"{alias}_absent", f"NOT ifNull(({predicate}), 0)"
+        return None
+
+    def build_native_span_dimension_query(
+        self,
+        end_user_ids: list[str],
+        leaves: Iterable[tuple[int, dict[str, Any]]],
+        *,
+        newest: int | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Decide each native span-dimension leaf for a finite user page.
+
+        ``leaves`` pairs each native leaf with its index in the request's
+        filters. One row per page user that has a latest live span in the
+        window, with a ``native_leaf_<index>`` boolean per leaf computed by
+        the users graph's own membership SQL over the user's latest-state
+        spans (``native_span_dimension_membership``); a page user with no
+        such span has no row and matches no leaf, as in the graph.
+
+        ``newest`` names the leaf a native matching-activity walk discovers
+        on: the row also carries ``native_leaf_<newest>_newest``, the newest
+        latest live span in the window satisfying that leaf's existence flag
+        (``_native_witness_flag``), the user's order key. A user
+        with no such span reads the epoch there (``maxIf`` over nothing).
+        """
+
+        compiled: list[tuple[int, tuple[str, ...], str]] = []
+        params: dict[str, Any] = {}
+        columns: dict[str, None] = {}
+        newest_alias: str | None = None
+        for index, item in leaves:
+            column = self.native_span_dimension(item)
+            if column is None:
+                continue
+            flags, condition, leaf_params, existence = (
+                self.native_span_dimension_membership(item, index=index)
+            )
+            if index == newest:
+                if existence is None:
+                    raise ValueError(f"native leaf {index} has no existence flag")
+                newest_alias, flag = existence
+                if newest_alias.endswith("_absent"):
+                    # An absence witness: its flag is not one of the leaf's.
+                    flags = (*flags, f"({flag}) AS {newest_alias}")
+            compiled.append((index, flags, condition))
+            params.update(leaf_params)
+            columns[column] = None
+        if newest is not None and newest_alias is None:
+            raise ValueError(f"native leaf {newest} is not among the leaves")
+        if not end_user_ids or not compiled:
+            return "", {}
+        # ``observation_type`` is part of the replay identity (grouped, so it
+        # is already its latest value); every other column is replayed.
+        replayed = [column for column in columns if column != "observation_type"]
+        prefix, replay_params = self._finite_user_activity_ctes(
+            end_user_ids,
+            [f"argMax({column}, _version) AS latest_{column}" for column in replayed],
+        )
+        params.update(replay_params)
+        resolved_eu = resolved_id_expr("latest_end_user_id", "dimension_eu_remap")
+        projected = ",\n                    ".join(
+            column if column == "observation_type" else f"latest_{column} AS {column}"
+            for column in columns
+        )
+        flags_sql = ",\n                ".join(
+            flag for _index, flags, _condition in compiled for flag in flags
+        )
+        decisions = ",\n            ".join(
+            f"({condition}) AS native_leaf_{index}"
+            for index, _flags, condition in compiled
+        )
+        if newest_alias is not None:
+            decisions += (
+                ",\n            maxIf(native_span_start_time, "
+                f"{newest_alias}) AS native_leaf_{newest}_newest"
+            )
+        query = f"""
+        {prefix}
+        SELECT
+            end_user_id,
+            {decisions}
+        FROM (
+            SELECT
+                end_user_id,
+                native_span_start_time,
+                {flags_sql}
+            FROM (
+                SELECT
+                    toString({resolved_eu}) AS end_user_id,
+                    latest_start_time AS native_span_start_time,
+                    {projected}
+                FROM latest_candidate_spans
+                LEFT JOIN eu_survivor_map AS dimension_eu_remap
+                    ON latest_end_user_id = dimension_eu_remap.any_id
+                WHERE latest_is_deleted = 0
+                  AND latest_start_time >= fromUnixTimestamp64Micro(
+                      %(user_window_start_us)s, 'UTC'
+                  )
+                  AND latest_start_time < fromUnixTimestamp64Micro(
+                      %(user_window_end_us)s, 'UTC'
+                  )
+                  AND {resolved_eu} IN %(candidate_end_user_ids)s
+            ) AS native_span_rows
+        ) AS native_span_flags
+        GROUP BY end_user_id
+        """
+        return query, params
+
     def _finite_user_activity_ctes(
         self,
         end_user_ids: list[str],
@@ -1821,7 +2359,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             UNION DISTINCT
             SELECT end_user_id
             FROM end_users FINAL
-            WHERE end_user_id IN %(candidate_end_user_ids)s
+            WHERE {self._project_predicate("end_users")}
+              AND end_user_id IN %(candidate_end_user_ids)s
         ),
         candidate_span_identities AS (
             SELECT DISTINCT
@@ -2102,6 +2641,54 @@ class UserListQueryBuilder(BaseQueryBuilder):
             pagination = ""
             total_count_select = "0 AS total_count"
 
+        candidate_selection = f"""
+            SELECT
+                *,
+                {total_count_select}
+            FROM base_rows
+            {final_filter}
+            {order_by}
+            {pagination}
+        """
+        candidate_ctes = f"candidate_users AS ({candidate_selection})"
+        if self.end_user_id or (
+            pagination and self.params["limit" if paginated else "max_rows"] >= 0
+        ):
+            # A limited page is bounded; an exact curated end_user_id also
+            # yields at most one canonical GROUP BY end_user_id row. The user
+            # metrics endpoint uses that latter path without pagination.
+            # A tuple keeps nullable members; never array-materialize all users.
+            candidate_columns = (
+                "user_id",
+                "total_cost",
+                "known_cost_fact_count",
+                "unknown_cost_fact_count",
+                "complete_cost",
+                "total_tokens",
+                "input_tokens",
+                "output_tokens",
+                "num_traces",
+                "activated_at",
+                "last_active",
+                "project_id",
+                "user_id_type",
+                "user_id_hash",
+                "end_user_id",
+                "total_count",
+            )
+            candidate_projection = ",\n".join(
+                f"tupleElement(candidate_user_row, {index}) AS {column}"
+                for index, column in enumerate(candidate_columns, 1)
+            )
+            candidate_ctes = f"""(
+            SELECT groupArray(tuple({", ".join(candidate_columns)}))
+            FROM ({candidate_selection})
+        ) AS candidate_user_rows,
+        candidate_users AS (
+            SELECT {candidate_projection}
+            FROM (SELECT arrayJoin(candidate_user_rows) AS candidate_user_row)
+        )"""
+
         eu_map = _touched_survivor_map_subquery(
             remap_table="end_user_id_remap",
             candidate_cte="filtered_end_users_raw",
@@ -2113,9 +2700,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
             candidate_column="trace_session_id",
         )
         resolved_curated_eu = resolved_id_expr("eu.end_user_id", "eu_remap")
-        resolved_usage_eu = resolved_id_expr(
-            "latest_usage_end_user_id", "usage_eu_remap"
-        )
+        resolved_usage_eu = resolved_id_expr("latest_end_user_id", "usage_eu_remap")
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         resolved_latest_session = resolved_id_expr(
             "latest_trace_session_id", "span_ts_remap"
@@ -2166,9 +2751,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         usage_candidate_span_identities AS (
             SELECT DISTINCT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
-                id,
-                start_time
+                id
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
@@ -2181,49 +2768,66 @@ class UserListQueryBuilder(BaseQueryBuilder):
         latest_usage_spans AS (
             SELECT
                 project_id,
+                observation_type,
+                service_name,
+                toStartOfHour(start_time) AS identity_hour,
                 trace_id,
                 id,
-                start_time,
-                argMax(tuple(end_user_id), _version).1 AS latest_usage_end_user_id,
-                argMax(tuple(end_time), _version).1 AS latest_usage_end_time,
-                argMax(cost, _version) AS latest_usage_cost,
-                argMax(total_tokens, _version) AS latest_usage_total_tokens,
-                argMax(prompt_tokens, _version) AS latest_usage_prompt_tokens,
-                argMax(completion_tokens, _version) AS latest_usage_completion_tokens,
-                argMax(is_deleted, _version) AS latest_usage_is_deleted
+                {_latest_user_usage_sql()}
             FROM spans
             PREWHERE {self._project_predicate("spans")}
               AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
-              AND start_time >= %(start_date)s
-              AND start_time < %(end_date)s
-              AND (project_id, trace_id, id, start_time) IN (
-                  SELECT project_id, trace_id, id, start_time
+              AND (project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id) IN (
+                  SELECT project_id, observation_type, service_name, identity_hour, trace_id, id
                   FROM usage_candidate_span_identities
               )
-            GROUP BY project_id, trace_id, id, start_time
+            GROUP BY project_id, observation_type, service_name, identity_hour, trace_id, id
         ),
-        exact_usage AS (
+        user_trace_usage AS (
+            SELECT project_id, trace_id, end_user_id, last_active,
+                {_user_trace_metrics_projection()}
+            FROM (
             SELECT
+                project_id,
+                trace_id,
                 {resolved_usage_eu} AS end_user_id,
-                sum(latest_usage_cost) AS total_cost,
-                sum(toInt64(latest_usage_total_tokens)) AS total_tokens,
-                sum(toInt64(latest_usage_prompt_tokens)) AS input_tokens,
-                sum(toInt64(latest_usage_completion_tokens)) AS output_tokens,
-                uniqExact(trace_id) AS num_traces,
-                max(latest_usage_end_time) AS last_active
+                {_user_trace_usage_sql()},
+                max(latest_end_time) AS last_active
             FROM latest_usage_spans
             LEFT JOIN eu_survivor_map AS usage_eu_remap
-                ON latest_usage_end_user_id = usage_eu_remap.any_id
-            WHERE latest_usage_is_deleted = 0
+                ON latest_end_user_id = usage_eu_remap.any_id
+            WHERE latest_is_deleted = 0
+              AND latest_start_time >= %(start_date)s
+              AND latest_start_time < %(end_date)s
               AND {resolved_usage_eu} IN (
                   SELECT end_user_id FROM filtered_end_users
               )
+            GROUP BY project_id, trace_id, end_user_id
+            )
+            ARRAY JOIN trace_usage_metrics AS trace_metrics
+        ),
+        exact_usage AS (
+            SELECT
+                end_user_id,
+                sum(known_cost_subtotal) AS total_cost,
+                sum(known_cost_fact_count) AS known_cost_fact_count,
+                sum(unknown_cost_fact_count) AS unknown_cost_fact_count,
+                sum(toInt64(usage_total_tokens)) AS total_tokens,
+                sum(toInt64(usage_prompt_tokens)) AS input_tokens,
+                sum(toInt64(usage_completion_tokens)) AS output_tokens,
+                uniqExact(trace_id) AS num_traces,
+                max(last_active) AS last_active
+            FROM user_trace_usage
             GROUP BY end_user_id
         ),
         base_rows AS (
             SELECT
                 eu.user_id AS user_id,
                 coalesce(xu.total_cost, 0) AS total_cost,
+                xu.known_cost_fact_count AS known_cost_fact_count,
+                xu.unknown_cost_fact_count AS unknown_cost_fact_count,
+                if(xu.unknown_cost_fact_count = 0, xu.total_cost,
+                    CAST(NULL, 'Nullable(Float64)')) AS complete_cost,
                 coalesce(xu.total_tokens, 0) AS total_tokens,
                 coalesce(xu.input_tokens, 0) AS input_tokens,
                 coalesce(xu.output_tokens, 0) AS output_tokens,
@@ -2237,15 +2841,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
             FROM filtered_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
         ),
-        candidate_users AS (
-            SELECT
-                *,
-                {total_count_select}
-            FROM base_rows
-            {final_filter}
-            {order_by}
-            {pagination}
-        ),
+        {candidate_ctes},
         expanded_candidate_user_ids AS (
             SELECT any_id AS end_user_id
             FROM eu_survivor_map
@@ -2353,6 +2949,9 @@ class UserListQueryBuilder(BaseQueryBuilder):
         SELECT
             cu.user_id AS user_id,
             cu.total_cost AS total_cost,
+            cu.known_cost_fact_count AS known_cost_fact_count,
+            cu.unknown_cost_fact_count AS unknown_cost_fact_count,
+            cu.complete_cost AS complete_cost,
             cu.total_tokens AS total_tokens,
             cu.input_tokens AS input_tokens,
             cu.output_tokens AS output_tokens,
@@ -2405,8 +3004,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """Build a lightweight eval-pass-rate query for a page of user IDs.
 
         Runs AFTER the main ``build()`` query returns the paginated page.
-        Only joins eval_logger against the page's users (not all users),
-        avoiding the expensive full-table FINAL scan in the hot path.
+        Only joins eval_logger against the page's users (not all users), so
+        the main page query never touches eval_logger. The eval table is
+        still read under FINAL here; the join compares its trace_id, in its
+        declared type, to the page key cast to that type. Users with no
+        matching eval row are absent and filled in by the caller.
         """
         project_config_map = {
             str(project_id): tuple(
@@ -2467,8 +3069,15 @@ class UserListQueryBuilder(BaseQueryBuilder):
             avg(eval_scan.output_float) AS avg_output_float
         FROM {eval_table} AS eval_scan FINAL
         INNER JOIN user_traces AS ut
-            ON eval_scan.trace_id = toUUIDOrNull(ut.trace_id)
+            -- Legacy loggers may store text. Inspect the declared type without
+            -- reading a logger row, and cast only keys from the bounded page.
+            ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id,
+                toTypeName(assumeNotNull((SELECT probe.trace_id FROM {eval_table} AS probe LIMIT 0))))
         WHERE {eval_nd}
+          -- A String logger stores trace-less evals as ''; an empty page key
+          -- must not match them. With the page key non-empty, the equality
+          -- cannot reach an eval-side '' row, so no eval-side filter is needed.
+          AND ut.trace_id != ''
           AND {eval_scope_filter}
         GROUP BY ut.end_user_id
         """
@@ -2489,6 +3098,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 continue
             config = item.get("filter_config") or {}
             column = self.OUTPUT_FILTER_MAP[item.get("column_id")]
+            if column == "total_cost":
+                column = "complete_cost"
             clause, clause_params = self._condition(
                 column=column,
                 op=config.get("filter_op"),
@@ -2496,6 +3107,13 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 prefix=f"user_filter_{index}",
             )
             if clause:
+                # CH's nullable IN/not_in semantics must not make an unknown
+                # complete price compare equal (or unequal) to a numeric price.
+                if column == "complete_cost" and config.get("filter_op") not in {
+                    "is_null",
+                    "is_not_null",
+                }:
+                    clause = f"isNotNull(complete_cost) AND ({clause})"
                 clauses.append(clause)
                 params.update(clause_params)
         return " AND ".join(clauses), params
@@ -2513,6 +3131,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             direction = str(sort.get("direction") or "desc").upper()
             if direction not in ("ASC", "DESC"):
                 direction = "DESC"
+            if column == "total_cost":
+                column = "complete_cost"
             parts.append(f"{column} {direction} NULLS LAST")
             has_end_user_tiebreaker = has_end_user_tiebreaker or column == "end_user_id"
         if parts and not has_end_user_tiebreaker:
@@ -2532,6 +3152,29 @@ class UserListQueryBuilder(BaseQueryBuilder):
         return item.get("column_id") in ("created_at", "start_time") and config.get(
             "filter_type"
         ) in ("datetime", "date")
+
+    @classmethod
+    def native_span_dimension(cls, item: dict[str, Any]) -> str | None:
+        """Return the span column backing a native Users system filter.
+
+        Identity rules follow ``_is_output_filter``, plus the registry rule
+        ``is_native_user_id_filter`` states: a raw attribute sharing the name
+        keeps its own SPAN_ATTRIBUTE compiler whether it declares that through
+        ``col_type`` or only through ``property_id``, eval/annotation leaves
+        keep the relation path, and a per-user output column wins outright.
+        """
+
+        if cls._filter_col_type(item) == "SPAN_ATTRIBUTE" or cls._is_relation_filter(
+            item
+        ):
+            return None
+        property_id = str(item.get("property_id") or item.get("propertyId") or "")
+        if property_id and not property_id.startswith("system_attribute:"):
+            return None
+        column_id = str(item.get("column_id") or item.get("columnId") or "")
+        if column_id in cls.OUTPUT_FILTER_MAP:
+            return None
+        return USER_NATIVE_SPAN_DIMENSIONS.get(column_id)
 
     @classmethod
     def _is_output_filter(cls, item: dict[str, Any]) -> bool:
@@ -2659,6 +3302,23 @@ class UserListQueryBuilder(BaseQueryBuilder):
                     ),
                 }
             )
+            # The old (unqualified) internal row boundary may omit both counts.
+            # New SQL always emits both; never default an incomplete companion.
+            if "known_cost_fact_count" in row or "unknown_cost_fact_count" in row:
+                known = int(row["known_cost_fact_count"])
+                unknown = int(row["unknown_cost_fact_count"])
+                table[-1]["cost_coverage"] = {
+                    "status": (
+                        "complete"
+                        if unknown == 0
+                        else "partial"
+                        if known
+                        else "unknown"
+                    ),
+                    "known_subtotal": float(row["total_cost"]),
+                    "known_fact_count": known,
+                    "unknown_fact_count": unknown,
+                }
         return {"table": table, "total_count": total_count}
 
     @staticmethod

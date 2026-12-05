@@ -6,6 +6,7 @@ The installer tests own bounded waits and read-only checks inside the jobs.
 
 from __future__ import annotations
 
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ else:
 
 OVERLAYS = {
     "root": (),
-    "dev": ("docker-compose.dev.yml",),
+    "dev": ("docker-compose.distributed.dev.yml",),
     "e2e": ("e2e/stack/docker-compose.e2e.yml",),
     "production": ("deploy/docker-compose.production.yml",),
 }
@@ -38,8 +39,6 @@ PRODUCTION_ENV = {
     "AGENTCC_ADMIN_TOKEN": "startup-contract-admin-token",
     "PG_PASSWORD": "startup-contract-pg-password",
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
-    "RABBITMQ_USER": "startup-contract-user",
-    "RABBITMQ_PASSWORD": "startup-contract-rabbit-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
     "FRONTEND_URL": "https://app.example.com",
@@ -50,6 +49,8 @@ INDEX_BOOTSTRAP = "property-catalog-clickhouse-bootstrap"
 INSTALLER = "tracer.services.clickhouse.oss_cdc_install"
 PEERDB_SETUP = "tracer.services.clickhouse.oss_cdc_setup"
 TEMPORAL_SETUP = "tracer.services.clickhouse.oss_peerdb_temporal"
+METRICS_BOOTSTRAP = "metrics-schema-bootstrap"
+METRICS_SCHEMA = "tracer.services.derived_metrics.schema_install"
 RUNTIMES = (
     "backend",
     "worker",
@@ -215,12 +216,40 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_python_job(job, ["python", "-m", module])
                     self.assertEqual(job["image"], services["backend"]["image"])
                     self.assertEqual("--apply" in argv(job), variant in ("root", "e2e"))
+                native_args = ["--phase", "native"]
+                if variant in ("root", "e2e"):
+                    native_args.append("--apply")
+                native_job = services[self.phase_job(services, "native")]
+                self.assertEqual(argv(native_job)[3:], native_args)
                 cdc_command = argv(services[self.phase_job(services, "cdc")])
                 self.assertIn("--wait-for-mirrors", cdc_command)
                 self.assertIn("--timeout", cdc_command)
                 timeout_index = cdc_command.index("--timeout") + 1
                 self.assertLess(timeout_index, len(cdc_command))
                 self.assertGreater(int(cdc_command[timeout_index]), 0)
+
+    def test_metrics_schema_job_applies_after_cdc_only_in_root_and_e2e(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                job = services[METRICS_BOOTSTRAP]
+                self.assert_python_job(job, ["python", "-m", METRICS_SCHEMA])
+                self.assertEqual(job["image"], services["backend"]["image"])
+                self.assertEqual(
+                    argv(job)[3:],
+                    ["--apply" if variant in ("root", "e2e") else "--check", "--advisory"],
+                )
+                self.assert_gate(
+                    services,
+                    METRICS_BOOTSTRAP,
+                    self.phase_job(services, "cdc"),
+                    "service_completed_successfully",
+                )
+                # METRICS_ENABLED reaches it from .env like the backend; the E2E
+                # stack sets it on the job instead.
+                if variant == "e2e":
+                    self.assertEqual(job["environment"].get("METRICS_ENABLED"), "1")
+                self.assertEqual(job.get("restart"), "no")
 
     def test_native_peerdb_and_cdc_dependency_conditions(self):
         for variant in OVERLAYS:
@@ -341,10 +370,16 @@ class StartupComposeContractTests(unittest.TestCase):
                     overrides={
                         "PG_USER": "custom_source_user",
                         "CH_USERNAME": "custom_ch_user",
+                        "CH_PASSWORD": "custom-ch-password",
                     },
                 )
                 backend = services["backend"]["environment"]
-                jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+                jobs = [
+                    PG_BOOTSTRAP,
+                    "peerdb-init",
+                    "peerdb-temporal-init",
+                    METRICS_BOOTSTRAP,
+                ]
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
                 )
@@ -367,7 +402,7 @@ class StartupComposeContractTests(unittest.TestCase):
                 services = render(variant, full=True)
                 cdc = self.phase_job(services, "cdc")
                 for runtime in RUNTIMES:
-                    for dependency in (cdc, INDEX_BOOTSTRAP):
+                    for dependency in (cdc, INDEX_BOOTSTRAP, METRICS_BOOTSTRAP):
                         self.assert_gate(
                             services,
                             runtime,
@@ -424,7 +459,12 @@ class StartupComposeContractTests(unittest.TestCase):
                     argv(postgres),
                     ["python", "manage.py", "migrate", "--check", "--noinput"],
                 )
-                jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+                jobs = [
+                    PG_BOOTSTRAP,
+                    "peerdb-init",
+                    "peerdb-temporal-init",
+                    METRICS_BOOTSTRAP,
+                ]
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
                 )
@@ -466,11 +506,9 @@ class StartupComposeContractTests(unittest.TestCase):
             "AGENTCC_ADMIN_TOKEN",
             "PG_PASSWORD",
             "MINIO_ROOT_PASSWORD",
-            "RABBITMQ_USER",
-            "RABBITMQ_PASSWORD",
         )
         services = render("production", full=True, overrides=OPERATOR_OVERRIDES)
-        jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+        jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init", METRICS_BOOTSTRAP]
         jobs.extend(self.phase_job(services, phase) for phase in ("native", "cdc"))
         for name in (*RUNTIMES, *jobs):
             with self.subTest(service=name):
@@ -481,6 +519,36 @@ class StartupComposeContractTests(unittest.TestCase):
         for key in required:
             with self.subTest(missing=key), self.assertRaisesRegex(AssertionError, key):
                 render("production", full=True, overrides={key: ""})
+
+
+# The installers bring up one of two stacks, each with exactly one compose call:
+# the distributed stack (docker-compose.distributed.yml) gets a bounded `up --build --wait`;
+# the standalone install gets a plain `up -d` whose progress the readiness loop
+# reports (the app's first boot runs the migrations). Neither ever retries.
+FULL_UP = "up -d --build --wait --wait-timeout 1200"
+# A pinned fi-collector (bin/update's release image, pulled before the start) is
+# never rebuilt: every other service with `build:` is built by name first, and
+# the stack starts with --no-build.
+PINNED_UP = "up -d --no-build --wait --wait-timeout 1200"
+DEFAULT_UP = "up -d"
+INSTALL_MODES = {
+    # mode: (the one compose call, phrases every failure message carries)
+    "full": (FULL_UP, ("partial state retained", "no automatic retry")),
+    "default": (DEFAULT_UP, ("partial state retained",)),
+}
+
+
+def installer_code(block: str) -> str:
+    """The block without comment lines or quoted strings.
+
+    Messages may name a command for the operator to run later (the retired
+    RabbitMQ notice suggests `up -d --remove-orphans`); only what the
+    installer itself executes is held to the no-replay/no-cleanup contract.
+    """
+    code = "\n".join(
+        line for line in block.splitlines() if not line.lstrip().startswith("#")
+    )
+    return re.sub(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'', '""', code)
 
 
 class InstallerStartupContractTests(unittest.TestCase):
@@ -499,16 +567,22 @@ class InstallerStartupContractTests(unittest.TestCase):
         return source.split(markers[0], 1)[1].split(markers[1], 1)[0]
 
     def test_both_installers_have_one_bounded_up_and_no_replay_or_cleanup(self):
-        command = "up -d --build --wait --wait-timeout 1200"
+        compose_up = {"install": r"\$DC up\b", "install.ps1": r"Invoke-Compose up\b"}
+        # The distributed `up`, its build flag chosen at runtime (--build, or
+        # --no-build for a pinned fi-collector; the runs below pin both).
+        # installer_code blanks bash's quoted "$build_flag".
+        bounded_up = {
+            "install": r'\$DC up -d "" --wait --wait-timeout 1200;',
+            "install.ps1": r"Invoke-Compose up -d \$buildFlag --wait --wait-timeout 1200\n",
+        }
         for name in ("install", "install.ps1"):
             with self.subTest(installer=name):
                 block = self.startup_block(name)
-                self.assertEqual(block.count(command), 1)
-                code = "\n".join(
-                    line
-                    for line in block.splitlines()
-                    if not line.lstrip().startswith("#")
-                )
+                code = installer_code(block)
+                # One `up` per mode; the runs below prove the branches exclude
+                # each other and that each mode makes exactly one call.
+                self.assertEqual(len(re.findall(bounded_up[name], code)), 1, code)
+                self.assertEqual(len(re.findall(compose_up[name], code)), 2)
                 self.assertNotRegex(
                     code, r"\b(?:until|while|for|foreach|sleep|Start-Sleep)\b"
                 )
@@ -531,89 +605,199 @@ class InstallerStartupContractTests(unittest.TestCase):
             r"if \(\$LASTEXITCODE -ne 0\) \{\s+Die ",
         )
 
-    def assert_attempt(self, result, status):
-        expected = "COMPOSE:up -d --build --wait --wait-timeout 1200"
+    def assert_attempt(self, result, status, mode):
+        command, failure_phrases = INSTALL_MODES[mode]
         calls = [
             line for line in result.stdout.splitlines() if line.startswith("COMPOSE:")
         ]
-        self.assertEqual(calls, [expected], result.stdout + result.stderr)
+        self.assertEqual(calls, [f"COMPOSE:{command}"], result.stdout + result.stderr)
         self.assertEqual(result.returncode == 0, status == 0, result.stderr)
         self.assertEqual("CONTINUED" in result.stdout, status == 0)
         if status:
-            self.assertIn("partial state retained", result.stdout)
-            self.assertIn("no automatic retry", result.stdout)
+            for phrase in failure_phrases:
+                self.assertIn(phrase, result.stdout)
             self.assertNotIn("OK:", result.stdout)
 
-    def test_shell_success_failure_and_timeout_never_replay_startup(self):
+    def assert_rabbitmq_notice(self, result, mode):
+        # A full-stack upgrade names the retired RabbitMQ container and how to
+        # remove it, but removes nothing itself (asserted by assert_attempt:
+        # still exactly one compose call). The standalone stack never had one.
+        notice = [
+            line for line in result.stdout.splitlines() if line.startswith("WARN:")
+        ]
+        if mode == "full":
+            self.assertTrue(any("RabbitMQ" in line for line in notice), result.stdout)
+            self.assertTrue(
+                any("--remove-orphans" in line for line in notice), result.stdout
+            )
+        else:
+            self.assertEqual(notice, [], result.stdout)
+
+    def run_shell(self, mode, status, services="", pinned=False, build=()):
         preamble = """
 set -euo pipefail
 compose_status=$1
+DISTRIBUTED=$2
+PROJECT_SERVICES=$3
+collector_pinned=$4
+build_services=()
+if [[ -n "$5" ]]; then read -r -a build_services <<< "$5"; fi
+project_name=startup-test
 DC=mock_compose
 mock_compose() { printf 'COMPOSE:%s\\n' "$*"; return "$compose_status"; }
+log_only() { :; }
+project_has_service() {
+  case " $PROJECT_SERVICES " in *" $1 "*) return 0 ;; esac
+  return 1
+}
 step() { :; }
 ok() { printf 'OK:%s\\n' "$*"; }
-warn() { :; }
+warn() { printf 'WARN:%s\\n' "$*"; }
 sleep() { :; }
 die() { printf 'FAIL:%s\\n' "$*"; exit 1; }
 """
-        for status in (0, 1, 124):
-            with self.subTest(status=status):
-                result = subprocess.run(
-                    [
-                        "/bin/bash",
-                        "--noprofile",
-                        "--norc",
-                        "-c",
-                        preamble
-                        + self.startup_block("install")
-                        + "\nprintf 'CONTINUED\\n'",
-                        "startup-test",
-                        str(status),
-                    ],
-                    env={"PATH": "/nonexistent"},
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                )
-                self.assert_attempt(result, status)
+        return subprocess.run(
+            [
+                "/bin/bash",
+                "--noprofile",
+                "--norc",
+                "-c",
+                preamble + self.startup_block("install") + "\nprintf 'CONTINUED\\n'",
+                "startup-test",
+                str(status),
+                "1" if mode == "full" else "0",
+                services,
+                "1" if pinned else "0",
+                " ".join(build),
+            ],
+            env={"PATH": "/nonexistent"},
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
 
-    @unittest.skipUnless(
-        shutil.which("pwsh"), "pwsh unavailable; static contract still runs"
-    )
-    def test_powershell_success_failure_and_timeout_never_replay_startup(self):
-        preamble = """
+    def test_shell_success_failure_and_timeout_never_replay_startup(self):
+        for mode in INSTALL_MODES:
+            for status in (0, 1, 124):
+                with self.subTest(mode=mode, status=status):
+                    self.assert_attempt(self.run_shell(mode, status), status, mode)
+
+    def test_shell_retired_rabbitmq_is_named_not_removed(self):
+        for mode in INSTALL_MODES:
+            with self.subTest(mode=mode):
+                result = self.run_shell(mode, 0, services="app rabbitmq")
+                self.assert_attempt(result, 0, mode)
+                self.assert_rabbitmq_notice(result, mode)
+
+    def run_powershell(self, mode, status, services=(), pinned=False, build=()):
+        is_full = "$true" if mode == "full" else "$false"
+        service_list = ", ".join(f"'{name}'" for name in services)
+        build_list = ", ".join(f"'{name}'" for name in build)
+        preamble = f"""
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
+$script:ComposeStatus = {status}
+$IsDistributed = {is_full}
+$projectServices = @({service_list})
+$collectorPinned = {"$true" if pinned else "$false"}
+$buildServices = @({build_list})
+$projectName = 'startup-test'
+$DcText = 'docker compose'
+"""
+        preamble += """
 function Invoke-Compose {
   Write-Output ('COMPOSE:' + ($args -join ' '))
   $global:LASTEXITCODE = $script:ComposeStatus
 }
 function Step { }
+function Append-Log { }
 function Ok { Write-Output ('OK:' + ($args -join ' ')) }
-function Warn { }
+function Warn { Write-Output ('WARN:' + ($args -join ' ')) }
 function Start-Sleep { }
 function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
 """
+        return subprocess.run(
+            [
+                shutil.which("pwsh"),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                preamble
+                + self.startup_block("install.ps1")
+                + "\nWrite-Output 'CONTINUED'",
+            ],
+            capture_output=True,
+            text=True,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
+            check=False,
+        )
+
+    @unittest.skipUnless(
+        shutil.which("pwsh"), "pwsh unavailable; static contract still runs"
+    )
+    def test_powershell_success_failure_and_timeout_never_replay_startup(self):
+        for mode in INSTALL_MODES:
+            for status in (0, 1, 124):
+                with self.subTest(mode=mode, status=status):
+                    self.assert_attempt(self.run_powershell(mode, status), status, mode)
+
+    @unittest.skipUnless(
+        shutil.which("pwsh"), "pwsh unavailable; static contract still runs"
+    )
+    def test_powershell_retired_rabbitmq_is_named_not_removed(self):
+        for mode in INSTALL_MODES:
+            with self.subTest(mode=mode):
+                result = self.run_powershell(mode, 0, services=("app", "rabbitmq"))
+                self.assert_attempt(result, 0, mode)
+                self.assert_rabbitmq_notice(result, mode)
+
+    def assert_pinned_attempts(self, run):
+        # A pinned fi-collector: the distributed stack starts once with
+        # --no-build; services with `build:` are built by name first, and a
+        # failed build stops before anything starts. Standalone is unchanged.
         for status in (0, 1, 124):
-            with self.subTest(status=status):
-                result = subprocess.run(
-                    [
-                        shutil.which("pwsh"),
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-Command",
-                        f"$script:ComposeStatus = {status}\n"
-                        + preamble
-                        + self.startup_block("install.ps1")
-                        + "\nWrite-Output 'CONTINUED'",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                    check=False,
+            with self.subTest(pinned="no other build", status=status):
+                result = run("full", status, pinned=True)
+                calls = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if line.startswith("COMPOSE:")
+                ]
+                self.assertEqual(calls, [f"COMPOSE:{PINNED_UP}"], result.stdout)
+                self.assertEqual("CONTINUED" in result.stdout, status == 0)
+                if status:
+                    self.assertIn("partial state retained", result.stdout)
+                    self.assertIn("no automatic retry", result.stdout)
+            with self.subTest(pinned="override builds", status=status):
+                result = run("full", status, pinned=True, build=("worker", "tool"))
+                calls = [
+                    line
+                    for line in result.stdout.splitlines()
+                    if line.startswith("COMPOSE:")
+                ]
+                expected = ["COMPOSE:build worker tool"]
+                if status == 0:
+                    expected.append(f"COMPOSE:{PINNED_UP}")
+                self.assertEqual(calls, expected, result.stdout + result.stderr)
+                self.assertEqual("CONTINUED" in result.stdout, status == 0)
+                if status:
+                    self.assertIn("build worker tool failed", result.stdout)
+            with self.subTest(pinned="standalone", status=status):
+                self.assert_attempt(
+                    run("default", status, pinned=True), status, "default"
                 )
-                self.assert_attempt(result, status)
+
+    def test_shell_pinned_collector_is_never_rebuilt(self):
+        self.assert_pinned_attempts(self.run_shell)
+
+    @unittest.skipUnless(
+        shutil.which("pwsh"), "pwsh unavailable; static contract still runs"
+    )
+    def test_powershell_pinned_collector_is_never_rebuilt(self):
+        self.assert_pinned_attempts(self.run_powershell)
 
 
 if __name__ == "__main__":

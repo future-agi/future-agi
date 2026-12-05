@@ -3,16 +3,21 @@ import traceback
 from django.db import IntegrityError, models, transaction
 from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from model_hub.serializers.prompt_folder import PromptFolderSerializer
+from model_hub.serializers.prompt_folder import (
+    PromptFolderListResponseSerializer,
+    PromptFolderSerializer,
+)
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace_filter,
 )
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
@@ -56,8 +61,9 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 with transaction.atomic():
                     self.perform_create(serializer)
             except IntegrityError as e:
-                if "unique_prompt_folder_name_organization_workspace_not_deleted" in str(
-                    e
+                if (
+                    "unique_prompt_folder_name_organization_workspace_not_deleted"
+                    in str(e)
                 ):
                     return self._duplicate_name_response()
                 raise
@@ -77,6 +83,14 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             is_sample=False,
         )
 
+    @swagger_auto_schema(
+        auto_schema=ExplicitQueryAutoSchema,
+        operation_description=(
+            "List root prompt folders visible in the active workspace, including "
+            "global samples. The result is not paginated."
+        ),
+        responses={200: PromptFolderListResponseSerializer},
+    )
     def list(self, request, *args, **kwargs):
         """List all prompt folders for the user's organization"""
         try:
@@ -115,8 +129,9 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 with transaction.atomic():
                     self.perform_update(serializer)
             except IntegrityError as e:
-                if "unique_prompt_folder_name_organization_workspace_not_deleted" in str(
-                    e
+                if (
+                    "unique_prompt_folder_name_organization_workspace_not_deleted"
+                    in str(e)
                 ):
                     return self._duplicate_name_response()
                 raise

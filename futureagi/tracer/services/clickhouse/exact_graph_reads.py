@@ -25,7 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import Lock
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import structlog
@@ -45,6 +45,8 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    exact_datetime_bound_sql,
+    exact_datetime_bounds_in_sql,
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
@@ -62,7 +64,11 @@ from tracer.services.clickhouse.query_builders.session_filters import (
     SESSION_ID_FILTER_COLS,
     build_session_id_filter_clause,
 )
-from tracer.services.clickhouse.query_builders.user_list import UserListQueryBuilder
+from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
+from tracer.services.clickhouse.query_builders.user_list import (
+    MembershipTerm,
+    UserListQueryBuilder,
+)
 from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_query_size_error,
@@ -418,9 +424,10 @@ def _metadata(
     started: float,
     query_count: int,
     rows_returned: int,
+    wall_ms: int | None = None,
 ) -> dict[str, Any]:
     elapsed_ms = max(monotonic() - started, 0.0) * 1000
-    if elapsed_ms >= EXACT_GRAPH_QUERY_TIMEOUT_MS:
+    if elapsed_ms >= (EXACT_GRAPH_QUERY_TIMEOUT_MS if wall_ms is None else wall_ms):
         raise ExactGraphReadError("exact graph refresh deadline exceeded")
     metadata = {
         "query_complete": True,
@@ -436,19 +443,23 @@ def _metadata(
 def _remaining_exact_graph_timeout_ms(
     started: float,
     statement_ceiling_ms: int | None = None,
+    *,
+    wall_ms: int | None = None,
 ) -> int:
     """Return the time left on one authoritative exact-refresh wall.
 
     Background readers do builder, relation, database, formatting, and
     publication work under one reviewed graph budget. A later statement may
     consume only the remaining portion; it never receives a fresh
-    per-statement grant.
+    per-statement grant. ``wall_ms`` replaces the background wall for a
+    reader run inline on an interactive wall (the Sessions graph).
     """
 
     elapsed_ms = max(monotonic() - started, 0.0) * 1000
+    wall = EXACT_GRAPH_QUERY_TIMEOUT_MS if wall_ms is None else int(wall_ms)
     # Floor the remaining duration, rather than subtracting a floored elapsed
     # duration, so rounding can never grant a statement time beyond the wall.
-    remaining_ms = int(EXACT_GRAPH_QUERY_TIMEOUT_MS - elapsed_ms)
+    remaining_ms = int(wall - elapsed_ms)
     if remaining_ms < settings.EXACT_GRAPH_MIN_REMAINING_MS:
         raise ExactGraphReadError("exact graph refresh bounded deadline exceeded")
     if statement_ceiling_ms is None:
@@ -465,21 +476,24 @@ def _execute_direct_exact_graph_query(
     params: dict[str, Any],
     started: float,
     settings: dict[str, Any],
+    wall_ms: int | None = None,
 ) -> Any:
     """Execute a direct publication read inside its refresh's remaining wall."""
 
     return analytics.execute_ch_query(
         query,
         params,
-        timeout_ms=_remaining_exact_graph_timeout_ms(started),
+        timeout_ms=_remaining_exact_graph_timeout_ms(started, wall_ms=wall_ms),
         settings=settings,
     )
 
 
-def _finalize_exact_graph_payload(payload: Any, *, started: float) -> Any:
+def _finalize_exact_graph_payload(
+    payload: Any, *, started: float, wall_ms: int | None = None
+) -> Any:
     """Fence publication after all formatting and result construction."""
 
-    _remaining_exact_graph_timeout_ms(started)
+    _remaining_exact_graph_timeout_ms(started, wall_ms=wall_ms)
     return payload
 
 
@@ -518,6 +532,11 @@ def _system_metric_payload(
                 "timestamp": point.get("timestamp"),
                 "value": point.get("value", point.get(metric_key, 0)),
                 "primary_traffic": traffic.get(point.get("timestamp"), 0),
+                **(
+                    {"cost_coverage": point["cost_coverage"]}
+                    if "cost_coverage" in point
+                    else {}
+                ),
             }
             for point in points
         ],
@@ -1632,6 +1651,22 @@ def _merge_exact_trace_contribution_rows(
     cache publication.
     """
 
+    coverage_fields = (
+        "cost_known_subtotal",
+        "known_cost_fact_count",
+        "unknown_cost_fact_count",
+    )
+    has_coverage = bool(batches) and all(
+        all(field in columns for field in coverage_fields)
+        or (
+            bool(rows)
+            and all(
+                isinstance(row, dict) and all(field in row for field in coverage_fields)
+                for row in rows
+            )
+        )
+        for rows, columns in batches
+    )
     merged: dict[Any, dict[str, Any]] = {}
     for rows, columns in batches:
         for row in rows:
@@ -1646,6 +1681,9 @@ def _merge_exact_trace_contribution_rows(
                     "latency_sum": 0,
                     "total_tokens": 0,
                     "cost_sum": Decimal(0),
+                    "cost_known_subtotal": Decimal(0),
+                    "known_cost_fact_count": 0,
+                    "unknown_cost_fact_count": 0,
                     "traffic_count": 0,
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
@@ -1659,6 +1697,11 @@ def _merge_exact_trace_contribution_rows(
             state["cost_sum"] += Decimal(
                 str(_row_value(row, columns, "cost_sum", 0) or 0)
             )
+            state["cost_known_subtotal"] += Decimal(
+                str(_row_value(row, columns, "cost_known_subtotal", 0) or 0)
+            )
+            for field in ("known_cost_fact_count", "unknown_cost_fact_count"):
+                state[field] += int(_row_value(row, columns, field, 0) or 0)
             state["traffic_count"] += int(
                 _row_value(row, columns, "traffic_count", 0) or 0
             )
@@ -1686,6 +1729,15 @@ def _merge_exact_trace_contribution_rows(
                 "avg_latency": state["latency_sum"] / denominator,
                 "total_tokens": state["total_tokens"],
                 "avg_cost": float(state["cost_sum"] / denominator),
+                **(
+                    {
+                        "cost_known_subtotal": float(state["cost_known_subtotal"]),
+                        "known_cost_fact_count": state["known_cost_fact_count"],
+                        "unknown_cost_fact_count": state["unknown_cost_fact_count"],
+                    }
+                    if has_coverage
+                    else {}
+                ),
                 "traffic_count": count,
                 "prompt_tokens": state["prompt_tokens"],
                 "completion_tokens": state["completion_tokens"],
@@ -1711,6 +1763,8 @@ def _merge_exact_trace_contribution_rows(
         "completion_tokens",
         "error_rate",
     ]
+    if has_coverage:
+        columns.extend(coverage_fields)
     return rows, columns
 
 
@@ -1926,6 +1980,7 @@ def read_exact_system_graph(
         project_id=str(project_id),
         observe_type=observe_type,
         annotation_label_ids=annotation_label_ids,
+        skill_window_bounds=(start_date, end_date),
     )
     normalized_observe_type = str(observe_type or "").strip().lower()
     if normalized_observe_type == "trace" and exact_filter_plan.predicates:
@@ -2242,7 +2297,8 @@ def _eval_partition_trace_ids_sql() -> str:
     """Return exact trace candidates for the current eval output partition.
 
     The enclosing executor replaces ``start_date``/``end_date`` for every
-    output window.
+    output window. ``EvalMetricsQueryBuilderV2`` renders a sub-second bound of
+    either as exact epoch microseconds (``<name>_exact_us``).
     """
 
     eval_table, eval_live = eval_logger_source(
@@ -2308,7 +2364,11 @@ def read_exact_eval_graph(
     user_membership_sql = None
     user_membership_params = None
     candidate_eval_trace_ids_sql = None
-    if aggregation_context in {"session", "user"} and not empty:
+    if not empty:
+        # The eval rows are the finite owning-trace population for a trace
+        # graph. Fractional scalar replay can therefore constrain every
+        # physical winner lookup to these IDs instead of rescanning the whole
+        # padded project window.
         candidate_eval_trace_ids_sql = _eval_partition_trace_ids_sql()
     if aggregation_context == "session" and not empty:
         session_membership_sql, session_membership_params = (
@@ -2354,6 +2414,11 @@ def read_exact_eval_graph(
             _annotation_label_ids_for_filters(project_id, filters)
             if aggregation_context == "trace" and not empty
             else ()
+        ),
+        trace_membership_identity_scope=(
+            f"AND trace_id IN ({candidate_eval_trace_ids_sql})"
+            if aggregation_context == "trace" and candidate_eval_trace_ids_sql
+            else ""
         ),
     )
     if empty:
@@ -2427,12 +2492,22 @@ def _annotation_value(payload: Any, output_type: str, selected: Any) -> float | 
     return 1.0
 
 
+# The frozen request window of an annotation membership statement. The shared
+# membership source and every nested structured/root selector compare the
+# DateTime64(6) ``start_time`` with these, so a sub-second bound must not be
+# truncated by the driver. ``start_date``/``end_date`` only widen +/-1 day
+# pruning bands here and keep their historical text.
+_MEMBERSHIP_REQUEST_BOUND_PARAMS = ("snapshot_start_date", "snapshot_end_date")
+
+
 def _compile_membership_filter(
     *,
     project_id: str,
     filters: list[dict[str, Any]],
     observe_type: str,
     annotation_label_ids: tuple[str, ...] | None = None,
+    exact_trace_membership: bool = False,
+    trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     return compile_exact_graph_filter_predicates(
         filters,
@@ -2443,6 +2518,8 @@ def _compile_membership_filter(
             if annotation_label_ids is None
             else annotation_label_ids
         ),
+        exact_trace_membership=exact_trace_membership,
+        trace_membership_identity_scope=trace_membership_identity_scope,
     )
 
 
@@ -2476,21 +2553,27 @@ def _matching_trace_ids(
         predicate=predicate or "1",
         identity_scope="AND trace_id IN %(candidate_trace_ids)s",
     )
-    result = analytics.execute_ch_query(
+    params = {
+        **predicate_params,
+        "project_id": project_id,
+        "start_date": start_date,
+        "end_date": end_date,
+        "snapshot_start_date": start_date,
+        "snapshot_end_date": end_date,
+        "candidate_trace_ids": trace_ids,
+    }
+    query = exact_datetime_bounds_in_sql(
         f"""
         SELECT DISTINCT trace_id
         FROM ({source})
         WHERE matched
         """,
-        {
-            **predicate_params,
-            "project_id": project_id,
-            "start_date": start_date,
-            "end_date": end_date,
-            "snapshot_start_date": start_date,
-            "snapshot_end_date": end_date,
-            "candidate_trace_ids": trace_ids,
-        },
+        params,
+        _MEMBERSHIP_REQUEST_BOUND_PARAMS,
+    )
+    result = analytics.execute_ch_query(
+        query,
+        params,
         timeout_ms=timeout_ms,
         settings=settings,
     )
@@ -2518,7 +2601,16 @@ def _matching_span_ids(
         predicate=predicate or "1",
         identity_scope="AND id IN %(candidate_span_ids)s",
     )
-    result = analytics.execute_ch_query(
+    params = {
+        **predicate_params,
+        "project_id": project_id,
+        "start_date": start_date,
+        "end_date": end_date,
+        "snapshot_start_date": start_date,
+        "snapshot_end_date": end_date,
+        "candidate_span_ids": span_ids,
+    }
+    query = exact_datetime_bounds_in_sql(
         f"""
         SELECT
             id,
@@ -2527,15 +2619,12 @@ def _matching_span_ids(
         FROM ({source}) AS membership
         GROUP BY id
         """,
-        {
-            **predicate_params,
-            "project_id": project_id,
-            "start_date": start_date,
-            "end_date": end_date,
-            "snapshot_start_date": start_date,
-            "snapshot_end_date": end_date,
-            "candidate_span_ids": span_ids,
-        },
+        params,
+        _MEMBERSHIP_REQUEST_BOUND_PARAMS,
+    )
+    result = analytics.execute_ch_query(
+        query,
+        params,
         timeout_ms=timeout_ms,
         settings=settings,
     )
@@ -2639,6 +2728,7 @@ def read_exact_annotation_graph(
         )
         span_predicate = f"trace_id IN ({session_span_sql})"
         span_params = session_span_params
+        span_trace_predicate, span_trace_params = span_predicate, span_params
     elif aggregation_context == "user":
         user_trace_sql, user_trace_params, needs_eval = _user_trace_membership_sql(
             project_id=str(project_id),
@@ -2665,13 +2755,39 @@ def read_exact_annotation_graph(
             raise ExactGraphReadError("user annotation membership plan is inconsistent")
         span_predicate = f"trace_id IN ({user_span_sql})"
         span_params = user_span_params
+        span_trace_predicate, span_trace_params = span_predicate, span_params
     else:
         annotation_label_ids = _annotation_label_ids_for_filters(project_id, filters)
+        # Winner replay for sub-second windows and for any empty-text operand;
+        # other whole-second requests keep the historical scalar subquery.
+        fractional_request = _needs_exact_trace_membership(
+            filters, start_date, end_date
+        )
         trace_predicate, trace_params = _compile_membership_filter(
             project_id=project_id,
             filters=filters,
             observe_type="trace",
             annotation_label_ids=annotation_label_ids,
+            exact_trace_membership=fractional_request,
+            # Score batches are finite owners for the replay. Keep every
+            # winner read inside the current batch instead of replaying the
+            # whole padded project window for each batch.
+            trace_membership_identity_scope="AND trace_id IN %(candidate_trace_ids)s",
+        )
+        # A span-attached Score in a trace graph asks whether the span's
+        # owning trace matches. Its membership statement binds only the span
+        # batch, so scope the same replay to the traces owning those spans.
+        # Every candidate span's trace stays inside the scope, so a negated
+        # leaf cannot pass vacuously for a trace the replay never read.
+        span_trace_predicate, span_trace_params = _compile_membership_filter(
+            project_id=project_id,
+            filters=filters,
+            observe_type="trace",
+            annotation_label_ids=annotation_label_ids,
+            exact_trace_membership=fractional_request,
+            trace_membership_identity_scope=(
+                f"AND toString(trace_id) IN ({_span_batch_trace_ids_sql()})"
+            ),
         )
         span_predicate, span_params = _compile_membership_filter(
             project_id=project_id,
@@ -2745,17 +2861,18 @@ def read_exact_annotation_graph(
                 )
                 # Aggregate contexts use a span-batch candidate scope while
                 # preserving whole-session/whole-user trace semantics. Plain
-                # trace graphs retain their historical trace predicate.
+                # trace graphs judge a span-attached Score by its owning
+                # trace, through the predicate scoped to the span batch.
                 use_span_scope = aggregation_context in {"session", "user"}
                 span_membership_predicate = (
                     span_predicate
                     if use_span_scope or observe_type == "span"
-                    else trace_predicate
+                    else span_trace_predicate
                 )
                 span_membership_params = (
                     span_params
                     if use_span_scope or observe_type == "span"
-                    else trace_params
+                    else span_trace_params
                 )
                 matched_spans = (
                     _matching_span_ids(
@@ -2868,6 +2985,18 @@ def _is_raw_attribute_filter(item: dict[str, Any]) -> bool:
     )
 
 
+def _session_filters_need_message_aggregates(filters: list[dict[str, Any]]) -> bool:
+    """Whether a first/last-message filter selects on ``argMin``/``argMax``
+    of the session's root inputs."""
+
+    return any(
+        not _is_raw_attribute_filter(item)
+        and (item.get("column_id") or item.get("columnId"))
+        in _SESSION_MESSAGE_FILTER_COLUMNS
+        for item in filters
+    )
+
+
 def _session_having_clause(
     filters: list[dict[str, Any]], params: dict[str, Any]
 ) -> str:
@@ -2956,6 +3085,7 @@ def _finite_survivor_map_ctes(
     candidate_column: str,
     prefix: str,
     map_name: str,
+    candidate_array: bool = False,
 ) -> str:
     """Materialize only remap groups touched by one finite candidate relation.
 
@@ -2966,6 +3096,13 @@ def _finite_survivor_map_ctes(
     resulting tiny map once as a scalar tuple array.  Candidate IDs themselves
     stay relational: ClickHouse does not accept a scalar array alias as the
     right-hand side of ``IN`` in ``PREWHERE``.
+
+    ``candidate_array`` reads the candidate relation ONCE, into a scalar
+    array, and exposes it relationally through ``arrayJoin``. Without it every
+    reference (the remap probe, the union, and any caller's own use of
+    ``<prefix>_candidate_ids``) re-executes the candidate source, which for a
+    Session source is a complete ``spans FINAL`` pass. The ids, and therefore
+    every lookup in the map, are the same either way.
     """
 
     identifiers = (
@@ -2980,13 +3117,26 @@ def _finite_survivor_map_ctes(
     candidate_ids_name = f"{prefix}_candidate_ids"
     target_relation = f"{prefix}_target_new_ids"
     pair_name = f"{prefix}_pairs"
-    return f"""
+    if candidate_array:
+        array_name = f"{prefix}_candidate_array"
+        candidate_ids_cte = f"""
+    (
+        SELECT groupUniqArray(assumeNotNull({candidate_column}))
+        FROM {candidate_relation}
+        WHERE isNotNull({candidate_column})
+    ) AS {array_name},
+    {candidate_ids_name} AS (
+        SELECT arrayJoin({array_name}) AS {candidate_column}
+    ),"""
+    else:
+        candidate_ids_cte = f"""
     {candidate_ids_name} AS (
         SELECT DISTINCT
             assumeNotNull({candidate_column}) AS {candidate_column}
         FROM {candidate_relation}
         WHERE isNotNull({candidate_column})
-    ),
+    ),"""
+    return f"""{candidate_ids_cte}
     {target_relation} AS (
         SELECT DISTINCT new_id
         FROM {remap_table} FINAL
@@ -3027,10 +3177,54 @@ def _finite_survivor_map_ctes(
     """
 
 
+def _session_span_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The filters a Sessions statement compiles as span-level membership leaves.
+
+    Window, session-id, message and post-aggregate filters are applied by the
+    statement itself, not by membership.
+    """
+
+    return [
+        item
+        for item in filters
+        if _is_raw_attribute_filter(item)
+        or (item.get("column_id") or item.get("columnId"))
+        not in {
+            *_SESSION_POST_AGGREGATE_FILTERS,
+            *_SESSION_MESSAGE_FILTER_COLUMNS,
+            *SESSION_ID_FILTER_COLS,
+        }
+    ]
+
+
+def _membership_plan_is_lean(plan: _SessionMembershipPlan) -> bool:
+    """Whether a membership plan has no span-level leaf (the lean source)."""
+
+    return not (plan.scalar_predicates or plan.relational_predicates)
+
+
+def _needs_exact_trace_membership(
+    filters: list[dict[str, Any]], start_date: datetime, end_date: datetime
+) -> bool:
+    """Whether trace leaves need the latest-winner replay for this request.
+
+    Sub-second bounds and empty-text operands have no historical statement
+    to preserve; every other request keeps dev's direct trace subquery.
+    """
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        filters_compare_empty_text,
+    )
+
+    return any(
+        getattr(bound, "microsecond", 0) for bound in (start_date, end_date)
+    ) or filters_compare_empty_text(filters)
+
+
 def _session_membership_plan(
     *,
     project_id: str,
     filters: list[dict[str, Any]],
+    exact_trace_membership: bool = False,
 ) -> _SessionMembershipPlan:
     """Compile independent trace leaves for session-level intersection.
 
@@ -3191,6 +3385,10 @@ def _session_membership_plan(
             project_id=project_id,
             observe_type="trace",
             annotation_label_ids=annotation_label_ids,
+            # Whole-second requests keep the historical trace subquery; the
+            # caller opts in to the winner replay for fractional bounds or an
+            # empty-text operand.
+            exact_trace_membership=exact_trace_membership,
         )
         if not predicate:
             continue
@@ -3289,6 +3487,7 @@ def _session_aggregate_source_sql(
     candidate_trace_ids_sql: str | None = None,
     candidate_trace_ids_param: str | None = None,
     use_scalar_witness: bool = False,
+    lean_graph_source: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Build one full-window, remap-resolved per-session source.
 
@@ -3299,22 +3498,32 @@ def _session_aggregate_source_sql(
     ``snapshot_*`` parameters are deliberately distinct from an outer graph
     partition's dates so a session can never be split at an output-bucket
     boundary.
+
+    ``lean_graph_source`` (the Sessions graph statement) returns the same
+    rows with fewer ``spans FINAL`` passes. The candidate ids are read once,
+    into a scalar array, instead of once per reference. With no span-level
+    membership leaf, they come from a narrow non-FINAL read of root VERSIONS
+    in the anchor window: the latest live root of every exact candidate is
+    itself such a version, so this is a superset of the exact ids. A superset
+    changes no lookup the aggregate makes: every remap group containing an
+    exact id is touched either way, so its survivor is the same, and each
+    aggregate row's resolved id stays in ``selected_sessions``. A membership
+    leaf resolves spans whose session is NOT a candidate through the same
+    finite map, where a larger touched set can change the survivor of a remap
+    chain; filtered charts therefore keep the exact FINAL candidates (read
+    once). The aggregate itself always stays on ``spans FINAL``: the latest
+    version of a span decides whether it is a live root at all.
     """
 
-    span_filters = [
-        item
-        for item in filters
-        if _is_raw_attribute_filter(item)
-        or (item.get("column_id") or item.get("columnId"))
-        not in {
-            *_SESSION_POST_AGGREGATE_FILTERS,
-            *_SESSION_MESSAGE_FILTER_COLUMNS,
-            *SESSION_ID_FILTER_COLS,
-        }
-    ]
+    if lean_graph_source and not anchor_by_session_start:
+        raise ValueError("the lean Session graph source is anchored by session start")
+    span_filters = _session_span_filters(filters)
     membership_plan = _session_membership_plan(
         project_id=project_id,
         filters=span_filters,
+        exact_trace_membership=_needs_exact_trace_membership(
+            span_filters, start_date, end_date
+        ),
     )
     resolved_session_id = (
         "if(ts_remap.survivor_id IS NULL OR "
@@ -3402,7 +3611,39 @@ def _session_aggregate_source_sql(
         candidate_column="physical_session_id",
         prefix="candidate_session_remap",
         map_name="ts_survivor_map",
+        candidate_array=lean_graph_source,
     )
+    candidate_physical_session_ids = f"""
+    candidate_physical_session_ids AS (
+        SELECT DISTINCT
+            candidate_rs.trace_session_id AS physical_session_id
+        FROM (
+            {session_root_rows}
+        ) AS candidate_rs
+        WHERE 1 = 1
+          {candidate_trace_clause}
+    )"""
+    if lean_graph_source and _membership_plan_is_lean(membership_plan):
+        # Root versions only, no FINAL: every exact candidate's latest live
+        # root is one of these rows (same session, same exact start_time).
+        # PREWHERE keeps to the immutable project/replacement-hour key, as the
+        # FINAL source does; the root/time/session tests read four narrow
+        # columns, and a non-FINAL read may use the parent-span bloom index.
+        candidate_physical_session_ids = """
+    candidate_physical_session_ids AS (
+        SELECT DISTINCT trace_session_id AS physical_session_id
+        FROM spans
+        PREWHERE project_id = toUUID(%(project_id)s)
+          AND toStartOfHour(start_time) >= %(snapshot_scan_start_date)s
+          AND toStartOfHour(start_time) < %(snapshot_scan_end_date)s
+        WHERE parent_span_id = ''
+          AND start_time >= fromUnixTimestamp64Micro(%(snapshot_start_date_us)s)
+          AND start_time < fromUnixTimestamp64Micro(%(snapshot_end_date_us)s)
+          AND start_time >= fromUnixTimestamp64Micro(%(start_date_us)s)
+          AND start_time < fromUnixTimestamp64Micro(%(end_date_us)s)
+          AND trace_session_id !=
+              toUUID('00000000-0000-0000-0000-000000000000')
+    )"""
     membership_ctes = ""
     if membership_plan.relational_ctes:
         membership_ctes = f""",
@@ -3564,12 +3805,7 @@ def _session_aggregate_source_sql(
     if having_clause:
         having_clauses.append(having_clause)
     having_fragment = "HAVING " + " AND ".join(having_clauses) if having_clauses else ""
-    needs_message_aggregates = any(
-        not _is_raw_attribute_filter(item)
-        and (item.get("column_id") or item.get("columnId"))
-        in _SESSION_MESSAGE_FILTER_COLUMNS
-        for item in filters
-    )
+    needs_message_aggregates = _session_filters_need_message_aggregates(filters)
     message_aggregate_select = (
         ",\n        argMin(rs.input, rs.start_time) AS first_message,"
         "\n        argMax(rs.input, rs.start_time) AS last_message"
@@ -3582,16 +3818,7 @@ def _session_aggregate_source_sql(
         else ""
     )
     source = f"""
-    WITH
-    candidate_physical_session_ids AS (
-        SELECT DISTINCT
-            candidate_rs.trace_session_id AS physical_session_id
-        FROM (
-            {session_root_rows}
-        ) AS candidate_rs
-        WHERE 1 = 1
-          {candidate_trace_clause}
-    ),
+    WITH{candidate_physical_session_ids},
     {session_map_ctes},
     candidate_sessions AS (
         SELECT DISTINCT
@@ -3840,17 +4067,46 @@ def _user_filter_clauses(
 
 
 def _user_membership_having(
-    filters: list[dict[str, Any]], *, project_id: str
+    filters: list[dict[str, Any]],
+    *,
+    project_id: str,
+    namespace: str = "user_member",
 ) -> tuple[tuple[str, ...], str, dict[str, Any]]:
+    """Match independent leaves across a user's complete latest-live spans.
+
+    The per-span flags, the per-user condition and the parameters of
+    ``_user_membership_parts``.
+    """
+    flags, condition, params, _terms = _user_membership_parts(
+        filters, project_id=project_id, namespace=namespace
+    )
+    return flags, condition, params
+
+
+def _user_membership_parts(
+    filters: list[dict[str, Any]],
+    *,
+    project_id: str,
+    namespace: str = "user_member",
+) -> tuple[tuple[str, ...], str, dict[str, Any], tuple[MembershipTerm, ...]]:
     """Match independent leaves across a user's complete latest-live spans.
 
     Attribute negatives follow UsersListManager's collection semantics: a
     selected typed domain must exist and no value may satisfy the positive
     complement. Missing attributes cannot satisfy a negative. Null means no
     value in that typed domain on any of the user's spans.
+
+    ``namespace`` prefixes every row-flag alias and parameter, so several
+    independently compiled leaves can share one statement.
+
+    Returns the per-span flags (``(predicate) AS alias``), the per-user
+    condition (the terms joined by AND), the parameters, and the terms
+    themselves (``MembershipTerm``), so a caller can tell an existence term
+    from an absence term without parsing the SQL.
     """
     clauses: list[str] = []
     row_predicates: list[str] = []
+    terms: list[MembershipTerm] = []
     params: dict[str, Any] = {}
     negative_ops = {
         "not_equals": "equals",
@@ -3872,9 +4128,10 @@ def _user_membership_having(
             params[new_name] = value
         return predicate
 
-    def group_match(predicate: str, comparison: str) -> str:
-        alias = f"user_member_match_{len(row_predicates)}"
+    def group_match(predicate: str, comparison: Literal["> 0", "= 0"]) -> str:
+        alias = f"{namespace}_match_{len(row_predicates)}"
         row_predicates.append(f"({predicate}) AS {alias}")
+        terms.append(MembershipTerm(alias, predicate, comparison))
         return f"countIf({alias}) {comparison}"
 
     for index, item in enumerate(filters):
@@ -3886,7 +4143,7 @@ def _user_membership_having(
             continue
         config = item.get("filter_config") or item.get("filterConfig") or {}
         operation = config.get("filter_op") or config.get("filterOp")
-        prefix = f"user_member_{index}"
+        prefix = f"{namespace}_{index}"
         # Legacy raw keys without a family still follow the Users list's
         # attribute vocabulary; declared relation/system leaves keep theirs.
         family = UserListQueryBuilder._filter_col_type(item)
@@ -3915,7 +4172,26 @@ def _user_membership_having(
             )
         else:
             clauses.append(group_match(compile_leaf(item, prefix), "> 0"))
-    return tuple(row_predicates), " AND ".join(clauses) or "1 = 1", params
+    return (
+        tuple(row_predicates),
+        " AND ".join(clauses) or "1 = 1",
+        params,
+        tuple(terms),
+    )
+
+
+def compile_user_membership_leaf(
+    item: dict[str, Any], *, project_id: str, namespace: str
+) -> tuple[tuple[str, ...], str, dict[str, Any], tuple[MembershipTerm, ...]]:
+    """The users graph's own membership SQL for one filter leaf.
+
+    ``_user_membership_parts`` for ``[item]`` under ``namespace``: the per-span
+    flags, the per-user condition over them, their parameters and the
+    condition's terms. The Users list decides native span-dimension leaves
+    with exactly this SQL so both surfaces answer the same leaf identically.
+    """
+
+    return _user_membership_parts([item], project_id=project_id, namespace=namespace)
 
 
 def _owned_user_eval_config_ids(
@@ -4274,7 +4550,8 @@ def _user_aggregate_source_sql(
             toString(rs.trace_id) AS trace_id,
             rs.start_time AS start_time,
             rs.end_time AS end_time,
-            rs.cost AS cost,
+            if(rs.attrs_string['fi.usage.contribution'] = 'none', 0, rs.cost) AS cost,
+            {graph_cost_flags_sql(prefix="rs.")} AS graph_cost_flags,
             rs.total_tokens AS total_tokens,
             rs.prompt_tokens AS prompt_tokens,
             rs.completion_tokens AS completion_tokens,
@@ -4332,7 +4609,8 @@ def _user_aggregate_source_sql(
     user_span_metrics AS (
         SELECT
             end_user_id,
-            sum(ifNull(cost, 0)) AS total_cost,
+            if(countIf(graph_cost_flags.2) > 0, CAST(NULL, 'Nullable(Float64)'),
+               sum(ifNull(cost, 0))) AS total_cost,
             sum(toInt64(ifNull(total_tokens, 0))) AS total_tokens,
             sum(toInt64(ifNull(prompt_tokens, 0))) AS input_tokens,
             sum(toInt64(ifNull(completion_tokens, 0))) AS output_tokens,
@@ -4490,6 +4768,9 @@ def _user_trace_membership_sql(
         "candidate_member.end_user_id",
         "candidate_member_remap",
     )
+    # A sub-second request bound must not be truncated by the driver.
+    member_start_bound = exact_datetime_bound_sql(params, "snapshot_start_date")
+    member_end_bound = exact_datetime_bound_sql(params, "snapshot_end_date")
     member_map_ctes = _finite_survivor_map_ctes(
         remap_table="end_user_id_remap",
         candidate_relation="candidate_member_end_user_ids",
@@ -4515,8 +4796,8 @@ def _user_trace_membership_sql(
                 ),
             )
         }) AS candidate_member
-            WHERE candidate_member.start_time >= %(snapshot_start_date)s
-              AND candidate_member.start_time < %(snapshot_end_date)s
+            WHERE candidate_member.start_time >= {member_start_bound}
+              AND candidate_member.start_time < {member_end_bound}
               AND candidate_member.is_deleted = 0
               AND isNotNull(candidate_member.end_user_id)
               AND {candidate_clause}
@@ -4664,6 +4945,11 @@ def read_exact_user_system_graph(
                     "timestamp": point.get("timestamp"),
                     "value": point.get("value", 0),
                     "primary_traffic": traffic.get(point.get("timestamp"), 0),
+                    **(
+                        {"cost_coverage": point["cost_coverage"]}
+                        if "cost_coverage" in point
+                        else {}
+                    ),
                 }
                 for point in formatted.get(metric_key, [])
             ],
@@ -4697,7 +4983,13 @@ def _session_numeric_absence_probe_sql(
     config = leaves[0].get("filter_config") or leaves[0].get("filterConfig") or {}
     if (config.get("filter_type") or config.get("filterType")) != "number":
         return None
-    plan = _session_membership_plan(project_id=project_id, filters=filters)
+    plan = _session_membership_plan(
+        project_id=project_id,
+        filters=filters,
+        exact_trace_membership=_needs_exact_trace_membership(
+            filters, start_date, end_date
+        ),
+    )
     if not plan.scalar_witness_predicate:
         return None
     scan_start = start_date.replace(minute=0, second=0, microsecond=0)
@@ -4723,6 +5015,106 @@ def _session_numeric_absence_probe_sql(
     )
 
 
+def _session_graph_read_settings() -> dict[str, Any]:
+    """The background exact-aggregation worker's settings for the Sessions
+    graph statement (an inline run keeps ``EXACT_GRAPH_READ_SETTINGS``).
+
+    It is the shared exact envelope with one change: the statement may use
+    ``EXACT_GRAPH_SESSION_READ_MAX_THREADS`` workers, which parallel FINAL
+    spreads over key ranges (ranges no fresh part overlaps skip the merge).
+    Per-partition FINAL (``do_not_merge_across_partitions_select_final``) is
+    deliberately not set: on a merged day part plus small fresh version parts
+    it sends every row through the merge and measured 2-3x more CPU. Block
+    sizes stay the shared ones; larger blocks multiplied memory ~5x. The
+    byte, memory, result and deadline ceilings stay the shared ones. Built per
+    call so a runtime or test override of the shared dict is honoured.
+    Interactive statements keep ``FILTER_SELECTOR_MAX_THREADS``.
+
+    A first/last-message chart does not use this: see
+    ``read_exact_session_system_graph``.
+    """
+
+    return {
+        **EXACT_GRAPH_READ_SETTINGS,
+        "max_threads": settings.EXACT_GRAPH_SESSION_READ_MAX_THREADS,
+    }
+
+
+def session_graph_reads_lean_roots(
+    *, project_id: str, filters: list[dict[str, Any]]
+) -> bool:
+    """Whether the Sessions graph statement for ``filters`` is the lean one.
+
+    That is the statement whose candidates come from one narrow read of root
+    versions (``_session_aggregate_source_sql``'s ``lean_graph_source`` with
+    no span-level membership leaf) and that runs alone: no scalar witness, no
+    absence probe, no first/last-message aggregate. Window, session-id and
+    post-aggregate (duration, cost, tokens, trace count) filters keep that
+    shape; span-level and message filters do not. Only this shape is costed by
+    ``session_graph_root_estimate_sql``: its work follows the live roots of
+    the window, which is what that estimate counts.
+
+    It runs on the request path, so it reads no metadata: ``has_annotation``
+    (whose plan reads the project's labels from PostgreSQL) is always a
+    span-level leaf, and a plan that cannot be built is not lean - the
+    background path owns that error and reports it as a failed refresh.
+    """
+
+    if _session_filters_need_message_aggregates(filters):
+        return False
+    span_filters = _session_span_filters(filters)
+    if any(
+        not _is_raw_attribute_filter(item)
+        and (item.get("column_id") or item.get("columnId")) == "has_annotation"
+        for item in span_filters
+    ):
+        return False
+    try:
+        plan = _session_membership_plan(project_id=project_id, filters=span_filters)
+    except Exception:
+        logger.warning("session_graph_lean_classification_failed", exc_info=True)
+        return False
+    return _membership_plan_is_lean(plan)
+
+
+def session_graph_root_estimate_sql(
+    *, project_id: str, filters: list[dict[str, Any]]
+) -> tuple[str, dict[str, Any]] | None:
+    """``EXPLAIN ESTIMATE`` of the lean Sessions statement's root read.
+
+    The rows are the live-root candidates of the window - project, window,
+    ``is_deleted = 0``, ``parent_span_id = ''``, a session - answered from part
+    metadata alone: the rows of the granules the primary key and skip indexes
+    (or ``proj_root_spans``, ordered by exactly these keys, when the optimizer
+    picks it) cannot exclude. It is therefore an upper bound rounded up to
+    whole granules of the rows present when it runs. ``None`` for an empty window:
+    the reader then sends no statement at all.
+    """
+
+    start_date, end_date, empty = _snapshot_window(filters)
+    if empty:
+        return None
+    return (
+        """
+        EXPLAIN ESTIMATE
+        SELECT trace_session_id
+        FROM spans
+        WHERE project_id = toUUID(%(project_id)s)
+          AND is_deleted = 0
+          AND parent_span_id = ''
+          AND start_time >= fromUnixTimestamp64Micro(%(start_date_us)s)
+          AND start_time < fromUnixTimestamp64Micro(%(end_date_us)s)
+          AND isNotNull(trace_session_id)
+          AND trace_session_id != toUUID('00000000-0000-0000-0000-000000000000')
+        """,
+        {
+            "project_id": project_id,
+            "start_date_us": _unix_microseconds(start_date),
+            "end_date_us": _unix_microseconds(end_date),
+        },
+    )
+
+
 def read_exact_session_system_graph(
     *,
     analytics: Any,
@@ -4730,7 +5122,18 @@ def read_exact_session_system_graph(
     filters: list[dict[str, Any]],
     interval: str,
     metric_id: str,
+    wall_ms: int | None = None,
 ) -> dict[str, Any]:
+    """The one statement behind every Sessions system chart.
+
+    The exact-aggregation worker runs it (no ``wall_ms``) on
+    ``GRAPH_BACKGROUND_WALL_MS`` with the session thread budget. A caller's
+    ``wall_ms`` runs the SAME statement (same SQL, same parameters, same
+    numbers) inline on that wall with the shared exact settings - one thread,
+    as other interactive reads - for a scope whose root estimate is
+    affordable (``session_graph``).
+    """
+
     started = monotonic()
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
@@ -4743,9 +5146,11 @@ def read_exact_session_system_graph(
                     started=started,
                     query_count=0,
                     rows_returned=0,
+                    wall_ms=wall_ms,
                 ),
             },
             started=started,
+            wall_ms=wall_ms,
         )
     bucket_fn = BaseQueryBuilder.time_bucket_expr(interval)
     session_value = {
@@ -4776,6 +5181,7 @@ def read_exact_session_system_graph(
             include_trace_ids=False,
             anchor_by_session_start=True,
             use_scalar_witness=use_scalar_witness,
+            lean_graph_source=True,
         )
         query_params = {
             **query_params,
@@ -4797,6 +5203,18 @@ def read_exact_session_system_graph(
     """
         return query, query_params
 
+    # On the background worker the statement may use the session thread
+    # budget; inline it keeps the shared single-thread exact settings. The
+    # absence probe below keeps the shared exact settings. A first/last-message
+    # filter selects on argMin/argMax(input, start_time), which has no
+    # tie-break: roots tied at one start_time resolve by read order, which is
+    # stable on one thread and not on several. Such a chart keeps dev's
+    # single-thread settings for the main, witness and fallback statements
+    # (the witness copies ``graph_settings``), so it selects dev's sessions.
+    if wall_ms is not None or _session_filters_need_message_aggregates(filters):
+        graph_settings = dict(EXACT_GRAPH_READ_SETTINGS)
+    else:
+        graph_settings = _session_graph_read_settings()
     query, query_params = build_query(use_scalar_witness=True)
     has_witness = "session_scalar_witness_ids AS (" in query
     query_count = 1
@@ -4814,6 +5232,7 @@ def read_exact_session_system_graph(
             params=probe[1],
             started=started,
             settings=EXACT_GRAPH_READ_SETTINGS,
+            wall_ms=wall_ms,
         )
         if probe_result.data:
             query_count += 1
@@ -4822,7 +5241,7 @@ def read_exact_session_system_graph(
         # Keep normal zero-filled graph formatting below, not the empty-window path.
         result = probe_result
     elif has_witness:
-        witness_settings = dict(EXACT_GRAPH_READ_SETTINGS)
+        witness_settings = dict(graph_settings)
         for name, ceiling in (
             ("max_bytes_to_read", _SESSION_SCALAR_WITNESS_MAX_BYTES),
             ("max_rows_in_set", _SESSION_SCALAR_WITNESS_MAX_SET_ROWS),
@@ -4837,7 +5256,7 @@ def read_exact_session_system_graph(
                 query,
                 query_params,
                 timeout_ms=_remaining_exact_graph_timeout_ms(
-                    started, _SESSION_SCALAR_WITNESS_TIMEOUT_MS
+                    started, _SESSION_SCALAR_WITNESS_TIMEOUT_MS, wall_ms=wall_ms
                 ),
                 settings=witness_settings,
             )
@@ -4853,7 +5272,8 @@ def read_exact_session_system_graph(
                 query=query,
                 params=query_params,
                 started=started,
-                settings=EXACT_GRAPH_READ_SETTINGS,
+                settings=graph_settings,
+                wall_ms=wall_ms,
             )
     else:
         result = _execute_direct_exact_graph_query(
@@ -4861,7 +5281,8 @@ def read_exact_session_system_graph(
             query=query,
             params=query_params,
             started=started,
-            settings=EXACT_GRAPH_READ_SETTINGS,
+            settings=graph_settings,
+            wall_ms=wall_ms,
         )
     rows = list(result.data or [])
     columns = list(result.columns or [])
@@ -4894,9 +5315,11 @@ def read_exact_session_system_graph(
                 started=started,
                 query_count=query_count,
                 rows_returned=len(rows),
+                wall_ms=wall_ms,
             ),
         },
         started=started,
+        wall_ms=wall_ms,
     )
 
 
@@ -4911,4 +5334,6 @@ __all__ = [
     "read_exact_session_system_graph",
     "read_exact_system_graph",
     "read_exact_user_system_graph",
+    "session_graph_reads_lean_roots",
+    "session_graph_root_estimate_sql",
 ]

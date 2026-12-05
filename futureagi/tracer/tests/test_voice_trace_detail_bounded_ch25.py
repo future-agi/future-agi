@@ -22,6 +22,7 @@ from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
 from tracer.services.clickhouse.v2.trace_detail_reads import (
     TraceDetailReadBuilder,
     TraceDetailReadUnavailable,
+    read_span_detail,
     read_trace_detail,
 )
 
@@ -90,6 +91,7 @@ def detail_tables(ch_client, monkeypatch):
             attrs_number Map(String, Float64),
             attrs_bool Map(String, UInt8),
             attributes_extra String,
+            resource_attrs JSON(max_dynamic_paths=512),
             metadata String,
             input String,
             output String,
@@ -118,6 +120,8 @@ def detail_tables(ch_client, monkeypatch):
             eval_explanation Nullable(String),
             error UInt8,
             error_message Nullable(String),
+            target_type LowCardinality(String) DEFAULT 'span',
+            created_at DateTime64(3, 'UTC'),
             is_deleted UInt8,
             _version UInt64
         ) ENGINE = MergeTree ORDER BY (id, _version)
@@ -187,6 +191,7 @@ def _span_row(
     input_value="",
     project_version_id=None,
     raw_log=None,
+    attrs=None,
 ):
     return (
         project_id,
@@ -212,6 +217,7 @@ def _span_row(
         0.01,
         {
             "final_status": final_status,
+            **(attrs or {}),
             **({"raw_log": raw_log} if raw_log is not None else {}),
         },
         {},
@@ -709,6 +715,71 @@ def test_voice_simulator_exclusion_is_candidate_scoped_and_page_exact(
     assert page.has_more is False
 
 
+@pytest.mark.parametrize("key", ["start_time", "created_at"])
+def test_voice_page_keeps_only_real_empty_attribute_calls_in_one_microsecond(
+    ch_client, detail_tables, key
+):
+    project = "00000000-0000-4000-8000-000000000041"
+    start = datetime(2026, 7, 30, 13, 0, 0, 500000)
+    ch_client.execute(
+        f"INSERT INTO {detail_tables.spans} {_SPAN_COLUMNS} VALUES",
+        [
+            _span_row(
+                project_id=project,
+                trace_id=name,
+                span_id=name,
+                started_at=start,
+                attrs=attrs,
+                raw_log=raw_log,
+            )
+            for name, attrs, raw_log in [
+                ("empty", {key: ""}, None),
+                ("missing", {}, None),
+                ("nonempty", {key: "prod"}, None),
+                (
+                    "simulator",
+                    {key: ""},
+                    '{"customer":{"number":"' + VAPI_PHONE_NUMBERS[0] + '"}}',
+                ),
+            ]
+        ],
+    )
+
+    class LocalVoiceBuilder(VoiceCallListQueryBuilderV2):
+        TABLE = detail_tables.spans
+
+    filters = [
+        _time_filter(start, start + timedelta(microseconds=1)),
+        {
+            "column_id": key,
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "",
+            },
+        },
+    ]
+    for exclude, expected in [(False, {"empty", "simulator"}), (True, {"empty"})]:
+        builder = LocalVoiceBuilder(
+            project_id=project,
+            filters=filters,
+            page_size=10,
+            remove_simulation_calls=exclude,
+        )
+        page = read_bounded_filter_page(
+            builder=builder,
+            analytics=_Analytics(ch_client),
+            filters=filters,
+            key_field="trace_id",
+            page_number=0,
+            page_size=10,
+            deadline_ms=5000,
+        )
+        assert page.complete and not page.has_more
+        assert {row["trace_id"] for row in page.rows} == expected
+
+
 def test_voice_eval_hydration_replays_direct_write_versions_without_final(
     ch_client, detail_tables
 ):
@@ -823,3 +894,117 @@ def test_trace_detail_fails_closed_on_two_live_physical_rows_with_same_id(
             trace_id=trace,
             deadline_ms=5000,
         )
+
+
+def test_trace_replayed_into_two_scoped_projects_serves_newest_copy(
+    ch_client, detail_tables
+):
+    older = "00000000-0000-4000-8000-000000000091"
+    newer = "00000000-0000-4000-8000-000000000092"
+    trace = "00000000-0000-4000-8000-000000000093"
+    started = datetime(2026, 9, 22, 16, 27, 36)
+    rows = []
+    for project, version in ((older, 1), (newer, 2)):
+        rows.append(
+            _span_row(
+                project_id=project,
+                trace_id=trace,
+                span_id="root",
+                started_at=started,
+                version=version,
+                input_value=f"copy-{version}",
+            )
+        )
+        rows.append(
+            _span_row(
+                project_id=project,
+                trace_id=trace,
+                span_id="child",
+                started_at=started + timedelta(milliseconds=1),
+                version=version,
+                parent="root",
+                observation_type="llm",
+                input_value=f"copy-{version}",
+            )
+        )
+    ch_client.execute(f"INSERT INTO {detail_tables.spans} {_SPAN_COLUMNS} VALUES", rows)
+    analytics = _Analytics(ch_client)
+
+    read = read_trace_detail(
+        analytics=analytics,
+        project_ids=[older, newer],
+        trace_id=trace,
+        deadline_ms=5000,
+    )
+    assert read.project_id == newer
+    assert [(row["id"], row["input"]) for row in read.spans] == [
+        ("root", "copy-2"),
+        ("child", "copy-2"),
+    ]
+
+    # A newer copy outside the caller's scope is never selected.
+    scoped = read_trace_detail(
+        analytics=analytics,
+        project_ids=[older],
+        trace_id=trace,
+        deadline_ms=5000,
+    )
+    assert scoped.project_id == older
+    assert {row["input"] for row in scoped.spans} == {"copy-1"}
+
+
+def test_span_anchor_serves_newest_live_copy_across_scoped_projects(
+    ch_client, detail_tables
+):
+    older = "00000000-0000-4000-8000-0000000000a1"
+    newer = "00000000-0000-4000-8000-0000000000a2"
+    trace = "00000000-0000-4000-8000-0000000000a3"
+    started = datetime(2026, 9, 22, 16, 27, 36)
+    ch_client.execute(
+        f"INSERT INTO {detail_tables.spans} {_SPAN_COLUMNS} VALUES",
+        [
+            _span_row(
+                project_id=project,
+                trace_id=trace,
+                span_id="shared",
+                started_at=started,
+                version=version,
+                input_value=f"copy-{version}",
+            )
+            for project, version in ((older, 1), (newer, 2))
+        ],
+    )
+    analytics = _Analytics(ch_client)
+
+    read = read_span_detail(
+        analytics=analytics,
+        project_ids=[older, newer],
+        span_id="shared",
+        deadline_ms=5000,
+    )
+    assert read.project_id == newer
+    assert [row["input"] for row in read.spans] == ["copy-2"]
+
+    # The newest write is a tombstone: the deleted copy is not resurrected and
+    # the remaining live copy is served.
+    ch_client.execute(
+        f"INSERT INTO {detail_tables.spans} {_SPAN_COLUMNS} VALUES",
+        [
+            _span_row(
+                project_id=newer,
+                trace_id=trace,
+                span_id="shared",
+                started_at=started,
+                version=3,
+                deleted=1,
+            )
+        ],
+    )
+    read = read_span_detail(
+        analytics=analytics,
+        project_ids=[older, newer],
+        span_id="shared",
+        deadline_ms=5000,
+    )
+    assert read.project_id == older
+    assert [row["input"] for row in read.spans] == ["copy-1"]

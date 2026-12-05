@@ -4,7 +4,6 @@ import traceback
 import structlog
 from django.db import close_old_connections
 from django.db.models import Q
-from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -27,7 +26,22 @@ from tracer.serializers.custom_eval_config import (
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
 )
+from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
+
+
+def _scoped_eval_template(request, eval_template_id):
+    """The template with this id if the caller may use it: a system template,
+    or one owned by the caller's organization in the request's workspace."""
+    from model_hub.services.eval_group import filter_eval_templates_for_group_scope
+    from tracer.views.observation_span import _get_request_organization
+
+    templates = filter_eval_templates_for_group_scope(
+        EvalTemplate.no_workspace_objects.all(),
+        _get_request_organization(request),
+        getattr(request, "workspace", None),
+    )
+    return templates.get(id=eval_template_id)
 
 
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
@@ -36,12 +50,23 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = CustomEvalConfigSerializer
 
     def get_queryset(self):
+        from tracer.views.observation_span import _project_workspace_scope_q
+
+        if getattr(self, "swagger_fake_view", False):
+            return CustomEvalConfig.objects.none()
+
         custom_eval_config_id = self.kwargs.get("pk")
         # Get base queryset with automatic filtering from mixin
         queryset = super().get_queryset()
+        # CustomEvalConfig has no organization or workspace of its own, so the
+        # mixin adds nothing when the request has no workspace. Always keep
+        # the caller's organization, and workspace when there is one.
+        queryset = queryset.filter(_project_workspace_scope_q(self.request))
 
         if custom_eval_config_id:
-            queryset = queryset.filter(id=custom_eval_config_id)
+            # Primary: a config is opened, changed or deleted right after it
+            # is created, before a replica has applied it.
+            queryset = queryset.using("default").filter(id=custom_eval_config_id)
 
         eval_template_id = self.request.query_params.get("eval_template_id")
         if eval_template_id:
@@ -63,9 +88,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
             eval_template_id = str(data.get("eval_template"))
             try:
-                eval_template = EvalTemplate.no_workspace_objects.get(
-                    id=eval_template_id
-                )
+                eval_template = _scoped_eval_template(request, eval_template_id)
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(
                     f"Eval template with id {eval_template_id} does not exist."
@@ -100,13 +123,17 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             )
 
     def partial_update(self, request, *args, **kwargs):
+        from tracer.views.observation_span import _project_workspace_scope_q
+
         try:
             custom_eval_config_id = kwargs.get("pk")
             try:
-                custom_eval_config = CustomEvalConfig.objects.get(
+                # Primary: the task panel edits an eval moments after creating
+                # it, and the whole row loaded here is saved back, so a stale
+                # copy would 400 or undo the previous edit.
+                custom_eval_config = CustomEvalConfig.objects.using("default").get(
+                    _project_workspace_scope_q(request),
                     id=custom_eval_config_id,
-                    project__organization=getattr(request, "organization", None)
-                    or request.user.organization,
                     deleted=False,
                 )
             except CustomEvalConfig.DoesNotExist:
@@ -119,9 +146,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             eval_template_id = str(data.get("eval_template", "")) or None
             if eval_template_id:
                 try:
-                    eval_template = EvalTemplate.no_workspace_objects.get(
-                        id=eval_template_id
-                    )
+                    eval_template = _scoped_eval_template(request, eval_template_id)
                 except EvalTemplate.DoesNotExist:
                     return self._gm.bad_request(
                         f"Eval template with id {eval_template_id} does not exist."
@@ -218,9 +243,13 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                         f"Invalid JSON in eval_tag configuration: {str(e)}"
                     )
 
-            conflicting_config = CustomEvalConfig.objects.filter(
-                query & Q(deleted=False)
-            ).first()
+            # Primary: a config created moments ago must count as a conflict,
+            # or ingestion would quietly reuse it with the old mapping.
+            conflicting_config = (
+                CustomEvalConfig.objects.using("default")
+                .filter(query & Q(deleted=False))
+                .first()
+            )
 
             if conflicting_config:
                 return self._gm.success_response(
@@ -266,12 +295,26 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # still goes through the router for EvalGroup (likely landing
             # on `default`) and remains a pre-existing N+1. We do NOT fix
             # that here — fixing the serializer is a separate refactor.
-            queryset = CustomEvalConfig.objects.db_manager(
-                DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
-            ).filter(
-                deleted=False,
-                project__organization=getattr(request, "organization", None)
-                or request.user.organization,
+            # `fresh` (the Ask page) reads the primary: it reuses an evaluator
+            # or picks a unique name from this list right after creating one.
+            # Every other caller keeps the replica-eligible alias.
+            manager = (
+                CustomEvalConfig.objects.db_manager("default")
+                if query_data.get("fresh")
+                else CustomEvalConfig.objects.db_manager(
+                    DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
+                )
+            )
+            from tracer.views.observation_span import _project_workspace_scope_q
+
+            # Only the request's workspace, fresh or not. CustomEvalConfig has
+            # no workspace of its own, so its manager adds no workspace
+            # filter and the organization alone spans sibling workspaces.
+            # A join on the project's workspace works on either alias, and,
+            # unlike Project's manager, keeps configs on simulation and
+            # soft-deleted projects.
+            queryset = manager.filter(
+                _project_workspace_scope_q(request), deleted=False
             ).all()
             project_id = query_data.get("project_id")
             if project_id:
@@ -294,15 +337,18 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
     @action(detail=False, methods=["post"])
     def run_evaluation(self, request, *args, **kwargs):
+        from tracer.views.observation_span import _project_workspace_scope_q
+
         try:
             serializer = RunEvaluationSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
 
             try:
-                custom_eval_config = CustomEvalConfig.objects.get(
+                # Primary: a re-run can follow the config's creation within the
+                # replica's lag.
+                custom_eval_config = CustomEvalConfig.objects.using("default").get(
+                    _project_workspace_scope_q(request),
                     id=serializer.validated_data.get("custom_eval_config_id"),
-                    project__organization=getattr(request, "organization", None)
-                    or request.user.organization,
                 )
             except CustomEvalConfig.DoesNotExist:
                 return self._gm.bad_request(
@@ -311,9 +357,8 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
             try:
                 project_version = ProjectVersion.objects.get(
+                    _project_workspace_scope_q(request),
                     id=serializer.validated_data.get("project_version_id"),
-                    project__organization=getattr(request, "organization", None)
-                    or request.user.organization,
                 )
             except ProjectVersion.DoesNotExist:
                 return self._gm.bad_request(
@@ -350,8 +395,8 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # Fetch spans from CH 25.3 — was ObservationSpan.objects.filter(
             # project_version_id=, observation_type=, project__organization=).
             # Org-tenant scope is already guaranteed: ``project_version`` was
-            # fetched above with ``project__organization=`` so its
-            # ``project_id`` is in the caller's org. CHSpanReader's
+            # fetched above within the request's organization and workspace,
+            # so its ``project_id`` is in the caller's org. CHSpanReader's
             # ``list_by_project`` ANDs ``is_deleted=0`` already.
             from tracer.services.clickhouse.v2 import get_reader
 
@@ -374,15 +419,20 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # joined on the FK; substitute the PK ``__in`` form using the
             # collected CH span ids (EvalLogger.observation_span_id is the
             # underlying column the FK resolves to).
-            EvalLogger.objects.filter(
-                observation_span_id__in=span_ids,
-                custom_eval_config=custom_eval_config,
-            ).update(deleted=True, deleted_at=timezone.now())
+            soft_delete_eval_results(
+                EvalLogger.objects.filter(
+                    observation_span_id__in=span_ids,
+                    custom_eval_config=custom_eval_config,
+                )
+            )
 
+            # The spans were listed in the version's project; the worker reads
+            # each one there (a span id can exist in another project).
             for span_id in span_ids:
                 evaluate_observation_span.delay(
                     span_id,
                     custom_eval_config.id,
+                    project_id=str(project_version.project_id),
                 )
 
             return self._gm.success_response({"message": "Evaluation Ran Successfully"})

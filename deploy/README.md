@@ -1,6 +1,12 @@
 # Production deployment
 
-This directory holds the production overlay for self-hosted Future AGI. The base `docker-compose.yml` at the repo root is geared for local evaluation with safe defaults; this overlay re-binds required secrets with `${VAR:?error}` guards so compose refuses to boot on dev fallbacks.
+This directory holds the production overlay for self-hosted Future AGI on Docker Compose. It layers on the **Distributed** setup in `docker-compose.distributed.yml` at the repo root, which is geared for local evaluation with safe defaults; this overlay re-binds required secrets with `${VAR:?error}` guards so compose refuses to boot on dev fallbacks. The **Standalone** setup (`docker-compose.yml`) has no production overlay, and Kubernetes has its own path, the [Helm chart](helm/futureagi/README.md). See [Deployment modes](../INSTALLATION.md#deployment-modes).
+
+Before you start:
+
+- Every setting, its default and what breaks when it is wrong: [Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference). Work through the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist).
+- What an install sends to Future AGI, and how to turn it off (`FUTURE_AGI_TELEMETRY_DISABLED=true` in `deploy/.env.production`): [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
+- The images, their tags and how to verify one: [Container images](https://docs.futureagi.com/docs/self-hosting/images).
 
 ## Quickstart
 
@@ -43,21 +49,22 @@ Manual flow (only after the same prerequisite; do not copy over an existing file
 cp deploy/.env.production.example deploy/.env.production
 # fill in REQUIRED values; use the installed credentials for retained data
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml config --quiet
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml config --quiet
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml pull
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml pull
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
 If any required value is empty, compose exits with `must be set for production` and names the missing var.
 
 ## Prerequisites
 
-- Docker Engine 24.0+ and Docker Compose v2.24+
+- Docker Engine 24.0+ and Docker Compose v2.24+, except v2.24.1 (it rejects the
+  production overlay) and, for `bin/update`, v2.25.0
 - A reverse proxy that terminates TLS in front of the frontend (Caddy / nginx / Traefik / ALB)
 - (Optional) Managed Postgres and S3-compatible object store if you don't want the bundled `postgres` / `minio` containers
-- 16 GB RAM minimum on the host (8 GB is OK for smoke tests; ClickHouse and the worker each hold ~1 GB)
+- 4+ vCPU and 12–16 GB RAM on the host (ClickHouse and the worker each hold ~1 GB); the stack boots in 6 GB, which is enough for a smoke test only
 
 ### Required initialization boundary
 
@@ -83,13 +90,13 @@ all. A first install has to run these jobs once, deliberately, one at a time,
 reviewing each before the next.
 
 Run them against the production env file, overriding only the command so each job
-applies instead of checking. `run --rm` starts one job and nothing else; it never
-brings up the application.
+applies instead of checking. `run --rm` starts that one job (and any datastore it
+depends on that is not running yet); it never brings up the application.
 
 ```bash
 cd <repo root>
 COMPOSE="docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml"
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
 
 # 1. PostgreSQL schema, system evals and Temporal schedules.
 #    Run the image's own entrypoint with SERVICE_TYPE=bootstrap rather than a
@@ -129,6 +136,14 @@ $COMPOSE run --rm \
   -e CLICKHOUSE_PASSWORD=<clickhouse admin password> \
   --entrypoint /bin/sh property-catalog-clickhouse-bootstrap \
   /bootstrap/bootstrap_clickhouse.sh
+
+# 6. The Metrics ClickHouse schema (packaged files 009, 011 and 028-038).
+#    Only while METRICS_ENABLED=1; with it off this exits without a change.
+#    Run it again whenever you turn Metrics on. The overlay's advisory --check
+#    only logs a missing schema: the product starts, and Metrics answers
+#    metric_schema_not_installed until this ran. Each file has a receipt, so a
+#    rerun applies only what is missing.
+$COMPOSE run --rm metrics-schema-bootstrap --apply
 ```
 
 The writer and reader passwords this step installs come from
@@ -144,7 +159,10 @@ mirrors existing, which is why it waits rather than assuming.
 Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
 and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
 completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules.
+system evals and no registered schedules. In between, `seed_ready_environments`
+downloads the ready environments from GitHub and registers them; without egress
+to github.com it logs "seed_ready_environments failed (continuing)" and the
+install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
 the install, and `--confirm-initialized` is your acknowledgement that the steps
@@ -158,7 +176,7 @@ Upgrades re-run the same jobs with the same commands. They are idempotent — ev
 one is a no-op against current state — so a stalled upgrade can be resumed from the
 job that failed rather than restarted from step 1.
 
-A retained legacy span mirror from an older `--full` install is inspected but
+A retained legacy span mirror from an older `--distributed` install is inspected but
 left untouched. Its source/destination identity, mapping and health must still
 pass validation; upgrading does not require deleting that mirror or its data.
 
@@ -201,7 +219,7 @@ writable mount that survives `--rm`.
 sudo install -d -o 65532 -g 65532 -m 0750 /var/lib/futureagi/backfill
 
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   run --rm \
   -v /var/lib/futureagi/backfill:/backfill \
   -e FI_OBSERVED_BACKFILL_CH_URL=http://clickhouse:8123 \
@@ -239,6 +257,50 @@ oldest-first build is rejected rather than resumed in the wrong direction.
 
 A fresh install needs none of this: there is no history to recover.
 
+## Claude Agent SDK authoring through hosted AgentCC
+
+For hosted ALK jobs, the Claude Agent SDK talks to AgentCC's Anthropic-compatible endpoint;
+AgentCC routes the Claude-shaped model alias to Vertex Gemini. Configure these values on
+**both the backend and simulation-runner worker** (the shared `x-backend-env` in this Compose
+stack forwards them):
+
+```dotenv
+ALK_HARNESS=claude
+ALK_HARNESS_MODEL=vertex_ai/gemini-3.7-flash
+AGENTCC_BASE_URL=https://gateway.futureagi.com
+AGENTCC_HARNESS_API_KEY=<production-virtual-key>
+```
+
+Keep `AGENTCC_INTERNAL_API_KEY` unchanged: it authenticates platform-to-local-gateway
+traffic, not the remote authoring run. Set the production virtual key through your secret
+manager; do not commit it. The production gateway must grant that key access to a Vertex
+provider and map the Claude SDK's `claude-sonnet-4-6` alias to the desired Gemini model.
+Verify the mapping with one
+short authoring run before moving full suites. The simulated caller's model is configured
+separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
+optionally lowers its deliberation (for example `minimal`) where the model supports it.
+
+## Jev evals, Instant eval and Insights
+
+Jev evals work on every edition, on each organization's own TypeSafe key. Instant
+eval and Insights need an Enterprise licence that lists `instant_eval` and
+`insights`; Future AGI Cloud plans include them.
+
+The gateway calls TypeSafe for every Jev eval, so `agentcc-gateway` needs egress to
+`api.typesafe.ai`. Behind an outbound proxy, set `HTTPS_PROXY` (and `NO_PROXY` for
+the internal hosts) on the gateway service through a compose override; the Helm
+chart's `global.proxy` already sets them. Every decision call honours them:
+System One and OpenAI-format decision models, from `config.yaml` providers,
+organization-owned providers and calls made with the caller's own key, and so
+does the speech relay. An organization's own `base_url` is still checked for
+internal and metadata addresses before the call goes to the proxy; that check
+resolves DNS before every HTTP/1.1 request, so a transient DNS failure refuses
+the request even on a live pooled connection, and the proxy's own egress policy
+should restrict destinations too. Chat providers still connect directly: allow
+that egress. As a fallback, `JEV_TRANSPORT=direct` on the backend
+and workers calls TypeSafe from there instead. Instant eval limits, Jev concurrency and the Insights models are in
+the [Configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference#jev-evals-instant-eval-and-insights).
+
 ## 1. Generate secrets
 
 ```bash
@@ -247,10 +309,14 @@ AGENTCC_INTERNAL_API_KEY=$(openssl rand -hex 32)
 AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
 PG_PASSWORD=$(openssl rand -hex 16)
 MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
+# Fernet key for integration credentials stored in Postgres (optional until
+# you connect an integration; without it, connecting one fails).
+INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
 ```
 
 For a new installation, paste each into `deploy/.env.production`. For retained
-installations, reuse the original values. Also supply
+installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
+cannot decrypt credentials stored with the old one. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not
@@ -276,28 +342,46 @@ topology stops the consumer without committing the Kafka record.
 
 Each image is independently versioned. Include the collector release in `.env.production`:
 
-| Variable                    | Image                                                                |
-| --------------------------- | -------------------------------------------------------------------- |
-| `FUTURE_AGI_VERSION`        | `futureagi/future-agi` (backend + worker)                            |
-| `FRONTEND_VERSION`          | `futureagi/frontend`                                                 |
-| `FI_COLLECTOR_VERSION`      | `futureagi/fi-collector` (collector, consumer and packaged backfill) |
-| `AGENTCC_GATEWAY_VERSION`   | `futureagi/agentcc-gateway`                                          |
-| `SERVING_VERSION`           | `futureagi/serving`                                                  |
-| `CODE_EXECUTOR_VERSION`     | `futureagi/code-executor`                                            |
-| `SIMULATION_RUNNER_VERSION` | `futureagi/future-agi-simulation-runner` (separate SDK worker image) |
+| Variable                    | Image                                                                    |
+| --------------------------- | ------------------------------------------------------------------------ |
+| `FUTURE_AGI_VERSION`        | `futureagi/future-agi` (backend + worker)                                |
+| `FRONTEND_VERSION`          | `futureagi/frontend`                                                     |
+| `FI_COLLECTOR_VERSION`      | `futureagi/fi-collector` (collector, consumer and packaged backfill)     |
+| `AGENTCC_GATEWAY_VERSION`   | `futureagi/agentcc-gateway`                                              |
+| `SERVING_VERSION`           | `futureagi/serving` (CPU; `<version>-gpu` is the CUDA build, amd64 only) |
+| `CODE_EXECUTOR_VERSION`     | `futureagi/code-executor`                                                |
+| `SIMULATION_RUNNER_VERSION` | `futureagi/future-agi-simulation-runner` (separate SDK worker image)     |
 
 Use reviewed release tags and record their verified registry digests, source SHAs
 and CPU architecture manifests; a version-looking tag alone is not immutable proof.
+Releases publish every image for `linux/amd64` and `linux/arm64` (built natively)
+except the `-gpu` serving variant. The serving image runs PyTorch on the CPU; on
+GPU nodes pin `SERVING_VERSION=<version>-gpu` and reserve the GPU for the service.
+`FUTURE_AGI_VERSION` names the default, feature-complete backend
+(`futureagi/future-agi:<version>`: Debian's ffmpeg, git, the Vertex AI and
+hosted-sandbox SDKs); its `-slim` tags are the base of Standalone's app image,
+not for this overlay ([Backend variants](https://docs.futureagi.com/docs/self-hosting/images#backend-variants)).
+Features that need a further optional extra are listed in
+[INSTALLATION.md](../INSTALLATION.md#optional-feature-extras).
 None of these image variables has a production fallback; missing/empty pins fail
 configuration, including the simulation runner pin before its profile is enabled.
 The backend pin covers bootstrap and ordinary workers; the SDK worker retains its
 separate runner pin. Setup rejects collector `local`/`latest`, both
 collector services select the same image, and the production overlay removes their
 inherited build configuration. `up --no-build` additionally forbids source builds.
-An explicitly verified `tag@sha256:<digest>` version suffix can pin image content;
-no example tag or digest here is a qualified release. Backend, all applicable
+To pin image content, name the verified digest in the image reference through one
+more Compose file (`image: futureagi/future-agi:<tag>@sha256:<digest>` per service; see
+[Verifying an image](https://docs.futureagi.com/docs/self-hosting/images#verifying-an-image)) rather than in the version
+variables, which are also reported as the version in telemetry and licence activation.
+No example tag or digest here is a qualified release. Backend, all applicable
 workers and frontend must match the reviewed source; unchanged dependencies need
 not be rebuilt. Keep these receipts for both fresh and retained-volume rehearsals.
+
+From this release, upgrade the gateway first: `AGENTCC_GATEWAY_VERSION` must be
+at this release (or later) before `FUTURE_AGI_VERSION` is. The backend calls Jev
+evaluators through the gateway's `/v1/systemone`; an older gateway answers 404,
+which every Jev eval reports as a final `JEV_PROVIDER_ERROR`. A newer gateway
+with an older backend is fine.
 
 The existing `FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN` (default 128) and
 `FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN` (default 256) apply equally to
@@ -309,10 +393,10 @@ for a repair run. These are extraction budgets, not tenant/activation settings.
 
 ```bash
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   pull
 docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml \
   up -d --no-build --wait --wait-timeout 1200
 ```
 
@@ -321,7 +405,7 @@ Verify:
 ```bash
 docker compose ps
 curl -fsS http://localhost:3000/ > /dev/null && echo "frontend ok"
-curl -fsS http://localhost:8000/healthz > /dev/null && echo "backend ok"
+curl -fsS http://localhost:8000/health/ > /dev/null && echo "backend ok"
 ```
 
 ## Deployment topologies
@@ -347,9 +431,149 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin.
+Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
-Official Kubernetes manifests and Helm charts are coming soon. Until then, this production overlay is the supported self-hosting path.
+On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
+
+## Native HTTPS for the gateway and dashboard (Compose)
+
+The Distributed `agentcc-gateway` and `frontend` images can serve HTTPS
+without a proxy. Keep their existing HTTP ports during migration, then turn
+HTTP off after clients move. The dashboard still calls the **API separately**:
+serve the API over HTTPS yourself and set `VITE_HOST_API=https://api.example.com`
+and `AGENTCC_GATEWAY_PUBLIC_URL=https://gateway.example.com` on the backend,
+`serving` and every worker service. Native backend TLS and an API proxy inside
+nginx are not supplied.
+
+Create a **local override** alongside the root Distributed Compose file
+(do not change that file). Mount each certificate **directory**, not individual
+files: replacing a file atomically or kubelet swapping Secret symlinks will
+not update a single-file bind mount. Put a full chain in `tls.crt` and the
+matching key in `tls.key`; protect the private key, but keep it readable by
+the user each image reads it as: the gateway runs as uid and gid 65532
+(`chown 65532:65532 certs/gateway/tls.key; chmod 0400 certs/gateway/tls.key`),
+and the frontend's nginx master reads its key as root before it starts the
+workers. Both images expect a key readable by its owner and at most also by
+its group (`0400` or `0600`, or `0440` from a Kubernetes Secret mounted with
+an `fsGroup`); a key that its group can write or anyone else can read or write
+still loads, but the image logs a warning naming the file and its mode (never
+the key) at startup and on each certificate rotation (a mode change alone is
+checked at the next rotation). Neither image refuses a key for its mode.
+Kubernetes mounts Secret files `0644` unless the volume sets `defaultMode` (or
+the item a `mode`), so in your own manifests set `0440` there together with
+an `fsGroup` the container runs in. The Helm chart does this for both images
+whenever the pod has an `fsGroup`, as it does by default, so a default Helm
+install logs no warning; without one (OpenShift security-context adaptation,
+or the `fsGroup` removed) the chart keeps the Secret default `0644` so the key
+stays readable, and the warning is expected. A missing, empty or unreadable
+key still fails startup. For example:
+
+```yaml
+# docker-compose.native-tls.yml, next to docker-compose.distributed.yml
+x-gateway-urls: &gateway-urls
+  environment:
+    AGENTCC_GATEWAY_PUBLIC_URL: https://gateway.example.com
+services:
+  agentcc-gateway:
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./certs/gateway:/run/futureagi-tls:ro
+    environment:
+      AGENTCC_HTTP_ENABLED: "true"
+      AGENTCC_TLS_ENABLED: "true"
+      AGENTCC_TLS_PORT: "8443"
+      AGENTCC_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
+      AGENTCC_TLS_KEY_FILE: /run/futureagi-tls/tls.key
+      AGENTCC_TLS_MIN_VERSION: "1.2"
+      AGENTCC_TLS_RELOAD_INTERVAL: 30s
+  frontend:
+    ports:
+      - "443:443"
+    volumes:
+      - ./certs/dashboard:/run/futureagi-tls:ro
+    environment:
+      FRONTEND_HTTP_ENABLED: "true"
+      FRONTEND_HTTP_PORT: "80"
+      FRONTEND_TLS_ENABLED: "true"
+      FRONTEND_TLS_PORT: "443"
+      FRONTEND_TLS_CERT_FILE: /run/futureagi-tls/tls.crt
+      FRONTEND_TLS_KEY_FILE: /run/futureagi-tls/tls.key
+      FRONTEND_TLS_RELOAD_INTERVAL: "30"
+      VITE_HOST_API: https://api.example.com
+  # Every service of docker-compose.distributed.yml that calls the gateway.
+  backend: *gateway-urls
+  serving: *gateway-urls
+  worker: *gateway-urls
+  worker-default: *gateway-urls
+  worker-tasks-s: *gateway-urls
+  worker-tasks-l: *gateway-urls
+  worker-tasks-xl: *gateway-urls
+  worker-sql-workbench: *gateway-urls
+  worker-exact-aggregation: *gateway-urls
+  worker-trace-ingestion: *gateway-urls
+  worker-agent-compass: *gateway-urls
+  worker-simulation-runner: *gateway-urls
+```
+
+Run `docker compose -f docker-compose.distributed.yml -f docker-compose.native-tls.yml up -d`
+from the repository root. The existing Compose ports still publish HTTP; to
+remove them later, use a dedicated override that replaces the `ports` list
+(`!override` requires Docker Compose v2.24.4 or newer), set the two
+`*_HTTP_ENABLED` variables to `false`, and add `AGENTCC_INTERNAL_URL` and
+`AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
+`x-gateway-urls` environment, so every service above calls the gateway over
+HTTPS (they all set the HTTP URLs through `x-backend-env`). Mount a CA bundle directory and set
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
+trust (`SSL_CERT_FILE` is required: clients that pin the checked address,
+such as integration host URLs, read only it or `SSL_CERT_DIR`); it replaces the image's trust store, so include the public roots
+(e.g. append the issuing CA to the system bundle) when the backend also
+calls public providers;
+the gateway certificate needs the `agentcc-gateway` DNS name. For an HTTPS-only
+gateway set `HEALTHCHECK_URL=https://127.0.0.1:8443/healthz` in the override;
+the frontend image healthcheck selects HTTPS automatically. Both services
+refuse an expired certificate at startup, retain their last good certificate
+on a bad or expired renewal and poll for replacements (every 30s by default);
+confirm rotation with no container restart.
+
+### Read-only root filesystem (frontend image outside Helm)
+
+The Helm chart already runs the frontend on a read-only root with its own
+nginx configuration. To run the `frontend` image with its built-in
+configuration on a read-only root (Compose, `docker run` or another
+orchestrator), keep these paths writable; the same mounts serve plain HTTP and
+native HTTPS:
+
+| Path | Written by | Mount |
+|---|---|---|
+| `/tmp` | the entrypoint, on every start: `/tmp/futureagi-nginx/listen.conf` holds the HTTP and HTTPS `listen` directives | tmpfs |
+| `/var/cache/nginx` | nginx temporary files | tmpfs |
+| `/run` | `nginx.pid` | tmpfs |
+| `/usr/share/nginx/html/config.js` | the entrypoint, on every start: the browser settings (`VITE_*`) | a writable bind mount of that one file; a mount over `/usr/share/nginx/html` would hide the app |
+
+```yaml
+# docker-compose.read-only.yml, next to docker-compose.distributed.yml
+services:
+  frontend:
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+    volumes:
+      - ./frontend-runtime/config.js:/usr/share/nginx/html/config.js
+```
+
+Create the file before the first start (`mkdir -p frontend-runtime && touch
+frontend-runtime/config.js`): for a missing source Docker creates a directory
+instead. For HTTPS, add the certificate directory mount and `FRONTEND_TLS_*`
+settings above. Without a writable `/tmp` the container exits with
+`[entrypoint] cannot write /tmp/futureagi-nginx/listen.conf`. Without a
+writable `config.js` it still starts, but logs `[entrypoint] warning: cannot
+write /usr/share/nginx/html/config.js` and serves the image's empty placeholder,
+so the browser gets none of the `VITE_*` settings. Moving `config.js` elsewhere with
+`CONFIG_PATH` needs your own nginx configuration that serves `/config.js` from
+that path, as the Helm chart does.
 
 ## Reverse proxy + TLS
 
@@ -417,20 +641,98 @@ For internal MinIO, configure `mc mirror` to an off-host bucket, or replace the 
 > image bump: read [Upgrading an existing install: backfill before you cut over](#upgrading-an-existing-install-backfill-before-you-cut-over)
 > first, or every custom-attribute picker is empty for all history until you backfill.
 
+### Upgrading a production install
+
+The overlay's bootstrap jobs only check the schema, so a release's
+initialization jobs have to run on the **new** images before those images
+start. The jobs take their images from the pins in `deploy/.env.production`,
+so the order is: check out the release, pin it, pull, initialize, start.
+
 ```bash
+COMPOSE="docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+
+git fetch --tags && git checkout vX.Y.Z
 # bump the relevant version variable(s) in deploy/.env.production
 # (FUTURE_AGI_VERSION / FRONTEND_VERSION / FI_COLLECTOR_VERSION / AGENTCC_GATEWAY_VERSION /
-#  SERVING_VERSION / CODE_EXECUTOR_VERSION / SIMULATION_RUNNER_VERSION)
-docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml pull
-docker compose --env-file deploy/.env.production \
-  -f docker-compose.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
+#  SERVING_VERSION / CODE_EXECUTOR_VERSION / SIMULATION_RUNNER_VERSION);
+# AGENTCC_GATEWAY_VERSION first, then FUTURE_AGI_VERSION (see "2. Pin a release")
+$COMPOSE pull
+# run the release's initialization jobs: the commands of "Performing that
+# initialization" above that its release notes call for (every release with
+# database migrations needs step 1, and step 6 is a no-op unless
+# METRICS_ENABLED=1); `run --rm` starts nothing else
+$COMPOSE up -d --no-build --wait --wait-timeout 1200
 ```
+
+Do not run `up` (or `deploy/setup.sh`) between the pin and the initialization:
+it would start the new images on the old schema, and the check-only bootstrap
+job stops it.
 
 Only use a separately rehearsed, compatible predecessor for rollback; restore its
 exact image/configuration receipt after approval. Changing tags alone does not
 undo schema/mirror changes or establish a healthy recovery. Preserve old data,
 topics, volumes and obsolete workloads until their explicit retirement is approved.
+
+### Signed updates with bin/update
+
+**This is a manual upgrade flow, not automatic apply.** One-time
+[automatic-update setup](update/README.md#automatic-updates-standalone) supports
+only the qualified base Standalone layout. Production and Distributed upgrades
+remain operator-run; Helm uses its [own upgrade flow](helm/futureagi/README.md#upgrading).
+
+`./bin/update --production` does the same upgrade with a signed release, in
+two steps around your initialization jobs. `apply --stage` runs your backup
+hook, writes only the seven version pins in `deploy/.env.production`, pulls the
+images and verifies each against the release's signed digest, and restarts
+nothing. You then run the release's initialization jobs exactly as above; they
+use the staged, verified images. `apply` then starts the stack with the same
+`--env-file`, compose files and `up -d --no-build --wait` as above, with the
+file authoritative over shell exports. Check out the release tag first:
+bin/update refuses to start new images with another release's compose files.
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+./bin/update --production check
+./bin/update --production apply --stage
+# the release's initialization jobs, run with the Compose command apply --stage
+# prints (this install's env file and compose files), as above
+./bin/update --production apply
+```
+
+A plain `--production apply` with nothing staged is refused before the backup.
+`apply --stage` prints the Compose command to run the jobs with; use it rather
+than the `$COMPOSE` above when your env file is not `deploy/.env.production`.
+Run the jobs from a shell that does not export any key of the env file
+(Compose prefers your shell over the env file), and soon after `apply --stage`:
+its backup is the one to restore from, so take a fresh one first if the old
+release kept writing data in between.
+It never reverts migrations: `./bin/update --production rollback --yes` puts
+the previous pins back and verifies the previous digests (a staged update that
+was never started can be rolled back the same way), and a backup restore is
+the way back from a migration the old release cannot run on. A production
+install whose env file is not `deploy/.env.production` passes
+`--env-file PATH` to every one of these commands. See
+[`update/README.md`](update/README.md).
+
+**Retiring RabbitMQ and the catalog sequencer.** The stack no longer runs
+RabbitMQ: Redis carries live updates (the channel layer), and
+`RABBITMQ_USER`/`RABBITMQ_PASSWORD` are no longer read. Nor does it run the
+Kafka catalog sequencer that releases up to v1.41.1 ran (`fi-property-catalog-sequencer`,
+`property-catalog-supervisor`, `property-catalog-postgres-bootstrap`). `up`
+leaves their old containers running, because it never removes containers of
+services the files no longer define. Once the upgraded stack is healthy and
+their retirement is approved, remove them and, when you no longer need their
+data (a rollback to an older release does), their volumes, which nothing mounts any more
+(the prefix is your Compose project name):
+
+```bash
+docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --remove-orphans
+docker volume rm futureagi_rabbitmq-data
+# Only on installs that ran v1.41.1 or earlier:
+docker volume rm futureagi_property-catalog-sequencer-data
+```
 
 ## Resource sizing
 
@@ -451,11 +753,11 @@ topics, volumes and obsolete workloads until their explicit retirement is approv
 ## Pre-flight checklist
 
 - [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN` are 32+ random bytes
-- [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD`, `RABBITMQ_PASSWORD` set to non-default values
+- [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values; `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
 - [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
-- [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy
+- [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite and password-reset links; unset, they point at `localhost:3000`)
 - [ ] `VITE_HOST_API` matches the public backend URL (or `/api` if route-split at the proxy)
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
@@ -463,3 +765,6 @@ topics, volumes and obsolete workloads until their explicit retirement is approv
 - [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
 - [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run
 - [ ] Docker daemon and host OS get security patches on a known cadence
+- [ ] The rest of the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist) holds: `ENV_TYPE=production`, public URLs, locked-down origins, email or share-by-link invites
+- [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
+- [ ] Telemetry decided: left on, or `FUTURE_AGI_TELEMETRY_DISABLED=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))

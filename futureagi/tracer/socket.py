@@ -2,20 +2,36 @@ import json
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any, cast
 
 import numpy as np
+import structlog
 from channels.db import database_sync_to_async
 from dateutil.relativedelta import relativedelta
 from django.db import connection
 
 from sockets.consumer import DataConsumer
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.project import Project
 from tracer.utils.filters import FilterEngine
+from tracer.utils.workspace_scope import project_for_member
 
 # from tracer.models.observation_span import ObservationSpan
+
+logger = structlog.get_logger(__name__)
+
+
+def _as_uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 class GraphDataConsumer(DataConsumer):
     async def receive_json(self, content):
+        if not await self._guard.ensure_live(inbound=True):
+            return
         self.project_id = content.get("projectId")
         self.filters = content.get("filters", [])
         self.interval = content.get("interval", "hour")
@@ -31,7 +47,97 @@ class GraphDataConsumer(DataConsumer):
             await self.close()
             return
 
+        eval_ids = self._requested_eval_ids(content)
+        if _as_uuid(self.project_id) is None:
+            await self._refuse_frame("project")
+            return
+        if any(_as_uuid(eval_id) is None for eval_id in eval_ids):
+            await self._refuse_frame("evaluation")
+            return
+
+        if self.scope.get("auth_scope") is not None:
+            if not await self._authorize_saml_frame():
+                return
+
+        # Every session, SAML or not, reads only a project it may open.
+        if not await self._authorize_frame(eval_ids):
+            return
+
         await self.send_metrics_data()
+
+    def _requested_eval_ids(self, content):
+        requested = content.get("evalIds")
+        values = requested if isinstance(requested, list) else [self.eval_id]
+        return [value for value in values if value]
+
+    async def _authorize_frame(self, eval_ids):
+        project = await self._member_project(_as_uuid(self.project_id))
+        if project is None:
+            await self._refuse_frame("project")
+            return False
+        wanted = {_as_uuid(eval_id) for eval_id in eval_ids}
+        if wanted and not await self._project_evals(project.id, wanted):
+            await self._refuse_frame("evaluation")
+            return False
+        self.project_id = str(project.id)
+        if self.eval_id:
+            self.eval_id = str(_as_uuid(self.eval_id))
+        return True
+
+    @database_sync_to_async
+    def _member_project(self, project_id):
+        return project_for_member(self.user, self.organization_id, project_id)
+
+    @database_sync_to_async
+    def _project_evals(self, project_id, eval_ids):
+        found = CustomEvalConfig.no_workspace_objects.filter(
+            id__in=eval_ids, project_id=project_id, deleted=False
+        ).values_list("id", flat=True)
+        return set(found) == set(eval_ids)
+
+    async def _refuse_frame(self, requested_resource):
+        logger.warning(
+            "graph_frame_refused",
+            requested_resource=requested_resource,
+            transport="websocket",
+        )
+        await self.close(code=4003)
+
+    async def _authorize_saml_frame(self):
+        bound_org = self.scope["auth_scope"].org_id
+        project = await self._saml_project(self.project_id, bound_org)
+        if project is None:
+            await self._deny_saml_scope("project")
+            return False
+        if self.eval_id and not await self._saml_eval(self.eval_id, bound_org):
+            await self._deny_saml_scope("evaluation")
+            return False
+        self.project_id = str(project.id)
+        return True
+
+    @database_sync_to_async
+    def _saml_project(self, project_id, bound_org):
+        return (
+            Project.objects.filter(id=project_id, organization_id=bound_org)
+            .only("id")
+            .first()
+        )
+
+    @database_sync_to_async
+    def _saml_eval(self, eval_id, bound_org):
+        return CustomEvalConfig.objects.filter(
+            id=eval_id, project__organization_id=bound_org
+        ).exists()
+
+    async def _deny_saml_scope(self, requested_resource):
+        import structlog
+
+        structlog.get_logger("saml2_auth.security").warning(
+            "saml_scope_conflict",
+            requested_resource=requested_resource,
+            transport="websocket",
+        )
+        await self.close(code=4003)
 
     async def send_metrics_data(self):
         if self.graph == "trace":
@@ -315,8 +421,8 @@ class GraphDataConsumer(DataConsumer):
                 )
             ) AS metrics,
             tcec.name
-            {",t.id AS id_trace" if self.graph == 'trace' else ""}
-            {",os.id AS id_span" if self.graph == 'span' else ""}
+            {",t.id AS id_trace" if self.graph == "trace" else ""}
+            {",os.id AS id_span" if self.graph == "span" else ""}
         FROM tracer_observation_span os
         JOIN tracer_trace t ON os.trace_id = t.id
         LEFT JOIN eval_metrics em ON os.id = em.observation_span_id
@@ -325,31 +431,40 @@ class GraphDataConsumer(DataConsumer):
         WHERE os.project_id = %s
         """
 
-        query = FilterEngine.get_sql_filter_conditions_for_system_metrics(
-            self.filters, query
+        query, system_params = (
+            FilterEngine.get_sql_filter_conditions_for_system_metrics(
+                self.filters, query
+            )
         )
-        query, having = FilterEngine.get_sql_filter_conditions_for_eval_metrics(
-            self.filters, query
+        query, eval_params, having, having_params = (
+            FilterEngine.get_sql_filter_conditions_for_eval_metrics(self.filters, query)
         )
         query += f"""
-        GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == 'trace' else ''}{", id_span" if self.graph == 'span' else ""}{';' if not having else " "+having}"""
+        GROUP BY timestamp, config_id, tcec.name{", id_trace" if self.graph == "trace" else ""}{", id_span" if self.graph == "span" else ""}{";" if not having else " " + having}"""
 
+        # Parameters follow placeholder order in the SQL text: the five
+        # project ids, then WHERE filter values, then HAVING values.
         params = [self.project_id for _ in range(5)]
+        params += system_params + eval_params + having_params
         rows = await self.fetch_raw_data(query, params)
 
         if self.eval_id:
             # Use parameterized query to prevent SQL injection.
             # The eval_id comes from the WebSocket message and must not be
-            # interpolated directly into the SQL string.
+            # interpolated directly into the SQL string. The name is read
+            # only from this project, within the socket's organization.
             name_q = """SELECT tcec.name
                         FROM tracer_custom_eval_config tcec
-                        WHERE tcec.id = %s;"""
-            name = await self.fetch_raw_data(name_q, [self.eval_id])
-            evaluations = {
-                self.eval_id: {"name": "", "data": [{"name": name[0], "value": []}]}
-            }
-        else:
-            evaluations = {}
+                        JOIN tracer_project tp ON tp.id = tcec.project_id
+                        WHERE tcec.id = %s
+                        AND tcec.project_id = %s
+                        AND tp.organization_id = %s
+                        AND tcec.deleted = FALSE;"""
+            selected_name = await self.fetch_raw_data(
+                name_q, [self.eval_id, self.project_id, self.organization_id]
+            )
+
+        evaluations = {}
 
         primary_traffic = None
         if hasattr(self, "graph") and self.graph in ["trace", "span"]:
@@ -362,11 +477,8 @@ class GraphDataConsumer(DataConsumer):
                 timestamp, config_id, metrics, name = row
             config_id_str = str(config_id)
 
-            if self.eval_id:
-                if config_id_str != self.eval_id:
-                    continue
-                else:
-                    evaluations[config_id_str] = {"name": name, "data": []}
+            if self.eval_id and config_id_str != self.eval_id:
+                continue
 
             if config_id_str not in evaluations:
                 evaluations[config_id_str] = {"name": name, "data": []}
@@ -386,16 +498,40 @@ class GraphDataConsumer(DataConsumer):
 
                 evaluations[config_id_str]["data"][0]["value"].append(value_entry)
             else:
-                data_entries = []
+                data_entries = cast(
+                    list[dict[str, Any]], evaluations[config_id_str]["data"]
+                )
                 for choice_name, value in metric_score.items():
                     value_entry = {
                         "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%S"),
                         "value": value.get("score"),
                     }
 
-                    data_entries.append({"name": choice_name, "value": [value_entry]})
+                    choice_entry = next(
+                        (
+                            entry
+                            for entry in data_entries
+                            if entry["name"] == choice_name
+                        ),
+                        None,
+                    )
+                    if choice_entry is None:
+                        data_entries.append(
+                            {"name": choice_name, "value": [value_entry]}
+                        )
+                    else:
+                        choice_entry["value"].append(value_entry)
 
-                evaluations[config_id_str]["data"] = data_entries
+        if self.eval_id and self.eval_id not in evaluations:
+            evaluations[self.eval_id] = {
+                "name": "",
+                "data": [
+                    {
+                        "name": selected_name[0][0] if selected_name else "",
+                        "value": [],
+                    }
+                ],
+            }
 
         if self.property:
             for _config_id, eval_data in evaluations.items():
@@ -414,7 +550,7 @@ class GraphDataConsumer(DataConsumer):
                         "percentile empty": lambda ec=empty_count, tc=total_count: (
                             round((ec / tc * 100), 2) if tc > 0 else 0
                         ),
-                        "sum": lambda av=all_values: (sum(av) if av else 0),
+                        "sum": lambda av=all_values: sum(av) if av else 0,
                         "average": lambda av=all_values, tc=total_count: (
                             round(sum(av) / tc, 2) if av else 0
                         ),
@@ -477,8 +613,8 @@ class GraphDataConsumer(DataConsumer):
                                     JOIN tracer_trace ON tracer_eval_logger.trace_id = tracer_trace.id
                                     JOIN tracer_observation_span ON tracer_eval_logger.observation_span_id = tracer_observation_span.id
                                 """
-        condition = ""
-        params = []
+        condition = "WHERE tracer_trace.project_id = %s"
+        params = [self.project_id]
         trace_id = None
 
         created_at_condition = ""
@@ -493,7 +629,7 @@ class GraphDataConsumer(DataConsumer):
                         except ValueError:
                             continue
                         # Use parameterized query instead of string interpolation
-                        condition = "WHERE tracer_eval_logger.trace_id = %s"
+                        condition += " AND tracer_eval_logger.trace_id = %s"
                         params.append(trace_id)
                 elif filter.get("column_id") == "created_at":
                     filter_config = filter.get("filter_config", {})
@@ -562,7 +698,7 @@ class GraphDataConsumer(DataConsumer):
             raise ValueError("Invalid keys provided")
 
         query = f"""
-                SELECT {', '.join(selected_columns)}
+                SELECT {", ".join(selected_columns)}
                 FROM tracer_observation_span
                 WHERE project_id = %s
             """
@@ -572,8 +708,8 @@ class GraphDataConsumer(DataConsumer):
             AND parent_span_id IS NULL"""
 
         query += f"""
-            GROUP BY {column_map['timestamp']}
-            ORDER BY {column_map['timestamp']};
+            GROUP BY {column_map["timestamp"]}
+            ORDER BY {column_map["timestamp"]};
         """
         params = [filters.get("project_id")]
 
@@ -586,7 +722,9 @@ class GraphDataConsumer(DataConsumer):
                 keys[i]: (
                     row[i].strftime("%Y-%m-%dT%H:%M:%S")
                     if isinstance(row[i], datetime)
-                    else float(row[i]) if isinstance(row[i], Decimal) else row[i]
+                    else float(row[i])
+                    if isinstance(row[i], Decimal)
+                    else row[i]
                 )
                 for i in range(len(keys))
             }

@@ -4,12 +4,15 @@ from urllib.parse import urlencode
 
 import structlog
 from django.db import DatabaseError
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RequiresIndependentAuth
 from mcp_server.constants import TOOL_GROUPS
+from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
@@ -19,6 +22,7 @@ from mcp_server.oauth_utils import (
     generate_authorization_code,
     generate_oauth_token,
     generate_refresh_token,
+    is_allowed_redirect_uri,
     verify_client_secret,
 )
 from mcp_server.serializers.contracts import (
@@ -29,6 +33,15 @@ from mcp_server.serializers.contracts import (
     MCPOAuthTokenErrorResponseSerializer,
     MCPOAuthTokenRequestSerializer,
     MCPOAuthTokenResponseSerializer,
+)
+from mcp_server.throttles import (
+    MCPOAuthTokenClientThrottle,
+    MCPOAuthTokenIPThrottle,
+    MCPOAuthTokenLockoutThrottle,
+    MCPOAuthTokenThrottled,
+    clear_invalid_token_attempts,
+    log_token_warning,
+    record_invalid_token_attempt,
 )
 from tfc.utils.api_contracts import validated_request
 
@@ -58,6 +71,19 @@ def _get_active_oauth_client(client_id, protocol="management"):
     except DatabaseError:
         logger.exception("mcp_oauth_client_registry_unavailable", client_id=client_id)
         return None, _client_registry_unavailable_response(protocol=protocol)
+
+
+def _redirect_uri_is_usable(client, redirect_uri):
+    """The redirect URI is registered for the client and of an allowed form.
+
+    The form is checked here too, not only at registration, so a client row
+    stored with a URI that is no longer allowed cannot be redirected to."""
+    if redirect_uri not in client.redirect_uris:
+        return False
+    if not is_allowed_redirect_uri(redirect_uri):
+        logger.warning("mcp_oauth_redirect_uri_not_allowed", client_id=client.client_id)
+        return False
+    return True
 
 
 def _oauth_validation_error_response(errors):
@@ -125,7 +151,7 @@ class MCPOAuthAuthorizeView(APIView):
                 status=400,
             )
 
-        if redirect_uri not in client.redirect_uris:
+        if not _redirect_uri_is_usable(client, redirect_uri):
             return Response(
                 {"status": False, "error": "Invalid redirect_uri"},
                 status=400,
@@ -165,7 +191,7 @@ class MCPOAuthAuthorizeView(APIView):
 class MCPOAuthConsentView(APIView):
     """POST /mcp/oauth/consent/ — Process user consent decision."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
 
     @validated_request(
         request_serializer=MCPOAuthConsentRequestSerializer,
@@ -204,7 +230,7 @@ class MCPOAuthConsentView(APIView):
                 status=400,
             )
 
-        if redirect_uri not in client.redirect_uris:
+        if not _redirect_uri_is_usable(client, redirect_uri):
             return Response(
                 {"status": False, "error": "Invalid redirect_uri"},
                 status=400,
@@ -254,6 +280,86 @@ class MCPOAuthTokenView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [
+        MCPOAuthTokenLockoutThrottle,
+        MCPOAuthTokenIPThrottle,
+        MCPOAuthTokenClientThrottle,
+    ]
+
+    def throttled(self, request, wait):
+        retry_after = max(int(wait or 1), 1)
+        log_token_warning(
+            request,
+            "mcp_oauth_token_throttled",
+            retry_after_seconds=retry_after,
+        )
+        raise MCPOAuthTokenThrottled(retry_after)
+
+    def handle_exception(self, exc):
+        if isinstance(exc, RateLimitBackendUnavailableError):
+            retry_after = max(int(exc.retry_after or 1), 1)
+            log_token_warning(
+                self.request,
+                "mcp_oauth_token_rate_limiter_unavailable",
+                retry_after_seconds=retry_after,
+            )
+            return Response(
+                {
+                    "error": "slow_down",
+                    "error_description": "Token throttling temporarily unavailable",
+                },
+                status=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+        if isinstance(exc, MCPOAuthTokenThrottled):
+            retry_after = max(int(exc.wait or 1), 1)
+            return Response(
+                {str(k): str(v) for k, v in exc.detail.items()},
+                status=exc.status_code,
+                headers={"Retry-After": str(retry_after)},
+            )
+        return super().handle_exception(exc)
+
+    def _invalid_token_response(
+        self,
+        request,
+        *,
+        error,
+        status,
+        reason,
+        error_description=None,
+    ):
+        lockout_seconds = record_invalid_token_attempt(request)
+        log_token_warning(
+            request,
+            "mcp_oauth_token_invalid_attempt",
+            reason=reason,
+            lockout_seconds=lockout_seconds or None,
+        )
+        body = {"error": error}
+        if error_description:
+            body["error_description"] = error_description
+        return Response(body, status=status)
+
+    def _authenticate_client(self, request, client_id, client_secret):
+        client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
+        if error_response is not None:
+            return None, error_response
+        if client is None:
+            return None, self._invalid_token_response(
+                request,
+                error="invalid_client",
+                status=401,
+                reason="unknown_client",
+            )
+        if not verify_client_secret(client_secret, client.client_secret_hash):
+            return None, self._invalid_token_response(
+                request,
+                error="invalid_client",
+                status=401,
+                reason="invalid_client_secret",
+            )
+        return client, None
 
     @validated_request(
         request_serializer=MCPOAuthTokenRequestSerializer,
@@ -261,6 +367,16 @@ class MCPOAuthTokenView(APIView):
             200: MCPOAuthTokenResponseSerializer,
             400: MCPOAuthTokenErrorResponseSerializer,
             401: MCPOAuthTokenErrorResponseSerializer,
+            429: openapi.Response(
+                "Too many requests",
+                MCPOAuthTokenErrorResponseSerializer,
+                headers={
+                    "Retry-After": openapi.Schema(
+                        type=openapi.TYPE_INTEGER,
+                        description="Seconds before retrying the token request.",
+                    )
+                },
+            ),
         },
         validation_error_response=_oauth_validation_error_response,
     )
@@ -269,16 +385,16 @@ class MCPOAuthTokenView(APIView):
         grant_type = data.get("grant_type")
 
         if grant_type == "authorization_code":
-            return self._handle_authorization_code(data)
+            return self._handle_authorization_code(request, data)
         elif grant_type == "refresh_token":
-            return self._handle_refresh_token(data)
+            return self._handle_refresh_token(request, data)
         else:
             return Response(
                 {"error": "unsupported_grant_type"},
                 status=400,
             )
 
-    def _handle_authorization_code(self, data):
+    def _handle_authorization_code(self, request, data):
         code = data.get("code")
         client_id = data.get("client_id")
         client_secret = data.get("client_secret")
@@ -287,15 +403,11 @@ class MCPOAuthTokenView(APIView):
         if not all([code, client_id, client_secret]):
             return Response({"error": "invalid_request"}, status=400)
 
-        # Validate client
-        client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
+        client, error_response = self._authenticate_client(
+            request, client_id, client_secret
+        )
         if error_response is not None:
             return error_response
-        if client is None:
-            return Response({"error": "invalid_client"}, status=401)
-
-        if not verify_client_secret(client_secret, client.client_secret_hash):
-            return Response({"error": "invalid_client"}, status=401)
 
         # Validate authorization code
         try:
@@ -303,26 +415,54 @@ class MCPOAuthTokenView(APIView):
                 "user", "organization", "workspace"
             ).get(code=code, client=client, used=False)
         except MCPOAuthCode.DoesNotExist:
-            return Response({"error": "invalid_grant"}, status=400)
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="authorization_code_not_found",
+            )
 
         if auth_code.is_expired:
-            return Response(
-                {"error": "invalid_grant", "error_description": "Code expired"},
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
                 status=400,
+                reason="authorization_code_expired",
+                error_description="Code expired",
             )
 
         if redirect_uri and auth_code.redirect_uri != redirect_uri:
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="redirect_uri_mismatch",
+                error_description="Redirect URI mismatch",
+            )
+
+        # Atomically claim the code before minting tokens. Django compiles this to a
+        # single `UPDATE ... SET used=true WHERE pk=? AND used=false`, so exactly one
+        # of two concurrent exchanges can flip the flag; `.update()` returns the number
+        # of rows it changed. Without this compare-and-swap, two requests could both
+        # pass the `used=False` read above and each mint a valid token (code replay).
+        claimed = MCPOAuthCode.objects.filter(pk=auth_code.pk, used=False).update(
+            used=True
+        )
+        if not claimed:
+            # Lost the race — another exchange consumed this code first.
+            logger.warning(
+                "oauth_code_replay_rejected",
+                client_id=client_id,
+                user_id=str(auth_code.user.id),
+            )
             return Response(
                 {
                     "error": "invalid_grant",
-                    "error_description": "Redirect URI mismatch",
+                    "error_description": "Code already used",
                 },
                 status=400,
             )
-
-        # Mark code as used
-        auth_code.used = True
-        auth_code.save(update_fields=["used"])
+        clear_invalid_token_attempts(request)
 
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
@@ -383,7 +523,7 @@ class MCPOAuthTokenView(APIView):
             }
         )
 
-    def _handle_refresh_token(self, data):
+    def _handle_refresh_token(self, request, data):
         refresh_token = data.get("refresh_token")
         client_id = data.get("client_id")
         client_secret = data.get("client_secret")
@@ -391,23 +531,29 @@ class MCPOAuthTokenView(APIView):
         if not all([refresh_token, client_id, client_secret]):
             return Response({"error": "invalid_request"}, status=400)
 
-        # Validate client
-        client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
+        client, error_response = self._authenticate_client(
+            request, client_id, client_secret
+        )
         if error_response is not None:
             return error_response
-        if client is None:
-            return Response({"error": "invalid_client"}, status=401)
-
-        if not verify_client_secret(client_secret, client.client_secret_hash):
-            return Response({"error": "invalid_client"}, status=401)
 
         # Decrypt and validate refresh token
         payload = decrypt_oauth_token(refresh_token)
         if not payload or payload.get("type") != "mcp_refresh":
-            return Response({"error": "invalid_grant"}, status=400)
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="invalid_refresh_token",
+            )
 
         if payload.get("client_id") != client_id:
-            return Response({"error": "invalid_grant"}, status=400)
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_token_client_mismatch",
+            )
 
         user_id = payload["user_id"]
         org_id = payload["org_id"]
@@ -420,7 +566,14 @@ class MCPOAuthTokenView(APIView):
                 deleted=False,
             )
         except MCPConnection.DoesNotExist:
-            return Response({"error": "invalid_grant"}, status=400)
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_connection_not_found",
+            )
+
+        clear_invalid_token_attempts(request)
 
         # Get current scope from tool config
         try:

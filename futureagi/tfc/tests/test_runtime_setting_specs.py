@@ -21,6 +21,17 @@ from tfc.settings.runtime_setting_specs import (
 )
 
 
+def test_sampling_attribute_semantics_rollout_is_dark_by_default():
+    spec = RUNTIME_NUMERIC_SETTING_SPECS["EVAL_SAMPLING_ATTRIBUTE_SEMANTICS"]
+    assert (spec.default, spec.minimum, spec.maximum) == (1, 1, 1)
+    with pytest.raises(ValueError, match="EVAL_SAMPLING_ATTRIBUTE_SEMANTICS"):
+        values = load_numeric_settings(
+            RUNTIME_NUMERIC_SETTING_SPECS,
+            source={"EVAL_SAMPLING_ATTRIBUTE_SEMANTICS": "2"},
+        )
+        validate_runtime_numeric_settings(values)
+
+
 def test_all_runtime_numeric_defaults_are_valid():
     values = load_numeric_settings(RUNTIME_NUMERIC_SETTING_SPECS, source={})
 
@@ -48,6 +59,17 @@ def test_numeric_settings_accept_mapping_and_object_overrides():
     assert values["DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE"] == 25
     assert values["DASHBOARD_FILTER_VALUE_FINITE_MAX"] == 250
     assert values["DASHBOARD_FILTER_VALUE_LEGACY_MAX"] == 500
+
+
+def test_span_export_row_cap_has_a_bounded_integer_override():
+    name = "TRACER_SPAN_EXPORT_MAX_ROWS"
+    spec = INTERACTIVE_READ_SETTING_SPECS[name]
+    assert spec.parse(name) == 1_000
+    assert spec.parse(name, "3") == 3
+    assert spec.parse(name, "5000") == 5_000
+    for invalid in ("0", "5001"):
+        with pytest.raises(ValueError, match=name):
+            spec.parse(name, invalid)
 
 
 def test_population_worker_budget_is_separate_and_can_be_lowered():
@@ -159,6 +181,89 @@ def test_interactive_read_profile_accepts_a_thirty_second_filter_value_wall():
     validate_interactive_read_settings(values)
     assert values["DASHBOARD_FILTER_VALUE_WALL_MS"] == 30_000
     assert values["FILTER_VALUE_READ_TIMEOUT_MS"] == 30_000
+
+
+def test_sixty_second_read_profile_leaves_query_and_background_headroom():
+    walls = (
+        "INTERACTIVE_READ_DEFAULT_WALL_MS",
+        "INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS",
+        "SPAN_LIST_PAGE_WALL_MS",
+        "TRACE_LIST_PAGE_WALL_MS",
+        "SESSION_LIST_PAGE_WALL_MS",
+        "USER_LIST_PAGE_WALL_MS",
+        "DASHBOARD_FILTER_VALUE_WALL_MS",
+        "FILTER_VALUE_READ_TIMEOUT_MS",
+        "PROPERTY_CATALOG_QUERY_WALL_MS",
+    )
+    values = load_numeric_settings(
+        RUNTIME_NUMERIC_SETTING_SPECS,
+        source={
+            **dict.fromkeys(walls, "60000"),
+            "PROPERTY_CATALOG_READ_TRANSPORT_TIMEOUT_SECONDS": "60",
+            "FILTER_SELECTOR_QUERY_TIMEOUT_MS": "10000",
+            "FILTER_SELECTOR_MAX_OPT_IN_QUERY_TIMEOUT_MS": "20000",
+            "FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS": "30000",
+            "CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES": str(64 * 1024**3),
+            "DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES": str(64 * 1024**3),
+            "OBSERVABILITY_LIST_MAX_MEMORY_BYTES": str(64 * 1024**3),
+            "PROPERTY_CATALOG_READ_MAX_MEMORY_BYTES": str(12 * 1024**3),
+        },
+    )
+
+    validate_runtime_numeric_settings(values)
+    assert all(values[name] == 60_000 for name in walls)
+    assert values["PROPERTY_CATALOG_READ_TRANSPORT_TIMEOUT_SECONDS"] == 60
+    assert (
+        values["FILTER_SELECTOR_QUERY_TIMEOUT_MS"]
+        < values["FILTER_SELECTOR_MAX_OPT_IN_QUERY_TIMEOUT_MS"]
+        < values["FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS"]
+        < values["TRACE_LIST_PAGE_WALL_MS"]
+        < values["GRAPH_BACKGROUND_WALL_MS"]
+    )
+    for name in (
+        "CLICKHOUSE_APPLICATION_READ_MAX_MEMORY_BYTES",
+        "DASHBOARD_TRACE_READ_MAX_MEMORY_BYTES",
+        "OBSERVABILITY_LIST_MAX_MEMORY_BYTES",
+    ):
+        assert values[name] == 64 * 1024**3
+    assert values["PROPERTY_CATALOG_READ_MAX_MEMORY_BYTES"] == 12 * 1024**3
+
+
+@pytest.mark.parametrize(
+    "setting,value",
+    [
+        ("PROPERTY_CATALOG_QUERY_WALL_MS", "60001"),
+        ("PROPERTY_CATALOG_QUERY_WALL_MS", "0"),
+        ("PROPERTY_CATALOG_READ_TRANSPORT_TIMEOUT_SECONDS", "60.001"),
+        ("PROPERTY_CATALOG_READ_TRANSPORT_TIMEOUT_SECONDS", "0"),
+    ],
+)
+def test_catalog_read_timeouts_remain_bounded(setting, value):
+    with pytest.raises(ValueError, match=setting):
+        load_numeric_settings(
+            PROPERTY_CATALOG_RUNTIME_SETTING_SPECS, source={setting: value}
+        )
+
+
+@pytest.mark.parametrize("region", ["us2", "eu"])
+def test_gcp_frontend_workflows_allow_sixty_second_reads_and_background_poll(region):
+    root = Path(__file__).resolve().parents[3]
+    workflow = root / ".github/workflows" / f"frontend-deploy-{region}.yaml"
+    settings = dict(
+        line.strip().split("=", 1)
+        for line in workflow.read_text().splitlines()
+        if line.strip().startswith("VITE_") and "=" in line
+    )
+    for name in (
+        "VITE_INTERACTIVE_REQUEST_TIMEOUT_MS",
+        "VITE_ANALYTICS_REQUEST_TIMEOUT_MS",
+        "VITE_AGGREGATION_REQUEST_TIMEOUT_MS",
+        "VITE_FILTER_VALUE_REQUEST_TIMEOUT_MS",
+    ):
+        assert settings[name] == "60000"
+    assert (
+        int(settings["VITE_AGGREGATION_POLL_TIMEOUT_MS"]) == 60_000 + 180_000 + 10_000
+    )
 
 
 def test_large_tenant_reads_scan_widely_without_unbounding_memory_or_results():
@@ -330,6 +435,10 @@ def test_bulk_selection_query_budget_formula_is_shared_with_the_resolver():
         ),
         (
             "EXACT_GRAPH_TRACE_CLASSIFIER_MAX_THREADS",
+            "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
+        ),
+        (
+            "EXACT_GRAPH_SESSION_READ_MAX_THREADS",
             "CLICKHOUSE_APPLICATION_READ_MAX_THREADS",
         ),
         ("ANALYTICS_DEFAULT_LOOKBACK_DAYS", "EVAL_METRIC_MAX_WINDOW_DAYS"),

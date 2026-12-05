@@ -3,31 +3,37 @@ import difflib
 import json
 import time
 from collections import Counter
+from http import HTTPStatus
 from typing import Literal
 
 import litellm
-import nltk
 import requests
 import structlog
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.cache import cache
+from django.utils.functional import SimpleLazyObject
 from huggingface_hub.errors import HfHubHTTPError
 from litellm.llms.custom_llm import CustomLLM, ModelResponse
-from nltk.corpus import stopwords, wordnet
-from nltk.stem import WordNetLemmatizer
-
-logger = structlog.get_logger(__name__)
 
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
-
-# (available_models always available)
 from model_hub.models.ai_model import AIModel
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
+    api_key_kwargs,
+    bedrock_api_keys,
+    check_litellm_payload_credentials,
+    custom_model_credential_error,
+    service_account_info,
+    vertex_location,
+)
+from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
     HUGGINGFACE_API_TOKEN_1,
@@ -37,17 +43,33 @@ from tfc.utils.clickhouse import ClickHouseClientSingleton
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.types import ClickhouseDatatypes
 
+logger = structlog.get_logger(__name__)
+
+
 # The HuggingFace Hub now emits the `List` feature type (datasets 4.0) in dataset
 # metadata, which pinned datasets 3.6.0 can't parse: load_dataset() raises
 # "Feature type 'List' not found" and streaming ingestion loads zero rows. Alias it
 # to the 3.6.0 equivalent (LargeList); setdefault leaves a future upgrade untouched.
-try:
-    from datasets.features import features as _hf_features
+def _alias_hf_list_feature_type() -> None:
+    try:
+        from datasets.features import features as _hf_features
 
-    if hasattr(_hf_features, "_FEATURE_TYPES") and hasattr(_hf_features, "LargeList"):
-        _hf_features._FEATURE_TYPES.setdefault("List", _hf_features.LargeList)
-except Exception:  # defensive: datasets internals moved
-    logger.warning("hf List feature-type shim did not install", exc_info=True)
+        if hasattr(_hf_features, "_FEATURE_TYPES") and hasattr(
+            _hf_features, "LargeList"
+        ):
+            _hf_features._FEATURE_TYPES.setdefault("List", _hf_features.LargeList)
+    except ModuleNotFoundError as exc:
+        # The slim backend (and the standalone image) leave `datasets` out:
+        # nothing to patch. A module missing inside datasets stays loud.
+        if exc.name != "datasets":
+            logger.warning("hf List feature-type shim did not install", exc_info=True)
+        else:
+            logger.debug("hf List feature-type shim skipped: datasets is not installed")
+    except Exception:  # defensive: datasets internals moved
+        logger.warning("hf List feature-type shim did not install", exc_info=True)
+
+
+_alias_hf_list_feature_type()
 
 
 class MyCustomLLM(CustomLLM):
@@ -343,7 +365,22 @@ def get_evaluation_type(evaluation_type):
     return Metric.EvalMetricTypes.get_eval_metric_type(4)
 
 
+def _validated_completion(provider, **kwargs):
+    # Last check on what LiteLLM receives before the validation call, which
+    # always carries the credentials being saved.
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
+    return litellm.completion(**kwargs)
+
+
 def validate_model_working(model_name, api_key, provider):
+    # One spelling for every branch below, so "Vertex_AI" cannot skip the
+    # Vertex AI branch and fall through to the custom-endpoint check.
+    provider = str(provider or "").strip().lower()
+    # Refuse blank or missing credentials before LiteLLM can fill them in
+    # from the environment.
+    credential_error = custom_model_credential_error(provider, api_key)
+    if credential_error:
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -355,11 +392,40 @@ def validate_model_working(model_name, api_key, provider):
             # "temperature": 0.7,
             # "max_tokens": 1,
         }
+        if provider == "bedrock":
+            # A filled API key is the bearer token and wins over AWS keys, as
+            # at run time; a blank one is no key, and the AWS keys are used.
+            bedrock_keys = bedrock_api_keys(api_key)
+            if len(bedrock_keys) > 1:
+                return Exception(BEDROCK_API_KEYS_CONFLICT)
+            if bedrock_keys:
+                api_key = {
+                    "key": bedrock_keys[0],
+                    "aws_region_name": api_key.get("aws_region_name"),
+                }
+            else:
+                api_key = {
+                    name: value
+                    for name, value in api_key.items()
+                    if name not in ("key", "api_key")
+                }
         if "key" in api_key.keys():
-            response = litellm.completion(**payload, api_key=api_key["key"])
+            # The saved provider is pinned so the model name cannot pick a
+            # provider that ignores this key (such as SageMaker) and signs
+            # with the environment's credentials instead.
+            key_kwargs = {**payload, "api_key": api_key["key"]}
+            if provider == "openai":
+                key_kwargs["model"] = "openai/" + key_kwargs["model"]
+            else:
+                key_kwargs["custom_llm_provider"] = provider
+            if provider == "bedrock":
+                # A Bedrock API key is used with its own saved region.
+                key_kwargs["aws_region_name"] = api_key.get("aws_region_name")
+            response = _validated_completion(provider, **key_kwargs)
         else:
             if provider == "bedrock" or provider == "sagemaker":
-                response = litellm.completion(
+                response = _validated_completion(
+                    provider,
                     **payload,
                     custom_llm_provider=provider,
                     aws_access_key_id=api_key["aws_access_key_id"],
@@ -373,48 +439,64 @@ def validate_model_working(model_name, api_key, provider):
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider="azure_ai",
                         api_base=normalized["api_base"],
                         api_key=normalized["api_key"],
                     )
                 else:
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider=provider,
                         api_base=normalized["api_base"],
                         api_version=normalized["api_version"],
                         api_key=normalized["api_key"],
                     )
-            elif provider == "vertex_ai":
-                vertex_config = api_key["config_json"]
-                vertex_location = vertex_config.get("location")
-                creds = {k: v for k, v in vertex_config.items() if k != "location"}
+            elif provider.startswith("vertex_ai"):
+                # Only the service account fields are sent, never the rest of
+                # the submitted config.
                 completion_kwargs = {
                     **payload,
                     "custom_llm_provider": provider,
-                    "vertex_credentials": json.dumps(creds),
+                    "vertex_credentials": json.dumps(service_account_info(api_key)),
                 }
-                if vertex_location:
-                    completion_kwargs["vertex_location"] = vertex_location
-                response = litellm.completion(**completion_kwargs)
+                location = vertex_location(api_key)
+                if location:
+                    completion_kwargs["vertex_location"] = location
+                response = _validated_completion(provider, **completion_kwargs)
             elif provider == "openai":
                 payload["model"] = "openai/" + payload["model"]
-                payload.update(api_key)
-                response = litellm.completion(**payload)
+                payload.update(api_key_kwargs(api_key))
+                response = _validated_completion(provider, **payload)
             else:
                 try:
-                    url = api_key["config_json"].pop("api_base")
+                    config = api_key["config_json"]
+                    url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
                         raise Exception("Please provide the API Base.")
-                    headers = api_key["config_json"].pop("headers")
-                    response = requests.post(
-                        url,
-                        headers=headers,
-                        json=payload,
-                        timeout=30,  # 30 seconds timeout
+                    response = post_custom_endpoint(
+                        url=url,
+                        headers=config.get("headers", {}),
+                        payload=payload,
                     )
+                    # The model's own calls POST to this URL as given too, so
+                    # a bare base such as .../v1 is wrong, not just this check.
+                    # OpenAI-compatible servers also 404 an unknown model.
+                    # Never repeat response.text: it could be an internal page.
+                    if response.status_code in (404, 405):
+                        reason = HTTPStatus(response.status_code).phrase
+                        # Credentials can be embedded in the URL path as well
+                        # as its query, so never repeat the configured URL.
+                        raise Exception(
+                            f"Custom model endpoint answered {response.status_code} "
+                            f"{reason}. API Base URL must be the full "
+                            "chat-completions URL, such as "
+                            "https://your-host/v1/chat/completions, and the "
+                            f"server must serve model '{model_name}'."
+                        )
                     response.raise_for_status()
                     return response.text
                 except Exception as e:
@@ -445,12 +527,10 @@ async def send_message_to_channel_async(organization_id, message):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"org_{organization_id}"
+    channel_name, event = relay_delivery(organization_id, message)
     channel_layer = get_channel_layer()
     try:
-        await channel_layer.group_send(
-            channel_name, {"type": "send_data", "data": message}
-        )
+        await channel_layer.group_send(channel_name, event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -458,16 +538,20 @@ async def send_message_to_channel_async(organization_id, message):
         # raise e
 
 
-async def send_message_to_uuid_async(uuid, message):
+async def send_message_to_uuid_async(uuid, message, organization_id=None):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name = f"uuid_{uuid}"
+    if uuid is None:
+        return
+    if organization_id is None:
+        # The legacy unscoped producer does not participate in the v2 protocol.
+        channel_name, event = f"uuid_{uuid}", {"type": "send_data", "data": message}
+    else:
+        channel_name, event = relay_delivery(organization_id, message, uuid)
     channel_layer = get_channel_layer()
     try:
-        await channel_layer.group_send(
-            channel_name, {"type": "send_data", "data": message}
-        )
+        await channel_layer.group_send(channel_name, event)
     except Exception as e:
         logger.exception(
             f"websocket: Error sending message to channel {channel_name}: {str(e)}"
@@ -475,24 +559,13 @@ async def send_message_to_uuid_async(uuid, message):
         # raise e
 
 
-async def broadcast_to_uuid_async(uuid, data):
+async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     if not isinstance(data, dict):
         logger.exception(f"Message is not a dictionary: {data}")
         return
-    channel_layer = get_channel_layer()
-    try:
-        await channel_layer.group_send(
-            f"uuid_{uuid}",
-            {
-                "type": "send_data",
-                "data": {"type": "message_type", "data": data, "uuid": uuid},
-            },
-        )
-    except Exception as e:
-        logger.exception(
-            f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-        )
-        # raise e
+    await send_message_to_uuid_async(
+        uuid, {"type": "message_type", "data": data, "uuid": uuid}, organization_id
+    )
 
 
 def send_message_to_channel(organization_id, message):
@@ -510,27 +583,10 @@ def send_message_to_channel(organization_id, message):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"org_{organization_id}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                await channel_layer.group_send(
-                    channel_name, {"type": "send_data", "data": message}
-                )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_channel_async(organization_id, message)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -580,13 +636,13 @@ def get_diff(base_text, modified_text):
     return result
 
 
-def send_message_to_uuid(uuid, message):
+def send_message_to_uuid(uuid, message, organization_id=None):
     """
     Synchronous wrapper for sending messages to a specific UUID channel
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(send_message_to_uuid_async)(uuid, message)
+        async_to_sync(send_message_to_uuid_async)(uuid, message, organization_id)
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -595,39 +651,22 @@ def send_message_to_uuid(uuid, message):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(message, dict):
-                logger.exception(f"Message is not a dictionary: {message}")
-                return
-            channel_name = f"uuid_{uuid}"
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                await channel_layer.group_send(
-                    channel_name, {"type": "send_data", "data": message}
-                )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel {channel_name}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                send_message_to_uuid_async(uuid, message, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()
 
 
-def broadcast_to_uuid(uuid, data):
+def broadcast_to_uuid(uuid, data, organization_id=None):
     """
     Synchronous wrapper for broadcasting messages to a specific UUID channel
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(broadcast_to_uuid_async)(uuid, data)
+        async_to_sync(broadcast_to_uuid_async)(uuid, data, organization_id)
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -636,30 +675,10 @@ def broadcast_to_uuid(uuid, data):
         # Create a new event loop
         new_loop = asyncio.new_event_loop()
 
-        # Create a fresh channel layer within this new loop context
-        async def run_with_new_channel_layer():
-            if not isinstance(data, dict):
-                logger.exception(f"Message is not a dictionary: {data}")
-                return
-            # Get a fresh channel layer in this loop's context
-            channel_layer = get_channel_layer()
-            try:
-                await channel_layer.group_send(
-                    f"uuid_{uuid}",
-                    {
-                        "type": "send_data",
-                        "data": {"type": "message_type", "data": data, "uuid": uuid},
-                    },
-                )
-            except Exception as e:
-                logger.exception(
-                    f"websocket: Error sending message to channel uuid {uuid}: {str(e)}"
-                )
-                # raise e
-
         try:
-            # Run the coroutine in the new loop
-            new_loop.run_until_complete(run_with_new_channel_layer())
+            new_loop.run_until_complete(
+                broadcast_to_uuid_async(uuid, data, organization_id)
+            )
         finally:
             # Clean up
             new_loop.close()
@@ -926,23 +945,25 @@ def track_running_eval_count(
 
 class AnnotationCorpusBuilder:
     def __init__(self):
-        # Download necessary resources once
-        # Catch FileExistsError in case NLTK data directory already exists
-        try:
-            nltk.download("punkt", quiet=True)
-            nltk.download("averaged_perceptron_tagger", quiet=True)
-            nltk.download("wordnet", quiet=True)
-            nltk.download("omw-1.4", quiet=True)
-            nltk.download("stopwords", quiet=True)
-        except FileExistsError:
-            # Directory already exists, downloads can proceed
-            pass
+        # nltk is imported lazily: it drags scipy + scikit-learn in.
+        from nltk.corpus import stopwords
+        from nltk.stem import WordNetLemmatizer
 
+        from tfc.utils.nltk_data import ensure_nltk_data
+
+        # The images bake these into NLTK_DATA (bin/install_nltk_data.py) and
+        # turn run-time downloads off; a dev/CI checkout downloads them here,
+        # on first use, instead of on every process start.
+        ensure_nltk_data(
+            "stopwords", "wordnet", "punkt_tab", "averaged_perceptron_tagger_eng"
+        )
         self.lemmatizer = WordNetLemmatizer()
         self.stop_words = set(stopwords.words("english"))
 
     def get_wordnet_pos(self, tag):
         """Map POS tag to WordNet POS tag for lemmatization."""
+        from nltk.corpus import wordnet  # lazy
+
         if tag.startswith("J"):
             return wordnet.ADJ
         elif tag.startswith("V"):
@@ -955,6 +976,8 @@ class AnnotationCorpusBuilder:
             return wordnet.NOUN  # default to noun
 
     def build_annotation_corpus(self, sentences):
+        import nltk  # lazy: keep heavy import off the startup path
+
         lemmatized_words = []
         sentence_words = []
 
@@ -986,7 +1009,10 @@ class AnnotationCorpusBuilder:
         return vocab, top_20, min_sen_len, max_sen_len, avg_len
 
 
-corpus_builder = AnnotationCorpusBuilder()
+# Lazy: constructing AnnotationCorpusBuilder imports nltk (which drags in
+# scipy + scikit-learn, ~80 MB RSS) and loads its corpora. Only the
+# annotation-summary views use it.
+corpus_builder = SimpleLazyObject(AnnotationCorpusBuilder)
 
 
 def get_model_mode(model_name: str) -> str:

@@ -127,7 +127,8 @@ def test_standalone_main_branch_keeps_full_hour_replay_and_candidate_contract(fu
         else {"candidate_trace_ids_param": "trace_ids"}
     )
     sql, params, _ = _source(**scope)
-    assert sql.count("SELECT * FROM spans FINAL") == 2
+    # ``*`` omits MATERIALIZED columns: the snapshot names trace_name.
+    assert sql.count("SELECT *, trace_name FROM spans FINAL") == 2
     snapshot = _cte(sql, "candidate_user_spans")
     physical, fenced = snapshot.split(") AS physical", 1)
     physical = physical.split("FROM spans FINAL PREWHERE", 1)[1]
@@ -386,8 +387,17 @@ def test_trace_membership_fences_mutable_candidate_fields_after_final():
         "ARRAY JOIN [tuple(physical.start_time, physical.is_deleted, physical.end_user_id, physical.trace_session_id)] AS latest_membership"
         in fenced
     )
-    assert "candidate_member.start_time >= %(snapshot_start_date)s" in fenced
-    assert "candidate_member.start_time < %(snapshot_end_date)s" in fenced
+    # START/END are fractional, so the fence binds exact epoch microseconds.
+    assert (
+        "candidate_member.start_time >= "
+        "fromUnixTimestamp64Micro(%(snapshot_start_date_exact_us)s, 'UTC')" in fenced
+    )
+    assert (
+        "candidate_member.start_time < "
+        "fromUnixTimestamp64Micro(%(snapshot_end_date_exact_us)s, 'UTC')" in fenced
+    )
     assert "candidate_member.is_deleted = 0" in fenced
     assert "isNotNull(candidate_member.end_user_id)" in fenced
     assert params["snapshot_start_date"] == START and params["snapshot_end_date"] == END
+    assert params["snapshot_start_date_exact_us"] == graph._unix_microseconds(START)
+    assert params["snapshot_end_date_exact_us"] == graph._unix_microseconds(END)

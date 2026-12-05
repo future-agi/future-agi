@@ -960,8 +960,8 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
       expect(body.result.response.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.filter(f => f.sessionId === chosen).map(f => f.seeded.traceId).sort());
       const drawer = page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByRole('tablist', { name: 'session drawer tabs' }) });
       const firstTrace = body.result.response[0].trace_id;
-      await drawer.getByRole('button', { name: 'View Trace', exact: true }).first().click();
-      await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).first()).toBeVisible({ timeout: UI_READY });
+      await drawer.getByRole('button', { name: 'Open trace', exact: true }).first().click();
+      await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
       // Return through the actual user detail and choose its Traces tab.
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
       // FixedTab's inactive tooltip sets aria-label="Press 2"; match its exact visible Trace label within MAIN.
@@ -973,9 +973,11 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
       expect((JSON.parse(String(traceQuery.filters)) as Leaf[]).find(f => f.column_id === 'user_id')!.filter_config.filter_value).toBe(shared);
       await expect.poll(() => page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]').allTextContents(), { timeout: UI_READY })
         .toEqual([...userFacts].sort((a, b) => b.startMs - a.startMs).map(f => f.rootName));
+      // The user page lists every project's copy of a trace id, so TraceGrid keys its rows by
+      // [project_id, trace_id] (traceGridRowId.js); AG Grid writes that id HTML-escaped.
       await expect.poll(() => page.locator('.clean-data-table:visible .ag-row [col-id="trace_name"]').evaluateAll(cells =>
-        cells.map(c => c.closest('.ag-row')!.getAttribute('row-id')).sort()), { timeout: UI_READY })
-        .toEqual(userFacts.map(f => f.seeded.traceId).sort());
+        cells.map(c => c.closest('.ag-row')!.getAttribute('row-id')!.split('&quot;').join('"')).sort()), { timeout: UI_READY })
+        .toEqual(userFacts.map(f => JSON.stringify([f.project.id, f.seeded.traceId])).sort());
       await attach(`detail-${uiActor.workspaceId}`, { sessionIds, expectedTraceIds: userFacts.map(f => f.seeded.traceId), query, traceQuery, body });
     };
     await gate('check 4 / UI stage 5: label-based sibling-project session and trace union', async () => {
@@ -1028,7 +1030,9 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         expect(await probe.pg("SELECT config->>'currentWorkspaceId' AS current_workspace FROM accounts_user WHERE id=$1", [scopes.member.userId]))
           .toEqual([{ current_workspace: a2.workspaceId }]);
         uiActor = memberA2;
-        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('workspaceId')), { timeout: UI_READY }).toBe(a2.workspaceId);
+        // WorkspaceContext hard-navigates after switching; keep the wait alive across document replacement.
+        await page.waitForFunction(workspaceId => sessionStorage.getItem('workspaceId') === workspaceId,
+          a2.workspaceId, { timeout: UI_READY });
         await openUsers(); await detail([p3]);
         await page.reload({ waitUntil: 'domcontentloaded' });
         await openUsers();

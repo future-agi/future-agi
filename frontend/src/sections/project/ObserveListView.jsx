@@ -1,7 +1,9 @@
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
+  useEffect,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -13,12 +15,17 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import PropTypes from "prop-types";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import EmptyState from "src/components/empty-state";
+import { quickstartTracing } from "src/components/empty-state/quickstarts";
 import VolumeBarChart from "./VolumeBarChart";
 import TagEditor from "./TagEditor";
 import { buildProjectListApiFilters } from "./common";
 import { toValidDate } from "src/utils/format-time";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { readObserveProjectPage } from "src/api/project/observe-project-list";
+import {
+  OBSERVE_PROJECTS_DEFAULT_VIEW,
+  observeProjectsPageQuery,
+} from "src/api/project/observe-project-list";
 
 // ── Helpers ──
 
@@ -40,6 +47,24 @@ function getHealthColor(lastActive, theme) {
   return theme.palette.text.disabled;
 }
 
+function isCurrentUtcHour(value, now = new Date()) {
+  const parsed = toValidDate(value);
+  return (
+    parsed !== null &&
+    parsed.getUTCFullYear() === now.getUTCFullYear() &&
+    parsed.getUTCMonth() === now.getUTCMonth() &&
+    parsed.getUTCDate() === now.getUTCDate() &&
+    parsed.getUTCHours() === now.getUTCHours()
+  );
+}
+
+function formatLastActive(value, { hourly = false } = {}) {
+  const parsed = toValidDate(value);
+  if (!parsed) return null;
+  if (hourly && isCurrentUtcHour(parsed)) return "Within the last hour";
+  return formatDistanceToNow(parsed, { addSuffix: true });
+}
+
 // ── API ──
 
 // ── Component ──
@@ -51,14 +76,18 @@ const ObserveListView = forwardRef(
       onSelectionChanged,
       setSelectedRowsData,
       filters = null,
+      onFirstRunChange,
+      countPending = false,
     },
     ref,
   ) => {
     const navigate = useNavigate();
     const theme = useTheme();
 
-    const [page, setPage] = useState(0);
-    const [pageSize, setPageSize] = useState(25);
+    const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
+    const [pageSize, setPageSize] = useState(
+      OBSERVE_PROJECTS_DEFAULT_VIEW.pageSize,
+    );
     const [sorting, setSorting] = useState([{ id: "last_active", desc: true }]);
     const [rowSelection, setRowSelection] = useState({});
 
@@ -85,32 +114,17 @@ const ObserveListView = forwardRef(
       error,
       refetch,
     } = useQuery({
-      queryKey: [
-        "observe-projects",
-        {
-          search: debouncedSearch,
-          page,
-          pageSize,
-          sortBy,
-          sortOrder,
-          apiFilters,
-        },
-      ],
-      queryFn: ({ signal }) =>
-        readObserveProjectPage({
-          signal,
-          params: {
-            name: debouncedSearch || null,
-            page_number: page,
-            page_size: pageSize,
-            sort_by: sortBy,
-            sort_direction: sortOrder,
-            ...(apiFilters && { filters: apiFilters }),
-          },
-        }),
-      retry: false,
+      // Same builder as the page wrapper's count, so the first view is one
+      // request shared by both.
+      ...observeProjectsPageQuery({
+        search: debouncedSearch,
+        page,
+        pageSize,
+        sortBy,
+        sortOrder,
+        apiFilters,
+      }),
       placeholderData: keepPreviousData,
-      staleTime: 30_000,
     });
 
     const items = apiData?.rows || [];
@@ -142,7 +156,7 @@ const ObserveListView = forwardRef(
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontWeight: 500, fontSize: 13 }}
+              sx={{ fontWeight: 500, fontSize: 12 }}
             >
               {getValue()}
             </Typography>
@@ -162,7 +176,7 @@ const ObserveListView = forwardRef(
               return (
                 <Typography
                   variant="body2"
-                  sx={{ fontSize: 13, color: "text.disabled" }}
+                  sx={{ fontSize: 12, color: "text.disabled" }}
                 >
                   —
                 </Typography>
@@ -173,12 +187,8 @@ const ObserveListView = forwardRef(
                 label={count}
                 size="small"
                 sx={{
-                  height: 20,
-                  fontSize: 11,
-                  fontWeight: 600,
                   bgcolor: (t) => alpha(t.palette.error.main, 0.1),
                   color: "error.main",
-                  "& .MuiChip-label": { px: 0.75 },
                 }}
               />
             );
@@ -210,7 +220,20 @@ const ObserveListView = forwardRef(
           header: "Tags",
           size: 150,
           enableSorting: false,
-          cell: ({ row }) => <TagEditor projectId={row.original.id} />,
+          // The list row already carries the project's tags; passing them
+          // stops each row from reading /tracer/project/:id/ on its own.
+          // A failed list refresh keeps the last rows, so their tags may be
+          // out of date: the cell says so and pauses edits.
+          cell: ({ row }) => (
+            <TagEditor
+              projectId={row.original.id}
+              projectName={row.original.name}
+              tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+              variant="list"
+              listRefreshFailed={isError}
+              onRetryList={() => refetch()}
+            />
+          ),
         },
         {
           // id matches the data field so getValue() resolves; fall back to
@@ -229,8 +252,9 @@ const ObserveListView = forwardRef(
               );
             }
             // Validity-aware fallback: an unparseable last_active must not win over a valid updated_at.
+            const activityDate = toValidDate(getValue());
             const parsed =
-              toValidDate(getValue()) ?? toValidDate(row.original?.updated_at);
+              activityDate ?? toValidDate(row.original?.updated_at);
             const color = getHealthColor(parsed, theme);
             if (!parsed) return null;
             return (
@@ -244,16 +268,48 @@ const ObserveListView = forwardRef(
                     flexShrink: 0,
                   }}
                 />
-                <Typography variant="body2" noWrap sx={{ fontSize: 13 }}>
-                  {formatDistanceToNow(parsed, { addSuffix: true })}
+                <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+                  {formatLastActive(parsed, {
+                    hourly:
+                      activityDate !== null &&
+                      row.original.activity_query_exact === false,
+                  })}
                 </Typography>
               </Box>
             );
           },
         },
       ],
-      [theme],
+      [theme, isError, refetch],
     );
+
+    /* Nothing traced yet — not a search or filter that matched nothing. */
+    // While the parent's project count is still loading, an empty list stays
+    // in its loading state: the count decides between this and Get started,
+    // so showing "No traces yet" first would flash two empty screens.
+    const holdEmpty = countPending && total === 0;
+    const isFirstRun =
+      !isLoading &&
+      !holdEmpty &&
+      !isError &&
+      total === 0 &&
+      !debouncedSearch &&
+      !(filters?.length > 0);
+    useEffect(() => {
+      onFirstRunChange?.(isFirstRun);
+    }, [isFirstRun, onFirstRunChange]);
+
+    if (isFirstRun) {
+      return (
+        <EmptyState
+          icon="solar:routing-2-linear"
+          title="No traces yet"
+          description="Instrument your app once and every LLM call, tool call and agent step shows up here as a trace, grouped by project."
+          docsHref="https://docs.futureagi.com/docs/observe"
+          quickstart={quickstartTracing("my-project")}
+        />
+      );
+    }
 
     return (
       <Box
@@ -281,7 +337,7 @@ const ObserveListView = forwardRef(
         <DataTable
           columns={columns}
           data={items}
-          isLoading={isLoading}
+          isLoading={isLoading || holdEmpty}
           rowCount={total}
           sorting={sorting}
           onSortingChange={setSorting}
@@ -292,7 +348,7 @@ const ObserveListView = forwardRef(
           }
           getRowId={(row) => row.id}
           enableSelection
-          rowHeight={44}
+          rowHeight={ROW_HEIGHT.default}
           emptyMessage={isError ? "" : EMPTY_MESSAGE}
         />
         <DataTablePagination
@@ -314,6 +370,8 @@ ObserveListView.displayName = "ObserveListView";
 
 ObserveListView.propTypes = {
   searchQuery: PropTypes.string,
+  onFirstRunChange: PropTypes.func,
+  countPending: PropTypes.bool,
   onSelectionChanged: PropTypes.func,
   setSelectedRowsData: PropTypes.func,
   filters: PropTypes.array,

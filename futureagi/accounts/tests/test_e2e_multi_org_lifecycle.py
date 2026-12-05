@@ -385,7 +385,6 @@ class TestOrgSwitching:
 
 @pytest.mark.django_db
 class TestCrossOrgIsolation:
-
     @pytest.fixture
     def two_orgs(self, user, organization, workspace):
         """User is Owner in org A, Viewer in org B."""
@@ -1171,7 +1170,8 @@ class TestLifecycleBulkInvite:
         assert "ext1@futureagi.com" in result["invited"]
         assert "newbie1@example.com" in result["invited"]
 
-        # Bulk invite without existing members should succeed
+        # ext1 has not accepted the first invite yet, so a second bulk invite
+        # sends it again instead of reporting ext1 as a member.
         resp = auth_client.post(
             "/accounts/organization/invite/",
             {
@@ -1188,11 +1188,15 @@ class TestLifecycleBulkInvite:
         assert resp.status_code == status.HTTP_200_OK
         result = resp.json().get("result", resp.json())
         assert set(result.get("invited", [])) == {
+            "ext1@futureagi.com",
             "ext2@futureagi.com",
             "newbie1@example.com",
             "newbie2@example.com",
         }
-        assert result.get("already_members") == ["ext1@futureagi.com"]
+        assert result.get("already_members") is None
+        assert not OrganizationMembership.all_objects.get(
+            user=ext1, organization=organization, deleted=False
+        ).is_active
 
 
 @pytest.mark.django_db

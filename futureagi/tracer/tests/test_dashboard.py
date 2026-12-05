@@ -29,6 +29,7 @@ from django.core import signing
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_dataset import Dataset
+from tfc.utils.error_codes import get_error_message
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
@@ -47,6 +48,7 @@ from tracer.services.clickhouse.attribute_cursor_state import (
 )
 from tracer.services.clickhouse.attribute_reads import (
     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS,
+    ATTRIBUTE_READ_METADATA_TIMEOUT_MS,
     AttributeReadMetadata,
     AttributeValueCursorPageRead,
     AttributeValueRead,
@@ -1883,31 +1885,46 @@ class TestMetricsEndpoint:
             deadline=deadline,
         )
 
-    def test_dataset_native_values_use_remaining_wall_and_result_ceiling(self):
+    @pytest.mark.django_db
+    def test_dataset_native_values_use_remaining_wall_and_result_ceiling(
+        self, organization, workspace
+    ):
+        from tracer.services import dataset_filter_values
         from tracer.views.dashboard import (
             _FINITE_NATIVE_FILTER_VALUE_MAX_RESULT_BYTES,
             DashboardViewSet,
         )
 
-        analytics = MagicMock()
-        analytics.execute_ch_query.return_value = SimpleNamespace(
-            data=[{"val": "dataset-a"}]
+        Dataset.objects.create(
+            name="dataset-a", organization=organization, workspace=workspace
         )
         deadline = MagicMock()
         deadline.remaining_ms.return_value = 321
         request = SimpleNamespace(
             user=SimpleNamespace(pk="user-1"),
             organization=SimpleNamespace(pk="org-1"),
-            workspace=SimpleNamespace(pk="workspace-1", id="workspace-1"),
+            workspace=workspace,
             auth=None,
         )
+        run_statements = dataset_filter_values._read
+        statements = []
 
-        with (
-            patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
-            patch(
-                "tracer.views.dashboard.AnalyticsQueryService",
-                return_value=analytics,
-            ),
+        def observed_statements(deadline, wall_ms, read):
+            def observed_read(fetch):
+                def observed_fetch(sql, params):
+                    rows = fetch(sql, params)
+                    (setting,) = fetch(
+                        "SELECT current_setting('statement_timeout') AS timeout", {}
+                    )
+                    statements.append((setting["timeout"], params))
+                    return rows
+
+                return read(observed_fetch)
+
+            return run_statements(deadline, wall_ms, observed_read)
+
+        with patch.object(
+            dataset_filter_values, "_read", side_effect=observed_statements
         ):
             response = DashboardViewSet()._filter_values_dataset(
                 request,
@@ -1918,40 +1935,58 @@ class TestMetricsEndpoint:
             )
 
         assert response.status_code == 200
-        execute_kwargs = analytics.execute_ch_query.call_args.kwargs
-        assert execute_kwargs["timeout_ms"] == 321
-        assert execute_kwargs["settings"] == {
-            "max_result_rows": 5_001,
-            "max_result_bytes": _FINITE_NATIVE_FILTER_VALUE_MAX_RESULT_BYTES,
-            "result_overflow_mode": "throw",
-        }
+        assert response.data["result"]["values"] == [
+            {"value": "dataset-a", "label": "dataset-a"}
+        ]
+        [(timeout, params)] = statements
+        assert timeout == "321ms"
+        assert params["result_limit"] == 5_001
+        assert (
+            params["max_result_bytes"] == _FINITE_NATIVE_FILTER_VALUE_MAX_RESULT_BYTES
+        )
+        assert params["workspace_id"] == workspace.id
+        assert params["organization_id"] == organization.id
 
     def test_dataset_native_values_do_not_relabel_programming_errors_as_retryable(self):
+        from django.db import OperationalError, ProgrammingError
+
+        from tracer.services import dataset_filter_values
+        from tracer.services.postgres_read_policy import ApplicationPostgresReadError
         from tracer.views.dashboard import DashboardViewSet
 
-        analytics = MagicMock()
-        analytics.execute_ch_query.side_effect = RuntimeError("broken query builder")
         deadline = MagicMock()
         deadline.remaining_ms.return_value = 321
-        request = SimpleNamespace(workspace=SimpleNamespace(id="workspace-1"))
+        request = SimpleNamespace(
+            workspace=SimpleNamespace(id="workspace-1", organization_id="org-1")
+        )
 
-        with (
-            patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
-            patch(
-                "tracer.views.dashboard.AnalyticsQueryService",
-                return_value=analytics,
-            ),
+        def read_values(error):
+            with patch.object(dataset_filter_values, "_read", side_effect=error):
+                return DashboardViewSet()._filter_values_dataset(
+                    request,
+                    "dataset",
+                    "system_metric",
+                    query_params={"page_size": 10, "search": ""},
+                    deadline=deadline,
+                )
+
+        for defect in (
+            RuntimeError("broken query builder"),
+            ProgrammingError('relation "model_hub_dataset" does not exist'),
         ):
-            response = DashboardViewSet()._filter_values_dataset(
-                request,
-                "dataset",
-                "system_metric",
-                query_params={"page_size": 10, "search": ""},
-                deadline=deadline,
-            )
-
-        assert response.status_code == 500
-        assert response.data["code"] == "server_error"
+            response = read_values(defect)
+            assert response.status_code == 500
+            assert response.data["code"] == "server_error"
+        # A PostgreSQL statement_timeout surfaces as an OperationalError, and a
+        # connection lost under the read policy's own SET statements as an
+        # ApplicationPostgresReadError.
+        for unavailable in (
+            OperationalError("canceling statement"),
+            ApplicationPostgresReadError("read control unavailable"),
+        ):
+            response = read_values(unavailable)
+            assert response.status_code == 503
+            assert response.data["code"] == "service_unavailable"
 
     def test_native_value_vocabularies_use_signed_fixed_size_pages(self):
         from tracer.views.dashboard import DashboardViewSet
@@ -2055,6 +2090,9 @@ class TestMetricsEndpoint:
 
         assert response.status_code == 422
         assert response.data["code"] == "filter_value_inventory_too_broad"
+        assert response.data["message"] == get_error_message(
+            "FILTER_VALUE_INVENTORY_TOO_BROAD"
+        )
 
     def test_dashboard_eval_config_registry_id_resolves_to_its_template(self):
         config_id = "11111111-1111-4111-8111-111111111111"
@@ -2312,27 +2350,44 @@ class TestMetricsEndpoint:
         def families(_self, _scope, _query):
             # (…, primary, …, kind, queryset, fields, convert)
             return [
-                ("", "", "evals", "", "eval_config",
-                 _Recorder("eval_config"), ("id",), lambda row: row),
-                ("", "", "evals", "", "eval_template",
-                 _Recorder("eval_template"), ("id",), lambda row: row),
+                (
+                    "",
+                    "",
+                    "evals",
+                    "",
+                    "eval_config",
+                    _Recorder("eval_config"),
+                    ("id",),
+                    lambda row: row,
+                ),
+                (
+                    "",
+                    "",
+                    "evals",
+                    "",
+                    "eval_template",
+                    _Recorder("eval_template"),
+                    ("id",),
+                    lambda row: row,
+                ),
             ]
 
-        source = CurrentDefinitionSource(deadline=SimpleNamespace(
-            remaining_ms=lambda floor_ms=1: 10_000
-        ))
+        source = CurrentDefinitionSource(
+            deadline=SimpleNamespace(remaining_ms=lambda floor_ms=1: 10_000)
+        )
 
         with (
             patch.object(CurrentDefinitionSource, "_families", families),
-            patch.object(CurrentDefinitionSource, "_read",
-                         lambda _self, read: read()),
+            patch.object(CurrentDefinitionSource, "_read", lambda _self, read: read()),
         ):
-            source.resolve(scope=scope, property_id=f"eval_config:{metric_id}",
-                           source="evals")
+            source.resolve(
+                scope=scope, property_id=f"eval_config:{metric_id}", source="evals"
+            )
             config_seen = list(seen)
             seen.clear()
-            source.resolve(scope=scope, property_id=f"eval_template:{metric_id}",
-                           source="evals")
+            source.resolve(
+                scope=scope, property_id=f"eval_template:{metric_id}", source="evals"
+            )
             template_seen = list(seen)
 
         # Each request touches ONLY its own family -- no cross-family guessing.
@@ -2346,6 +2401,7 @@ class TestMetricsEndpoint:
             assert all(set(kw) == {"id"} for _, kw in recorded)
             assert all(kw["id"] == metric_id for _, kw in recorded)
             assert not any("eval_template_id" in kw for _, kw in recorded)
+
     def test_property_registry_id_is_bound_to_persisted_filter_family(self):
         from rest_framework import serializers
 
@@ -2759,6 +2815,121 @@ class TestMetricsEndpoint:
         assert "custom_attribute" not in categories
         project_filter.assert_not_called()
         mock_analytics_cls.return_value.get_span_attribute_keys_ch_for_projects.assert_not_called()
+
+    @staticmethod
+    def _fill_workspace_to_project_count(organization, workspace, total):
+        existing = Project.no_workspace_objects.filter(
+            workspace=workspace, organization_id=organization.id
+        ).count()
+        for index in range(total - existing):
+            Project.objects.create(
+                name=f"Attribute Cap Project {index}",
+                organization=organization,
+                workspace=workspace,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            )
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {},
+            {
+                "category": "custom_attribute",
+                "source": "traces",
+                "page": 1,
+                "page_size": 50,
+            },
+        ],
+    )
+    @patch("tracer.services.dashboard_metrics_catalog.V2AnalyticsQueryService")
+    def test_metrics_skips_custom_attributes_above_attribute_project_cap(
+        self,
+        mock_analytics_cls,
+        query,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+    ):
+        from tracer.services.clickhouse.attribute_reads import (
+            ATTRIBUTE_READ_MAX_PROJECTS,
+        )
+
+        self._fill_workspace_to_project_count(
+            organization, workspace, ATTRIBUTE_READ_MAX_PROJECTS + 1
+        )
+        with (
+            patch(
+                "tracer.services.dashboard_metrics_catalog.cache.get",
+                return_value=None,
+            ),
+            patch("tracer.services.dashboard_metrics_catalog.cache.set"),
+        ):
+            response = auth_client.get("/tracer/dashboard/metrics/", query)
+
+        assert response.status_code == 200
+        metrics = response.json()["result"]["metrics"]
+        if not query:
+            assert "latency" in {metric["name"] for metric in metrics}
+        assert all(metric["category"] != "custom_attribute" for metric in metrics)
+        analytics = mock_analytics_cls.return_value
+        analytics.get_span_attribute_keys_ch_for_projects.assert_not_called()
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {},
+            {
+                "category": "custom_attribute",
+                "source": "traces",
+                "page": 1,
+                "page_size": 50,
+            },
+        ],
+    )
+    @patch("tracer.services.dashboard_metrics_catalog.V2AnalyticsQueryService")
+    def test_metrics_reads_custom_attributes_at_attribute_project_cap(
+        self,
+        mock_analytics_cls,
+        query,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+    ):
+        from tracer.services.clickhouse.attribute_reads import (
+            ATTRIBUTE_READ_MAX_PROJECTS,
+        )
+
+        self._fill_workspace_to_project_count(
+            organization, workspace, ATTRIBUTE_READ_MAX_PROJECTS
+        )
+        analytics = mock_analytics_cls.return_value
+        analytics.get_span_attribute_keys_ch_for_projects.return_value = [
+            {"key": "freeform.attr", "type": "string"},
+        ]
+        with (
+            patch(
+                "tracer.services.dashboard_metrics_catalog.cache.get",
+                return_value=None,
+            ),
+            patch("tracer.services.dashboard_metrics_catalog.cache.set"),
+        ):
+            response = auth_client.get("/tracer/dashboard/metrics/", query)
+
+        assert response.status_code == 200
+        metric_names = {
+            metric["name"] for metric in response.json()["result"]["metrics"]
+        }
+        assert "freeform.attr" in metric_names
+        analytics.get_span_attribute_keys_ch_for_projects.assert_called_once()
+        scoped_projects = (
+            analytics.get_span_attribute_keys_ch_for_projects.call_args.args[0]
+        )
+        assert len(set(scoped_projects)) == ATTRIBUTE_READ_MAX_PROJECTS
 
     @pytest.mark.django_db
     def test_metrics_keeps_configured_evals_when_direct_usage_read_times_out(
@@ -3736,7 +3907,21 @@ class TestMetricsEndpoint:
         assert first_payload["query_complete"] is True
         assert first_payload["query_status"] == "complete"
         assert "query_error_code" not in first_payload
-        selector_init = mock_selector_cls.call_args_list[0].kwargs
+        # The optional retained-window lookup runs on its own bounded selector;
+        # the page selector is built afterwards from the remaining wall.
+        lookup_init, selector_init = (
+            call.kwargs for call in mock_selector_cls.call_args_list[:2]
+        )
+        assert set(lookup_init) == {
+            "typed_only",
+            "json_attribute_mode",
+            "wall_timeout_ms",
+            "retained_lookup_deadline",
+        }
+        assert (
+            lookup_init["retained_lookup_deadline"].total_ms
+            <= ATTRIBUTE_READ_METADATA_TIMEOUT_MS
+        )
         assert set(selector_init) == {
             "typed_only",
             "json_attribute_mode",
@@ -7516,25 +7701,24 @@ class TestDashboardQueryExecution:
         assert second_result["next_cursor"] is None
 
     @pytest.mark.django_db
-    @patch("tracer.views.dashboard.AnalyticsQueryService")
-    @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
     def test_filter_values_dataset_picker_keeps_active_dataset_scope(
-        self, _mock_enabled, mock_analytics_cls, auth_client
+        self, auth_client, organization, workspace
     ):
-        mock_service = MagicMock()
-        mock_result = MagicMock()
-        mock_result.data = []
-        mock_service.execute_ch_query.return_value = mock_result
-        mock_analytics_cls.return_value = mock_service
+        Dataset.objects.create(
+            name="active", organization=organization, workspace=workspace
+        )
+        Dataset.objects.create(
+            name="deleted", organization=organization, workspace=workspace
+        ).delete()
 
         response = auth_client.get(
             "/tracer/dashboard/filter_values/?source=datasets&metric_name=dataset&metric_type=system_metric"
         )
 
         assert response.status_code == 200
-        sql = mock_service.execute_ch_query.call_args.args[0]
-        assert "FROM model_hub_dataset FINAL" in sql
-        assert "AND deleted = 0" in sql
+        assert response.json()["result"]["values"] == [
+            {"value": "active", "label": "active"}
+        ]
 
     @pytest.mark.django_db
     @patch(
@@ -12999,17 +13183,15 @@ class TestFilterValuesEndpoint:
         assert "temporarily unavailable" in json.dumps(payload)
 
     @pytest.mark.django_db
-    @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
-    @patch("tracer.views.dashboard.AnalyticsQueryService")
     def test_dataset_column_flattens_array_cells(
-        self, mock_analytics_cls, _mock_ch, auth_client, organization, workspace
+        self, auth_client, organization, workspace
     ):
         from model_hub.models.choices import (
             DataTypeChoices,
             SourceChoices,
             StatusType,
         )
-        from model_hub.models.develop_dataset import Column, Dataset
+        from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
         dataset = Dataset.objects.create(
             name="DS", organization=organization, workspace=workspace
@@ -13022,14 +13204,11 @@ class TestFilterValuesEndpoint:
             status=StatusType.RUNNING.value,
             dataset=dataset,
         )
-        mock_service = MagicMock()
-        mock_result = MagicMock()
-        mock_result.data = [
-            {"val": '["English","French"]'},
-            {"val": '["English","Spanish"]'},
-        ]
-        mock_service.execute_ch_query.return_value = mock_result
-        mock_analytics_cls.return_value = mock_service
+        for order, value in enumerate(
+            ['["English","French"]', '["English","Spanish"]']
+        ):
+            row = Row.objects.create(dataset=dataset, order=order)
+            Cell.objects.create(dataset=dataset, column=column, row=row, value=value)
 
         response = auth_client.get(
             self.URL,

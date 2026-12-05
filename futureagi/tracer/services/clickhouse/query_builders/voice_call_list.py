@@ -17,16 +17,37 @@ The result sets are merged in Python, with raw_log processing delegated to
 the existing ``ObservabilityService.process_raw_logs()``.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from django.conf import settings
 
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.eval_logger_table import (
+    count_mode_choice_array,
+    eval_logger_source,
+    latest_completed_eval_rows,
+)
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
-from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_EXCLUDE,
+    SIMULATION_FILTER_INCLUDE,
+    SIMULATION_FILTER_ONLY,
+    is_marked_span_attributes,
+    marked_row_sql,
+    resolve_simulation_filter,
+)
+from tracer.services.simulator_phones import (
+    SIMULATOR_PHONE_NUMBERS,
+    all_simulator_phone_numbers,
+    normalize_phone_number,
+)
+from tracer.utils.attribute_accessor import vapi_customer
 
 # Backward-compatible public name used by existing callers and tests.
 VAPI_PHONE_NUMBERS = SIMULATOR_PHONE_NUMBERS
@@ -42,7 +63,7 @@ def _unix_microseconds(value: datetime) -> int:
     return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
-_VOICE_ROOT_FILTER = {
+VOICE_CALL_ROOT_FILTER = {
     "column_id": "observation_type",
     "filter_config": {
         "col_type": "INTERNAL_ROOT_METRIC",
@@ -55,6 +76,94 @@ _VOICE_ROOT_FILTER = {
     # Voice calls use the same invariant as eval-task trace selection.
     "_eval_task_trace_root": True,
 }
+
+# The Voice screen's "exclude simulation calls" toggle for population readers
+# that take filter leaves (the Voice chart): the call's root is not a
+# simulator call. It carries the same unforgeable root marker, so requests
+# cannot spell it and exact identities keep it.
+VOICE_CALL_SIMULATOR_EXCLUSION_FILTER = {
+    "column_id": "simulator_call",
+    "filter_config": {
+        "col_type": "INTERNAL_ROOT_METRIC",
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": False,
+    },
+    "_eval_task_trace_root": True,
+}
+
+VOICE_CALL_SIMULATOR_ONLY_FILTER = {
+    "column_id": "simulator_call",
+    "filter_config": {
+        "col_type": "INTERNAL_ROOT_METRIC",
+        "filter_type": "boolean",
+        "filter_op": "equals",
+        "filter_value": True,
+    },
+    "_eval_task_trace_root": True,
+}
+
+
+def simulator_call_sql(
+    *,
+    provider: str,
+    raw_log_json: str,
+    raw_log_text: str,
+    span_attr_str: str,
+    resource_marked: str | None = None,
+    include_phone_numbers: bool = True,
+) -> str:
+    """SQL that is true when a voice call came from a simulator.
+
+    The one definition shared by the Voice list and the Voice chart. Matches
+    canonical simulation marks (``fi.simulator.call_execution_id`` /
+    ``fi.simulation.origin`` on span or resource attributes) plus configured
+    simulator phone numbers when ``include_phone_numbers`` is True (caller
+    binds ``simulator_phone_numbers``).
+    """
+
+    def phone(*path: str) -> str:
+        keys = ", ".join(f"'{key}'" for key in path)
+        sources = (raw_log_json, raw_log_text, f"{span_attr_str}['raw_log']")
+        extracted = ", ".join(
+            f"nullIf(JSONExtractString({source}, {keys}), '')" for source in sources
+        )
+        return f"coalesce({extracted})"
+
+    clauses = [
+        marked_row_sql(
+            map_column=span_attr_str,
+            resource_marked=resource_marked if resource_marked is not None else "",
+        )
+    ]
+    if include_phone_numbers:
+        clauses.append(
+            f"""(
+                (
+                    lowerUTF8({provider}) = 'vapi'
+                    AND ({phone("customer", "number")}) IN %(simulator_phone_numbers)s
+                )
+                OR (
+                    lowerUTF8({provider}) = 'retell'
+                    AND (
+                        ({phone("from_number")}) IN %(simulator_phone_numbers)s
+                        OR ({phone("to_number")}) IN %(simulator_phone_numbers)s
+                    )
+                )
+                OR (
+                    lowerUTF8({provider}) IN ('bland', 'twilio')
+                    AND (
+                        ({phone("from")}) IN %(simulator_phone_numbers)s
+                        OR ({phone("to")}) IN %(simulator_phone_numbers)s
+                    )
+                )
+            )"""
+        )
+    return (
+        "(\n                "
+        + "\n                OR ".join(clauses)
+        + "\n            )"
+    )
 
 
 class VoiceCallFilterBuilder(ClickHouseFilterBuilder):
@@ -96,12 +205,14 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         filters: list[dict] | None = None,
         eval_config_ids: list[str] | None = None,
         remove_simulation_calls: bool = False,
+        simulation_filter: str | None = None,
         annotation_label_ids: list[str] | None = None,
         eval_filter_metadata: dict[str, Any] | None = None,
         bounded_internal_scan: bool = False,
         bounded_identity_only: bool = False,
         bounded_sampling_salt: str | None = None,
         bounded_sampling_rate: float | None = None,
+        eval_count_mode: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, **kwargs)
@@ -110,10 +221,18 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self.filters = filters or []
         self._eval_config_ids_known = eval_config_ids is not None
         self.eval_config_ids = eval_config_ids or []
-        self.remove_simulation_calls = remove_simulation_calls
+        self.simulation_filter = resolve_simulation_filter(
+            simulation_filter,
+            remove_simulation_calls=remove_simulation_calls,
+            default=SIMULATION_FILTER_INCLUDE,
+        )
+        self.remove_simulation_calls = (
+            self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+        )
         self._annotation_label_set_known = annotation_label_ids is not None
         self.annotation_label_ids = annotation_label_ids or []
         self.eval_filter_metadata = eval_filter_metadata
+        self.eval_count_mode = eval_count_mode
         self._bounded_internal_scan = bool(bounded_internal_scan)
         self._bounded_identity_only = bool(bounded_identity_only)
         if (bounded_sampling_salt is None) != (bounded_sampling_rate is None):
@@ -173,8 +292,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             delegate_filters = [
                 filter_item
                 for filter_item in self.filters
-                if (filter_item.get("column_id") or filter_item.get("columnId"))
-                not in {"created_at", "start_time"}
+                if not BaseQueryBuilder.is_datetime_filter(filter_item)
                 or BaseQueryBuilder.is_datetime_complement_filter(filter_item)
             ]
             delegate_filters.append(
@@ -192,7 +310,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             project_ids=self.project_ids,
             page_number=self.page_number,
             page_size=self.page_size,
-            filters=[*delegate_filters, _VOICE_ROOT_FILTER],
+            filters=[*delegate_filters, VOICE_CALL_ROOT_FILTER],
             eval_config_ids=(
                 self.eval_config_ids if self._eval_config_ids_known else None
             ),
@@ -200,6 +318,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 self.annotation_label_ids if self._annotation_label_set_known else None
             ),
             eval_filter_metadata=self.eval_filter_metadata,
+            eval_count_mode=self.eval_count_mode,
             # The voice wrapper is normally an internal trace-selector proxy.
             # Candidate-witness capability checks must retain the public list
             # planning contract, otherwise the trace builder intentionally
@@ -434,7 +553,13 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         """
 
         if not self._bounded_internal_scan and not self._bounded_identity_only:
-            return settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
+            # Capped as the span list's is: the bounded selector refuses a
+            # recommendation above the builder cap, so a request wall raised
+            # past it (production: 60 s wall, 30 s cap) must not fail the page.
+            return min(
+                settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS,
+                settings.FILTER_SELECTOR_MAX_BUILDER_QUERY_TIMEOUT_MS,
+            )
         return None
 
     def recommended_filter_classify_batch_size(self) -> int | None:
@@ -794,52 +919,42 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         if not 1 <= bounded_voice_limit <= 1_000:
             raise ValueError("voice classifier candidate limit is invalid")
 
-        if self.remove_simulation_calls:
-            # Simulator exclusion used to happen after pagination in Python.
-            # That returned short/incorrect pages whenever a simulator occupied
-            # a page slot. Keep the expensive raw-log JSON work candidate-scoped:
-            # only the finite trace IDs in this classifier batch are inspected,
-            # and every physical root is reduced to its latest version before
-            # the predicate.
-            params = {**params, "simulator_phone_numbers": tuple(VAPI_PHONE_NUMBERS)}
-            simulator_phone = """
-            coalesce(
-                nullIf(JSONExtractString(
-                    latest_raw_log_json, 'customer', 'number'
-                ), ''),
-                nullIf(JSONExtractString(
-                    latest_raw_log_text, 'customer', 'number'
-                ), ''),
-                nullIf(JSONExtractString(
-                    latest_span_attr_str['raw_log'], 'customer', 'number'
-                ), '')
-            )
-        """
-            retell_phone = """
-            coalesce(
-                nullIf(JSONExtractString(
-                    latest_raw_log_json, 'from_number'
-                ), ''),
-                nullIf(JSONExtractString(
-                    latest_raw_log_text, 'from_number'
-                ), ''),
-                nullIf(JSONExtractString(
-                    latest_span_attr_str['raw_log'], 'from_number'
-                ), '')
-            )
-        """
+        if self.simulation_filter in (
+            SIMULATION_FILTER_EXCLUDE,
+            SIMULATION_FILTER_ONLY,
+        ):
+            # Keep the expensive raw-log JSON work candidate-scoped: only the
+            # finite trace IDs in this classifier batch are inspected, and every
+            # physical root is reduced to its latest version before evaluating
+            # canonical simulation marks and configured simulator phone numbers.
+            phones = all_simulator_phone_numbers(VAPI_PHONE_NUMBERS)
+            if phones:
+                params = {**params, "simulator_phone_numbers": tuple(phones)}
             simulator_time_scope = (
                 """
-                  AND start_time >= %(candidate_start_date)s
-                  AND start_time < %(candidate_end_date)s
+                  AND start_time >= fromUnixTimestamp64Micro(%(candidate_start_date_us)s)
+                  AND start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s)
             """
-                if "candidate_start_date" in params
+                if "candidate_start_date_us" in params
                 else ""
+            )
+            simulator_call = simulator_call_sql(
+                provider="latest_provider",
+                raw_log_json="latest_raw_log_json",
+                raw_log_text="latest_raw_log_text",
+                span_attr_str="latest_span_attr_str",
+                resource_marked="latest_resource_sim_marked = 1",
+                include_phone_numbers=bool(phones),
+            )
+            membership_op = (
+                "NOT IN"
+                if self.simulation_filter == SIMULATION_FILTER_EXCLUDE
+                else "IN"
             )
             query = f"""
         SELECT *
         FROM ({query}) AS bounded_voice_candidates
-        WHERE trace_id NOT IN (
+        WHERE trace_id {membership_op} (
             SELECT grouped_trace_id
             FROM (
                 SELECT
@@ -859,6 +974,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                     )), _peerdb_version).1 AS latest_raw_log_text,
                     argMax(span_attr_str, _peerdb_version)
                         AS latest_span_attr_str,
+                    argMax(toUInt8(JSONHas(
+                        resource_attributes_raw, 'fi.simulation.origin'
+                    )), _peerdb_version) AS latest_resource_sim_marked,
                     argMax(_peerdb_is_deleted, _peerdb_version)
                         AS latest_is_deleted
                 FROM {self.TABLE}
@@ -870,16 +988,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             WHERE latest_is_deleted = 0
               AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
               AND latest_observation_type = 'conversation'
-              AND (
-                    (
-                        lowerUTF8(latest_provider) = 'vapi'
-                        AND ({simulator_phone}) IN %(simulator_phone_numbers)s
-                    )
-                    OR (
-                        lowerUTF8(latest_provider) = 'retell'
-                        AND ({retell_phone}) IN %(simulator_phone_numbers)s
-                    )
-              )
+              AND {simulator_call}
         )
         ORDER BY start_time DESC, trace_id DESC
         LIMIT {bounded_voice_limit}
@@ -922,6 +1031,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self.params["end_date"] = end_date
 
         fb = self._FILTER_BUILDER_CLS(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -963,7 +1073,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         OFFSET %(offset)s
         """
-        return query, self.params
+        return filtered_window_statement(query, self.params, self.filters)
 
     def build_id_query(
         self,
@@ -994,6 +1104,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self.params["end_date"] = end_date
 
         fb = ClickHouseFilterBuilder(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -1014,7 +1125,12 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         ORDER BY start_time DESC
         LIMIT 1 BY trace_id
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -1133,6 +1249,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
     def build_count_query(self) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching voice calls."""
         fb = ClickHouseFilterBuilder(
+            eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
@@ -1155,7 +1272,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
           {filter_fragment}
           {simulation_filter}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     def _build_simulation_filter(self) -> str:
         """Build SQL fragment to exclude simulator calls.
@@ -1171,19 +1288,43 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def is_simulator_call(span_attrs: dict, provider: str) -> bool:
-        """Return True if the call comes from a known simulator phone number.
+    def is_simulator_call(
+        raw_log: dict,
+        provider: str,
+        *,
+        span_attributes: Mapping[str, Any] | None = None,
+        resource_attributes: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Return True if the call carries a simulation mark or simulator phone number.
 
-        Called after Phase 1b as a defensive parity check.
+        Called after Phase 1b as a defensive parity check, on the call's
+        payload as ``span_raw_log`` reads it plus its hydrated span attributes.
         """
-        raw_log = span_attrs.get("raw_log") or {}
-        if provider == "vapi":
-            phone = (raw_log.get("customer") or {}).get("number", "")
-        elif provider == "retell":
-            phone = raw_log.get("from_number", "")
-        else:
+        if is_marked_span_attributes(span_attributes, resource_attributes):
+            return True
+        phones = {
+            normalize_phone_number(num)
+            for num in all_simulator_phone_numbers(VAPI_PHONE_NUMBERS)
+            if normalize_phone_number(num)
+        }
+        if not phones:
             return False
-        return phone in VAPI_PHONE_NUMBERS
+        normalized_provider = str(provider or "").strip().lower()
+        if normalized_provider == "vapi":
+            return (
+                normalize_phone_number(vapi_customer(raw_log).get("number")) in phones
+            )
+        if normalized_provider == "retell":
+            return (
+                normalize_phone_number(raw_log.get("from_number")) in phones
+                or normalize_phone_number(raw_log.get("to_number")) in phones
+            )
+        if normalized_provider in ("bland", "twilio"):
+            return (
+                normalize_phone_number(raw_log.get("from")) in phones
+                or normalize_phone_number(raw_log.get("to")) in phones
+            )
+        return False
 
     # ------------------------------------------------------------------
     # Phase 2: Eval scores
@@ -1192,8 +1333,15 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
     def build_eval_query(
         self,
         trace_ids: list[str],
+        *,
+        count_mode: bool = False,
     ) -> tuple[str, dict[str, Any]]:
-        """Build eval-scores query for a page of trace IDs."""
+        """Build eval-scores query for a page of trace IDs.
+
+        ``count_mode`` adds the exact pass/fail counts and target type the
+        call-log count tiles read, counting each span once by its newest
+        completed result, as the Observe trace list does.
+        """
         if not trace_ids or not self.eval_config_ids:
             return "", {}
 
@@ -1205,7 +1353,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         table, _ = self._EVAL_LOGGER_SOURCE()
         is_v2 = table.endswith("_v2")
         version = "_version" if is_v2 else "_peerdb_version"
-        status_aggregate = "'completed'" if is_v2 else f"argMax(status, {version})"
+        status_aggregate = (
+            "'completed'" if is_v2 else f"argMax(tuple(status), {version}).1"
+        )
         skipped_reason_aggregate = (
             "CAST(NULL AS Nullable(String))"
             if is_v2
@@ -1216,7 +1366,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             if is_v2
             else (
                 f"greatest(argMax(_peerdb_is_deleted, {version}), "
-                f"coalesce(argMax(deleted, {version}), 0))"
+                f"coalesce(argMax(tuple(deleted), {version}).1, 0))"
             )
         )
 
@@ -1233,36 +1383,24 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         # trace_id, eval_config_id, avg_score, pass_rate, success_count,
         # error_count, eval_count, str_lists — new per-status columns are
         # appended after ``str_lists`` so the pivot's positional fallbacks hold.
-        query = f"""
-        SELECT
-            latest_trace_id AS trace_id,
-            toString(latest_eval_config_id) AS eval_config_id,
-            -- ifNotFinite(, NULL): avgIf over an all-NULL group returns NaN,
-            -- which json.dumps(allow_nan=False) rejects. NULL serializes as null.
-            ifNotFinite(avgIf(
-                latest_output_float,
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND latest_status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ), NULL) AS avg_score,
-            ifNotFinite(avgIf(
-                CASE WHEN latest_output_bool = 1 THEN 100.0 ELSE 0.0 END,
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND latest_status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ), NULL) AS pass_rate,
-            countIf(
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND latest_status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ) AS success_count,
-            countIf(
-                latest_error = 1 OR ifNull(latest_output_str, '') = 'ERROR' OR latest_status = 'errored'
-            ) AS error_count,
-            count() AS eval_count,
-            groupArrayIf(
-                latest_output_str_list,
-                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND latest_status NOT IN ('pending', 'running', 'skipped', 'errored')
-            ) AS str_lists,
-            countIf(latest_status = 'skipped') AS skipped_count,
-            countIf(latest_status = 'running') AS running_count,
-            countIf(latest_status = 'pending') AS pending_count,
-            anyIf(latest_skipped_reason, latest_status = 'skipped') AS skipped_reason
-        FROM (
+        completed = (
+            "latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' "
+            "AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')"
+        )
+        count_projection = ""
+        count_inner_projection = ""
+        if count_mode:
+            count_projection = f"""
+            , countIf(if(isNull(latest_output_bool), latest_output_float >= 0.5, latest_output_bool = 1) AND {completed}) AS pass_count
+            , countIf(if(isNull(latest_output_bool), latest_output_float < 0.5, latest_output_bool = 0) AND {completed}) AS fail_count
+            , argMax(latest_target_type, latest_created_at) AS target_type
+            """
+            count_inner_projection = f""",
+                argMax(observation_span_id, {version}) AS latest_observation_span_id,
+                argMax(created_at, {version}) AS latest_created_at,
+                argMax(target_type, {version}) AS latest_target_type"""
+
+        collapsed = f"""(
             SELECT
                 id AS grouped_eval_id,
                 argMax(trace_id, {version}) AS latest_trace_id,
@@ -1274,13 +1412,55 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 argMax(error, {version}) AS latest_error,
                 {status_aggregate} AS latest_status,
                 {skipped_reason_aggregate} AS latest_skipped_reason,
-                {deleted_aggregate} AS latest_is_deleted
+                {deleted_aggregate} AS latest_is_deleted{count_inner_projection}
             FROM {table}
             PREWHERE trace_id IN %(trace_ids)s
               AND custom_eval_config_id IN %(eval_config_ids)s
             GROUP BY id
-        ) AS latest_voice_evals
-        WHERE latest_is_deleted = 0
+        )"""
+        if count_mode:
+            eval_source = latest_completed_eval_rows(
+                collapsed,
+                "latest_is_deleted = 0",
+                "latest_trace_id, latest_eval_config_id, latest_observation_span_id",
+                completed_predicate=completed,
+                newest_first="latest_created_at DESC, toString(grouped_eval_id) DESC",
+            )
+        else:
+            eval_source = f"""{collapsed} AS latest_voice_evals
+        WHERE latest_is_deleted = 0"""
+
+        query = f"""
+        SELECT
+            latest_trace_id AS trace_id,
+            toString(latest_eval_config_id) AS eval_config_id,
+            -- ifNotFinite(, NULL): avgIf over an all-NULL group returns NaN,
+            -- which json.dumps(allow_nan=False) rejects. NULL serializes as null.
+            ifNotFinite(avgIf(
+                latest_output_float,
+                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ), NULL) AS avg_score,
+            ifNotFinite(avgIf(
+                CASE WHEN latest_output_bool = 1 THEN 100.0 ELSE 0.0 END,
+                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ), NULL) AS pass_rate,
+            countIf(
+                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS success_count,
+            countIf(
+                latest_error = 1 OR ifNull(latest_output_str, '') = 'ERROR' OR latest_status = 'errored'
+            ) AS error_count,
+            count() AS eval_count,
+            groupArrayIf(
+                {count_mode_choice_array("latest_") if count_mode else "latest_output_str_list"},
+                latest_error = 0 AND ifNull(latest_output_str, '') != 'ERROR' AND ifNull(latest_status, '') NOT IN ('pending', 'running', 'skipped', 'errored')
+            ) AS str_lists,
+            countIf(latest_status = 'skipped') AS skipped_count,
+            countIf(latest_status = 'running') AS running_count,
+            countIf(latest_status = 'pending') AS pending_count,
+            anyIf(latest_skipped_reason, latest_status = 'skipped') AS skipped_reason
+            {count_projection}
+        FROM {eval_source}
         GROUP BY latest_trace_id, latest_eval_config_id
         ORDER BY latest_trace_id ASC, latest_eval_config_id ASC
         LIMIT 5001

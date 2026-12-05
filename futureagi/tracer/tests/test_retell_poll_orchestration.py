@@ -159,8 +159,9 @@ class _FakeQuerySet:
             rows = [r for r in rows if _q_matches(r, cond)]
         return _FakeQuerySet(rows)
 
-    def values_list(self, field_name, flat=True):
-        return _FakeValuesList(getattr(r, field_name) for r in self.rows)
+    def values_list(self, field_name, flat=False):
+        values = (getattr(r, field_name) for r in self.rows)
+        return _FakeValuesList(values if flat else ((v,) for v in values))
 
     def update(self, **kwargs):
         for r in self.rows:
@@ -191,6 +192,10 @@ class _FakeManager:
     def __init__(self, table: dict, *, soft_delete_filter: bool):
         self._table = table
         self._soft_delete_filter = soft_delete_filter
+
+    def using(self, alias):
+        assert alias == "default"
+        return _FakeQuerySet(self._rows())
 
     def _rows(self):
         rows = list(self._table.values())
@@ -704,6 +709,46 @@ def test_bootstrap_total_failure_backs_off_and_sets_no_marker(fake_table, monkey
     assert "bootstrapped" not in retell_state
     assert retell_state["total_failures"] == 1
     assert "backoff_until" in retell_state
+
+
+def test_a_call_that_cannot_be_redacted_counts_as_export_failed(
+    fake_table, monkeypatch
+):
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    row = _FakeRow(id=pid, poll_state={})
+    fake_table[pid] = row
+    _freeze_now(monkeypatch, now)
+    monkeypatch.setattr(
+        op.ObservabilityService, "fetch_retell_page", lambda *a, **k: _page(_calls(2))
+    )
+    stores = iter([op.StoreOutcome(1, 0, 0), None])
+
+    def store(logs, *args, **kwargs):
+        outcome = next(stores)
+        if outcome is None:
+            raise op.PIIScrubError(
+                "PII redaction failed (RuntimeError); the value is not stored."
+            )
+        return outcome
+
+    monkeypatch.setattr(op, "process_and_store_logs", store)
+
+    with capture_logs() as cap:
+        result = op._poll_retell_provider(_retell_provider(row))
+
+    # One stored and one export failure make a partial page, retried next run.
+    # Counted as malformed instead, the page would complete as "ok".
+    assert result is None
+    retell_state = fake_table[pid].poll_state["retell"]
+    assert retell_state["failed_runs"] == 1
+    assert "bootstrapped" not in retell_state
+    assert {
+        "event": "provider_pii_scrub_failed",
+        "log_level": "warning",
+        "provider_id": str(pid),
+        "error_type": "PIIScrubError",
+    } in cap
 
 
 # --------------------------------------------------------------------------
@@ -4112,14 +4157,40 @@ def test_parse_returns_aware_datetime():
 # --------------------------------------------------------------------------
 
 
+def _vapi_connection(pid, watermark, monkeypatch):
+    from simulate.services import voice_binding
+
+    # No database here: the resolver's answer for a definition key saved before
+    # bindings, which import reads as before while re-entry is not enforced.
+    monkeypatch.setattr(
+        voice_binding,
+        "resolve_voice_binding",
+        lambda **_kwargs: voice_binding.Refused(voice_binding.Reason.AMBIGUOUS),
+    )
+    return SimpleNamespace(
+        id=pid,
+        provider=ProviderChoices.VAPI,
+        last_fetched_at=watermark,
+        organization_id=uuid.uuid4(),
+        workspace=SimpleNamespace(pk=uuid.uuid4()),
+        agent_definition=SimpleNamespace(
+            pk=uuid.uuid4(),
+            provider="vapi",
+            active_version=None,
+            latest_version=None,
+            deleted=False,
+            api_key="test-key",
+            assistant_id="test-assistant",
+        ),
+    )
+
+
 def test_other_provider_advances_after_store_unconditionally(fake_table, monkeypatch):
     pid = uuid.uuid4()
     now = _dt(2026, 1, 1, 12, 0, 0)
     row = _FakeRow(id=pid, last_fetched_at=now - timedelta(hours=1))
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=row.last_fetched_at
-    )
+    provider = _vapi_connection(pid, row.last_fetched_at, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4141,9 +4212,7 @@ def test_other_provider_store_exception_does_not_advance_and_propagates(
     wm = now - timedelta(hours=1)
     row = _FakeRow(id=pid, last_fetched_at=wm)
     fake_table[pid] = row
-    provider = SimpleNamespace(
-        id=pid, provider=ProviderChoices.VAPI, last_fetched_at=wm
-    )
+    provider = _vapi_connection(pid, wm, monkeypatch)
     monkeypatch.setattr(op.timezone, "now", lambda: now)
     monkeypatch.setattr(
         op.ObservabilityService, "get_call_logs", lambda **k: [{"id": "c1"}]
@@ -4172,6 +4241,48 @@ def test_other_provider_store_exception_does_not_advance_and_propagates(
             "error_type": "ValueError",
         }
     ]
+
+
+def test_other_provider_keeps_its_watermark_when_a_call_cannot_be_redacted(
+    fake_table, monkeypatch
+):
+    from tracer.utils import pii_scrubber
+
+    pid = uuid.uuid4()
+    now = _dt(2026, 1, 1, 12, 0, 0)
+    wm = now - timedelta(hours=1)
+    fake_table[pid] = _FakeRow(id=pid, last_fetched_at=wm)
+    project = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="voice",
+        trace_type="observe",
+        organization_id=uuid.uuid4(),
+        workspace_id=None,
+        metadata=None,
+    )
+    provider = SimpleNamespace(
+        id=pid, provider=ProviderChoices.BLAND, last_fetched_at=wm, project=project
+    )
+    monkeypatch.setattr(op.timezone, "now", lambda: now)
+    monkeypatch.setattr(
+        op.ObservabilityService, "get_call_logs", lambda **k: [{"call_id": "c1"}]
+    )
+    # The real store path: the project redacts, and the image has no engines.
+    monkeypatch.setattr(
+        op,
+        "get_pii_settings_for_projects",
+        lambda pairs, _org, _workspace: {name: True for name, _type in pairs},
+    )
+    monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: False)
+    normalised: list[dict] = []
+    monkeypatch.setattr(
+        op, "normalize_bland_data", lambda log, **k: normalised.append(log)
+    )
+
+    with pytest.raises(op.PIIScrubError, match="EXTRAS=pii"):
+        op._poll_other_provider(provider, start_time=None, end_time=None)
+    assert normalised == []  # nothing fetched or rehosted for the call
+    assert fake_table[pid].last_fetched_at == wm  # refetched on the next poll
 
 
 def test_other_provider_future_watermark_repaired_and_clamped(fake_table, monkeypatch):
@@ -4234,6 +4345,7 @@ def test_process_and_store_logs_counts_malformed_and_export_failed(monkeypatch):
             raise ValueError("bad log")
         return {"id": log["id"], "rehost_uploads": {}}
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_twilio_data", normalize)
     monkeypatch.setattr(op, "_create_observation_span", lambda *a: SimpleNamespace())
     monkeypatch.setattr(

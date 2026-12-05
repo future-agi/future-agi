@@ -8,7 +8,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-from django.urls import reverse
 from structlog.testing import capture_logs
 
 from accounts.admin import SOSLoginProxy
@@ -210,6 +209,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
         )
@@ -226,6 +226,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
         )
@@ -250,6 +251,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         existing = AuthToken.objects.create(
             user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
         )
@@ -266,6 +268,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post,
             LOGIN_URL,
@@ -281,6 +284,7 @@ class TestSOSLoginAdminSession:
 
     def test_malformed_user_id_is_handled(self, sos_admin, sos_operator, settings):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": "not-a-uuid"}
         )
@@ -294,6 +298,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, organization, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         inactive = User.objects.create(
             email=f"gone-{uuid.uuid4().hex[:8]}@futureagi.com",
             name="Gone",
@@ -316,6 +321,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = None
+        settings.APP_BASE_URL = ""
         request = _request(
             RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
         )
@@ -330,6 +336,7 @@ class TestSOSLoginAdminSession:
         self, sos_admin, sos_operator, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         other_org = Organization.objects.create(name=f"Other {uuid.uuid4().hex[:6]}")
         target = User.objects.create(
             email=f"cust-{uuid.uuid4().hex[:8]}@futureagi.com",
@@ -354,6 +361,7 @@ class TestSOSCopyLink:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post,
             COPY_LINK_URL,
@@ -373,6 +381,7 @@ class TestSOSCopyLink:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post,
             COPY_LINK_URL,
@@ -402,6 +411,7 @@ class TestSOSCopyLink:
 
     def test_rejects_non_staff(self, sos_admin, non_staff_user, user, settings):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post,
             COPY_LINK_URL,
@@ -418,6 +428,7 @@ class TestSOSCopyLink:
         self, sos_admin, sos_operator, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post,
             COPY_LINK_URL,
@@ -435,6 +446,7 @@ class TestSOSCopyLink:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = None
+        settings.APP_BASE_URL = ""
         request = _request(
             RequestFactory().post,
             COPY_LINK_URL,
@@ -451,6 +463,7 @@ class TestSOSCopyLink:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         existing = AuthToken.objects.create(
             user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
         )
@@ -469,11 +482,7 @@ class TestSOSCopyLink:
 
 @pytest.mark.django_db
 class TestSOSAuditLog:
-    """Every SOS mint emits `sos_login_started`, whichever path issued it.
-
-    The shared-key Appsmith path is the one with no operator identity, so it
-    is the path where a missing audit line would matter most.
-    """
+    """Every SOS mint emits `sos_login_started` with the operator's identity."""
 
     def _started(self, logs):
         return next(entry for entry in logs if entry["event"] == "sos_login_started")
@@ -482,6 +491,7 @@ class TestSOSAuditLog:
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
             RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
         )
@@ -494,23 +504,3 @@ class TestSOSAuditLog:
         assert entry["operator_email"] == sos_operator.email
         assert entry["target_user_id"] == str(user.id)
         assert entry["source"] == "django_admin"
-
-    def test_appsmith_path_records_an_unattributed_mint(
-        self, client, user, monkeypatch
-    ):
-        monkeypatch.setenv("API_KEY", "test-api-key")
-
-        with capture_logs() as logs:
-            response = client.post(
-                reverse("sos_login"),
-                data=json.dumps({"email": user.email}),
-                content_type="application/json",
-                HTTP_X_API_KEY="test-api-key",
-            )
-
-        assert response.status_code == 200, response.content
-        entry = self._started(logs)
-        assert entry["operator_id"] is None
-        assert entry["operator_email"] is None
-        assert entry["target_user_id"] == str(user.id)
-        assert entry["source"] == "appsmith_api"
