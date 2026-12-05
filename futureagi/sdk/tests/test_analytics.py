@@ -20,7 +20,8 @@ from rest_framework import status
 
 from accounts.models import OrgApiKey
 from accounts.models.organization import Organization
-from simulate.models import CallExecution, TestExecution
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 
@@ -1328,6 +1329,88 @@ class TestSimulationAnalyticsView:
         assert response.status_code == status.HTTP_200_OK
         # Verify eval_configs.filter was called with eval_names
         mock_qs.filter.assert_called_once_with(name__in=["Accuracy"])
+        # eval_averages only carries the requested eval
+        assert response.json()["result"]["eval_averages"] == {"avg_accuracy": 50.0}
+
+    @pytest.mark.parametrize(
+        ("eval_name", "expected"),
+        [
+            ("Accuracy", {"avg_accuracy": 100.0}),
+            ("Fluency", {"avg_fluency": 90.0}),
+            ("Nonexistent", {}),
+            (None, {"avg_accuracy": 100.0, "avg_fluency": 90.0}),
+        ],
+    )
+    def test_eval_name_filter_limits_eval_averages(
+        self, sdk_client, test_execution, call_execution, eval_name, expected
+    ):
+        """eval_name drops averages of evals it excludes (real SQL path)."""
+        params = {"execution_id": str(test_execution.id), "summary": "false"}
+        if eval_name is not None:
+            params["eval_name"] = eval_name
+
+        response = sdk_client.get(ANALYTICS_URL, params)
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["eval_averages"] == expected
+        # The execution-wide summary is not narrowed by the eval filter
+        assert result["system_summary"]["total_calls"] == 1
+
+    @pytest.mark.parametrize(
+        ("eval_name", "expected"),
+        [("Correctness", {"avg_tone_check": 100.0}), ("Tone check", {})],
+    )
+    def test_eval_name_filter_follows_renamed_eval(
+        self,
+        sdk_client,
+        organization,
+        run_test,
+        test_execution,
+        call_execution,
+        eval_name,
+        expected,
+    ):
+        """After a rename, eval_averages and eval_results pick the same eval."""
+        template = EvalTemplate.objects.create(
+            name="Tone template",
+            config={"output": "Pass/Fail"},
+            organization=organization,
+            output_type_normalized="pass_fail",
+        )
+        config = SimulateEvalConfig.objects.create(
+            name="Tone check", eval_template=template, run_test=run_test
+        )
+        call_execution.eval_outputs = {
+            str(config.id): {
+                "name": "Tone check",
+                "output": "Passed",
+                "output_type": "Pass/Fail",
+            }
+        }
+        call_execution.save()
+        # Renamed without a rerun: the stored outputs keep the old name
+        config.name = "Correctness"
+        config.save()
+
+        response = sdk_client.get(
+            ANALYTICS_URL,
+            {
+                "execution_id": str(test_execution.id),
+                "eval_name": eval_name,
+                "summary": "false",
+            },
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        result_config_ids = [
+            config_stats["id"]
+            for template_summary in result["eval_results"]
+            for config_stats in template_summary["result"]
+        ]
+        assert result_config_ids == ([str(config.id)] if expected else [])
+        assert result["eval_averages"] == expected
 
     def test_analytics_empty_kpi_row(self, sdk_client, test_execution, call_execution):
         """When SQL returns no row, system_summary is empty."""
