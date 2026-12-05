@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0129_skill_usage_sdk_language"),
+        ("model_hub", "0131_promptlabelevent"),
     ]
 
     operations = [
