@@ -2080,6 +2080,18 @@ class HarnessReleaseChecksSerializer(serializers.Serializer):
     checks = HarnessReleaseCheckResultsSerializer()
 
 
+class _PublicPreflightReportField(serializers.JSONField):
+    """Strip internal underscore-prefixed keys (e.g. ``_diagnostics``) at serialization."""
+
+    def to_representation(self, value):
+        from simulate.services.harness_agent_versions import public_preflight_report
+
+        cleaned = public_preflight_report(value)
+        if cleaned is None:
+            return None
+        return super().to_representation(cleaned)
+
+
 class HarnessVersionSerializer(serializers.Serializer):
     """One agent, environment or suite version, as the version lists show it."""
 
@@ -2109,7 +2121,7 @@ class HarnessVersionSerializer(serializers.Serializer):
         help_text="The default agent version's prompt; null on every other item.",
     )
     preflight_status = serializers.CharField(allow_null=True)
-    preflight_report = serializers.JSONField(
+    preflight_report = _PublicPreflightReportField(
         allow_null=True,
         help_text="An agent version's last check: check statuses and names only.",
     )
@@ -3451,7 +3463,7 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         max_value=20,
         default=1,
         required=False,
-        help_text="Repeat trials per scenario used to calculate total conversations (1..20, default 1).",
+        help_text="Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1).",
     )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
@@ -3522,6 +3534,27 @@ class HarnessRunPlanBlockerSerializer(serializers.Serializer):
     )
 
 
+class HarnessRunCostEstimateSerializer(serializers.Serializer):
+    """History-based credit estimate at list rates for a planned run, or an honest unavailable state."""
+
+    available = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=("no_history", "no_price", "billing_off"),
+        allow_null=True,
+    )
+    low = serializers.FloatField(allow_null=True, min_value=0)
+    high = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_low = serializers.FloatField(allow_null=True, min_value=0)
+    per_call_high = serializers.FloatField(allow_null=True, min_value=0)
+    basis_runs = serializers.IntegerField(min_value=0)
+    assumptions = serializers.ListField(child=serializers.CharField())
+    # Workspace maximum credits per run, or null when unset.
+    max_allowed = serializers.IntegerField(
+        allow_null=True,
+        min_value=1,
+    )
+
+
 class HarnessRunPlanSerializer(serializers.Serializer):
     """What a run of the picked versions would use and should be warned about."""
 
@@ -3572,6 +3605,8 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         required=False,
         help_text="Actionable preflight blockers surfaced with optional inline field repair metadata.",
     )
+    # List-rate credit estimate from earlier runs of this environment, or why unavailable.
+    cost = HarnessRunCostEstimateSerializer()
 
 
 class HarnessSuiteMembersQuerySerializer(serializers.Serializer):

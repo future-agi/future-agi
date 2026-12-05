@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
     # Its partial index builds concurrently in 0146.
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0149_call_execution_snapshot_customer_call_id"),
+        ("simulate", "0151_call_execution_snapshot_customer_call_id"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

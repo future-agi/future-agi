@@ -1,7 +1,9 @@
 {
   "alk_v14_events": {
     "heartbeat": {
-      "active": ["cancel-subscription__t1"],
+      "active": [
+        "cancel-subscription__t1"
+      ],
       "queued": 1
     },
     "scenario_turn": {
@@ -464,7 +466,7 @@
         "ended_reason": {
           "code": "user_canceled",
           "domain": "infrastructure",
-          "text": "Didn't start — the run was stopped."
+          "text": "Didn't start \u2014 the run was stopped."
         },
         "started_at": null,
         "ended_at": null,
@@ -679,7 +681,9 @@
       }
     ],
     "finished_count": 2,
-    "external_action_tools": ["send_refund_email"]
+    "external_action_tools": [
+      "send_refund_email"
+    ]
   },
   "cost_provisional": {
     "credits_total": 14.5,
@@ -862,12 +866,18 @@
   },
   "run_plan_extended": {
     "versions": {
-      "agent": { "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "label": "v4" },
+      "agent": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "label": "v4"
+      },
       "environment": {
         "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
         "label": "v2"
       },
-      "suite": { "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3", "label": "v7" },
+      "suite": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "label": "v7"
+      },
       "split": null,
       "locked_version": null
     },
@@ -897,6 +907,17 @@
         "message": "No start command configured for this agent.",
         "fix": "Add the command that starts your agent server, then save and re-check."
       }
-    ]
+    ],
+    "cost": {
+      "available": false,
+      "reason": "no_history",
+      "low": null,
+      "high": null,
+      "per_call_low": null,
+      "per_call_high": null,
+      "basis_runs": 0,
+      "assumptions": [],
+      "max_allowed": null
+    }
   }
 }

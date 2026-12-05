@@ -614,6 +614,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             fix_run=locked,
             seed=_repeat_seed(locked, request.repeat),
             parallelism=parallelism,
+            apply_policy=False,
             **kind.run_options(locked, version_id),
         )
         if created:

@@ -82,6 +82,7 @@ from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
 from .run_group import SimulationRunGroup, SimulationRunGroupMember
+from .run_policy import SimulationRunPolicy
 from .run_share_link import SimulationRunShareLink
 from .run_test import RunTest
 from .scenario_graph import NodeType, ScenarioGraph
@@ -195,4 +196,5 @@ __all__ = [
     "HostedHarnessStageOutput",
     "RunStopRecord",
     "ReadinessFixRun",
+    "SimulationRunPolicy",
 ]

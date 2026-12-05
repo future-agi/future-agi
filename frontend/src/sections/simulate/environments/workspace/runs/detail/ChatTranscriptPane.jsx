@@ -672,6 +672,8 @@ export default function ChatTranscriptPane({
   footer = null,
   emptyTitle = null,
   emptyBody = null,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) {
   const prefersReducedMotion = usePrefersReducedMotion();
   const [roleFilter, setRoleFilter] = useState("all");
@@ -719,8 +721,13 @@ export default function ChatTranscriptPane({
   const activeFilter =
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
 
+  let agentTurnCount = 0;
   const shown = turns
-    .map((turn, index) => ({ ...turn, index }))
+    .map((turn, index) => {
+      const isAgent = turn.role === "agent" || turn.role === "assistant";
+      const agentTurnIdx = isAgent ? agentTurnCount++ : -1;
+      return { ...turn, index, agentTurnIdx };
+    })
     .filter((turn) => {
       if (!showFilterBar) return true;
       if (
@@ -951,6 +958,23 @@ export default function ChatTranscriptPane({
                       <CompactToolCall key={callIndex} call={call} />
                     ),
                   )}
+                {turn.agentTurnIdx >= 0 &&
+                  errorTurns?.[turn.agentTurnIdx] &&
+                  onOpenLogLine && (
+                    <ButtonBase
+                      onClick={() => onOpenLogLine(errorTurns[turn.agentTurnIdx])}
+                      sx={{
+                        mt: 0.5,
+                        gap: 0.5,
+                        color: "status.danger.fg",
+                        typography: "s3",
+                        "&:hover": { textDecoration: "underline" },
+                      }}
+                    >
+                      <Iconify icon="solar:danger-triangle-linear" width={12} />
+                      Error in log
+                    </ButtonBase>
+                  )}
               </Box>
             );
           })}
@@ -977,6 +1001,9 @@ ChatTranscriptPane.propTypes = {
     highlight: PropTypes.bool,
     nonce: PropTypes.number,
   }),
+  // Map of 0-based agent turn index -> log line id for "Error in log" jump links.
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
   // Who took part, as the server says: one with no channel only acted in the world.
   participants: PropTypes.arrayOf(
     PropTypes.shape({

@@ -13444,7 +13444,7 @@
             "default": 1,
             "minimum": 1,
             "maximum": 20,
-            "description": "Repeat trials per scenario used to calculate total conversations (1..20, default 1)."
+            "description": "Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1)."
           }
         },
         "additionalProperties": false,
@@ -13586,6 +13586,20 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "integer",
+                "maximum": 2147483647,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -13621,7 +13635,8 @@
             "seed",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"

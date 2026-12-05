@@ -924,6 +924,7 @@ def advance_verify_change(fix_run_id: str) -> bool:
                 ),
                 fix_run=fix_run,
                 for_agent_fix=True,
+                apply_policy=False,
             )
         except HostedHarnessError as exc:
             close_fix_run(

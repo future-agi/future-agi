@@ -915,6 +915,17 @@ export const LIVE_VIEW_FIXTURES = {
         fix: "Add the command that starts your agent server, then save and re-check.",
       },
     ],
+    cost: {
+      available: false,
+      reason: "no_history",
+      low: null,
+      high: null,
+      per_call_low: null,
+      per_call_high: null,
+      basis_runs: 0,
+      assumptions: [],
+      max_allowed: null,
+    },
   },
 };
 

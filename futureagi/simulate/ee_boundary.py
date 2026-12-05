@@ -128,13 +128,15 @@ def is_usage_limit(denied: Exception) -> bool:
 def agent_message_too_large(
     criteria: str, values: Mapping[str, str], template_format: str
 ) -> bool:
-    """Whether the agent evaluator would cut this message: a value over its context
-    limit is windowed, and the rendered criteria, sent as one message, are cut head
-    and tail over the per-message cap. Rendered with the evaluator's own function and
-    limits. False where the evaluator is absent: agent evals don't run there."""
-    budget = _ee("ee.evals.llm.agent_evaluator.context.budget")
+    """Whether the agent evaluator would not grade this message as it is: a value
+    over its context limit is windowed, and rendered criteria the evaluator's
+    first-message fit refuses are never sent. Rendered and fitted with the
+    evaluator's own functions, so this check and the grading cannot disagree.
+    An ask carries no examples, so none are passed. False where the evaluator
+    is absent: agent evals don't run there."""
+    first_message = _ee("ee.evals.llm.agent_evaluator.context.first_message")
     evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
-    if budget is None or evaluator is None:
+    if first_message is None or evaluator is None:
         return False
     if any(len(value) > evaluator._MAX_CONTEXT_CHARS for value in values.values()):
         return True
@@ -142,8 +144,7 @@ def agent_message_too_large(
         rule_prompt=criteria, template_format=template_format
     )
     rendered = renderer._render_prompt(list(values), dict(values), [])
-    cap: int = budget.PER_MESSAGE_CHARS_CAP
-    return len(rendered) > cap
+    return bool(first_message.fit_first_message(prompt=rendered).refused)
 
 
 def agent_run_deadline_seconds() -> float | None:

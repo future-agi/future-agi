@@ -61,7 +61,7 @@ def test_without_billing_nothing_is_metered():
 def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
     with _absent(
         "ee.evals.llm.agent_evaluator.evaluator",
-        "ee.evals.llm.agent_evaluator.context.budget",
+        "ee.evals.llm.agent_evaluator.context.first_message",
     ):
         assert ee_boundary.agent_message_too_large("x", {"a": "b"}, "mustache") is False
         assert ee_boundary.agent_criteria_read_context("x", None) is True
@@ -198,3 +198,37 @@ def test_without_billing_run_cost_ledger_and_rates_degrade_cleanly():
             )
             is None
         )
+
+
+def _rendered_length(criteria: str) -> int:
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+    renderer = AgentEvaluator(rule_prompt=criteria, template_format="mustache")
+    return len(renderer._render_prompt([], {}, []))
+
+
+@pytest.mark.requires_ee
+def test_the_pre_check_and_the_grading_agree_at_the_cap():
+    from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+
+    padding = _rendered_length("x") - 1
+    at_cap = "x" * (PER_MESSAGE_CHARS_CAP - padding)
+    assert _rendered_length(at_cap) == PER_MESSAGE_CHARS_CAP
+
+    assert ee_boundary.agent_message_too_large(at_cap, {}, "mustache") is False
+    assert ee_boundary.agent_message_too_large(at_cap + "x", {}, "mustache") is True
+
+
+@pytest.mark.requires_ee
+def test_the_pre_check_asks_the_function_that_fits_the_graded_message():
+    from ee.evals.llm.agent_evaluator.context import first_message
+
+    asked = []
+
+    def refuse(**kwargs):
+        asked.append(kwargs["prompt"])
+        return SimpleNamespace(refused=True)
+
+    with patch.object(first_message, "fit_first_message", refuse):
+        assert ee_boundary.agent_message_too_large("short", {}, "mustache") is True
+    assert len(asked) == 1 and "short" in asked[0]
