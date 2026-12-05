@@ -23,6 +23,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 
 logger = structlog.get_logger(__name__)
 
@@ -161,9 +162,10 @@ def source_for_key(key: str, modality: str) -> str | None:
     return _sources_for(modality).get(key)
 
 
-# The sources that are a stored call recording. An eval whose mapping reads one
-# has nothing to grade on an environment that keeps no recordings.
-_RECORDING_SOURCES = frozenset({"voice_recording", "assistant_recording"})
+# Every source the grader fills from a call recording or its URL, from the
+# grader's own constants. An eval whose mapping reads one has nothing to grade
+# on an environment that keeps no recordings.
+_RECORDING_SOURCES = RECORDING_KEYS | frozenset(RECORDING_URL_FIELDS)
 
 
 def recordings_kept(artifact_level: str | None) -> bool:
@@ -188,7 +190,7 @@ def recordings_kept(artifact_level: str | None) -> bool:
 def reads_recording(mapping: Any) -> bool:
     """Whether any input in this mapping is filled from a call recording.
 
-    A stored mapping can carry the older ``call.``-prefixed spelling, so the
+    The grader also accepts ``call.``-prefixed spellings of these, so the
     prefix is ignored.
     """
     if not isinstance(mapping, dict):
@@ -260,6 +262,27 @@ def is_harness_run_test(run_test_id) -> bool:
     return HostedHarnessJob.no_workspace_objects.filter(
         run_test_id=run_test_id
     ).exists()
+
+
+def harness_artifact_level(run_test_id) -> str | None:
+    """The artifact level a recording eval of this run test is checked against.
+
+    For the run-test page's routes, which know the run test but not the
+    environment. Every harness job on it is asked and a level that keeps no
+    recordings wins, so a recording eval is refused if any of them would have
+    nothing to grade. ``None`` when no harness job owns the run test, which
+    ``recordings_kept`` reads as kept.
+    """
+    levels = list(
+        HostedHarnessJob.no_workspace_objects.filter(run_test_id=run_test_id)
+        .order_by("artifact_level")
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    for level in levels:
+        if not recordings_kept(level):
+            return level
+    return levels[0] if levels else None
 
 
 def harness_run_test_ids(run_test_ids) -> set:
@@ -670,6 +693,17 @@ class EvalSelectionFull(EvalSelectionRefused):
     """The run already binds as many evals as it is allowed to."""
 
 
+def require_recording_if_mapped(
+    name: str, mapping: Any, artifact_level: str | None
+) -> None:
+    if reads_recording(mapping) and not recordings_kept(artifact_level):
+        raise EvalSelectionRefused(
+            name,
+            "needs the call recording, which this environment's artifact "
+            f"level ({artifact_level}) does not keep",
+        )
+
+
 # Agent templates name no model and the default cannot read audio. Overridable per deployment.
 FALLBACK_EVAL_MODEL = "turing_large"
 
@@ -1013,12 +1047,7 @@ def add_selected_eval(
         raise EvalSelectionRefused(
             wanted, f"needs {needed}, which a {modality} run does not produce"
         )
-    if not recordings_kept(artifact_level) and reads_recording(mapping):
-        raise EvalSelectionRefused(
-            wanted,
-            "needs the call recording, which this environment's artifact "
-            f"level ({artifact_level}) does not keep",
-        )
+    require_recording_if_mapped(wanted, mapping, artifact_level)
     # The cap is read and then written, so two clicks arriving together would
     # both see room and both bind. The run row is the thing they contend for,
     # so it is the thing to hold.

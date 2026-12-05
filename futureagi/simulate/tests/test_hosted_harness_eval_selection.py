@@ -25,6 +25,7 @@ from simulate.services.harness_evals import (
     briefing_evals,
     create_selected_eval_configs,
     eligible_selections,
+    harness_artifact_level,
     offerable_eval_names,
     offered_evals,
     reads_recording,
@@ -38,7 +39,16 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 
+from . import test_harness_environment_eval_edit as eval_edit
+from . import test_harness_environment_evals as env_evals
+from . import test_harness_environment_regrade as regrade
 from .test_hosted_harness_channels import _headers, _payload
+
+env_client = env_evals.env_client
+environment = env_evals.environment
+finished_run = env_evals.finished_run
+dispatch_eval = env_evals.dispatch
+dispatch_regrade = regrade.dispatch
 
 BASE = "/simulate/api/harness/attempts"
 
@@ -2053,6 +2063,44 @@ def test_a_mapping_reads_a_recording_only_through_a_recording_source():
     assert reads_recording(None) is False
 
 
+def test_the_recording_gate_refuses_exactly_what_the_grader_fills_from_a_recording():
+    """The gate and the grader read one set of constants, so they cannot drift."""
+    from simulate.services import harness_evals
+    from simulate.temporal.activities import xl
+    from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
+
+    assert xl._RECORDING_KEYS is RECORDING_KEYS
+    url_dot_forms = {
+        xl.CONTEXT_MAP_DOT_ALIASES[key]
+        for key in RECORDING_URL_FIELDS
+        if key in xl.CONTEXT_MAP_DOT_ALIASES
+    }
+    assert url_dot_forms == {"call.recording_url", "call.stereo_recording_url"}
+    graded = set(xl._RECORDING_SOURCES) | set(RECORDING_URL_FIELDS) | url_dot_forms
+    for source in graded:
+        assert reads_recording({"input": source}) is True, source
+    stripped = {source.removeprefix("call.") for source in graded}
+    assert stripped == set(harness_evals._RECORDING_SOURCES)
+
+
+# Every spelling of a recording source the grader resolves, beyond the two the
+# offer tables bind.
+RECORDING_ALIASES = [
+    "customer_recording",
+    "stereo_recording",
+    "call.stereo_recording",
+    "audio_url",
+    "recording_url",
+    "stereo_recording_url",
+    "call.recording_url",
+]
+
+
+@pytest.mark.parametrize("source", RECORDING_ALIASES)
+def test_every_recording_alias_reads_a_recording(source):
+    assert reads_recording({"output": source}) is True
+
+
 @pytest.mark.django_db
 def test_a_voice_offer_drops_the_audio_evals_on_traces_and_keeps_them_otherwise(
     seeded_evals, organization, workspace
@@ -2178,6 +2226,316 @@ def test_adding_an_audio_eval_on_traces_and_recordings_binds_it(
     )
 
     assert config.eval_template.name == "audio_quality"
+
+
+_RECORDING_REFUSAL = {
+    "detail": (
+        "Politeness: needs the call recording, which this environment's "
+        "artifact level (traces) does not keep"
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ["traces", "traces-and-recordings"])
+def test_patch_to_a_recording_mapping_follows_the_artifact_level(
+    env_client, environment, workspace, level
+):
+    environment.artifact_level = level
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    before = eval_edit._row(config)
+    clock = eval_edit._clock(environment)
+    mapping = {"output": "voice_recording"}
+
+    response = eval_edit._edit(
+        env_client, environment.id, config.id, workspace, {"mapping": mapping}
+    )
+
+    if level == "traces":
+        assert response.status_code == 400, response.content
+        assert response.json() == _RECORDING_REFUSAL
+        assert eval_edit._row(config) == before
+        assert eval_edit._clock(environment) == clock
+    else:
+        assert response.status_code == 200, response.content
+        assert eval_edit._row(config)["mapping"] == mapping
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", RECORDING_ALIASES)
+def test_patch_to_any_recording_alias_is_refused_on_traces(
+    env_client, environment, workspace, source
+):
+    environment.artifact_level = "traces"
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    before = eval_edit._row(config)
+    clock = eval_edit._clock(environment)
+    body = {"mapping": {"output": source}}
+
+    response = eval_edit._edit(env_client, environment.id, config.id, workspace, body)
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL
+    assert eval_edit._row(config) == before
+    assert eval_edit._clock(environment) == clock
+
+
+@pytest.fixture
+def saved_recording_on_traces(request, environment):
+    """A saved eval reading a recording, on an environment that keeps none.
+
+    Reads ``call.assistant_recording`` unless parametrized indirectly with
+    another source.
+    """
+    config = regrade._mapped_eval(environment)
+    config.mapping = {"output": getattr(request, "param", "call.assistant_recording")}
+    config.save(update_fields=["mapping"])
+    environment.artifact_level = "traces"
+    environment.save(update_fields=["artifact_level"])
+    return config
+
+
+@pytest.mark.django_db
+def test_regrade_on_traces_refuses_a_recording_but_queues_a_transcript(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    transcript = regrade._mapped_eval(environment, "Transcript", "transcript_eval")
+    call = regrade._graded_call(finished_run, transcript)
+    before = regrade._state(environment, finished_run, call)
+    ids = [str(transcript.id), str(saved_recording_on_traces.id)]
+    response = regrade._regrade(
+        env_client, environment.id, finished_run.id, workspace, {"eval_config_ids": ids}
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL
+    assert regrade._state(environment, finished_run, call) == before
+    dispatch_regrade.assert_not_called()
+
+    response = regrade._regrade(
+        env_client,
+        environment.id,
+        finished_run.id,
+        workspace,
+        {"eval_config_ids": [str(transcript.id)]},
+    )
+    assert response.status_code == 202, response.content
+    dispatch_regrade.assert_called_once_with(
+        args=([str(call.id)], [str(transcript.id)])
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "saved_recording_on_traces",
+    ["call.assistant_recording", *RECORDING_ALIASES],
+    indirect=True,
+)
+def test_run_by_name_on_traces_refuses_a_saved_recording_before_queueing(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_eval,
+    django_capture_on_commit_callbacks,
+):
+    call = env_evals._call(finished_run, metadata=env_evals._graded())
+    before = regrade._state(environment, finished_run, call)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = env_evals._run_add(
+            env_client,
+            environment,
+            finished_run,
+            workspace,
+            saved_recording_on_traces.name,
+        )
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL
+    assert regrade._state(environment, finished_run, call) == before
+    assert SimulateEvalConfig.objects.filter(run_test=environment.run_test).count() == 1
+    dispatch_eval.assert_not_called()
+
+
+def _run_test_page(client, environment, workspace, path, body):
+    return client.post(
+        f"/simulate/run-tests/{environment.run_test_id}/{path}",
+        body,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+
+@pytest.mark.django_db
+def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    transcript = regrade._mapped_eval(environment, "Transcript", "transcript_eval")
+    call = regrade._graded_call(finished_run, transcript)
+    before = regrade._state(environment, finished_run, call)
+    ids = [str(transcript.id), str(saved_recording_on_traces.id)]
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        "run-new-evals/",
+        {"test_execution_ids": [str(finished_run.id)], "eval_config_ids": ids},
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+    assert regrade._state(environment, finished_run, call) == before
+    dispatch_regrade.assert_not_called()
+
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        "run-new-evals/",
+        {
+            "test_execution_ids": [str(finished_run.id)],
+            "eval_config_ids": [str(transcript.id)],
+        },
+    )
+    assert response.status_code == 200, response.content
+    dispatch_regrade.assert_called_once_with(
+        args=([str(call.id)], [str(transcript.id)])
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ["traces", "traces-and-recordings"])
+def test_run_test_page_edit_to_a_recording_follows_the_artifact_level(
+    env_client, environment, workspace, finished_run, dispatch_regrade, level
+):
+    environment.artifact_level = level
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    call = regrade._graded_call(finished_run, config)
+    before = eval_edit._row(config)
+    state = regrade._state(environment, finished_run, call)
+    mapping = {"output": "voice_recording"}
+
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{config.id}/update/",
+        {"mapping": mapping, "run": True, "test_execution_id": str(finished_run.id)},
+    )
+
+    if level == "traces":
+        assert response.status_code == 400, response.content
+        assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+        assert eval_edit._row(config) == before
+        assert regrade._state(environment, finished_run, call) == state
+        dispatch_regrade.assert_not_called()
+    else:
+        assert response.status_code == 200, response.content
+        assert eval_edit._row(config)["mapping"] == mapping
+        dispatch_regrade.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_run_test_page_run_of_a_saved_recording_on_traces_is_refused(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    """Grading asked for with no mapping change still checks the saved mapping."""
+    call = regrade._graded_call(finished_run, saved_recording_on_traces)
+    before = eval_edit._row(saved_recording_on_traces)
+    state = regrade._state(environment, finished_run, call)
+
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{saved_recording_on_traces.id}/update/",
+        {"run": True, "test_execution_id": str(finished_run.id)},
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+    assert eval_edit._row(saved_recording_on_traces) == before
+    assert regrade._state(environment, finished_run, call) == state
+    dispatch_regrade.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_run_test_page_rename_of_a_saved_recording_on_traces_is_allowed(
+    env_client, environment, workspace, saved_recording_on_traces, dispatch_regrade
+):
+    """A rename neither changes what the eval reads nor grades it."""
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{saved_recording_on_traces.id}/update/",
+        {"name": "Politeness renamed"},
+    )
+
+    assert response.status_code == 200, response.content
+    row = eval_edit._row(saved_recording_on_traces)
+    assert row["name"] == "Politeness renamed"
+    assert row["mapping"] == {"output": "call.assistant_recording"}
+    dispatch_regrade.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("first", "second", "strictest"),
+    [
+        # The level that keeps no recordings sorts first in one pair and last
+        # in the other, and is created first in one and second in the other.
+        ("traces-and-recordings", "traces", "traces"),
+        ("traces", "traces-and-recordings", "traces"),
+        ("full", "metadata-only", "metadata-only"),
+        ("metadata-only", "full", "metadata-only"),
+    ],
+)
+def test_the_strictest_artifact_level_of_a_run_test_s_jobs_wins(
+    environment, user, workspace, first, second, strictest
+):
+    from simulate.models import HostedHarnessJob
+
+    other, _ = create_hosted_job(
+        user.organization,
+        _payload(),
+        idempotency_key="artifact-level-second-job",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        artifact_level=first
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+        run_test_id=environment.run_test_id, artifact_level=second
+    )
+
+    assert harness_artifact_level(environment.run_test_id) == strictest
+
+
+@pytest.mark.django_db
+def test_a_run_test_no_harness_job_owns_has_no_artifact_level(organization, workspace):
+    run_test = _voice_run_test(organization, workspace, "no-harness-job")
+
+    assert harness_artifact_level(run_test.id) is None
 
 
 @pytest.mark.django_db

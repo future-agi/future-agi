@@ -318,6 +318,7 @@ from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
     set_processing_skip_metadata,
 )
+from simulate.utils.recording_sources import RECORDING_KEYS
 from simulate.utils.test_execution_utils import (
     accrue_check_run_eval_cost,
     eval_source,
@@ -5462,14 +5463,8 @@ class TestExecutor:
 
                 if value == "transcript":
                     updated_mapping[key] = transcript_data["transcript"]
-                elif value == "voice_recording":
-                    updated_mapping[key] = transcript_data["voice_recording"]
-                elif value == "assistant_recording":
-                    updated_mapping[key] = transcript_data["assistant_recording"]
-                elif value == "customer_recording":
-                    updated_mapping[key] = transcript_data["customer_recording"]
-                elif value == "stereo_recording":
-                    updated_mapping[key] = transcript_data["stereo_recording"]
+                elif value in RECORDING_KEYS:
+                    updated_mapping[key] = transcript_data[value]
                 elif value == "user_chat_transcript":
                     updated_mapping[key] = transcript_data["user_chat_transcript"]
                 elif value == "assistant_chat_transcript":
