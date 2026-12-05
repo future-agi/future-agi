@@ -51,6 +51,7 @@ def _compute_latency_percentiles_sql(execution_id):
         ROUND(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY avg_agent_latency_ms)::numeric, 1) AS p99
     FROM simulate_call_execution
     WHERE test_execution_id = %s
+      AND deleted = false
       AND avg_agent_latency_ms IS NOT NULL
     """
     with connection.cursor() as cursor:
