@@ -792,6 +792,7 @@ import type {
   HarnessRunCreateResponseApi,
   HarnessRunPlanApi,
   HarnessRunReportApi,
+  HarnessRunSubmitResponseApi,
   HarnessScenarioAmendApi,
   HarnessScenarioAmendResponseApi,
   HarnessScenarioArchiveApi,
@@ -947,6 +948,9 @@ import type {
   LiveKitTemporalSignalRequestApi,
   LiveKitTranscriptCreatedResponseApi,
   LiveKitTranscriptsRequestApi,
+  LiveRunEventsResponseApi,
+  LiveRunSnapshotApi,
+  LiveTrialEvidenceResponseApi,
   LocalFileDatasetCreateStartedResponseApi,
   LoginRequestApi,
   LogoutRequestApi,
@@ -1343,14 +1347,20 @@ import type {
   RollbackPlanRequestApi,
   RootSpansResponseApi,
   RunAnalyticsV3ResponseApi,
+  RunByIdempotencyKeyResponseApi,
   RunCallsV3ResponseApi,
+  RunCostResponseApi,
   RunExportV3RequestApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
+  RunNotCreatedErrorApi,
   RunPromptColumnConfigResponseApi,
   RunPromptColumnPreviewResponseApi,
   RunPromptForRowsRequestApi,
   RunPromptOptionsResponseApi,
+  RunResumePlanResponseApi,
+  RunShareCreateRequestApi,
+  RunShareResponseApi,
   RunTestAnalyticsApi,
   RunTestCallExecutionsResponseApi,
   RunTestChatExecutionResponseApi,
@@ -1464,6 +1474,7 @@ import type {
   SharedLinkResolveErrorApi,
   SharedLinkResolveResponseApi,
   SharedLinkUpdateApi,
+  SharedRunReportResponseApi,
   SignupRequestApi,
   SignupResponseApi,
   SimulateAgentDefinitionsBuildPreflightListParams,
@@ -1507,6 +1518,7 @@ import type {
   SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
   SimulateApiHarnessEnvironmentsReadParams,
   SimulateApiHarnessEnvironmentsRunPlanParams,
+  SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyParams,
   SimulateApiHarnessEnvironmentsRunsRunReportParams,
   SimulateApiHarnessEnvironmentsScenarioRecordsParams,
   SimulateApiHarnessEnvironmentsScenarioRunsParams,
@@ -1547,12 +1559,16 @@ import type {
   SimulateV3CallExecutionWorkersParams,
   SimulateV3TestExecutionAsksParams,
   SimulateV3TestExecutionCallsParams,
+  SimulateV3TestExecutionLiveEventsParams,
   SimulateV3TestExecutionTracesParams,
   SimulateV3TestExecutionTrialRoutesParams,
   SimulationEvidenceRequestApi,
   SimulationEvidenceResponseApi,
   SimulationPreviewErrorApi,
   SimulationPreviewPageApi,
+  SimulationRunGroupCreateRequestApi,
+  SimulationRunGroupCreateResponseApi,
+  SimulationRunGroupDetailResponseApi,
   SimulatorAgentApi,
   SimulatorAgentDeleteResponseApi,
   SimulatorAgentListResponseApi,
@@ -85011,10 +85027,7 @@ export const getSimulateApiHarnessEnvironmentsPartialUpdateUrl = (
 };
 
 /**
- * The name is the only editable field: everything else on an environment
-records how it was built, and editing that would make the provenance the
-contract tab shows a claim rather than a record.
- * @summary Rename an environment.
+ * Rename an environment or patch a single inline blocker setting (start_command / session_id).
  */
 export const simulateApiHarnessEnvironmentsPartialUpdate = async (
   id: string,
@@ -88661,7 +88674,7 @@ export const simulateApiHarnessEnvironmentsRunPlan = async (
 };
 
 export type simulateApiHarnessEnvironmentsRunResponse202 = {
-  data: HarnessRunCreateResponseApi;
+  data: HarnessRunSubmitResponseApi;
   status: 202;
 };
 
@@ -88670,9 +88683,14 @@ export type simulateApiHarnessEnvironmentsRunResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsRunResponse503 = {
+  data: RunNotCreatedErrorApi;
+  status: 503;
+};
+
 export type simulateApiHarnessEnvironmentsRunResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 403>;
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 503>;
 };
 
 export type simulateApiHarnessEnvironmentsRunResponseSuccess =
@@ -88681,6 +88699,7 @@ export type simulateApiHarnessEnvironmentsRunResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsRunResponseError = (
   | simulateApiHarnessEnvironmentsRunResponse403
+  | simulateApiHarnessEnvironmentsRunResponse503
   | simulateApiHarnessEnvironmentsRunResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -88709,6 +88728,83 @@ export const simulateApiHarnessEnvironmentsRun = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessRunCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse200 = {
+  data: RunByIdempotencyKeyResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 404 | 501>;
+  };
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseSuccess =
+  simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseError = (
+  | simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse404
+  | simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse501
+  | simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse =
+  | simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseSuccess
+  | simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponseError;
+
+export const getSimulateApiHarnessEnvironmentsRunsByIdempotencyKeyUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/runs/by-idempotency-key/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/runs/by-idempotency-key/`;
+};
+
+/**
+ * Resolve a previously submitted run from its Idempotency-Key header value.
+ */
+export const simulateApiHarnessEnvironmentsRunsByIdempotencyKey = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsRunsByIdempotencyKeyParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsRunsByIdempotencyKeyResponse>(
+    getSimulateApiHarnessEnvironmentsRunsByIdempotencyKeyUrl(id, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -94693,6 +94789,132 @@ export const simulateApiPersonasDuplicate = async (
   );
 };
 
+export type simulateApiRunGroupsCreateResponse202 = {
+  data: SimulationRunGroupCreateResponseApi;
+  status: 202;
+};
+
+export type simulateApiRunGroupsCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiRunGroupsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiRunGroupsCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunGroupsCreateResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateApiRunGroupsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 501>;
+};
+
+export type simulateApiRunGroupsCreateResponseSuccess =
+  simulateApiRunGroupsCreateResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunGroupsCreateResponseError = (
+  | simulateApiRunGroupsCreateResponse400
+  | simulateApiRunGroupsCreateResponse403
+  | simulateApiRunGroupsCreateResponse404
+  | simulateApiRunGroupsCreateResponse501
+  | simulateApiRunGroupsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunGroupsCreateResponse =
+  | simulateApiRunGroupsCreateResponseSuccess
+  | simulateApiRunGroupsCreateResponseError;
+
+export const getSimulateApiRunGroupsCreateUrl = () => {
+  return `/simulate/api/run-groups/`;
+};
+
+export const simulateApiRunGroupsCreate = async (
+  simulationRunGroupCreateRequestApi: SimulationRunGroupCreateRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRunGroupsCreateResponse> => {
+  return apiMutator<simulateApiRunGroupsCreateResponse>(
+    getSimulateApiRunGroupsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(simulationRunGroupCreateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRunGroupsRetrieveResponse200 = {
+  data: SimulationRunGroupDetailResponseApi;
+  status: 200;
+};
+
+export type simulateApiRunGroupsRetrieveResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiRunGroupsRetrieveResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunGroupsRetrieveResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateApiRunGroupsRetrieveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateApiRunGroupsRetrieveResponseSuccess =
+  simulateApiRunGroupsRetrieveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunGroupsRetrieveResponseError = (
+  | simulateApiRunGroupsRetrieveResponse400
+  | simulateApiRunGroupsRetrieveResponse404
+  | simulateApiRunGroupsRetrieveResponse501
+  | simulateApiRunGroupsRetrieveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunGroupsRetrieveResponse =
+  | simulateApiRunGroupsRetrieveResponseSuccess
+  | simulateApiRunGroupsRetrieveResponseError;
+
+export const getSimulateApiRunGroupsRetrieveUrl = (groupId: string) => {
+  return `/simulate/api/run-groups/${groupId}/`;
+};
+
+export const simulateApiRunGroupsRetrieve = async (
+  groupId: string,
+  options?: RequestInit,
+): Promise<simulateApiRunGroupsRetrieveResponse> => {
+  return apiMutator<simulateApiRunGroupsRetrieveResponse>(
+    getSimulateApiRunGroupsRetrieveUrl(groupId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiRunTestsListResponse200 = {
   data: RunTestResponseApi[];
   status: 200;
@@ -100026,6 +100248,59 @@ export const simulateV3CallExecutionWorkers = async (
   );
 };
 
+export type simulateV3SharedRunRetrieveResponse200 = {
+  data: SharedRunReportResponseApi;
+  status: 200;
+};
+
+export type simulateV3SharedRunRetrieveResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3SharedRunRetrieveResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3SharedRunRetrieveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 501>;
+};
+
+export type simulateV3SharedRunRetrieveResponseSuccess =
+  simulateV3SharedRunRetrieveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3SharedRunRetrieveResponseError = (
+  | simulateV3SharedRunRetrieveResponse404
+  | simulateV3SharedRunRetrieveResponse501
+  | simulateV3SharedRunRetrieveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3SharedRunRetrieveResponse =
+  | simulateV3SharedRunRetrieveResponseSuccess
+  | simulateV3SharedRunRetrieveResponseError;
+
+export const getSimulateV3SharedRunRetrieveUrl = (token: string) => {
+  return `/simulate/v3/shared-runs/${token}/`;
+};
+
+export const simulateV3SharedRunRetrieve = async (
+  token: string,
+  options?: RequestInit,
+): Promise<simulateV3SharedRunRetrieveResponse> => {
+  return apiMutator<simulateV3SharedRunRetrieveResponse>(
+    getSimulateV3SharedRunRetrieveUrl(token),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateV3TestExecutionAnalyticsResponse200 = {
   data: RunAnalyticsV3ResponseApi;
   status: 200;
@@ -100459,6 +100734,65 @@ export const simulateV3TestExecutionCalls = async (
   );
 };
 
+export type simulateV3TestExecutionCostResponse200 = {
+  data: RunCostResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionCostResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionCostResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionCostResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionCostResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionCostResponseSuccess =
+  simulateV3TestExecutionCostResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionCostResponseError = (
+  | simulateV3TestExecutionCostResponse400
+  | simulateV3TestExecutionCostResponse404
+  | simulateV3TestExecutionCostResponse501
+  | simulateV3TestExecutionCostResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionCostResponse =
+  | simulateV3TestExecutionCostResponseSuccess
+  | simulateV3TestExecutionCostResponseError;
+
+export const getSimulateV3TestExecutionCostUrl = (testExecutionId: string) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/cost/`;
+};
+
+export const simulateV3TestExecutionCost = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionCostResponse> => {
+  return apiMutator<simulateV3TestExecutionCostResponse>(
+    getSimulateV3TestExecutionCostUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateV3TestExecutionExportResponse200 = {
   data: void;
   status: 200;
@@ -100504,6 +100838,207 @@ export const simulateV3TestExecutionExport = async (
   );
 };
 
+export type simulateV3TestExecutionLiveResponse200 = {
+  data: LiveRunSnapshotApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionLiveResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionLiveResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionLiveResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionLiveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionLiveResponseSuccess =
+  simulateV3TestExecutionLiveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionLiveResponseError = (
+  | simulateV3TestExecutionLiveResponse400
+  | simulateV3TestExecutionLiveResponse404
+  | simulateV3TestExecutionLiveResponse501
+  | simulateV3TestExecutionLiveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionLiveResponse =
+  | simulateV3TestExecutionLiveResponseSuccess
+  | simulateV3TestExecutionLiveResponseError;
+
+export const getSimulateV3TestExecutionLiveUrl = (testExecutionId: string) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/live/`;
+};
+
+export const simulateV3TestExecutionLive = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionLiveResponse> => {
+  return apiMutator<simulateV3TestExecutionLiveResponse>(
+    getSimulateV3TestExecutionLiveUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionLiveEventsResponse200 = {
+  data: LiveRunEventsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionLiveEventsResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionLiveEventsResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionLiveEventsResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionLiveEventsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionLiveEventsResponseSuccess =
+  simulateV3TestExecutionLiveEventsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionLiveEventsResponseError = (
+  | simulateV3TestExecutionLiveEventsResponse400
+  | simulateV3TestExecutionLiveEventsResponse404
+  | simulateV3TestExecutionLiveEventsResponse501
+  | simulateV3TestExecutionLiveEventsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionLiveEventsResponse =
+  | simulateV3TestExecutionLiveEventsResponseSuccess
+  | simulateV3TestExecutionLiveEventsResponseError;
+
+export const getSimulateV3TestExecutionLiveEventsUrl = (
+  testExecutionId: string,
+  params?: SimulateV3TestExecutionLiveEventsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/v3/test-executions/${testExecutionId}/live/events/?${stringifiedParams}`
+    : `/simulate/v3/test-executions/${testExecutionId}/live/events/`;
+};
+
+export const simulateV3TestExecutionLiveEvents = async (
+  testExecutionId: string,
+  params?: SimulateV3TestExecutionLiveEventsParams,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionLiveEventsResponse> => {
+  return apiMutator<simulateV3TestExecutionLiveEventsResponse>(
+    getSimulateV3TestExecutionLiveEventsUrl(testExecutionId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionLiveTrialResponse200 = {
+  data: LiveTrialEvidenceResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionLiveTrialResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionLiveTrialResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionLiveTrialResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionLiveTrialResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionLiveTrialResponseSuccess =
+  simulateV3TestExecutionLiveTrialResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionLiveTrialResponseError = (
+  | simulateV3TestExecutionLiveTrialResponse400
+  | simulateV3TestExecutionLiveTrialResponse404
+  | simulateV3TestExecutionLiveTrialResponse501
+  | simulateV3TestExecutionLiveTrialResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionLiveTrialResponse =
+  | simulateV3TestExecutionLiveTrialResponseSuccess
+  | simulateV3TestExecutionLiveTrialResponseError;
+
+export const getSimulateV3TestExecutionLiveTrialUrl = (
+  testExecutionId: string,
+  callExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/live/trials/${callExecutionId}/`;
+};
+
+export const simulateV3TestExecutionLiveTrial = async (
+  testExecutionId: string,
+  callExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionLiveTrialResponse> => {
+  return apiMutator<simulateV3TestExecutionLiveTrialResponse>(
+    getSimulateV3TestExecutionLiveTrialUrl(testExecutionId, callExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateV3TestExecutionReliabilityResponse200 = {
   data: ReliabilityApi;
   status: 200;
@@ -100545,6 +101080,286 @@ export const simulateV3TestExecutionReliability = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionResumePlanResponse200 = {
+  data: RunResumePlanResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionResumePlanResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionResumePlanResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionResumePlanResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionResumePlanResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionResumePlanResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 501>;
+};
+
+export type simulateV3TestExecutionResumePlanResponseSuccess =
+  simulateV3TestExecutionResumePlanResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionResumePlanResponseError = (
+  | simulateV3TestExecutionResumePlanResponse400
+  | simulateV3TestExecutionResumePlanResponse404
+  | simulateV3TestExecutionResumePlanResponse409
+  | simulateV3TestExecutionResumePlanResponse501
+  | simulateV3TestExecutionResumePlanResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionResumePlanResponse =
+  | simulateV3TestExecutionResumePlanResponseSuccess
+  | simulateV3TestExecutionResumePlanResponseError;
+
+export const getSimulateV3TestExecutionResumePlanUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/resume-plan/`;
+};
+
+export const simulateV3TestExecutionResumePlan = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionResumePlanResponse> => {
+  return apiMutator<simulateV3TestExecutionResumePlanResponse>(
+    getSimulateV3TestExecutionResumePlanUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionShareRetrieveResponse200 = {
+  data: RunShareResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponseSuccess =
+  simulateV3TestExecutionShareRetrieveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionShareRetrieveResponseError = (
+  | simulateV3TestExecutionShareRetrieveResponse400
+  | simulateV3TestExecutionShareRetrieveResponse404
+  | simulateV3TestExecutionShareRetrieveResponse501
+  | simulateV3TestExecutionShareRetrieveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionShareRetrieveResponse =
+  | simulateV3TestExecutionShareRetrieveResponseSuccess
+  | simulateV3TestExecutionShareRetrieveResponseError;
+
+export const getSimulateV3TestExecutionShareRetrieveUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/share/`;
+};
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const simulateV3TestExecutionShareRetrieve = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionShareRetrieveResponse> => {
+  return apiMutator<simulateV3TestExecutionShareRetrieveResponse>(
+    getSimulateV3TestExecutionShareRetrieveUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateV3TestExecutionShareCreateResponse201 = {
+  data: RunShareResponseApi;
+  status: 201;
+};
+
+export type simulateV3TestExecutionShareCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionShareCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionShareCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionShareCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type simulateV3TestExecutionShareCreateResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionShareCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 501>;
+};
+
+export type simulateV3TestExecutionShareCreateResponseSuccess =
+  simulateV3TestExecutionShareCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionShareCreateResponseError = (
+  | simulateV3TestExecutionShareCreateResponse400
+  | simulateV3TestExecutionShareCreateResponse403
+  | simulateV3TestExecutionShareCreateResponse404
+  | simulateV3TestExecutionShareCreateResponse409
+  | simulateV3TestExecutionShareCreateResponse501
+  | simulateV3TestExecutionShareCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionShareCreateResponse =
+  | simulateV3TestExecutionShareCreateResponseSuccess
+  | simulateV3TestExecutionShareCreateResponseError;
+
+export const getSimulateV3TestExecutionShareCreateUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/share/`;
+};
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const simulateV3TestExecutionShareCreate = async (
+  testExecutionId: string,
+  runShareCreateRequestApi: RunShareCreateRequestApi,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionShareCreateResponse> => {
+  return apiMutator<simulateV3TestExecutionShareCreateResponse>(
+    getSimulateV3TestExecutionShareCreateUrl(testExecutionId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(runShareCreateRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionShareRevokeResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateV3TestExecutionShareRevokeResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionShareRevokeResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionShareRevokeResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionShareRevokeResponse501 = {
+  data: ApiErrorResponseApi;
+  status: 501;
+};
+
+export type simulateV3TestExecutionShareRevokeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 501>;
+};
+
+export type simulateV3TestExecutionShareRevokeResponseSuccess =
+  simulateV3TestExecutionShareRevokeResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionShareRevokeResponseError = (
+  | simulateV3TestExecutionShareRevokeResponse400
+  | simulateV3TestExecutionShareRevokeResponse403
+  | simulateV3TestExecutionShareRevokeResponse404
+  | simulateV3TestExecutionShareRevokeResponse501
+  | simulateV3TestExecutionShareRevokeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionShareRevokeResponse =
+  | simulateV3TestExecutionShareRevokeResponseSuccess
+  | simulateV3TestExecutionShareRevokeResponseError;
+
+export const getSimulateV3TestExecutionShareRevokeUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/share/`;
+};
+
+/**
+ * GET/POST/DELETE: read, create, or revoke a read-only share link for a finished run.
+ */
+export const simulateV3TestExecutionShareRevoke = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionShareRevokeResponse> => {
+  return apiMutator<simulateV3TestExecutionShareRevokeResponse>(
+    getSimulateV3TestExecutionShareRevokeUrl(testExecutionId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

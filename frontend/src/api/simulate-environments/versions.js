@@ -237,13 +237,20 @@ export const createAgentVersion = async (envId, body) =>
   (await axios.post(agentVersionsPath(envId), body)).data;
 
 // No scenarioKeys means every scenario, or every scenario of the split.
-export const getRunPlan = async (envId, picks, scenarioKeys, split = null) =>
+export const getRunPlan = async (
+  envId,
+  picks,
+  scenarioKeys,
+  split = null,
+  trials = null,
+) =>
   (
     await axios.get(runPlanPath(envId), {
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
         ...(split ? { split } : {}),
+        ...(trials != null ? { trials } : {}),
       },
     })
   ).data;
@@ -466,12 +473,14 @@ export const runPlanKey = (
   picks = {},
   scenarioKeys = null,
   split = null,
+  trials = null,
 ) => [
   ...environmentVersionsKey(envId),
   "run-plan",
   ...VERSION_PIECES.map((piece) => picks?.[piece] || null),
   scenarioKeys,
   split,
+  ...(trials != null ? [trials] : []),
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -723,11 +732,11 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null, split = null } = {},
+  { enabled = true, scenarioKeys = null, split = null, trials = null } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys, split),
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split),
+    queryKey: runPlanKey(envId, picks, scenarioKeys, split, trials),
+    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split, trials),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },

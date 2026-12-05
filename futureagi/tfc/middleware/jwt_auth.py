@@ -15,6 +15,7 @@ User = get_user_model()
 # refused, so the client must not retry it. 1011 means authentication could
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
+LIVE_RUN_INVALID_TOKEN_CLOSE_CODE = 4401
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
@@ -29,6 +30,7 @@ AUTH_PATHS = {
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }
+LIVE_RUN_WS_PATH_PREFIX = "/ws/simulate/runs/"
 # Emitted once per handshake that authenticates with ``?token=``. Carries the
 # path only, never the token.
 QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
@@ -44,7 +46,7 @@ class JWTAuthMiddleware:
         # A browser can only see our application-specific token rejection code
         # after acceptance. An unavailable auth check must not open a socket;
         # browsers surface that handshake failure as an ordinary network drop.
-        if code == INVALID_TOKEN_CLOSE_CODE:
+        if code in (INVALID_TOKEN_CLOSE_CODE, LIVE_RUN_INVALID_TOKEN_CLOSE_CODE):
             await send({"type": "websocket.accept"})
 
         await send(
@@ -60,8 +62,11 @@ class JWTAuthMiddleware:
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
         reply = send
-        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
-            # Browsers require a selected protocol even to receive a 4003 close.
+        uses_subprotocol_auth = path in AUTH_PATHS or path.startswith(
+            LIVE_RUN_WS_PATH_PREFIX
+        )
+        if uses_subprotocol_auth and AUTH_PROTOCOL in protocols:
+            # Browsers require a selected protocol even to receive a 4003/4401 close.
             async def select_protocol(message):
                 if message["type"] == "websocket.accept":
                     message = {**message, "subprotocol": AUTH_PROTOCOL}
@@ -83,6 +88,11 @@ class JWTAuthMiddleware:
             if token:
                 logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
 
+        invalid_token_close_code = (
+            LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
+            if path.startswith(LIVE_RUN_WS_PATH_PREFIX)
+            else INVALID_TOKEN_CLOSE_CODE
+        )
         if token:
             auth_result = await self.get_user_from_token(token)
             if auth_result is _AUTH_UNAVAILABLE:
@@ -94,12 +104,12 @@ class JWTAuthMiddleware:
                 return
             if auth_result is None:
                 await self.close_connection(
-                    reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                    reply, invalid_token_close_code, "Invalid token provided"
                 )
                 return
         else:
             await self.close_connection(
-                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+                reply, invalid_token_close_code, "Invalid token provided"
             )
             return
 

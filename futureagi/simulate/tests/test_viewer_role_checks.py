@@ -188,6 +188,21 @@ VIEWER_REFUSALS = [
     ),
     (
         "post",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "share a simulation run",
+    ),
+    (
+        "delete",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "revoke a simulation run share link",
+    ),
+    (
+        "post",
+        "/simulate/api/run-groups/",
+        "start a run group",
+    ),
+    (
+        "post",
         "/simulate/api/harness-benchmarks/imports/",
         "import a public benchmark",
     ),

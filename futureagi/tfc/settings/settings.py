@@ -1072,6 +1072,23 @@ ERROR_FEED_GROUPING_DEBOUNCE_SECONDS = int(
 # selects its infrastructure implementation independently through HOSTED_SANDBOX_PROVIDER.
 HARNESS_PUBLIC_BASE_URL = os.getenv("HARNESS_PUBLIC_BASE_URL", "")
 HARNESS_PROVIDER = os.getenv("HARNESS_PROVIDER", "hosted")
+HARNESS_GUEST_DRIVER = os.getenv("HARNESS_GUEST_DRIVER", "sandbox").strip().lower()
+ALLOW_FAKE_HARNESS_GUEST = os.getenv(
+    "ALLOW_FAKE_HARNESS_GUEST", ""
+).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+HARNESS_FAKE_GUEST_SCRIPT = os.getenv(
+    "HARNESS_FAKE_GUEST_SCRIPT", "voice_vapi_happy"
+).strip()
+HARNESS_FAKE_GUEST_SPEED = float(os.getenv("HARNESS_FAKE_GUEST_SPEED") or "0")
+HARNESS_FAKE_GUEST_BASE_URL = os.getenv("HARNESS_FAKE_GUEST_BASE_URL", "").strip()
+HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS = float(
+    os.getenv("HARNESS_FAKE_GUEST_CANCEL_TIMEOUT_SECONDS") or "300"
+)
 HARNESS_MAX_ARTIFACT_BYTES = int(os.getenv("HARNESS_MAX_ARTIFACT_BYTES", "1073741824"))
 HOSTED_SANDBOX_PROVIDER = os.getenv("HOSTED_SANDBOX_PROVIDER", "daytona")
 ALK_HARNESS_SANDBOX_URL = os.getenv("ALK_HARNESS_SANDBOX_URL", "")
@@ -1356,6 +1373,35 @@ HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
 HARNESS_AGENT_READING_ENABLED = os.getenv(
     "HARNESS_AGENT_READING_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+SIMULATE_LIVE_VIEW_ENABLED = os.getenv("SIMULATE_LIVE_VIEW_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
+    org_id.strip()
+    for org_id in os.getenv("SIMULATE_LIVE_VIEW_ORG_IDS", "").split(",")
+    if org_id.strip()
+)
+# Publish multi-event Live View commits as a single live_run.event_batch channel
+# message instead of one live_run.event per frame. Keep False during rolling
+# deploys/rollbacks until every ASGI consumer carries live_run_event_batch.
+LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
+    "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Allowed host suffixes for Vapi live listen capability WebSocket URLs.
+LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES = tuple(
+    suffix.strip().lower()
+    for suffix in os.getenv("LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES", ".vapi.ai").split(
+        ","
+    )
+    if suffix.strip()
+)
+# Retention window (in days) before pruning high-volume heartbeat/scenario_turn
+# rows from simulate_hosted_harness_event for terminal jobs.
+LIVE_VIEW_EVENT_RETENTION_DAYS = max(
+    1, int(os.getenv("LIVE_VIEW_EVENT_RETENTION_DAYS", "14"))
+)
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are

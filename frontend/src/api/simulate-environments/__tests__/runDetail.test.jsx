@@ -2445,4 +2445,31 @@ describe("useTrialRoutes", () => {
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
   });
+
+  it("marks cancelling executions with cleanup_failed stop as non-live cancelled while keeping cleanup_failed runState", async () => {
+    axios.get.mockReset().mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-cleanup-failed",
+          ordinal: 1,
+          status: "cancelling",
+          stop: {
+            status: "cleanup_failed",
+            kind: "sandbox",
+            requested_at: "2026-12-05T02:02:00Z",
+            confirmed_at: "2026-12-05T02:12:00Z",
+            confirmed_by: "cleanup_failed",
+            cleanup_grace_minutes: 10,
+          },
+        },
+      },
+    });
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-cleanup-failed"),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.status).toBe("cancelled");
+    expect(result.current.identity.runState).toBe("cleanup_failed");
+  });
 });

@@ -162,7 +162,13 @@ export function normalizeSwaggerSchema(schema) {
   if (!nullable) return result;
   // Orval otherwise emits invalid `interface Name { ... } | null` for named
   // objects. An explicit union produces a type alias and preserves object shape.
-  if (result.properties || result.$ref || result.oneOf || result.anyOf) {
+  if (
+    result.properties ||
+    result.$ref ||
+    result.oneOf ||
+    result.anyOf ||
+    result.allOf
+  ) {
     const annotations = {};
     for (const key of ["default", "description", "readOnly"]) {
       if (Object.hasOwn(result, key)) {
@@ -170,7 +176,13 @@ export function normalizeSwaggerSchema(schema) {
         delete result[key];
       }
     }
-    return { ...annotations, anyOf: [result, { type: "null" }] };
+    const nonNullBranch =
+      Array.isArray(result.allOf) &&
+      result.allOf.length === 1 &&
+      Object.keys(result).length === 1
+        ? result.allOf[0]
+        : result;
+    return { ...annotations, anyOf: [nonNullBranch, { type: "null" }] };
   }
   return { ...result, nullable: true };
 }
@@ -488,7 +500,20 @@ function normalizeManagementSpec(spec) {
             "HarnessCompareChange",
           ].includes(name)
             ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name)
+            : featureSchemas.has(name) ||
+                name.startsWith("Live") ||
+                name.startsWith("SimulationRunGroup") ||
+                name.startsWith("RunShare") ||
+                name.startsWith("SharedRunReport") ||
+                name.startsWith("RunCost") ||
+                name.startsWith("RunResumePlan") ||
+                name.startsWith("ResumePlanTrial") ||
+                name.startsWith("RunByIdempotencyKey") ||
+                name.startsWith("RunNotCreatedError") ||
+                name.startsWith("RunSubmitUnconfirmed") ||
+                name === "HarnessRunSubmitResponse" ||
+                name === "HarnessRunPlanBlocker" ||
+                name === "HarnessRunPlanReadinessLine"
               ? normalizeSwaggerSchema(schema)
               : sharedSchema(name, withNullableFields(name, schema)),
         ]),

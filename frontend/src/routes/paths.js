@@ -11,6 +11,7 @@ export const paths = {
   minimalUI: "https://mui.com/store/items/minimal-dashboard/",
   // OSS self-hosted first-run flow (pre-auth, no dashboard layout)
   ossSetup: "/setup",
+  sharedRun: (token) => `/shared-runs/${encodeURIComponent(token)}`,
   // AUTH
   auth: {
     jwt: {

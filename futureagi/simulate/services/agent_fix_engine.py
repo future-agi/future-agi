@@ -340,6 +340,14 @@ def add_candidate(
                     else [list(one) for one in counted],
                     summary=summary[:4000],
                 )
+                if locked.diagnosis is None and (
+                    locked.stage or ""
+                ).strip().lower().startswith("diagnos"):
+                    from simulate.selectors.live_epoch import (
+                        invalidate_live_snapshots_for_fix_run,
+                    )
+
+                    invalidate_live_snapshots_for_fix_run(locked.id)
                 logger.info(
                     "agent_fix_candidate_added",
                     fix_run=str(fix_run.id),
@@ -822,6 +830,9 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
     """Record the engine's progress; a report with an ending closes the run."""
     with transaction.atomic():
         locked = _locked_running(fix_run.id)
+        previous_stage = locked.stage
+        previous_step = locked.step
+        previous_diagnosis_present = locked.diagnosis is not None
         locked.stage = report.stage
         locked.heartbeat_at = timezone.now()
         # An engine that does not send them keeps what an earlier report said.
@@ -857,6 +868,16 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 "updated_at",
             ]
         )
+        if (
+            locked.stage != previous_stage
+            or locked.step != previous_step
+            or (locked.diagnosis is not None) != previous_diagnosis_present
+        ):
+            from simulate.selectors.live_epoch import (
+                invalidate_live_snapshots_for_fix_run,
+            )
+
+            invalidate_live_snapshots_for_fix_run(locked.id)
         for update in report.candidates:
             AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=update.candidate_id

@@ -13438,6 +13438,13 @@
               "test"
             ],
             "description": "The split of the locked version the run would run; absent previews the scenarios selected."
+          },
+          "trials": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Repeat trials per scenario used to calculate total conversations (1..20, default 1)."
           }
         },
         "additionalProperties": false,
@@ -13464,7 +13471,8 @@
             "suite_version_id",
             "scenario_keys",
             "exclude_scenario_keys",
-            "split"
+            "split",
+            "trials"
           ],
           "body": []
         }

@@ -2,11 +2,16 @@ import React from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  LIVE_VIEW_FIXTURES,
+  LIVE_VIEW_IDS,
+} from "src/api/simulate-environments/__mocks__/liveView";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
@@ -23,12 +28,17 @@ const { endpoints } = axiosMod;
 const { enqueueSnackbar } = await import("notistack");
 const { handleError } = await import("src/utils/queryErrorHandler");
 const {
+  fetchRunResumePlan,
   listMatchingCalls,
+  runResumePlanKey,
   uniqueScenarioKeys,
   useRerunCallsInRun,
   useResumeRun,
+  useRunResumePlan,
 } = await import("../rerunScenarios");
 const { runSummaryKey } = await import("../runCalls");
+const { liveRunKey, liveRunTrialsKeyPrefix } = await import("../liveRun");
+const { runCostKey } = await import("../runCost");
 
 describe("uniqueScenarioKeys", () => {
   it("reduces calls to their scenarios, once each, skipping calls without one", () => {
@@ -94,6 +104,69 @@ describe("listMatchingCalls", () => {
   });
 });
 
+describe("fetchRunResumePlan and useRunResumePlan", () => {
+  beforeEach(() => {
+    axios.get.mockReset();
+    vi.mocked(enqueueSnackbar).mockReset();
+  });
+
+  it("requests the contracted resume-plan path via apiPath and returns the payload", async () => {
+    axios.get.mockResolvedValueOnce({ data: LIVE_VIEW_FIXTURES.resumePlan });
+
+    const plan = await fetchRunResumePlan(LIVE_VIEW_IDS.testExecutionId);
+
+    expect(axios.get).toHaveBeenCalledWith(
+      `/simulate/v3/test-executions/${LIVE_VIEW_IDS.testExecutionId}/resume-plan/`,
+    );
+    expect(plan).toEqual(LIVE_VIEW_FIXTURES.resumePlan);
+  });
+
+  it("does not fetch when enabled is false and fetches when enabled becomes true", async () => {
+    axios.get.mockResolvedValueOnce({ data: LIVE_VIEW_FIXTURES.resumePlan });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+
+    const { result, rerender } = renderHook(
+      ({ enabled }) =>
+        useRunResumePlan(LIVE_VIEW_IDS.testExecutionId, { enabled }),
+      { initialProps: { enabled: false }, wrapper },
+    );
+
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(result.current.fetchStatus).toBe("idle");
+
+    rerender({ enabled: true });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual(LIVE_VIEW_FIXTURES.resumePlan);
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses the global query error toast because the dialog renders errors inline", async () => {
+    axios.get.mockRejectedValueOnce({
+      result: "Resume plan unavailable",
+      statusCode: 500,
+    });
+    const client = new QueryClient({
+      queryCache: new QueryCache({ onError: handleError }),
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+
+    const { result } = renderHook(
+      () => useRunResumePlan(LIVE_VIEW_IDS.testExecutionId, { enabled: true }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+});
+
 describe("useRerunCallsInRun", () => {
   beforeEach(() => vi.mocked(enqueueSnackbar).mockReset());
 
@@ -128,12 +201,37 @@ describe("useRerunCallsInRun", () => {
       { variant: "error" },
     );
   });
+
+  it("invalidates liveRunKey, liveRunTrialsKeyPrefix, and runCostKey when calls are re-run", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 1 } });
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useRerunCallsInRun("ex1"), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(["c1"]);
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunKey("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunTrialsKeyPrefix("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: runCostKey("ex1"),
+    });
+  });
 });
 
 describe("useResumeRun", () => {
   beforeEach(() => axios.post.mockReset());
 
-  it("stays pending until the run's read has refetched", async () => {
+  it("stays pending until the run's read has refetched and invalidates the resume plan", async () => {
     axios.post.mockResolvedValueOnce({ data: { success_count: 1 } });
     let landRefetch;
     const readRun = vi
@@ -145,6 +243,9 @@ describe("useResumeRun", () => {
             landRefetch = () => resolve({ execution: { status: "running" } });
           }),
       );
+    const readResumePlan = vi
+      .fn()
+      .mockResolvedValue(LIVE_VIEW_FIXTURES.resumePlan);
     const client = new QueryClient({
       defaultOptions: {
         queries: { retry: false },
@@ -156,11 +257,16 @@ describe("useResumeRun", () => {
     const { result } = renderHook(
       () => ({
         read: useQuery({ queryKey: runSummaryKey("ex1"), queryFn: readRun }),
+        plan: useQuery({
+          queryKey: runResumePlanKey("ex1"),
+          queryFn: readResumePlan,
+        }),
         resume: useResumeRun("ex1"),
       }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.plan.isSuccess).toBe(true));
 
     act(() => result.current.resume.mutate());
     await waitFor(() => expect(readRun).toHaveBeenCalledTimes(2));
@@ -172,10 +278,36 @@ describe("useResumeRun", () => {
       endpoints.testExecutions.rerunExecution("ex1"),
       { rerun_type: "call_and_eval", unfinished_only: true },
     );
+    expect(readResumePlan).toHaveBeenCalledTimes(2);
     expect(result.current.resume.isPending).toBe(true);
 
     await act(async () => landRefetch());
     await waitFor(() => expect(result.current.resume.isPending).toBe(false));
     expect(result.current.read.data.execution.status).toBe("running");
+  });
+
+  it("invalidates liveRunKey, liveRunTrialsKeyPrefix, and runCostKey so live streaming resumes", async () => {
+    axios.post.mockResolvedValueOnce({ data: { success_count: 1 } });
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const wrapper = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useResumeRun("ex1"), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync();
+    });
+
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunKey("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunTrialsKeyPrefix("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: runCostKey("ex1"),
+    });
   });
 });

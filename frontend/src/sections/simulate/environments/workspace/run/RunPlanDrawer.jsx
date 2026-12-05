@@ -24,7 +24,9 @@ const PANEL_WIDTH = "min(640px, calc(100vw - 40px))";
 export default function RunPlanDrawer({
   open,
   request,
+  title,
   subtitle,
+  banner = null,
   footer,
   busy = false,
   locked = false,
@@ -212,7 +214,7 @@ export default function RunPlanDrawer({
               component="h2"
               sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
             >
-              {COPY.title}
+              {title || COPY.title}
             </Typography>
             {subtitle && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -237,19 +239,48 @@ export default function RunPlanDrawer({
         </Stack>
         <Stack
           spacing={2}
-          sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 1 }}
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            px: 2,
+            pt: 1,
+            pb: 2,
+          }}
         >
           {children(close)}
         </Stack>
+        {banner && (
+          <Box
+            data-testid="run-plan-drawer-banner"
+            sx={{
+              pl: 2,
+              // Clear of the app's floating assistant button at bottom-right.
+              pr: 9,
+              py: 1.5,
+              flexShrink: 0,
+              borderTop: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+            }}
+          >
+            {banner}
+          </Box>
+        )}
         <Stack
           direction="row"
           spacing={1}
           justifyContent="flex-end"
+          data-testid="run-plan-drawer-footer"
           sx={{
-            px: 2,
+            pl: 2,
+            // Clear of the app's floating assistant button at bottom-right.
+            pr: 9,
             py: 1.5,
+            flexShrink: 0,
             borderTop: "1px solid",
             borderColor: "divider",
+            bgcolor: "background.paper",
           }}
         >
           {footer(close)}
@@ -263,7 +294,9 @@ RunPlanDrawer.propTypes = {
   open: PropTypes.bool,
   // Changes each time the plan is asked for.
   request: PropTypes.number,
+  title: PropTypes.string,
   subtitle: PropTypes.string,
+  banner: PropTypes.node,
   // (close) -> the buttons, and the body; close slides it shut first.
   footer: PropTypes.func.isRequired,
   // Work goes on while it is collapsed, e.g. a fix.

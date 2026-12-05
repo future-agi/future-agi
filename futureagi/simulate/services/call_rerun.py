@@ -152,6 +152,7 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         call_execution=call_execution,
         rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
         service_provider_call_id=call_execution.service_provider_call_id,
+        customer_call_id=call_execution.customer_call_id,
         status=call_execution.status,
         started_at=call_execution.started_at,
         completed_at=call_execution.completed_at,
