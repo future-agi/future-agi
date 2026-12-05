@@ -3673,6 +3673,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           500: {
             $ref: "#/definitions/AgentPlaygroundErrorResponse",
           },
+          503: {
+            $ref: "#/definitions/AgentPlaygroundErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -117348,6 +117351,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         trace_id: {
           title: "Trace id",
+          type: "string",
+          format: "uuid",
+        },
+        project_id: {
+          title: "Project id",
           type: "string",
           format: "uuid",
         },

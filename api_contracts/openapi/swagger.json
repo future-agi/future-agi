@@ -6835,6 +6835,12 @@
                             "$ref": "#/definitions/AgentPlaygroundErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -119399,6 +119405,11 @@
             "properties": {
                 "trace_id": {
                     "title": "Trace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_id": {
+                    "title": "Project id",
                     "type": "string",
                     "format": "uuid"
                 }
