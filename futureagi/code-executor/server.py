@@ -136,7 +136,9 @@ _warn_if_egress_is_open()
 
 # Sets the limits (never above an inherited hard limit) and, unless its port
 # list is "-", allows TCP connections to those ports only and no TCP listening
-# (Landlock), then execs the run. A launcher process instead of preexec_fn,
+# (Landlock), then execs the run. RLIMIT_CPU's hard limit is a second above its
+# soft one, so the kernel stops a run at its CPU limit with SIGXCPU (SIGKILL
+# only if the run ignores that). A launcher process instead of preexec_fn,
 # which is unsafe in this threaded server. Only Linux must honour every limit
 # (macOS rejects RLIMIT_AS, for local runs of this file). Syscall numbers are
 # those of x86_64 and arm64.
@@ -147,8 +149,11 @@ for name, value in zip(names, sys.argv[1:7]):
     limit = getattr(resource, name)
     hard = resource.getrlimit(limit)[1]
     value = int(value) if hard == resource.RLIM_INFINITY else min(int(value), hard)
+    top = value + 1 if name == "RLIMIT_CPU" else value
+    if hard != resource.RLIM_INFINITY:
+        top = min(top, hard)
     try:
-        resource.setrlimit(limit, (value, value))
+        resource.setrlimit(limit, (value, top))
     except (ValueError, OSError):
         if sys.platform.startswith("linux"):
             raise
@@ -178,6 +183,50 @@ os.execv(sys.argv[8], sys.argv[8:])
 """
 
 
+# nsjail's --rlimit_cpu sets RLIMIT_CPU's soft and hard limits alike. Inside the
+# jail this lowers the soft limit to the run's timeout, a second below the hard
+# one (--rlimit_cpu timeout + 1), then execs the run. The run is PID 1 of its own
+# PID namespace there, and whether the kernel's SIGXCPU reaches it is not
+# verified, so nothing relies on it: nsjail's wall-clock limit (--time_limit)
+# still ends the run as before.
+_CPU_SOFT_LIMIT_LAUNCHER = """\
+import os, resource, sys
+soft, hard = int(sys.argv[1]), resource.getrlimit(resource.RLIMIT_CPU)[1]
+if hard != resource.RLIM_INFINITY:
+    soft = min(soft, hard)
+resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+
+
+def _cpu_limited(timeout: int) -> list[str]:
+    """The argv prefix inside nsjail that sets the run's soft CPU limit."""
+    return [PYTHON_PATH, "-I", "-c", _CPU_SOFT_LIMIT_LAUNCHER, str(timeout)]
+
+
+def _timeout_result(timeout: int) -> dict:
+    return {"status": "error", "data": f"Code evaluation timed out after {timeout} s."}
+
+
+def _run_nsjail(
+    cmd: list, timeout: int, *, cwd: str | None = None
+) -> subprocess.CompletedProcess:
+    deadline = time.monotonic() + timeout
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=timeout + 5, cwd=cwd
+    )
+    # nsjail reports a run killed by a signal as 128 plus its number. A SIGKILL
+    # once the deadline has passed is the wall-clock limit's; an earlier one
+    # isn't a timeout. A SIGXCPU status, should the soft CPU limit ever stop a
+    # jailed run with it (unverified: see _CPU_SOFT_LIMIT_LAUNCHER), counts as
+    # one too. Any other status is handled as before, by the caller.
+    if result.returncode == 128 + signal.SIGXCPU or (
+        result.returncode == 128 + signal.SIGKILL and time.monotonic() >= deadline
+    ):
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    return result
+
+
 def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     """Execute Python code inside nsjail sandbox."""
     script = _build_python_script(code, input_data)
@@ -196,7 +245,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
             "--rlimit_as",
             "1024",  # 1 GB virtual address space (nltk/numpy/scipy reserve lots of VM)
             "--rlimit_cpu",
-            str(timeout),  # CPU time limit
+            str(timeout + 1),  # CPU hard limit (soft limit: _cpu_limited)
             "--rlimit_fsize",
             "1",  # 1 MB file writes
             "--rlimit_nofile",
@@ -209,24 +258,25 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
             "-T",
             "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
             "--",
+            *_cpu_limited(timeout),
             PYTHON_PATH,
             "-I",
             script_path,
         ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,  # nsjail has its own timeout
-        )
+        result = _run_nsjail(cmd, timeout)
 
         stdout = result.stdout.strip()
         if not stdout:
             stderr = result.stderr.strip()[:500]
+            # No "signal" field: nsjail gives a signal as 128 plus its number,
+            # the same status as a run's own exit with it. The backend reads
+            # 128 + SIGXCPU only with this text ("Exit code:"), which older
+            # images also return; _run_nsjail has already mapped this image's.
             return {
                 "status": "error",
                 "data": f"No output. Exit code: {result.returncode}. {stderr}",
+                "exit_code": result.returncode,
             }
 
         if len(stdout) > MAX_OUTPUT_BYTES:
@@ -241,7 +291,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
             return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
+        return _timeout_result(timeout)
     except Exception as e:
         return {"status": "error", "data": f"Sandbox error: {e}"}
     finally:
@@ -291,6 +341,7 @@ def _run_contained(
             tempfile.TemporaryFile(dir=run_dir) as out,
             tempfile.TemporaryFile(dir=run_dir) as err,
         ):
+            deadline = time.monotonic() + timeout
             proc = subprocess.Popen(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
@@ -312,7 +363,7 @@ def _run_contained(
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                return {"status": "error", "data": f"Timed out ({timeout}s)"}
+                return _timeout_result(timeout)
             finally:
                 # Also on success: nothing the run started may outlive it.
                 _kill_session(proc.pid)
@@ -320,10 +371,21 @@ def _run_contained(
             stdout = _read_capped(out, MAX_OUTPUT_BYTES + 1).strip()
             stderr = _read_capped(err, 4096).strip()[:500]
 
+        # RLIMIT_CPU stops a run with SIGXCPU, or with SIGKILL a second later
+        # if it ignores that. An earlier SIGKILL isn't a timeout.
+        if proc.returncode == -signal.SIGXCPU or (
+            proc.returncode == -signal.SIGKILL and time.monotonic() >= deadline
+        ):
+            return _timeout_result(timeout)
         if not stdout:
+            # Popen gives a signal as its negative number: "signal" says which
+            # one stopped the run, or None if it exited by itself (an exit
+            # status of 152 is not 128 + SIGXCPU here).
             return {
                 "status": "error",
                 "data": f"No output. Exit: {proc.returncode}. {stderr}",
+                "exit_code": proc.returncode,
+                "signal": -proc.returncode if proc.returncode < 0 else None,
             }
         if len(stdout) > MAX_OUTPUT_BYTES:
             return {"status": "error", "data": "Output too large"}
@@ -378,7 +440,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             "--rlimit_as",
             "512",
             "--rlimit_cpu",
-            str(timeout),
+            str(timeout + 1),  # CPU hard limit (soft limit: _cpu_limited)
             "--rlimit_nofile",
             "64",
             "--time_limit",
@@ -389,25 +451,25 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             "-T",
             "/tmp:size=16777216",
             "--",
+            *_cpu_limited(timeout),
             NODE_PATH,
             "--max-old-space-size=64",
             script_path,
         ]
 
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout + 5,
-            cwd="/tmp",
-        )
+        result = _run_nsjail(cmd, timeout, cwd="/tmp")
 
         stdout = result.stdout.strip()
         if not stdout:
             stderr = result.stderr.strip()[:500]
+            # As for Python under nsjail, no "signal" field. _run_nsjail has
+            # already turned a deadline or CPU-limit status into the timeout
+            # text; the backend reads 128 + SIGKILL here as a timeout only
+            # once the run used its whole time, as older images need.
             return {
                 "status": "error",
                 "data": f"No output. Exit: {result.returncode}. {stderr}",
+                "exit_code": result.returncode,
             }
 
         try:
@@ -416,7 +478,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
             return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Timed out ({timeout}s)"}
+        return _timeout_result(timeout)
     except Exception as e:
         return {"status": "error", "data": f"Error: {e}"}
     finally:
