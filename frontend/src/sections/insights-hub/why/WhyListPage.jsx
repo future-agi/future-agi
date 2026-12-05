@@ -41,6 +41,7 @@ import {
   GROUP,
   GROUP_ORDER,
   GROUP_TITLE,
+  LIST_CAP,
   familyWord,
   groupExplanations,
   rowChip,
@@ -384,6 +385,21 @@ function StaleNote({ onRetry }) {
 
 StaleNote.propTypes = { onRetry: PropTypes.func.isRequired };
 
+// The server lists only the newest LIST_CAP, with no further pages, so a
+// full list says older ones may be left out.
+function CapNote() {
+  return (
+    <Typography
+      variant="s3"
+      component="p"
+      data-testid="why-list-cap"
+      sx={{ m: 0, mb: 2, color: "text.tertiary" }}
+    >
+      Showing the newest {LIST_CAP}
+    </Typography>
+  );
+}
+
 NoExplanations.propTypes = { action: PropTypes.node };
 
 export default function WhyListPage() {
@@ -464,9 +480,11 @@ export default function WhyListPage() {
   }
 
   const count = shown.reduce((sum, group) => sum + groups[group].length, 0);
+  const capped = cached && query.data.length >= LIST_CAP;
   return frame(
     <>
       {stale}
+      {capped && <CapNote />}
       {shown.map((group) => (
         <Group
           key={group}

@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   apex: [],
   fetches: 0,
   deployment: { isCloud: false },
+  // A flag answer to use instead of the real one, e.g. still pending.
+  flag: null,
 }));
 
 vi.mock("react-apexcharts", () => ({
@@ -38,6 +40,13 @@ vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
 }));
+vi.mock("../whyExplainerFlag", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useWhyExplainerFlag: () => state.flag ?? actual.useWhyExplainerFlag(),
+  };
+});
 vi.mock("../whyApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useWhyExplanation: (id, { enabled }) => {
@@ -129,6 +138,7 @@ beforeEach(() => {
   state.apex = [];
   state.fetches = 0;
   state.deployment = { isCloud: false };
+  state.flag = null;
   vi.mocked(trackEvent).mockClear();
   vi.mocked(copyToClipboard).mockClear().mockResolvedValue(true);
   vi.mocked(enqueueSnackbar).mockClear();
@@ -715,6 +725,36 @@ describe("States", () => {
       ).toBeNull();
     },
   );
+
+  it("shows the loader while the explanation is still being read", () => {
+    state.query = {
+      data: undefined,
+      error: null,
+      isError: false,
+      isPending: true,
+      refetch: vi.fn(),
+    };
+    renderPage();
+    expect(
+      screen.getByRole("progressbar", { name: "Loading the explanation" }),
+    ).toBeInTheDocument();
+    expect(state.fetches).toBeGreaterThan(0);
+    expect(screen.queryByText("Nothing to explain")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Sources checked" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(trackEvent).not.toHaveBeenCalled();
+  });
+
+  it("shows the loader, reads nothing and stays off the 404, while the flag is pending", () => {
+    state.flag = { enabled: false, ready: false };
+    renderPage();
+    expect(
+      screen.getByRole("progressbar", { name: "Loading" }),
+    ).toBeInTheDocument();
+    expect(state.fetches).toBe(0);
+    expect(screen.queryByText("not found page")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Sources checked" })).toBeNull();
+  });
 
   it("reads the API for a ?state= value it does not preview", () => {
     renderPage(`${URL}?state=foo`);

@@ -20,7 +20,8 @@ import {
 
 export const WHY_TEMPLATE_TITLE = "Why did a number change?";
 const WHY_TEMPLATE_ICON = "solar:chart-2-linear";
-// The rail shows the newest few; the list page has the rest.
+// The rail shows the newest few; its link opens the list page, which shows
+// the newest LIST_CAP the server lists.
 export const RAIL_LIMIT = 5;
 
 /** The template row in the rail's "Start from a template", as a link. */
@@ -176,7 +177,7 @@ RailRow.propTypes = {
 
 /**
  * The rail's CHANGE EXPLANATIONS: the project's newest saved explanations
- * and a link to all of them. Nothing while they load, when there are none,
+ * and a link to the list page. Nothing while they load, when there are none,
  * or when the read fails; the list page says which.
  */
 export function WhyRailSection() {
@@ -213,10 +214,10 @@ export function WhyRailSection() {
           variant="text"
           color="inherit"
           size="small"
-          aria-label="See all change explanations"
+          aria-label="Open list of change explanations"
           sx={{ minWidth: 0, px: 0.5 }}
         >
-          See all
+          Open list
         </Button>
       </Stack>
       <Stack spacing={0.25}>

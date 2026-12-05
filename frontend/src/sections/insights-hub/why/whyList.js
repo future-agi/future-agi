@@ -28,6 +28,10 @@ export const whyListKeys = {
 // The list reads again while a run in it is still working.
 export const LIST_POLL_MS = 5000;
 
+// The server lists at most this many explanations, newest first, with no
+// further pages; a list this long may have left older ones out.
+export const LIST_CAP = 50;
+
 /**
  * The list's refetchInterval: every LIST_POLL_MS while a row is still
  * working, and not at all once the read has failed.

@@ -248,11 +248,15 @@ describe("In the Insights hub, with the whyExplainer flag on", () => {
     );
     expect(rows[1]).toHaveTextContent("Running");
     expect(within(rows[1]).queryByTestId("why-rail-as-of")).toBeNull();
-    expect(
-      within(section).getByRole("link", {
-        name: "See all change explanations",
-      }),
-    ).toHaveAttribute("href", `/dashboard/insights/${PROJECT}/reports/why`);
+    // The name starts with the visible text, so "click Open list" finds it.
+    const openList = within(section).getByRole("link", {
+      name: "Open list of change explanations",
+    });
+    expect(openList).toHaveTextContent(/^Open list$/);
+    expect(openList).toHaveAttribute(
+      "href",
+      `/dashboard/insights/${PROJECT}/reports/why`,
+    );
     expect(whyReads()[0][1]).toMatchObject({
       params: { project_id: PROJECT },
     });
@@ -325,6 +329,37 @@ describe("New report's template link", () => {
       "aria-disabled",
       "true",
     );
+  });
+
+  it("is disabled in New report while a report is starting", async () => {
+    // The scope has rows to read, and the start never answers, so New
+    // report stays busy.
+    mocks.post.mockImplementation((url) =>
+      url === "/tracer/insights/estimate/"
+        ? ok({
+            population: 108,
+            population_is_lower_bound: false,
+            sample_size: 108,
+          })
+        : new Promise(() => {}),
+    );
+    renderReports({ inHub: true });
+    await screen.findByText("Start from a template");
+    // The rail's row is outside New report, and is not disabled by it.
+    const option = () => {
+      const templates = screen.getAllByTestId("why-template");
+      return templates.find((template) => !template.closest("nav"));
+    };
+    const run = await screen.findByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    expect(option()).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(option()).toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(
+      mocks.post.mock.calls.filter(([url]) => url === "/tracer/insights/runs/"),
+    ).toHaveLength(1);
   });
 });
 

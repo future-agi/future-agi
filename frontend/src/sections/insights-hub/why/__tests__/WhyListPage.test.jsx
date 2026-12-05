@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -322,6 +323,26 @@ describe("The list of change explanations", () => {
   });
 });
 
+describe("A full list", () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => row({ id: `r${i}` }));
+
+  it("says nothing about a cap below the newest 50", async () => {
+    listed(many(49));
+    renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(49);
+    expect(screen.queryByTestId("why-list-cap")).toBeNull();
+  });
+
+  it("says it shows only the newest 50 when the server lists 50", async () => {
+    listed(many(50));
+    renderPage();
+    expect(await screen.findAllByTestId("why-list-row")).toHaveLength(50);
+    expect(screen.getByTestId("why-list-cap")).toHaveTextContent(
+      /^Showing the newest 50$/,
+    );
+  });
+});
+
 describe("An empty list", () => {
   it("says so, and puts Save explanation in the empty state only", async () => {
     listed([]);
@@ -371,6 +392,69 @@ describe("Saving an explanation", () => {
     expect(enqueueSnackbar).toHaveBeenCalledWith("Explanation started", {
       variant: "success",
     });
+  });
+
+  it("starts one on the measure and window picked in the dialog", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: { id: "e9", status: "pending" } },
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    // Taken before a menu opens: an open menu hides the dialog from roles.
+    const measure = within(dialog).getByRole("combobox", { name: /Measure/ });
+    const span = within(dialog).getByRole("combobox", { name: /Window/ });
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    fireEvent.mouseDown(measure);
+    fireEvent.click(await screen.findByRole("option", { name: "Cost" }));
+    fireEvent.mouseDown(span);
+    fireEvent.click(await screen.findByRole("option", { name: "Last 7 days" }));
+    await waitFor(() => expect(measure).toHaveTextContent("Cost"));
+    expect(span).toHaveTextContent("Last 7 days");
+    fireEvent.click(save);
+    expect(await screen.findByText("explainer page e9")).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [path, body] = vi.mocked(axios.post).mock.calls[0];
+    expect(path).toBe(PATH);
+    expect(body).toMatchObject({
+      project_id: "p1",
+      metric: { type: "system_metric", id: "cost" },
+      bucket: "hour",
+    });
+    expect(Date.parse(body.end) - Date.parse(body.start)).toBe(
+      7 * 24 * 3600 * 1000,
+    );
+  });
+
+  it("says the start failed when the server sends no explanation back", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: null },
+    });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toHaveTextContent("The explanation could not be started.");
+    expect(screen.queryByText(/explainer page/)).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("says the start failed when the request fails without a reason", async () => {
+    vi.mocked(axios.post).mockRejectedValue({ statusCode: 400 });
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    fireEvent.click(screen.getByRole("button", { name: "Save explanation" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(
+      await within(dialog).findByTestId("why-save-error"),
+    ).toHaveTextContent("The explanation could not be started.");
+    expect(screen.queryByText(/explainer page/)).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("says why a start was refused, and stays on the list", async () => {
