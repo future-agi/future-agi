@@ -71,7 +71,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
 	}
-	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
+	if isPlaygroundDispatch(ctx) || ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
 	originalProvider := rc.Provider

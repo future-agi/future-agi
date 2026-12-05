@@ -56,7 +56,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 }
 
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.cfg.Enabled || p.emitter == nil {
 		return pipeline.ResultContinue()
 	}
@@ -84,7 +84,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Check per-org privacy config from tenant store for richer redaction (custom patterns).
-	orgRedactor := p.tenantStore.Redactor(rc.Metadata[tenant.MetadataKeyOrgID])
+	orgRedactor := p.tenantStore.ForRequest(ctx).Redactor(rc.Metadata[tenant.MetadataKeyOrgID])
 
 	// A decision's full bodies are JSON the redactor cannot walk. Where it
 	// would redact, the log keeps the decision's summary instead.

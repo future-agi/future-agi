@@ -57,8 +57,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
 		apiKey:  cfg.APIKey,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			Timeout:       timeout,
+			CheckRedirect: cfg.RedirectPolicy(nil),
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 		headers:   cfg.Headers,

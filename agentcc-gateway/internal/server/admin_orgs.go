@@ -134,7 +134,7 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
 		return
 	}
-	if err := h.applyOrgConfig(orgID, &contractCfg); err != nil {
+	if _, err := h.applyOrgConfig(orgID, &contractCfg); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config"))
 		return
 	}
@@ -147,10 +147,10 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (h *OrgConfigHandlers) applyOrgConfig(orgID string, contractCfg *gatewayadmin.OrgConfig) error {
+func (h *OrgConfigHandlers) applyOrgConfig(orgID string, contractCfg *gatewayadmin.OrgConfig) (*tenant.OrgConfig, error) {
 	cfg, err := gatewayContractOrgConfigToTenant(contractCfg)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h.store.Set(orgID, cfg)
 
@@ -162,7 +162,7 @@ func (h *OrgConfigHandlers) applyOrgConfig(orgID string, contractCfg *gatewayadm
 	if h.onConfigChange != nil {
 		h.onConfigChange(orgID)
 	}
-	return nil
+	return cfg, nil
 }
 
 // GetOrgConfig handles GET /-/orgs/{org_id}/config — get an org config.

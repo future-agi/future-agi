@@ -116,7 +116,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := p.tenantStore.ForRequest(ctx).Get(orgID)
 			if orgCfg != nil && orgCfg.ToolPolicy != nil && orgCfg.ToolPolicy.Enabled {
 				orgEnabled = true
 				orgAction = orgCfg.ToolPolicy.DefaultAction

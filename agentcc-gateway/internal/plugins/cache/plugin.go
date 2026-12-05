@@ -73,11 +73,11 @@ func (p *Plugin) Priority() int { return 35 } // After auth (20) + RBAC (30), be
 func (p *Plugin) PostPriority() int { return 55 }
 
 // ProcessRequest checks the cache for a hit before the provider call.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Outputs are authoritative, not caller metadata or state from an earlier
 	// invocation. In particular, a bypass must leave no key eligible for store.
 	clearCacheMetadata(rc)
-	fp, bypass := p.keyPolicyCacheState(rc)
+	fp, bypass := p.keyPolicyCacheState(ctx, rc)
 	if bypass {
 		skipKeyPolicyCache(rc)
 		return pipeline.ResultContinue()
@@ -186,10 +186,10 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 }
 
 // ProcessResponse stores the response in the cache after a provider call.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Recheck assignment: a policy may have been added since lookup. A request
 	// that bypassed lookup stays bypassed even if its policies were revoked.
-	currentFP, bypass := p.keyPolicyCacheState(rc)
+	currentFP, bypass := p.keyPolicyCacheState(ctx, rc)
 	if bypass || rc.Metadata["cache_status"] == "skip_key_policy" {
 		skipKeyPolicyCache(rc)
 		return pipeline.ResultContinue()
@@ -363,11 +363,11 @@ func skipKeyPolicyCache(rc *models.RequestContext) {
 // bypassed. Matching alone is sufficient, even for Monitor or disabled checks:
 // neither identical input nor a configuration fingerprint proves that skipping
 // admission (which can read context or call a webhook) is safe.
-func (p *Plugin) keyPolicyCacheState(rc *models.RequestContext) (string, bool) {
+func (p *Plugin) keyPolicyCacheState(ctx context.Context, rc *models.RequestContext) (string, bool) {
 	if p.tenantStore == nil {
 		return "", false
 	}
-	orgCfg := p.tenantStore.Get(rc.Metadata["org_id"])
+	orgCfg := p.tenantStore.ForRequest(ctx).Get(rc.Metadata["org_id"])
 	if orgCfg == nil || orgCfg.Guardrails == nil {
 		return "", false
 	}

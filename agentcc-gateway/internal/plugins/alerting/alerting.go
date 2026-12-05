@@ -49,7 +49,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 }
 
 // ProcessResponse records request metrics and evaluates alert rules (global + per-org).
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Collect metrics once.
 	metrics := p.collectMetrics(rc)
 
@@ -65,7 +65,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := p.tenantStore.ForRequest(ctx).Get(orgID)
 			if orgCfg != nil && orgCfg.Alerting != nil && orgCfg.Alerting.Enabled {
 				orgMgr := p.getOrgManager(orgID, orgCfg.Alerting)
 				if orgMgr != nil {

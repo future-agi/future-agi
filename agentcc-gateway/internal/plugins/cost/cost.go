@@ -129,7 +129,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 }
 
 // ProcessResponse calculates request cost from usage data and stores it in metadata.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled {
 		return pipeline.ResultContinue()
 	}
@@ -161,7 +161,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := p.tenantStore.ForRequest(ctx).Get(orgID)
 			if orgCfg != nil && orgCfg.CostTracking != nil && orgCfg.CostTracking.Enabled && len(orgCfg.CostTracking.CustomPricing) > 0 {
 				if orgCost, done := p.tryOrgPricing(rc, model, orgCfg.CostTracking); done {
 					if orgCost > 0 {

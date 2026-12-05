@@ -111,6 +111,7 @@ func inspectionCapability(rc *models.RequestContext, stage Stage, requireComplet
 // rule, cache, observer, or accounting plugin runs here. Supported stages remain
 // required and pending until the actual projected payload has been checked.
 func (p *GuardrailPlugin) AdmitSelectedOperation(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	p = p.forRequest(ctx)
 	orgID, keyID, cfg := p.selectedConfig(rc)
 	if cfg == nil {
 		return nil
@@ -145,6 +146,7 @@ func (p *GuardrailPlugin) AdmitSelectedOperation(ctx context.Context, rc *models
 // AdmitSelectedRequest is shared by ProcessRequest and CheckAccess, but unlike
 // ProcessRequest intentionally does not execute legacy org/static rules.
 func (p *GuardrailPlugin) AdmitSelectedRequest(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	p = p.forRequest(ctx)
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
 	if err := p.AdmitSelectedOperation(ctx, rc); err != nil {
 		return err
@@ -159,6 +161,7 @@ func (p *GuardrailPlugin) AdmitSelectedRequest(ctx context.Context, rc *models.R
 // AdmitSelectedOutput resolves current reader policy for nonbillable stored
 // reads. The same implementation runs in ProcessResponse after org/static work.
 func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	p = p.forRequest(ctx)
 	orgID, _, cfg := p.selectedConfig(rc)
 	if cfg == nil {
 		return nil

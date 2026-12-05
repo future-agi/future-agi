@@ -11,8 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const playgroundPath = "/-/orgs/keyword-org/playground"
@@ -199,4 +202,89 @@ func TestPlaygroundDjangoReplicaPair(t *testing.T) {
 		wantCalls = 0
 	}
 	assertPlaygroundPrompt(t, run, wantCalls)
+}
+
+func TestPlaygroundPinsConfigAcrossBulkRefresh(t *testing.T) {
+	const pre = `,"guardrails":{"checks":{"keyword-blocklist":{"enabled":true,"action":"block","config":{"words":["restricted"]}}}}`
+	const post = `,"guardrails":{"checks":{"runtime-post":{"enabled":true,"action":"block"}}}`
+	for _, tc := range []struct {
+		name, submitted, stale string
+		status, calls          int
+	}{
+		{"block input", pre, "", http.StatusForbidden, 0},
+		{"block output", post, "", http.StatusForbidden, 1},
+		{"allow", "", pre, http.StatusOK, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newKeywordR2FixtureWith(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/old/") {
+					http.Error(w, "wrong provider instance", http.StatusBadGateway)
+					return
+				}
+				fmt.Fprint(w, `{"model":"gpt-5.5","choices":[{"message":{"role":"assistant","content":"runtime-sensitive"}}]}`)
+			})
+			// The sync's response already exists before the playground POST. Finish
+			// applying it only after playground setup and before HTTP admission.
+			var stale tenant.OrgConfig
+			if err := json.Unmarshal([]byte("{"+playgroundProviders+tc.stale+"}"), &stale); err != nil {
+				t.Fatal("invalid test config")
+			}
+			prefix := "/old"
+			pc := stale.Providers["openai"]
+			pc.APIPathPrefix = &prefix
+			const org = "keyword-org"
+			srv := f.server
+			dispatch := srv.httpServer.Handler
+			srv.httpServer.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv.TenantStore.MergeBulk(map[string]*tenant.OrgConfig{org: &stale}, map[string]struct{}{org: {}})
+				if _, err := srv.OrgProviderCache.GetOrCreateWithTenantConfig(org, "openai", pc.APIKey, pc); err != nil {
+					t.Fatal("could not prime stale provider instance")
+				}
+				dispatch.ServeHTTP(w, r)
+			})
+			w := playgroundPost(dispatch, playgroundBody("restricted", tc.submitted), playgroundAdmin)
+			if w.Code != tc.status || f.count() != tc.calls || srv.TenantStore.Get(org) != &stale {
+				t.Fatalf("status=%d calls=%d, want %d/%d without rolling back the sync", w.Code, f.count(), tc.status, tc.calls)
+			}
+			if tc.status == http.StatusForbidden && !strings.Contains(w.Body.String(), "content_blocked") {
+				t.Fatal("refusal was not the submitted guardrail's verdict")
+			}
+		})
+	}
+}
+
+func TestPlaygroundSingleProviderAttempt(t *testing.T) {
+	configure := func(cfg *config.Config) {
+		// The second target activates routed failover. Both base adapters go
+		// to this fixture so an unintended fallback is counted as well.
+		cfg.Providers["backup"] = cfg.Providers["openai"]
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+			"gpt-5.5": {{Provider: "openai", Weight: 1}, {Provider: "backup", Weight: 1}},
+		}
+		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2}
+		cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond}
+	}
+	for _, code := range []int{http.StatusGatewayTimeout, http.StatusTemporaryRedirect} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			f := newKeywordR2FixtureWith(t, configure, func(w http.ResponseWriter, r *http.Request) {
+				if code == http.StatusTemporaryRedirect {
+					w.Header().Set("Location", "/replayed")
+				}
+				w.WriteHeader(code)
+			})
+			w := playgroundPost(f.gateway.Config.Handler, playgroundBody("hello", ""), playgroundAdmin)
+			if w.Code < 400 || w.Header().Get("X-Playground-Chat") != "1" || f.count() != 1 {
+				t.Fatalf("status=%d provider calls=%d, want chat failure after one attempt", w.Code, f.count())
+			}
+			if code == http.StatusGatewayTimeout {
+				// Positive control: the same route really does retry ordinarily.
+				raw, release := f.server.keyStore.NewPlaygroundKey("keyword-org")
+				defer release()
+				status, _ := f.send(t, raw, "hello")
+				if status < 400 || f.count() < 3 {
+					t.Fatalf("ordinary chat status=%d attempts=%d, want retry", status, f.count()-1)
+				}
+			}
+		})
+	}
 }

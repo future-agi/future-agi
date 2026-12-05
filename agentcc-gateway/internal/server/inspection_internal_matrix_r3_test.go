@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -33,7 +33,7 @@ func TestInspectionR3InstalledInternalContractMatrix(t *testing.T) {
 				base.cfg.MCP.Enabled, base.cfg.A2A.Enabled, base.cfg.Routing.Scheduled.Enabled = true, true, true
 				srv := New(base.cfg, "", base.registry, base.engine, base.keyStore, nil, nil, nil, testModelDBPtr(), base.TenantStore, nil)
 				defer srv.asyncWorker.Stop()
-				count := 0
+				var operations []string
 				for _, row := range srv.InspectionInventory() {
 					if row.Method != "INTERNAL" {
 						continue
@@ -74,10 +74,12 @@ func TestInspectionR3InstalledInternalContractMatrix(t *testing.T) {
 						encoded, _ := json.Marshal(map[string]interface{}{"method": "INTERNAL", "template": row.Pattern, "operation": row.Contract.Operation, "auth": row.Auth, "stage": stage, "policy_case": mode, "mode": policy.Mode, "fail_open": true, "api_error_status": status, "provider_callback_calls": calls, "released_content_bytes": 0, "sse_events": 0, "audit": rc.GuardrailResults, "usage": nil, "pipeline_path": "actual Process seam with installed internal contract; synthetic provider callback; not queued-job execution", "reason": row.Contract.Reason})
 						t.Logf("internal_inspection_matrix=%s", encoded)
 					})
-					count++
+					operations = append(operations, row.Contract.Operation)
 				}
-				if count != 4 {
-					t.Fatal(fmt.Sprintf("expected async/batch/scheduled/A2A registrations, got %d", count))
+				slices.Sort(operations)
+				want := []string{"internal.a2a.chat", "internal.async", "internal.batch", "internal.playground.chat", "internal.scheduled"}
+				if !slices.Equal(operations, want) {
+					t.Fatalf("internal operations = %v, want %v", operations, want)
 				}
 			})
 		}

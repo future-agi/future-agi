@@ -56,6 +56,11 @@ type keywordR2Fixture struct {
 
 func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 	t.Helper()
+	return newKeywordR2FixtureWith(t, nil, nil)
+}
+
+func newKeywordR2FixtureWith(t *testing.T, configure func(*config.Config), reply http.HandlerFunc) *keywordR2Fixture {
+	t.Helper()
 	f := &keywordR2Fixture{}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -66,6 +71,10 @@ func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 		f.mu.Lock()
 		f.bodies = append(f.bodies, body)
 		f.mu.Unlock()
+		if reply != nil {
+			reply(w, r)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"id":"synthetic","object":"chat.completion","model":"gpt-5.5","choices":[{"index":0,"message":{"role":"assistant","content":"safe reply"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`)
 	}))
@@ -80,8 +89,11 @@ func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5"}}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
+	if configure != nil {
+		configure(cfg)
+	}
 	store := tenant.NewStore()
-	registry := map[string]guardrails.Guardrail{"deployed-custom": secrets.New(nil)}
+	registry := map[string]guardrails.Guardrail{"deployed-custom": secrets.New(nil), "runtime-post": runtimePostCheck{}}
 	engine := guardrails.NewEngine(cfg.Guardrails, registry)
 	factory := func(name string, config map[string]interface{}) guardrails.Guardrail {
 		// Same concrete constructor used by cmd/agentcc/main.go.

@@ -9,6 +9,7 @@ import (
 
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // Keep the peer's deadline and disconnect signal, not its inspection state,
@@ -16,6 +17,22 @@ import (
 type playgroundContext struct{ context.Context }
 
 func (playgroundContext) Value(any) any { return nil }
+
+// Only a server-created inner request carries this resolver. Its adapters
+// must never be reused by a live request (or evicted by a live refresh).
+type playgroundDispatchKey struct{}
+
+func (h *Handlers) orgProviders(ctx context.Context) orgProviderResolver {
+	if scoped, ok := ctx.Value(playgroundDispatchKey{}).(orgProviderResolver); ok {
+		return scoped
+	}
+	return h.orgProviderResolver
+}
+
+func isPlaygroundDispatch(ctx context.Context) bool {
+	_, ok := ctx.Value(playgroundDispatchKey{}).(orgProviderResolver)
+	return ok
+}
 
 func (s *Server) playground(orgs *OrgConfigHandlers) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -43,11 +60,16 @@ func (s *Server) playground(orgs *OrgConfigHandlers) http.HandlerFunc {
 			models.WriteError(w, models.ErrBadRequest("invalid_request", "Invalid playground request"))
 			return
 		}
+		var cfg *tenant.OrgConfig
 		if req.Config != nil {
-			if err := orgs.applyOrgConfig(orgID, req.Config); err != nil {
+			var err error
+			cfg, err = orgs.applyOrgConfig(orgID, req.Config)
+			if err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config"))
 				return
 			}
+		} else {
+			cfg = orgs.store.Get(orgID)
 		}
 
 		messages := make([]map[string]string, 0, 2)
@@ -62,7 +84,11 @@ func (s *Server) playground(orgs *OrgConfigHandlers) http.HandlerFunc {
 			models.WriteError(w, models.ErrInternal("Could not build playground chat"))
 			return
 		}
-		chat, err := http.NewRequestWithContext(playgroundContext{r.Context()}, http.MethodPost, "/v1/chat/completions", &body)
+		ctx := tenant.WithConfigSnapshot(playgroundContext{r.Context()}, orgID, cfg)
+		cache := s.handlers.orgProviderCache.ForSingleAttempt()
+		defer cache.EvictAll()
+		ctx = context.WithValue(ctx, playgroundDispatchKey{}, orgProviderResolver{cache})
+		chat, err := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", &body)
 		if err != nil {
 			models.WriteError(w, models.ErrInternal("Could not build playground chat"))
 			return

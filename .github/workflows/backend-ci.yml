@@ -750,12 +750,14 @@ jobs:
     # credential from any TX-B interleaving) need two real server processes
     # sharing one database, so the shards deselect them. This job runs them
     # against two Granian workers on the test database pytest creates.
-    name: SAML multiworker races
+    # Reuse the migrated Postgres database for the Django-to-Go playground
+    # cases before starting the two SAML workers. Both gate Backend Tests Pass.
+    name: SAML and gateway multi-process integration
     # plan: this run's verified lock wheels (en-core-web-sm).
     needs: [changes, plan]
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: futureagi
@@ -788,6 +790,33 @@ jobs:
         # Collecting the module needs the database; without SAML_MULTIWORKER
         # every case skips, and --reuse-db (pytest.ini) keeps the database.
         run: uv run pytest saml2_auth/tests/test_multiworker.py -m multiworker --create-db -q
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Build the gateway replica fixture
+        working-directory: agentcc-gateway
+        run: go test -c -o "$RUNNER_TEMP/gateway-server.test" ./internal/server
+
+      - name: Require all four cross-runtime verdicts
+        run: |
+          export AGENTCC_SERVER_TEST_BINARY="$RUNNER_TEMP/gateway-server.test"
+          test -x "$AGENTCC_SERVER_TEST_BINARY"
+          uv run pytest --reuse-db -q --junitxml="$RUNNER_TEMP/playground.xml" \
+            agentcc/tests/test_gateway_playground_outcome.py::test_playground_across_replicas
+          python3 -I - "$RUNNER_TEMP/playground.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          cases = ET.parse(sys.argv[1]).findall(".//testcase")
+          expected = {f"test_playground_across_replicas[{case}-{dest}]"
+                      for case in ("key", "config") for dest in ("A", "B")}
+          if (len(cases) != 4 or {case.get("name") for case in cases} != expected
+              or any(case.find(tag) is not None for case in cases for tag in ("skipped", "failure", "error"))):
+              sys.exit("Expected four passing Django/gateway replica cases")
+          PY
 
       - name: Run the races against two workers
         run: |

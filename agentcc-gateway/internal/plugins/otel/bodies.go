@@ -1,6 +1,7 @@
 package otel
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"unicode/utf8"
@@ -24,8 +25,8 @@ const maxBodyAttrBytes = 1 << 20
 // Content is redacted before it is truncated. The other order can cut through
 // the middle of a match and export the leading half of the very thing the
 // pattern exists to remove.
-func (p *Plugin) attachBodies(span *otelpkg.Span, rc *models.RequestContext) {
-	redactor := p.redactorFor(rc)
+func (p *Plugin) attachBodies(ctx context.Context, span *otelpkg.Span, rc *models.RequestContext) {
+	redactor := p.redactorFor(ctx, rc)
 	mode := privacyMode(rc)
 
 	p.attachMessages(span, rc, redactor, mode)
@@ -113,9 +114,9 @@ func privacyMode(rc *models.RequestContext) string {
 
 // redactorFor prefers the org's redactor over the gateway-wide one, matching
 // how the request log resolves it.
-func (p *Plugin) redactorFor(rc *models.RequestContext) *privacy.Redactor {
+func (p *Plugin) redactorFor(ctx context.Context, rc *models.RequestContext) *privacy.Redactor {
 	if p.tenantStore != nil {
-		if r := p.tenantStore.Redactor(rc.Metadata[tenant.MetadataKeyOrgID]); r != nil {
+		if r := p.tenantStore.ForRequest(ctx).Redactor(rc.Metadata[tenant.MetadataKeyOrgID]); r != nil {
 			return r
 		}
 	}

@@ -25,7 +25,7 @@ func TestOrgProviderForPrefersTheNamedProvider(t *testing.T) {
 	for _, id := range []string{"anthropic", "perplexity", "perplexity-sonar", "sonar-eu"} {
 		base[id] = config.ProviderConfig{BaseURL: "http://127.0.0.1:9", APIFormat: "openai"}
 	}
-	h := &Handlers{orgProviderCache: providers.NewOrgProviderCache(base, false)}
+	h := &Handlers{orgProviderResolver: orgProviderResolver{providers.NewOrgProviderCache(base, false)}}
 	provider := func(models ...string) *tenant.ProviderConfig {
 		return &tenant.ProviderConfig{APIKey: "org-key", Enabled: true, Models: models}
 	}

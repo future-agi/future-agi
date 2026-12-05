@@ -187,7 +187,7 @@ func (h *orgHierarchyCounters) getOrCreateCounter(level, key string) *orgBudgetC
 }
 
 // ProcessRequest checks all applicable budgets before the provider call.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if rc.Flags.NoSpend {
 		return pipeline.ResultContinue()
 	}
@@ -234,7 +234,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := p.tenantStore.ForRequest(ctx).Get(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
 				if err := p.checkOrgHierarchicalBudgets(orgCfg.Budgets, orgID, rc); err != nil {
 					return pipeline.ResultError(err)
@@ -425,7 +425,7 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 }
 
 // ProcessResponse records actual spend against all applicable budgets.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Durable video settlement reconciles both global and tenant reservations.
 	if rc.Metadata["video_settlement"] == "direct" {
 		return pipeline.ResultContinue()
@@ -454,7 +454,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if cost > 0 && p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := p.tenantStore.ForRequest(ctx).Get(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
 				p.recordOrgHierarchicalSpend(orgCfg.Budgets, orgID, rc, cost)
 			}

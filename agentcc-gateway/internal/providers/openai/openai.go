@@ -85,7 +85,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		slog.Warn("TLS verification disabled for provider", "provider", id)
 	}
 
-	client := &http.Client{Transport: transport, Timeout: timeout}
+	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: cfg.RedirectPolicy(nil)}
 	decisionClient := client
 	if cfg.DecisionProxy != nil || cfg.DecisionDialContext != nil {
 		decisionTransport := transport.Clone()
