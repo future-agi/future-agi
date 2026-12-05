@@ -230,6 +230,89 @@ class TestFindPii:
         ):
             assert find_pii(["john@example.com"]) is None
 
+    def test_underscore_separated_suffix_leaves_identifier_unredacted_and_redacts_email(
+        self,
+    ):
+        from tracer.utils.pii_scrubber import find_pii, redact
+
+        # Control: the old base-36 (mx96y18z) and all-digit hex (19987654321) suffixes at
+        # these instants trip Presidio PERSON and PHONE_NUMBER recognizers on this model.
+        old_base36_ask = (
+            "e2e-sim55-refund-0-mx96y18z: my refund never arrived, "
+            "write to e2e-sim55-0-mx96y18z@example.com"
+        )
+        old_hex_ask = (
+            "User: e2e-ask-0-19987654321-a: my refund never arrived, "
+            "write to e2e-0-19987654321@example.com\n"
+            "Agent: I have issued a second refund."
+        )
+        old_results = find_pii([old_base36_ask, old_hex_ask])
+        assert old_results is not None
+        assert any(
+            f.entity == "PERSON" and f.value == "mx96y18z" for f in old_results[0]
+        )
+        assert "e2e-sim55-refund-0-mx96y18z" not in redact(
+            old_base36_ask, old_results[0]
+        )
+        assert any(
+            f.entity == "PHONE_NUMBER" and f.value == "0-19987654321"
+            for f in old_results[1]
+        )
+
+        # Same two millisecond instants plus phone-, card-, and IP-shaped digit runs.
+        instants = (
+            1796401288403,
+            1758913184545,
+            1415555013400,
+            4111111111111,
+            1998765432100,
+            1921680010010,
+        )
+        cases: list[tuple[str, str | None, str]] = []
+        for worker in (0, 12):
+            worker_token = "_".join(str(worker))
+            for ms in instants:
+                suffix = f"{worker_token}-{'_'.join(str(ms))}"
+                refund = f"e2e-sim55-refund-{suffix}"
+                sim55_email = f"e2e-sim55-{suffix}@example.com"
+                cases.append(
+                    (
+                        refund,
+                        sim55_email,
+                        f"{refund}: my refund never arrived, write to {sim55_email}",
+                    )
+                )
+                epoch_name = f"e2e-sim52-{suffix}-0"
+                cases.append(
+                    (
+                        epoch_name,
+                        None,
+                        f"User: {epoch_name}: where is my parcel?\nAgent: It left the depot today.",
+                    )
+                )
+                observe_ask = f"e2e-ask-a-{suffix}"
+                observe_email = f"e2e-{suffix}@example.com"
+                cases.append(
+                    (
+                        observe_ask,
+                        observe_email,
+                        f"{observe_ask}: my refund never arrived, write to {observe_email}",
+                    )
+                )
+                reply = f"e2e-reply-0-{suffix}"
+                cases.append((reply, None, reply))
+
+        results = find_pii([text for _, _, text in cases])
+        assert results is not None
+        for (token, email, text), found in zip(cases, results, strict=True):
+            expected = [("EMAIL_ADDRESS", email)] if email is not None else []
+            assert [(f.entity, f.value) for f in found] == expected
+            redacted = redact(text, found)
+            assert token in redacted
+            if email is not None:
+                assert email not in redacted
+                assert "<EMAIL_ADDRESS>" in redacted
+
 
 # ---------------------------------------------------------------------------
 # find_pii_basic — the fixed-shape stand-in for a server without Presidio
@@ -699,6 +782,89 @@ class TestScrubPiiInSpanBatch:
         assert spans[0]["attributes"]["fi.span.kind"] == "LLM"
         assert "<EMAIL_ADDRESS>" in spans[0]["attributes"]["fi.input.value"]
 
+    @staticmethod
+    def _event_spans():
+        return [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.span.kind": "LLM"},
+                "events": [
+                    {
+                        "name": "gen_ai.choice",
+                        "timestamp": "2026-12-04T10:00:00",
+                        "attributes": {
+                            "index": 0,
+                            "answer": "Write to jane.doe@example.com",
+                        },
+                    },
+                    {
+                        "name": "exception",
+                        "timestamp": "2026-12-04T10:00:01",
+                        "attributes": {
+                            "exception.type": "ValueError",
+                            "exception.message": "No account for jane.doe@example.com",
+                            "exception.stacktrace": (
+                                "Traceback:\nValueError: jane.doe@example.com"
+                            ),
+                        },
+                    },
+                ],
+            }
+        ]
+
+    def test_event_attributes_are_scrubbed_under_any_name(self):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_pii_in_span_batch
+
+        # Event attribute names are free text, so values of other keys are scanned.
+        assert not _is_content_key("answer")
+        assert not _is_content_key("exception.stacktrace")
+        spans = self._event_spans()
+
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        choice, exception = spans[0]["events"]
+        assert choice == {
+            "name": "gen_ai.choice",
+            "timestamp": "2026-12-04T10:00:00",
+            "attributes": {"index": 0, "answer": "Write to <EMAIL_ADDRESS>"},
+        }
+        assert exception["name"] == "exception"
+        assert exception["timestamp"] == "2026-12-04T10:00:01"
+        attributes = exception["attributes"]
+        assert attributes["exception.type"] == "ValueError"
+        assert attributes["exception.message"] == "No account for <EMAIL_ADDRESS>"
+        assert "<EMAIL_ADDRESS>" in attributes["exception.stacktrace"]
+        assert "jane.doe@example.com" not in json.dumps(spans)
+
+    def test_events_of_a_disabled_project_are_unchanged(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._event_spans()
+        scrub_pii_in_span_batch(spans, {"proj": False})
+
+        assert spans == self._event_spans()
+
+    def test_event_attributes_that_are_not_a_dict_are_left_as_sent(self):
+        from tracer.utils import pii_scrubber
+
+        def events():
+            return [
+                {"name": "log", "attributes": "mail jane.doe@example.com"},
+                {"name": "log", "attributes": None},
+                {"name": "log"},
+                "mail jane.doe@example.com",
+            ]
+
+        spans = [{"project_name": "proj", "events": events()}]
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string") as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, {"proj": True})
+
+        assert spans[0]["events"] == events()
+        scanned.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # bulk_create_observation_span_task — a project name that is not a string
@@ -755,7 +921,13 @@ class TestParsedResourceAttributes:
 
         return KeyValue(key=key, value=AnyValue(string_value=value))
 
-    def _parsed(self):
+    @staticmethod
+    def _int_kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(int_value=value))
+
+    def _parsed(self, events=()):
         """A protobuf OTLP export, read the way the ingestion task reads one."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
             ExportTraceServiceRequest,
@@ -777,6 +949,7 @@ class TestParsedResourceAttributes:
             start_time_unix_nano=1792024600000000000,
             end_time_unix_nano=1792024601000000000,
             attributes=[self._kv("fi.span.kind", "LLM")],
+            events=list(events),
         )
         resource = Resource(
             attributes=[
@@ -834,6 +1007,89 @@ class TestParsedResourceAttributes:
         stored = converted["observation_span"]["resource_attributes"]
         assert stored["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
         assert stored["service.name"] == "support-bot"
+
+    def test_the_converted_span_stores_scrubbed_span_events(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        events = [
+            Span.Event(
+                time_unix_nano=1792024600500000000,
+                name="gen_ai.choice",
+                attributes=[self._kv("answer", "Write to jane.doe@example.com")],
+            ),
+            Span.Event(
+                time_unix_nano=1792024600600000000,
+                name="exception",
+                attributes=[
+                    self._kv("exception.type", "ValueError"),
+                    self._kv("exception.message", self.RAW),
+                ],
+            ),
+        ]
+        spans = self._parsed(events)
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+
+        stored = converted["observation_span"]["span_events"]
+        assert [event["name"] for event in stored] == ["gen_ai.choice", "exception"]
+        assert stored[0]["attributes"] == {"answer": "Write to <EMAIL_ADDRESS>"}
+        assert stored[1]["attributes"] == {
+            "exception.type": "ValueError",
+            "exception.message": "Escalations go to <EMAIL_ADDRESS>",
+        }
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_integer_span_event_attributes_are_scrubbed_as_integers(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        # A 10-digit id the phone recogniser accepts as text, and an epoch in
+        # milliseconds; protobuf gives both to the parser as decimal strings.
+        event = Span.Event(
+            time_unix_nano=1792024600500000000,
+            name="user.lookup",
+            attributes=[
+                self._int_kv("user.id", 9876543210),
+                self._int_kv("lookup.at_ms", 1792024600500),
+                self._kv("user.email", "jane.doe@example.com"),
+            ],
+        )
+        spans = self._parsed([event])
+        parsed = spans[0]["events"][0]["attributes"]
+        assert type(parsed["user.id"]) is int
+        assert type(parsed["lookup.at_ms"]) is int
+
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        expected = {
+            "user.id": 9876543210,
+            "lookup.at_ms": 1792024600500,
+            "user.email": "<EMAIL_ADDRESS>",
+        }
+        assert spans[0]["events"][0]["attributes"] == expected
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        stored = converted["observation_span"]["span_events"]
+        assert stored[0]["attributes"] == expected
+        assert type(stored[0]["attributes"]["user.id"]) is int
 
 
 # ---------------------------------------------------------------------------
@@ -1283,6 +1539,143 @@ class TestUnscrubbedBatchRetry:
 
 
 # ---------------------------------------------------------------------------
+# OTel GenAI attributes that hold text or personal data
+# ---------------------------------------------------------------------------
+# The adapter keeps every ``gen_ai.*`` attribute; these groups hold model or
+# user text.
+GENAI_TEXT_KEY_GROUPS = {
+    "transcripts": (
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+    ),
+    "retrieval": ("gen_ai.retrieval.query", "gen_ai.retrieval.documents"),
+    "reranker": (
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+    ),
+    "computer_use": ("gen_ai.computer_use.text", "gen_ai.computer_use.result"),
+    "evaluation_and_guardrail": (
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
+    ),
+    "descriptions": (
+        "gen_ai.agent.description",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+    ),
+}
+# The phone numbers of the two ends of a voice call.
+GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
+# Structural attributes: ids, model names and counts are never scanned.
+GENAI_STRUCTURAL_KEYS = (
+    "gen_ai.request.model",
+    "gen_ai.usage.input_tokens",
+    "gen_ai.response.id",
+)
+# Names other conventions use for text-bearing attributes covered above.
+GENAI_TEXT_KEY_ALIASES = (
+    "llm.tools",
+    "audio.transcript",
+    "retrieval.documents",
+    "reranker.query",
+    "reranker.input_documents",
+    "reranker.output_documents",
+)
+# Caller ids the analyser does not recognise as a phone number.
+UNRECOGNISED_CALLER_IDS = ("anonymous", "ext 42")
+
+
+class TestGenAiTextKeys:
+    """A project with redaction on stores each text-bearing ``gen_ai.*``
+    attribute as its token, and its structural ones as sent."""
+
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+    PHONE = "555-123-4567"
+
+    @staticmethod
+    def _scrubbed(attributes):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": dict(attributes)}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"]
+
+    @pytest.mark.parametrize(
+        "keys",
+        list(GENAI_TEXT_KEY_GROUPS.values()),
+        ids=list(GENAI_TEXT_KEY_GROUPS),
+    )
+    def test_each_key_in_the_group_is_stored_as_its_token(self, keys):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in keys)
+        stored = self._scrubbed(
+            {**dict.fromkeys(keys, self.RAW), "gen_ai.operation.name": "chat"}
+        )
+
+        assert stored == {
+            **dict.fromkeys(keys, self.SCRUBBED),
+            "gen_ai.operation.name": "chat",
+        }
+
+    def test_document_lists_are_stored_as_tokens(self):
+        keys = (
+            "gen_ai.retrieval.documents",
+            "gen_ai.reranker.input_documents",
+            "gen_ai.reranker.output_documents",
+        )
+        documents = json.dumps([{"content": self.RAW, "score": 0.9}])
+        stored = self._scrubbed(dict.fromkeys(keys, documents))
+
+        for key in keys:
+            assert "<EMAIL_ADDRESS>" in stored[key]
+            assert "jane.doe@example.com" not in stored[key]
+
+    @pytest.mark.parametrize("alias", GENAI_TEXT_KEY_ALIASES)
+    def test_alias_names_are_stored_as_tokens(self, alias):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert _is_content_key(alias)
+        stored = self._scrubbed({alias: self.RAW})
+
+        assert stored == {alias: self.SCRUBBED}
+
+    # A bare number with no separators or context is masked as well.
+    @pytest.mark.parametrize("number", [PHONE, "5551234567"])
+    def test_call_phone_numbers_are_stored_as_tokens(self, number):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in GENAI_PHONE_KEYS)
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, number))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    @pytest.mark.parametrize("caller_id", UNRECOGNISED_CALLER_IDS)
+    def test_unrecognised_caller_ids_are_stored_as_tokens(self, caller_id):
+        from tracer.utils.pii_scrubber import scrub_pii_in_string
+
+        # A scan leaves the value as sent, so only the phone-number rule masks it.
+        assert scrub_pii_in_string(caller_id, strict=True) == caller_id
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, caller_id))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    def test_structural_keys_are_stored_as_sent(self):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert not any(_is_content_key(key) for key in GENAI_STRUCTURAL_KEYS)
+        # Values a scan would change, so an unchanged value shows it was skipped.
+        attributes = dict.fromkeys(GENAI_STRUCTURAL_KEYS, self.RAW)
+        stored = self._scrubbed({**attributes, "gen_ai.retrieval.query": self.RAW})
+
+        assert stored == {**attributes, "gen_ai.retrieval.query": self.SCRUBBED}
+
+
+# ---------------------------------------------------------------------------
 # Exact content keys in any letter case
 # ---------------------------------------------------------------------------
 class TestExactContentKeysInAnyCase:
@@ -1627,6 +2020,29 @@ class TestBatchScrubCache:
             "second": "mail <EMAIL_ADDRESS>",
         }
         assert scans[self.REDACTED] == 1
+
+    def test_identical_event_text_is_scanned_once(self):
+        text = self.REDACTED
+
+        def exception():
+            return {"name": "exception", "attributes": {"exception.message": text}}
+
+        spans = [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.input.value": text},
+                "events": [exception(), exception()],
+            },
+            {"project_name": "proj", "events": [exception()]},
+        ]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        stored = [event["attributes"] for span in spans for event in span["events"]]
+        assert stored == [{"exception.message": "mail <EMAIL_ADDRESS>"}] * 3
+        assert spans[0]["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"
+        # Span attributes and events of one project share the batch's results.
+        assert scans == Counter({text: 1})
 
     def test_nothing_is_shared_across_projects_or_calls(self):
         def spans():
@@ -1999,8 +2415,9 @@ class TestMediaDataUris:
 
         assert _is_media_data_uri(f"data:image/png;base64,{payload}") is True
         assert _is_media_data_uri(f"data:image/png;base64,{payload}A") is False
-        then_text = f"data:image/png;base64,{payload} {self.EMAIL}"
-        assert _is_media_data_uri(then_text) is False
+        assert (
+            _is_media_data_uri(f"data:image/png;base64,{payload} {self.EMAIL}") is False
+        )
         # Many parameters and no payload: no ";base64," to find.
         params = ";a=b" * 20_000
         assert _is_media_data_uri(f"data:image/png{params};base64") is False

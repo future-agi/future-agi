@@ -159,12 +159,18 @@ def _get_operator_config() -> dict:
 # Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
 # ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
 # ``response`` are where the adapters copy the last user message and the first
-# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes, and its
-# tool-call arguments and result and its system instructions are model or user
-# text too.  All of them are matched by their whole name in any letter case
-# (the set holds lower-case names), before the other rules, so no structural
-# suffix can exclude them and siblings such as ``fi.llm.input_messages`` keep
-# the handling the rules below give them.
+# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes as sent;
+# the ones listed here hold model or user text or personal data: tool-call
+# arguments and results, tool and agent descriptions and tool definitions,
+# system instructions, audio and voice transcripts and call summaries, the
+# caller's and callee's phone numbers, retrieval and reranker queries and
+# documents, computer-use text and results, evaluation explanations and
+# guardrail results and rewritten output.  Ids, counts, costs, token usage,
+# model names, durations, request parameters, URLs and media are left out.
+# Every key in the set is matched by its whole name in any letter case (the set
+# holds lower-case names), before the other rules, so no structural suffix can
+# exclude it and siblings such as ``fi.llm.input_messages`` keep the handling
+# the rules below give them.
 #
 # A tool call's ``.function.arguments`` hold model or user text, so they are
 # content under any prefix, including one with no other content marker, and
@@ -180,7 +186,32 @@ _CONTENT_KEYS_EXACT = frozenset(
         "response",
         "gen_ai.tool.call.arguments",
         "gen_ai.tool.call.result",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+        "gen_ai.agent.description",
         "gen_ai.system_instructions",
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+        "gen_ai.voice.from_number",
+        "gen_ai.voice.to_number",
+        "gen_ai.retrieval.query",
+        "gen_ai.retrieval.documents",
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+        "gen_ai.computer_use.text",
+        "gen_ai.computer_use.result",
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
+        # Names other conventions use for the attributes above.
+        "llm.tools",
+        "audio.transcript",
+        "retrieval.documents",
+        "reranker.query",
+        "reranker.input_documents",
+        "reranker.output_documents",
     }
 )
 
@@ -715,6 +746,11 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     return value
 
 
+# Attributes that hold only a phone number. The analyser may not recognise a
+# bare number, so any non-empty string is stored as the token.
+_PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
+
+
 def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     """Recursively scrub PII from *value*.
 
@@ -736,7 +772,14 @@ def _scrub_attributes(
 ) -> dict:
     scrubbed = {}
     for key, value in attributes.items():
-        if _is_content_key(key):
+        if (
+            isinstance(key, str)
+            and key.lower() in _PHONE_NUMBER_KEYS
+            and isinstance(value, str)
+            and value
+        ):
+            scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif _is_content_key(key):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
             scrubbed[key] = value
@@ -746,6 +789,29 @@ def _scrub_attributes(
 def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
     """Walk *attributes* dict and scrub content-bearing keys."""
     return _scrub_attributes(attributes, strict, None)
+
+
+def _scrub_events(events: list, cache: _ScrubCache) -> list:
+    """*events* with every attribute value of each event scrubbed, strictly.
+
+    Span events carry prompt and completion text (``gen_ai.*`` message and
+    choice events) and free-text exception messages and stack traces, and their
+    attribute names are not a fixed set, so every value is scanned, not only the
+    values of content keys. Attribute names, the event's name (a label such as
+    ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
+    dropped count) are kept as sent, as are the list's order, an event that is
+    not a dict and attributes that are not a dict.
+    """
+    scrubbed = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("attributes"), dict):
+            attributes = {
+                key: _scrub_value(value, True, cache)
+                for key, value in event["attributes"].items()
+            }
+            event = {**event, "attributes": attributes}
+        scrubbed.append(event)
+    return scrubbed
 
 
 def scrub_pii_in_span_batch(
@@ -793,3 +859,7 @@ def scrub_pii_in_span_batch(
         res_attrs = span_data.get("resource_attributes")
         if isinstance(res_attrs, dict):
             span_data["resource_attributes"] = _scrub_attributes(res_attrs, True, cache)
+        # Scrub span events, which conversion stores as the span's events.
+        events = span_data.get("events")
+        if isinstance(events, list):
+            span_data["events"] = _scrub_events(events, cache)

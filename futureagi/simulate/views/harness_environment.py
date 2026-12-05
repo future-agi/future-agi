@@ -200,12 +200,17 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services import (
     harness_actor_reads,
     harness_actor_uploads,
@@ -255,11 +260,18 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -2776,6 +2788,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2793,6 +2806,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2863,6 +2877,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -2871,6 +2886,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
                 connected_calls=connected[str(run.id)],
+                cost=costs[run.id],
             )
         return Response(page)
 
@@ -2993,7 +3009,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
@@ -3725,3 +3744,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # list's clock beats a special case for a no-op request.
             _touch_content(job)
         return Response(environment_detail(job))
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized build sandbox logs for one environment."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = self._job(request, pk, designs=True, adaptations=True)
+        if job is None or job.verify_of_id is not None:
+            return self._not_found()
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(job, scope="build", filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"environment-{job.id}",
+        )

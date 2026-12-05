@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { agentDetailQueryKey } from "src/api/agents/agentDetail";
 import AgentReadingState from "../AgentReadingState";
@@ -18,6 +18,23 @@ vi.mock("src/api/agents/agentDetail", async () => ({
   useChangeVersion: () => ({ mutate: changeMutate, isPending: false }),
   useRetryVersion: () => ({ mutate: retryMutate, isPending: false }),
 }));
+vi.mock(
+  "src/api/simulate-environments/environments",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useUploadSecretFile: () => ({
+      mutate: (_vars, { onSuccess }) =>
+        onSuccess({
+          secret_ref: "ref-1",
+          environment_name: "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+          name: "sa.json",
+          size: 2,
+        }),
+      isPending: false,
+      isError: false,
+    }),
+  }),
+);
 vi.mock("src/api/agents/agentConnect", () => ({
   useFoundCheck: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -30,6 +47,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 
 const agent = { id: "agent-1", foundCheck: { required: false, doneAt: null } };
+const FILE = "GOOGLE_APPLICATION_CREDENTIALS_JSON";
 
 const version = (preflight_status) => ({
   id: "v1",
@@ -153,6 +171,36 @@ describe("AgentReadingState", () => {
       "password",
     );
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    const rows = within(screen.getByTestId("agent-keys-rows"));
+    expect(rows.getAllByText("Missing")).toHaveLength(2);
+    expect(rows.queryByRole("button", { name: "Save credentials" })).toBeNull();
+  });
+
+  it("asks an editor for new values for the keys the provider rejected", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "credentials_rejected",
+        message: "Rejected by the provider: ANTHROPIC_API_KEY",
+        retryable: false,
+        invalid: ["ANTHROPIC_API_KEY"],
+      },
+    });
+    show(new QueryClient());
+
+    const form = within(screen.getByTestId("agent-credentials-form"));
+    expect(form.getByText("Rejected by the provider")).toBeVisible();
+    expect(
+      form.getByText("The provider rejected the agent's keys"),
+    ).toBeVisible();
+    fireEvent.change(form.getByLabelText("ANTHROPIC_API_KEY"), {
+      target: { value: "sk-new" },
+    });
+    fireEvent.click(form.getByRole("button", { name: "Save credentials" }));
+    expect(changeMutate).toHaveBeenCalledWith(
+      { kind: "credentials", secret_values: { ANTHROPIC_API_KEY: "sk-new" } },
+      expect.any(Object),
+    );
   });
 
   it("saves the missing credentials as a credentials change", () => {
@@ -184,6 +232,41 @@ describe("AgentReadingState", () => {
     expect(snackbar).toHaveBeenCalledWith(
       "v2 created with these credentials and is being checked",
       { variant: "success" },
+    );
+  });
+
+  it("asks for a missing credential file with an upload and saves it as a file", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "credentials_missing",
+        message: `Missing credentials: ${FILE}, SEARCH_TOKEN`,
+        retryable: false,
+        missing: [FILE, "SEARCH_TOKEN"],
+        files: [FILE],
+      },
+    });
+    show(new QueryClient());
+    const save = screen.getByRole("button", { name: "Save credentials" });
+
+    expect(screen.queryByLabelText(FILE)).toBeNull();
+    fireEvent.change(screen.getByLabelText("SEARCH_TOKEN"), {
+      target: { value: "tok-2" },
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(`Credential file for ${FILE}`), {
+      target: { files: [new File(["{}"], "sa.json")] },
+    });
+    expect(screen.getByText("sa.json")).toBeVisible();
+    fireEvent.click(save);
+
+    expect(changeMutate).toHaveBeenCalledWith(
+      {
+        kind: "credentials",
+        secret_values: { SEARCH_TOKEN: "tok-2" },
+        files: ["ref-1"],
+      },
+      expect.any(Object),
     );
   });
 
