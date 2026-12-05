@@ -16,6 +16,10 @@ from accounts.authentication import APIKeyAuthentication
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.annotation_queue_helpers import (
+    _CH_TRACE_ID_BATCH,
+    _tenant_scoped_project_ids,
+)
 from model_hub.views.scores import (
     _auto_complete_queue_items,
     _auto_create_queue_items_for_default_queues,
@@ -95,6 +99,27 @@ def _annotation_label_workspace_scope_q(request):
             scope &= Q(workspace=workspace)
 
     return scope
+
+
+class _CollectorSpan:
+    # A span the collector wrote only to ClickHouse. There is no PostgreSQL
+    # row to relate to, so writes store its id; ``project`` is the caller's
+    # project that holds this copy of the span.
+    __slots__ = ("id", "pk", "project", "project_id")
+
+    def __init__(self, span_id, project):
+        self.id = str(span_id)
+        self.pk = self.id
+        self.project = project
+        self.project_id = project.id
+
+
+def _span_relation(field, span):
+    # Relation kwargs for a Score / SpanNotes row: the object for a
+    # PostgreSQL span, the stored id for a ClickHouse-only span.
+    if isinstance(span, _CollectorSpan):
+        return {f"{field}_id": span.id}
+    return {field: span}
 
 
 @hide_swagger_schema_for_actions(
@@ -518,6 +543,7 @@ class BulkAnnotationView(APIView):
                 results["annotations_to_update"],
                 results["notes_to_create"],
                 request.user,
+                span_map=prefetch_data["span_map"],
             )
 
             # Format and return response
@@ -569,6 +595,12 @@ class BulkAnnotationView(APIView):
                 id__in=span_ids,
             )
         }
+        # Spans exported through the collector exist only in ClickHouse.
+        missing_span_ids = list(
+            dict.fromkeys(str(sid) for sid in span_ids if str(sid) not in span_map)
+        )
+        collector_spans = self._resolve_collector_spans(request, missing_span_ids)
+        span_map.update(collector_spans)
 
         # Prefetch all annotation labels used in the request
         label_ids = {
@@ -611,15 +643,35 @@ class BulkAnnotationView(APIView):
                     observation_span_id=span_id,
                     label_id=label_id,
                 )
-            existing_duplicates = Score.objects.filter(
-                _project_workspace_scope_q(request, "observation_span__project__"),
-                tuple_filter,
-                annotator_id=current_user_id,
-                organization=organization,
-                deleted=False,
+            existing_duplicates = list(
+                Score.objects.filter(
+                    _project_workspace_scope_q(request, "observation_span__project__"),
+                    tuple_filter,
+                    annotator_id=current_user_id,
+                    organization=organization,
+                    deleted=False,
+                )
             )
+            if collector_spans:
+                # No span row to join for these: match the stored span id
+                # within the project the span was resolved in.
+                collector_filter = Q()
+                for span in collector_spans.values():
+                    collector_filter |= Q(
+                        observation_span_id=span.id,
+                        tracer_project_id=span.project_id,
+                    )
+                existing_duplicates += list(
+                    Score.objects.filter(
+                        collector_filter,
+                        tuple_filter,
+                        annotator_id=current_user_id,
+                        organization=organization,
+                        deleted=False,
+                    )
+                )
         else:
-            existing_duplicates = Score.objects.none()
+            existing_duplicates = []
 
         existing_key_map = {
             (str(s.observation_span_id), str(s.label_id), str(s.annotator_id)): s
@@ -636,12 +688,26 @@ class BulkAnnotationView(APIView):
 
         existing_notes_set = set()
         if note_keys:
-            existing_notes = SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_id__in=[k[0] for k in note_keys],
-                created_by_annotator=current_user_id,
-                notes__in=[k[2] for k in note_keys],
+            existing_notes = list(
+                SpanNotes.objects.filter(
+                    _project_workspace_scope_q(request, "span__project__"),
+                    span_id__in=[k[0] for k in note_keys],
+                    created_by_annotator=current_user_id,
+                    notes__in=[k[2] for k in note_keys],
+                )
             )
+            collector_note_span_ids = {
+                k[0] for k in note_keys if k[0] in collector_spans
+            }
+            if collector_note_span_ids:
+                # Spans resolved above in the caller's scope; no span row to join.
+                existing_notes += list(
+                    SpanNotes.objects.filter(
+                        span_id__in=collector_note_span_ids,
+                        created_by_annotator=current_user_id,
+                        notes__in=[k[2] for k in note_keys],
+                    )
+                )
             existing_notes_set = {
                 (n.span_id, n.created_by_annotator, n.notes) for n in existing_notes
             }
@@ -652,6 +718,52 @@ class BulkAnnotationView(APIView):
             "existing_key_map": existing_key_map,
             "existing_key_set": set(existing_key_map.keys()),
             "existing_notes_set": existing_notes_set,
+        }
+
+    def _resolve_collector_spans(self, request, span_ids):
+        # ClickHouse lookup limited to the caller's projects (newest copy
+        # wins); each hit is checked again against this view's project scope.
+        # A read error leaves the ids unresolved ("Span not found").
+        if not span_ids:
+            return {}
+        project_ids = _tenant_scoped_project_ids(
+            organization=_get_request_organization(request),
+            workspace=getattr(request, "workspace", None),
+        )
+        if not project_ids:
+            return {}
+        span_projects = {}
+        try:
+            from tracer.services.clickhouse.v2 import get_reader
+
+            with get_reader() as reader:
+                for start in range(0, len(span_ids), _CH_TRACE_ID_BATCH):
+                    span_projects.update(
+                        reader.newest_span_projects(
+                            span_ids[start : start + _CH_TRACE_ID_BATCH], project_ids
+                        )
+                    )
+        except Exception:
+            logger.exception(
+                "bulk_annotation_collector_span_lookup_failed", count=len(span_ids)
+            )
+            return {}
+        if not span_projects:
+            return {}
+        projects = {
+            str(project.id): project
+            for project in Project.no_workspace_objects.select_related(
+                "workspace"
+            ).filter(
+                _project_workspace_scope_q(request, project_prefix=""),
+                id__in={str(pid) for pid in span_projects.values()},
+                deleted=False,
+            )
+        }
+        return {
+            str(span_id): _CollectorSpan(span_id, projects[str(project_id)])
+            for span_id, project_id in span_projects.items()
+            if str(project_id) in projects
         }
 
     def _process_records(self, request, records, prefetch_data):
@@ -924,7 +1036,9 @@ class BulkAnnotationView(APIView):
             # The span loaded from the primary above: the save's queue
             # step reads score.observation_span, and a lazy load would go
             # to a replica that may not have a span exported moments ago.
-            existing_obj.observation_span = span
+            # A ClickHouse-only span has no row to cache; its id is stored.
+            if not isinstance(span, _CollectorSpan):
+                existing_obj.observation_span = span
             warning = {
                 "record_index": idx,
                 "span_id": str(span.id),
@@ -947,7 +1061,7 @@ class BulkAnnotationView(APIView):
         # ``project`` FK is only used for DevelopAI scoping (which doesn't
         # apply to tracer-side annotations), so it's safe to leave NULL.
         score = Score(
-            observation_span=span,
+            **_span_relation("observation_span", span),
             label=annotation_label,
             annotator=request.user,
             source_type="observation_span",
@@ -1233,7 +1347,7 @@ class BulkAnnotationView(APIView):
                     continue
 
                 note = SpanNotes(
-                    span=span,
+                    **_span_relation("span", span),
                     notes=note_data["text"],
                     created_by_user=request.user,
                     created_by_annotator=request.user.id,
@@ -1247,7 +1361,12 @@ class BulkAnnotationView(APIView):
         return {"to_create": notes_to_create, "errors": errors}
 
     def _save_data(
-        self, annotations_to_create, annotations_to_update, notes_to_create, user
+        self,
+        annotations_to_create,
+        annotations_to_update,
+        notes_to_create,
+        user,
+        span_map=None,
     ):
         """Perform bulk operations to save Score objects and notes."""
         annotations_created = 0
@@ -1281,18 +1400,33 @@ class BulkAnnotationView(APIView):
             source_groups = {}
             for score in all_scores:
                 source_type = score.source_type
-                source_obj = (
-                    score.observation_span
-                )  # BulkAnnotationView only handles observation_span
+                # BulkAnnotationView only handles observation_span. Use the
+                # span resolved for the request: a ClickHouse-only span has no
+                # row for ``score.observation_span`` to load.
+                source_obj = (span_map or {}).get(str(score.observation_span_id))
+                if source_obj is None:
+                    source_obj = score.observation_span
                 key = (source_type, source_obj.pk if source_obj else None)
                 if key not in source_groups:
                     source_groups[key] = {"source_obj": source_obj, "label_ids": []}
                 source_groups[key]["label_ids"].append(score.label_id)
 
             for (source_type, _), group in source_groups.items():
+                source_obj = group["source_obj"]
+                # A ClickHouse-only span id can exist in several of the
+                # caller's projects; keep queue work in the project the
+                # scores were written for.
+                project = (
+                    source_obj.project
+                    if isinstance(source_obj, _CollectorSpan)
+                    else None
+                )
                 try:
                     _auto_create_queue_items_for_default_queues(
-                        source_type, group["source_obj"], group["label_ids"]
+                        source_type,
+                        source_obj,
+                        group["label_ids"],
+                        project=project,
                     )
                     _auto_complete_queue_items(source_type, group["source_obj"], user)
                 except Exception:

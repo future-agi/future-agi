@@ -10,6 +10,7 @@
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.
 - **evals:** A Protect Flash guardrail check whose model reply has no readable verdict (empty, cut short, or with an unrecognized answer) now returns Failed instead of Passed, matching Protect. Readable replies are unchanged.
+- **annotations:** SDK bulk annotations on spans sent through the collector now save their scores and notes instead of reporting "Span not found". Spans are looked up only in the projects of the caller's organization and workspace.
 - **evals:** In template usage, two multi-choice runs scored 75% and 0% now average to 37.5%. Older mapped selections still use the mean of their choice weights; empty or malformed results do not count as scored runs.
 - **integrations:** Sync logs and the Slack install and channel endpoints now use only the organization the request is signed in to, and no longer fall back to the user's profile organization when none is set. Sync logs then return nothing, and the Slack endpoints refuse the request.
 - **sdk:** The v1 eval endpoint used by guardrails now returns `null` as the output when an evaluation gives no verdict, instead of an empty string.

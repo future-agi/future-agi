@@ -236,13 +236,19 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
 
 
 def _auto_create_queue_items_for_default_queues(
-    source_type, source_obj, label_ids, organization=None
+    source_type, source_obj, label_ids, organization=None, project=None
 ):
     """
     For default queues: auto-create a QueueItem when someone annotates a source
     that belongs to the queue's scope (project, dataset, or agent_definition).
     This enables lazy queue item creation — labels show up for all sources in
     the scope, but queue items are only created when someone actually annotates.
+
+    ``project`` is the tracer project the scores were written for. Pass it when
+    the same source id can exist in more than one project (a span stored only
+    in ClickHouse): the queue item and the scores it picks up are then limited
+    to that project. Without it, the project comes from ``source_obj`` and
+    scores are matched by source id alone.
     """
     from model_hub.models.annotation_queues import (
         SOURCE_TYPE_FK_MAP,
@@ -260,7 +266,8 @@ def _auto_create_queue_items_for_default_queues(
     # Project-scoped: trace, observation_span, trace_session. Their CH duck-typed
     # sources carry only ``project_id`` (no ``.project`` relation), so resolve the
     # Project row org-scoped rather than reading a relation that's always None.
-    project = source_project(source_obj, organization)
+    pinned_project = project
+    project = pinned_project or source_project(source_obj, organization)
     if project:
         scope_q |= Q(project=project)
 
@@ -310,8 +317,22 @@ def _auto_create_queue_items_for_default_queues(
         queue_labels__deleted=False,
     ).distinct()
 
+    items = QueueItem.objects.all()
+    item_defaults: dict[str, object] = {}
+    score_scope: dict[str, object] = {}
+    if pinned_project is not None:
+        # Another project's copy of this source id must neither share the
+        # queue item nor have its scores attached here. A legacy item with
+        # no project stamped still matches: (queue, source) is unique, so
+        # missing it would only fail the create.
+        items = QueueItem.objects.filter(
+            Q(project=pinned_project) | Q(project__isnull=True)
+        )
+        item_defaults = {"project": pinned_project}
+        score_scope = {"tracer_project_id": pinned_project.id}
+
     for queue in default_queues:
-        item, _ = QueueItem.objects.get_or_create(
+        item, _ = items.get_or_create(
             queue=queue,
             source_type=source_type,
             **{f"{fk_field}_id": source_obj.pk},
@@ -320,6 +341,7 @@ def _auto_create_queue_items_for_default_queues(
                 "organization": queue.organization,
                 "workspace": queue.workspace,
                 "status": QueueItemStatus.PENDING.value,
+                **item_defaults,
             },
         )
         Score.no_workspace_objects.filter(
@@ -331,6 +353,7 @@ def _auto_create_queue_items_for_default_queues(
             organization=queue.organization,
             queue_item__isnull=True,
             deleted=False,
+            **score_scope,
         ).update(queue_item=item)
 
 
