@@ -39,7 +39,19 @@ export function countsLine(picked, protectedCount, limits, heldBack) {
   } else if (needsVariations(picked, limits)) {
     failing = `${picked} failing, and up to ${picked * limits.variations_per_case} variations of them`;
   }
-  return `${failing} · ${protectedCount} protected`;
+  return `${failing} · ${protectedCount} must-pass`;
+}
+
+// X4: One must-pass number with its breakdown ("Must-pass 9 · 5 re-run with each candidate").
+export function mustPassSummaryLine(summary, protectedCount) {
+  if (!summary || summary.total == null) return null;
+  const rerun =
+    typeof protectedCount === "number"
+      ? protectedCount
+      : summary.rerun_with_candidate;
+  const total = Math.max(summary.total, rerun);
+  if (total <= 0) return null;
+  return `Must-pass ${total} · ${rerun} re-run with each candidate`;
 }
 
 // With so few, too few cases can be held back to verify the fix, however well it
@@ -83,8 +95,8 @@ export function reviewSentence({
     .map((s) => s.label.toLowerCase());
   return `Fix ${plural(targets, "failing case", "failing cases")} without breaking ${plural(
     protectedCount,
-    "protected case",
-    "protected cases",
+    "must-pass case",
+    "must-pass cases",
   )}, changing ${listOf(labels)} only, up to ${formatCredits(budget)} or ${formatMinutes(minutes)}.`;
 }
 
@@ -184,7 +196,7 @@ export function launchError({
     return `Pick at most ${limits.scenarios_max} cases to fix.`;
   }
   if (protectedKeys.some((k) => targets.includes(k))) {
-    return "A case can't be both fixed and protected.";
+    return "A case can't be both a target and must-pass.";
   }
   if (!surfaces.length) return "Pick at least one part it may change.";
   return guardsError({ models, seenModels, costLimit });

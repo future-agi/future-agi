@@ -5,6 +5,7 @@ from itertools import zip_longest
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Exists, F, Min, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce, Greatest
@@ -346,6 +347,58 @@ def store_chat_messages(
         return None
 
 
+CHAT_MONITOR_BATCH_SIZE = 10
+CHAT_MONITOR_CURSOR_KEY = "simulate:monitor_chat_test_executions:cursor"
+
+# A position in the monitor's (created_at, id) order.
+_ChatMonitorKey = tuple[datetime, uuid.UUID]
+
+
+def _read_chat_monitor_cursor() -> tuple[_ChatMonitorKey, _ChatMonitorKey] | None:
+    """The (position, lap end) of the chat monitor's rotation: the last run it
+    dispatched and the newest open run when the current lap started. None
+    starts a new lap from the oldest open run. An unreachable cache starts a
+    new lap too, so a tick is never skipped."""
+    try:
+        cursor = cache.get(CHAT_MONITOR_CURSOR_KEY)
+    except Exception as e:  # noqa: BLE001 - any cache failure starts a new lap
+        logger.warning("chat_monitor_cursor_read_failed", error=str(e))
+        return None
+    if not cursor:
+        return None
+    try:
+        return (
+            (
+                datetime.fromisoformat(cursor["created_at"]),
+                uuid.UUID(cursor["id"]),
+            ),
+            (
+                datetime.fromisoformat(cursor["lap_end_created_at"]),
+                uuid.UUID(cursor["lap_end_id"]),
+            ),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _write_chat_monitor_cursor(
+    position: _ChatMonitorKey, lap_end: _ChatMonitorKey
+) -> None:
+    try:
+        cache.set(
+            CHAT_MONITOR_CURSOR_KEY,
+            {
+                "created_at": position[0].isoformat(),
+                "id": str(position[1]),
+                "lap_end_created_at": lap_end[0].isoformat(),
+                "lap_end_id": str(lap_end[1]),
+            },
+            timeout=None,
+        )
+    except Exception as e:  # noqa: BLE001 - a lost cursor only restarts the lap
+        logger.warning("chat_monitor_cursor_write_failed", error=str(e))
+
+
 @temporal_activity(
     time_limit=3600,
     queue="tasks_s",
@@ -376,14 +429,49 @@ def monitor_chat_test_executions():
                 # Include prompt-based simulations (source_type="prompt")
                 | Q(run_test__source_type=RunTest.SourceTypes.PROMPT)
             )
-            .order_by("created_at")
+            .order_by("created_at", "id")
         )
 
-        # take 10 at a time
-        current_batch = active_test_executions[:10]
+        # A bounded batch per tick that rotates through every open run in
+        # laps, so runs that never close cannot keep other runs from being
+        # monitored. A lap runs from the oldest open run to the newest open
+        # run when the lap started; each tick continues after the last run
+        # the previous tick dispatched. Runs opened during a lap wait for the
+        # next one, so a lap ends after at most ceil(N / batch size) ticks
+        # for N open runs whatever the arrival rate, and every open run is
+        # dispatched at least once every two laps.
+        rows = active_test_executions.values_list("created_at", "id")
+        cursor = _read_chat_monitor_cursor()
+        current_batch = []
+        lap_end = None
+        if cursor is not None:
+            (after_created_at, after_id), lap_end = cursor
+            lap_end_created_at, lap_end_id = lap_end
+            current_batch = list(
+                rows.filter(
+                    Q(created_at__gt=after_created_at)
+                    | Q(created_at=after_created_at, id__gt=after_id)
+                ).filter(
+                    Q(created_at__lt=lap_end_created_at)
+                    | Q(created_at=lap_end_created_at, id__lte=lap_end_id)
+                )[:CHAT_MONITOR_BATCH_SIZE]
+            )
+        if len(current_batch) < CHAT_MONITOR_BATCH_SIZE:
+            # The lap is over: start the next one from the oldest open run,
+            # bounded by the newest open run now.
+            lap_end = rows.order_by("-created_at", "-id").first()
+            taken = {row_id for _, row_id in current_batch}
+            for row in rows[:CHAT_MONITOR_BATCH_SIZE]:
+                if len(current_batch) >= CHAT_MONITOR_BATCH_SIZE:
+                    break
+                if row[1] not in taken:
+                    current_batch.append(row)
 
-        for test_execution in current_batch:
-            monitor_test_execution_for_chat.apply_async(args=(str(test_execution.id),))
+        for _, test_execution_id in current_batch:
+            monitor_test_execution_for_chat.apply_async(args=(str(test_execution_id),))
+
+        if current_batch and lap_end is not None:
+            _write_chat_monitor_cursor(current_batch[-1], lap_end)
 
         return
     except Exception as e:
@@ -468,8 +556,8 @@ def monitor_test_execution_for_chat(test_execution_id: str):
             # Only a run still open takes this verdict: the status read above
             # may be stale, and a run since stopped or finished must not be
             # overwritten. A scoring run counts as open: with no completed
-            # call left the settle can never complete it, and it would keep
-            # one of the dispatcher's ten slots for good.
+            # call left the settle can never complete it, and it would take
+            # a dispatcher slot on every pass for good.
             moved = TestExecution.objects.filter(
                 id=test_execution.id, status__in=SETTLE_FROM_STATUSES
             ).update(status=TestExecution.ExecutionStatus.FAILED)

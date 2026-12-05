@@ -321,9 +321,7 @@ describe("AgentDefinitionTab", () => {
       within(row).getByRole("button", { name: "Connect traces" }),
     );
     const drawer = await screen.findByRole("presentation");
-    expect(
-      within(drawer).getByText("Connect production traces"),
-    ).toBeInTheDocument();
+    expect(within(drawer).getByText("Set up tracing")).toBeInTheDocument();
   });
 
   it("keeps the observability switch for an untraced code agent that has it on", async () => {
@@ -369,10 +367,10 @@ describe("AgentDefinitionTab", () => {
     fireEvent.click(linkButton);
     const drawer = await screen.findByRole("presentation");
     expect(
-      within(drawer).getByText("Link an Observe project"),
+      within(drawer).getByText("Link a tracing project"),
     ).toBeInTheDocument();
     expect(
-      within(drawer).getByLabelText("Observe project"),
+      within(drawer).getByLabelText("Tracing project"),
     ).toBeInTheDocument();
   });
 
@@ -530,7 +528,9 @@ describe("AgentDefinitionTab", () => {
       expect(
         await screen.findByText("Entered by you on 14-10-2026"),
       ).toBeInTheDocument();
-      expect(screen.getByText("Read-only · entered by you")).toBeInTheDocument();
+      expect(
+        screen.getByText("Read-only · entered by you"),
+      ).toBeInTheDocument();
       expect(screen.queryByText(/read from/i)).toBeNull();
       expect(screen.queryByText(/SDK platform/)).toBeNull();
     },

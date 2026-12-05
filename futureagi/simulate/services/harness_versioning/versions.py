@@ -746,6 +746,8 @@ def add_members(
     suite_version: HarnessSuiteVersion,
     paired: list[tuple[HostedHarnessScenario, dict[str, Any]]],
 ) -> None:
+    from simulate.services.harness_scenario_batches import record_suite_version_batches
+
     HarnessSuiteMember.no_workspace_objects.bulk_create(
         [
             HarnessSuiteMember(
@@ -757,6 +759,10 @@ def add_members(
             )
             for row, document in paired
         ]
+    )
+    record_suite_version_batches(
+        suite_version=suite_version,
+        paired_rows=[row for row, _ in paired],
     )
 
 
@@ -1075,13 +1081,14 @@ def _carried_proofs(
     proofs they already have.
     """
 
+    from simulate.constants.harness_environment import NON_BEHAVIOURAL_SCENARIO_FIELDS
+
     def proved(content: Mapping[str, Any]) -> dict[str, Any]:
-        # A rename keeps the key and what the proof checked; so does a grounding edit, which only
-        # its own resolution can break.
+        # Rename, grounding citations, and must_pass gating do not alter what the proof checked.
         return {
             field: value
             for field, value in content.items()
-            if field not in ("name", "sources")
+            if field not in NON_BEHAVIOURAL_SCENARIO_FIELDS
         }
 
     wanted = {
@@ -2087,7 +2094,7 @@ def move_default(
     from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_releases import composition_of
     from simulate.services.harness_versioning.drafts import require_no_rebuild
-    from simulate.services.hosted_harness import not_pickable
+    from simulate.services.hosted_harness import PICK_OUT_OF_LINEAGE, not_pickable
 
     if piece == "agent":
         return move_agent_default(
@@ -2119,7 +2126,7 @@ def move_default(
             versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
         version = versions.first()
         if version is None:
-            raise not_pickable(piece)
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         current = getattr(locked, f"{piece}_version")
         # A repeated click after the move succeeded is the same no-op.
         if current is not None and current.id == version.id:
@@ -2144,7 +2151,8 @@ def move_default(
                 details={"piece": piece},
             )
         if environment_version is None:
-            raise not_pickable(piece)
+            # No environment version to pair the suite version with.
+            raise not_pickable(piece, job_id=locked.id, reason=PICK_OUT_OF_LINEAGE)
         payload = dict(locked.payload or {})
         metadata = dict(payload.get("metadata") or {})
         pair = pair_archive(locked, metadata, environment_version, suite_version, piece)

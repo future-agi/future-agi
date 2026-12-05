@@ -249,19 +249,40 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("asks a LiveKit project for its URL and secret too", () => {
+  it("asks a LiveKit project for its URL, secret and system prompt", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-9" } } });
     renderFlow("livekit");
 
+    expect(
+      screen.getByText(
+        "Enter it exactly as it appears in your LiveKit dashboard, including case.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("LiveKit API key")).toHaveAttribute(
+      "placeholder",
+      "APIxxxxxxxxxxxx",
+    );
     type("Agent name", "Returns line");
     type("LiveKit agent name", "returns-agent");
     typeSecret("LiveKit API key", "key");
     expect(connect()).toBeDisabled();
     type("LiveKit URL", "wss://acme.livekit.cloud");
     typeSecret("LiveKit API secret", "secret");
+    expect(connect()).toBeDisabled();
+    type("System prompt", "You handle returns.");
     expect(connect()).toBeEnabled();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({
+      livekit_agent_name: "returns-agent",
+      system_prompt: "You handle returns.",
+    });
+    expect(body).not.toHaveProperty("description");
   });
 
-  it("needs only a name and a number for a phone agent", async () => {
+  it("needs a name, a number and the system prompt for a phone agent", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
     renderFlow("phone");
 
@@ -270,13 +291,47 @@ describe("PlatformConnectFlow", () => {
     fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
       target: { value: "4155551234" },
     });
+    expect(connect()).toBeDisabled();
+    expect(screen.getByText("Add the system prompt")).toBeInTheDocument();
+    type("System prompt", "Book clinic visits.");
+    expect(connect()).toBeEnabled();
     fireEvent.click(connect());
 
     await waitFor(() => expect(mockPost).toHaveBeenCalled());
-    expect(mockPost.mock.calls[0][1]).toMatchObject({
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({
       provider: "others",
       contact_number: "+14155551234",
+      system_prompt: "Book clinic visits.",
     });
+    expect(body).not.toHaveProperty("description");
+  });
+
+  it("says what a reconnect did with the prompt", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        agent: { id: "agent-9" },
+        exists: true,
+        message:
+          "This agent is already connected; its system prompt was left unchanged",
+      },
+    });
+    renderFlow("livekit");
+
+    type("Agent name", "Returns line");
+    type("LiveKit agent name", "returns-agent");
+    typeSecret("LiveKit API key", "key");
+    type("LiveKit URL", "wss://acme.livekit.cloud");
+    typeSecret("LiveKit API secret", "secret");
+    type("System prompt", "You handle returns.");
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "This agent is already connected; its system prompt was left unchanged",
+        { variant: "info" },
+      ),
+    );
   });
 
   it("holds a number the agent API won't save, and says why", () => {

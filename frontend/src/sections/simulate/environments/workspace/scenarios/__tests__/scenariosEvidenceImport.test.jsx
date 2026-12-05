@@ -9,7 +9,6 @@ import {
   TEST_ENV,
   SERVER_ROWS,
   envStateFor,
-  openDisplay,
   pickGroupBy,
   renderWithClient,
 } from "./scenariosTestUtils";
@@ -583,17 +582,13 @@ describe("Group by Suite and Tag", () => {
     renderAt("?tab=scenarios");
     await screen.findByRole("table");
 
-    const panel = openDisplay();
-    fireEvent.mouseDown(
-      await within(panel).findByRole("combobox", { name: "Group by" }),
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Group by/ }),
     );
-    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual(
-      ["No grouping", "Suite", "Tag"],
-    );
-    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Display" }), {
-      key: "Escape",
-    });
+    expect(
+      screen.getAllByRole("menuitemradio").map((one) => one.textContent),
+    ).toEqual(["Suite", "Tag", "No grouping"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     pickGroupBy("Tag");
 
