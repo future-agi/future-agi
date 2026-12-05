@@ -33,13 +33,39 @@ class GetUserTool(BaseTool):
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from ai_tools.tools.users._membership import org_member_user_ids
 
+        org = context.organization
+        org_member_ids = org_member_user_ids(org)
+
+        # Only a current member of the organization, as User.get_membership_level.
         try:
-            user = User.objects.get(
-                id=params.user_id, organization=context.organization
-            )
+            user = User.objects.filter(id__in=org_member_ids).get(id=params.user_id)
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
+
+        # The membership of this organization only; None for a legacy member.
+        org_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=org, is_active=True
+            )
+            .select_related("organization", "invited_by")
+            .first()
+        )
+        org_role = user.get_organization_role(org)
+        # The inviter recorded on this organization's membership, none if it
+        # records none; the account's inviter only for a legacy member with no
+        # membership. Shown only when the inviter is a member of this
+        # organization too.
+        if org_membership is not None:
+            inviter = org_membership.invited_by
+        else:
+            inviter = user.invited_by
+        if (
+            inviter is not None
+            and not User.objects.filter(id__in=org_member_ids, id=inviter.id).exists()
+        ):
+            inviter = None
 
         # Build profile info
         status = "active" if user.is_active else "inactive"
@@ -48,23 +74,24 @@ class GetUserTool(BaseTool):
                 ("User ID", f"`{user.id}`"),
                 ("Email", user.email),
                 ("Name", user.name or "—"),
-                ("Organization Role", user.organization_role or "—"),
+                ("Organization Role", org_role or "—"),
                 ("Status", format_status(status)),
                 ("Staff", "Yes" if user.is_staff else "No"),
                 ("Last Login", format_datetime(user.last_login)),
                 ("Created", format_datetime(user.created_at)),
                 (
                     "Invited By",
-                    user.invited_by.email if user.invited_by else "—",
+                    inviter.email if inviter else "—",
                 ),
             ]
         )
 
         content = section("User Profile", info)
 
-        # Workspace memberships
+        # Workspace memberships. A workspace row counts only for a member of the
+        # organization, as in User.get_membership_level.
         ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
-            user=user, is_active=True
+            user=user, is_active=True, user_id__in=org_member_ids
         ).select_related("workspace")
 
         ws_rows = []
@@ -93,10 +120,9 @@ class GetUserTool(BaseTool):
                 f"Workspace Memberships ({len(ws_rows)})", ws_table
             )
 
-        # Organization memberships (invited orgs)
-        org_memberships = OrganizationMembership.objects.filter(
-            user=user, is_active=True
-        )
+        # Organization membership: this organization's only. Memberships of
+        # other organizations are not shown.
+        org_memberships = [org_membership] if org_membership else []
         org_rows = []
         org_data = []
         for om in org_memberships:
@@ -131,7 +157,7 @@ class GetUserTool(BaseTool):
                     "id": str(user.id),
                     "email": user.email,
                     "name": user.name,
-                    "organization_role": user.organization_role,
+                    "organization_role": org_role,
                     "is_active": user.is_active,
                     "is_staff": user.is_staff,
                     "last_login": str(user.last_login) if user.last_login else None,

@@ -38,6 +38,7 @@ class ListWorkspaceMembersTool(BaseTool):
     ) -> ToolResult:
 
         from accounts.models.workspace import Workspace, WorkspaceMembership
+        from ai_tools.tools.users._membership import org_member_user_ids
 
         org = context.organization
 
@@ -54,11 +55,16 @@ class ListWorkspaceMembersTool(BaseTool):
         else:
             workspace = context.workspace
 
+        # A workspace row counts only for a member of the workspace's
+        # organization, as in User.get_membership_level.
+        org_member_ids = org_member_user_ids(workspace.organization_id)
+
         # Query memberships
         qs = (
             WorkspaceMembership.no_workspace_objects.filter(
                 workspace=workspace,
                 is_active=True,
+                user_id__in=org_member_ids,
             )
             .select_related("user", "invited_by")
             .order_by("-created_at")

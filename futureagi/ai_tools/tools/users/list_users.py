@@ -51,23 +51,36 @@ class ListUsersTool(BaseTool):
 
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            org_role_expression,
+        )
 
         org = context.organization
+        org_member_ids = org_member_user_ids(org)
 
-        # Base queryset: users in this organization
-        qs = User.objects.filter(organization=org).order_by("-created_at")
+        # Base queryset: current members of this organization, as
+        # User.get_membership_level, with their role in it.
+        qs = (
+            User.objects.filter(id__in=org_member_ids)
+            .annotate(org_role=org_role_expression(org))
+            .order_by("-created_at")
+        )
 
         # Filter by workspace membership
         if params.workspace_id:
+            # A workspace row counts only for a member of the organization.
             workspace_user_ids = WorkspaceMembership.no_workspace_objects.filter(
                 workspace_id=params.workspace_id,
+                workspace__organization=org,
                 is_active=True,
+                user_id__in=org_member_ids,
             ).values_list("user_id", flat=True)
             qs = qs.filter(id__in=workspace_user_ids)
 
         # Filter by organization role
         if params.role:
-            qs = qs.filter(organization_role__iexact=params.role)
+            qs = qs.filter(org_role__iexact=params.role)
 
         # Filter by active status
         if params.status:
@@ -89,12 +102,13 @@ class ListUsersTool(BaseTool):
         data_list = []
         for user in users:
             status = "active" if user.is_active else "inactive"
+            org_role = getattr(user, "org_role", None)
             rows.append(
                 [
                     format_uuid(user.id),
                     user.email,
                     user.name or "—",
-                    user.organization_role or "—",
+                    org_role or "—",
                     format_status(status),
                     format_datetime(user.last_login),
                 ]
@@ -104,7 +118,7 @@ class ListUsersTool(BaseTool):
                     "id": str(user.id),
                     "email": user.email,
                     "name": user.name,
-                    "role": user.organization_role,
+                    "role": org_role,
                     "is_active": user.is_active,
                     "last_login": str(user.last_login) if user.last_login else None,
                 }
