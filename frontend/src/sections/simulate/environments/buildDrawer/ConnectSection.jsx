@@ -5,6 +5,7 @@ import Iconify from "src/components/iconify";
 import SoonTag from "../components/SoonTag";
 import LogoTile from "./LogoTile";
 import UiOnlyFlag from "../components/UiOnlyFlag";
+import { SHOW_UI_ONLY_FLOWS } from "../uiOnlyFeatures";
 import {
   CATALOG_ITEMS,
   CATALOG_TABS,
@@ -146,7 +147,10 @@ function WayGroup({
             py: 1,
             display: "grid",
             columnGap: 4,
-            gridTemplateColumns: `repeat(${items.length > 1 ? 2 : 1}, minmax(0, 1fr))`,
+            gridTemplateColumns: {
+              xs: "minmax(0, 1fr)",
+              sm: `repeat(${items.length > 1 ? 2 : 1}, minmax(0, 1fr))`,
+            },
           }}
         >
           {items.map((it) => (
@@ -250,7 +254,7 @@ SearchBox.propTypes = {
  */
 export default function ConnectSection({
   onPick,
-  items = CATALOG_ITEMS,
+  items: allItems = CATALOG_ITEMS,
   availabilityNote,
   head = true,
   onPickMcp,
@@ -259,6 +263,9 @@ export default function ConnectSection({
   sdkSlot = null,
   selectedId = null,
 }) {
+  const items = SHOW_UI_ONLY_FLOWS
+    ? allItems
+    : allItems.filter((it) => !it.setup?.uiOnly);
   const inTab = (id) => items.filter((it) => it.tab === id);
   const tabs = CATALOG_TABS.filter((t) => inTab(t.id).length);
   const [selectedTab, setTab] = useState(null);
@@ -325,7 +332,12 @@ export default function ConnectSection({
       <Stack spacing={1.5}>
         <SearchBox value={query} onChange={setQuery} items={items} />
         {!searching && (
-          <Stack direction="row" alignItems="center" spacing={2}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={2}
+            sx={{ flexWrap: { xs: "wrap", sm: "nowrap" }, rowGap: 1 }}
+          >
             <Stack
               direction="row"
               spacing={0.75}
@@ -364,7 +376,7 @@ export default function ConnectSection({
         )}
         {body}
       </Stack>
-      {onPickMcp && (
+      {SHOW_UI_ONLY_FLOWS && onPickMcp && (
         <Stack
           direction="row"
           alignItems="center"

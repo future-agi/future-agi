@@ -36,7 +36,12 @@ function BuildFromCode({ onOpen }) {
       direction="row"
       alignItems="center"
       spacing={1.5}
-      sx={{ ...ROW_BOX_SX, px: 2, py: 1.5 }}
+      sx={{
+        ...ROW_BOX_SX,
+        px: 2,
+        py: 1.5,
+        flexWrap: { xs: "wrap", sm: "nowrap" },
+      }}
     >
       <Iconify
         icon="solar:code-linear"
@@ -110,7 +115,7 @@ function PrebuiltSection({ onPick, onBrowse }) {
             p: 0,
             display: "grid",
             gap: 1.5,
-            gridTemplateColumns: "repeat(3, 1fr)",
+            gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
           }}
         >
           {featured.map((w) => (
@@ -288,7 +293,10 @@ function YourAgentsSection({ resumeAgentId, onAgentDialog }) {
               m: 0,
               p: 1,
               display: "grid",
-              gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(3, minmax(0, 1fr))",
+              },
               gap: 0.5,
             }}
           >

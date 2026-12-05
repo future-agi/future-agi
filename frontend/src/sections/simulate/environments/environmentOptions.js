@@ -32,7 +32,7 @@ export const ENVIRONMENTS_HEADER = {
   subtitle:
     "Build a simulated world for your agent, then run callers against it and read the failures.",
   personasSubtitle:
-    "Reusable callers for voice and chat agents. Use writes an environment's tasks in a persona's voice.",
+    "Reusable callers for voice and chat agents. An environment can write its tasks in a persona's voice.",
   connectHeading: "Or connect your own agent",
   connectSub: "We work with what you already have: no rewrite, no adapter.",
 };

@@ -18,6 +18,7 @@ import CustomTooltip from "src/components/tooltip";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import SoonTag from "../../components/SoonTag";
+import { uiOnlyText } from "../../uiOnlyText";
 import {
   MAX_SCENARIOS,
   isValidScenarioCount,
@@ -824,7 +825,10 @@ export function useUiOnlyBuild(sampleChecks = []) {
     resetPreflight,
     commitBuild: () =>
       enqueueSnackbar(
-        "UI only: building from this flow isn't wired to the API yet.",
+        uiOnlyText(
+          "UI only: building from this flow isn't wired to the API yet.",
+          "Building from this flow isn't available yet.",
+        ),
         { variant: "info" },
       ),
     creditExhaustion: { error: null, onUpgrade: () => {}, onDismiss: () => {} },

@@ -36,6 +36,7 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import { uiOnlyText } from "../../uiOnlyText";
 import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
 import { useInView } from "src/hooks/use-in-view";
@@ -678,7 +679,10 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
         onConnected: (agent) => {
           setSamples((s) => [agent, ...s]);
           enqueueSnackbar(
-            `UI only: ${agent.name} is connected as a sample agent.`,
+            uiOnlyText(
+              `UI only: ${agent.name} is connected as a sample agent.`,
+              `${agent.name} was added.`,
+            ),
             { variant: "info" },
           );
           connecting.onConnected?.(agent);

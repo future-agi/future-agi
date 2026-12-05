@@ -11,6 +11,8 @@
   are untagged: the code says what it is.
 */
 
+import { SHOW_UI_ONLY_FLOWS } from "../uiOnlyFeatures";
+
 export const CATALOG_TABS = [
   { id: "code", label: "Code" },
   { id: "hosted", label: "Hosted platforms" },
@@ -363,8 +365,9 @@ const LIVE_IN_PROD = new Set([
   "phone",
 ]);
 
-export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter((it) =>
-  LIVE_IN_PROD.has(it.id),
+export const CATALOG_ITEMS = ALL_CATALOG_ITEMS.filter(
+  (it) =>
+    LIVE_IN_PROD.has(it.id) && (SHOW_UI_ONLY_FLOWS || !it.setup?.uiOnly),
 );
 
 /** The items whose name or keywords contain `query`; all of them for a blank one. */

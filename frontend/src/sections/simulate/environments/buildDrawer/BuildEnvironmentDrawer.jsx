@@ -36,6 +36,7 @@ import {
 } from "./connectNewAgent";
 import LogoTile from "./LogoTile";
 import UiOnlyFlag from "../components/UiOnlyFlag";
+import { uiOnlyText } from "../uiOnlyText";
 import { useReadyEnvironments } from "./readyEnvironments";
 import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
@@ -44,6 +45,9 @@ import { QuietTag } from "./starts/startBits";
 import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
 
 const DRAWER_WIDTH = 960;
+// Full width on a phone, the usual width and 96vw cap from sm up.
+const DRAWER_PAPER_WIDTH = { xs: "100vw", sm: DRAWER_WIDTH };
+const DRAWER_PAPER_MAX_WIDTH = { xs: "100vw", sm: "96vw" };
 
 const CloseButton = forwardRef(function CloseButton(
   { label, onClick, disabled, icon = "solar:close-linear" },
@@ -154,7 +158,10 @@ export default function BuildEnvironmentDrawer({
     );
     setSamples((s) => [agent, ...s]);
     enqueueSnackbar(
-      `UI only: ${agent.name} was added as a sample agent for this setup.`,
+      uiOnlyText(
+        `UI only: ${agent.name} was added as a sample agent for this setup.`,
+        `${agent.name} was added for this setup.`,
+      ),
       { variant: "info" },
     );
     connectLayer.onConnected?.(agent);
@@ -296,8 +303,20 @@ export default function BuildEnvironmentDrawer({
           <LogoTile logo={item.logo} icon={item.icon} size={36} />
         )}
         <Box flex={1} minWidth={0}>
-          <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
-            <Typography noWrap sx={{ ...T14, fontWeight: 600, minWidth: 0 }}>
+          <Stack
+            data-testid="layer-header-title-row"
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            spacing={0}
+            columnGap={1}
+            rowGap={0.5}
+            minWidth={0}
+          >
+            <Typography
+              noWrap
+              sx={{ ...T14, fontWeight: 600, minWidth: 0, maxWidth: "100%" }}
+            >
               {titleOf(layer)}
             </Typography>
             {item?.tag && <QuietTag>{item.tag}</QuietTag>}
@@ -476,7 +495,8 @@ export default function BuildEnvironmentDrawer({
       onClose={(_event, reason) =>
         reason === "backdropClick" ? requestClose() : close()
       }
-      width={DRAWER_WIDTH}
+      width={DRAWER_PAPER_WIDTH}
+      maxWidth={DRAWER_PAPER_MAX_WIDTH}
       hideClose
     >
       <ConnectNewAgentContext.Provider value={connectApi}>

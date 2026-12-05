@@ -1,3 +1,7 @@
+// Customer builds hide every flow that runs on sample data: no "UI only"
+// pill, no entry that opens one. Flip to true on a design-preview stack.
+export const SHOW_UI_ONLY_FLOWS = false;
+
 // Every part of the environment pages that is design without an API yet,
 // with what the backend needs to wire it. UiOnlyFlag shows the ask in its
 // tooltip; the backend asks list is generated from here.

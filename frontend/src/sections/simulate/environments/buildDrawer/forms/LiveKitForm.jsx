@@ -3,6 +3,7 @@ import { Stack, Typography } from "@mui/material";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { COUNTRY_BY_ISO } from "../../components/countryCodes";
 import usePanelBuild from "../../hooks/usePanelBuild";
+import { SHOW_UI_ONLY_FLOWS } from "../../uiOnlyFeatures";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import useDrawerForm from "./useDrawerForm";
@@ -176,7 +177,7 @@ export default function LiveKitForm({ onBusyChange }) {
         helper="LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios and the judge. It never changes the live agent."
       />
       <VoiceContact form={form} set={set} phoneError={phoneError} inboundOnly />
-      {!phone && <LiveKitRoomConfig />}
+      {SHOW_UI_ONLY_FLOWS && !phone && <LiveKitRoomConfig />}
       <Field
         label="GitHub repo (optional)"
         mono
