@@ -41,6 +41,35 @@ except ImportError:
 aws_marketplace_service = SimpleLazyObject(AWSMarketplaceService)
 
 
+class AWSMarketplaceUserError(ValueError):
+    """A sign-up refusal whose message is a fixed literal written here.
+
+    Views may show ``user_message`` to the caller. Any other exception's text
+    stays in the server log only.
+    """
+
+    def __init__(self, user_message):
+        super().__init__(user_message)
+        self.user_message = user_message
+
+
+ONBOARDING_TOKEN_INVALID = "Invalid or expired onboarding token"
+ACCOUNT_EMAIL_EXISTS = "An account with this email already exists"
+CUSTOMER_HAS_ACCOUNT = "This AWS Marketplace customer already has an account"
+LAUNCH_TOKEN_INVALID = "Invalid or expired AWS Marketplace token"
+LAUNCH_PROCESSING_FAILED = "Launch processing failed"
+
+
+def registration_token_ref(registration_token):
+    """A short sha256 prefix of the registration token, for log correlation.
+
+    Never log the token itself or any of its characters.
+    """
+    if not isinstance(registration_token, str) or not registration_token:
+        return None
+    return hashlib.sha256(registration_token.encode("utf-8")).hexdigest()[:12]
+
+
 def get_aws_customer_defaults(
     customer_aws_account_id, product_code, product_id, agreement_id
 ):
@@ -152,13 +181,13 @@ def get_onboarding_session(onboarding_token):
     if onboarding_token:
         onboarding_session = cache.get(f"aws_onboard:{onboarding_token}")
         if not onboarding_session:
-            raise ValueError("Invalid or expired onboarding token")
+            raise AWSMarketplaceUserError(ONBOARDING_TOKEN_INVALID)
 
     customer_identifier = (onboarding_session or {}).get("customer_identifier")
     product_code = (onboarding_session or {}).get("product_code")
 
     if not product_code:
-        raise ValueError("Invalid or expired onboarding token")
+        raise AWSMarketplaceUserError(ONBOARDING_TOKEN_INVALID)
 
     return customer_identifier, product_code
 
@@ -168,7 +197,7 @@ def check_if_user_exists(email):
     Check if a user with this email already exists
     """
     if User.objects.filter(email=email).exists():
-        raise ValueError("An account with this email already exists")
+        raise AWSMarketplaceUserError(ACCOUNT_EMAIL_EXISTS)
 
 
 def _create_user_account(email, full_name, aws_customer):
@@ -212,7 +241,7 @@ def process_aws_signup(email, full_name, customer_identifier):
         and aws_customer.organization
         and aws_customer.organization.members.exists()
     ):
-        raise ValueError("This AWS Marketplace customer already has an account")
+        raise AWSMarketplaceUserError(CUSTOMER_HAS_ACCOUNT)
 
     user, generated_password = _create_user_account(email, full_name, aws_customer)
 
@@ -538,9 +567,16 @@ def process_aws_launch_software(registration_token):
         str: Error message if processing fails
     """
     try:
-        customer_identifier, customer_aws_account_id, product_code = (
-            aws_marketplace_service.resolve_customer_token(registration_token)
-        )
+        try:
+            customer_identifier, customer_aws_account_id, product_code = (
+                aws_marketplace_service.resolve_customer_token(registration_token)
+            )
+        except Exception:
+            logger.exception(
+                "aws_marketplace_launch_token_resolve_failed",
+                token_ref=registration_token_ref(registration_token),
+            )
+            return None, LAUNCH_TOKEN_INVALID
 
         try:
             aws_customer = AWSMarketplaceCustomer.objects.get(
@@ -583,9 +619,12 @@ def process_aws_launch_software(registration_token):
 
         return response_data, None
 
-    except Exception as e:
-        logger.error(f"Error processing AWS launch software: {str(e)}")
-        return None, f"Launch processing failed: {str(e)}"
+    except Exception:
+        logger.exception(
+            "aws_marketplace_launch_processing_failed",
+            token_ref=registration_token_ref(registration_token),
+        )
+        return None, LAUNCH_PROCESSING_FAILED
 
 
 def process_aws_onboarding(onboarding_token, email, full_name):

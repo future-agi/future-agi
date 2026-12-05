@@ -117,6 +117,8 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/dashboard?sso_token=a&refresh_token=b",
     "https://app.example.test/dashboard?access_token=a",
     "https://app.example.test/auth/jwt/login#access_token=a",
+    "https://app.example.test/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=a",
+    "https://app.example.test/auth/jwt/login#aws_link_code=a",
     "https://app.example.test/mcp/consent?code=a",
     "https://app.example.test/%73hared/token-1",
     "https://app.example.test//shared/token-1",
@@ -144,6 +146,11 @@ describe("index.html third-party requests", () => {
     ],
     ["forwarded sign-in", "/auth/jwt/login?onboarding_token="],
     ["fragment parameter", "/auth/jwt/register#onboarding_gcp_token=example"],
+    [
+      "marketplace link code",
+      "/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=example",
+    ],
+    ["marketplace link code fragment", "/auth/jwt/login#aws_link_code=example"],
     [
       "registration return",
       "/auth/jwt/login?returnTo=%2Fauth%2Fjwt%2Fregister%3Fonboarding_token%3Dexample",

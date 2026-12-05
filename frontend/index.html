@@ -11,7 +11,7 @@
     <script id="analytics-url-policy">
       (function () {
         var params = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth", "token", "code"];
-        var marketplaceParams = ["onboarding_token", "onboarding_gcp_token"];
+        var marketplaceParams = ["onboarding_token", "onboarding_gcp_token", "aws_link_code"];
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;
         function restriction(value, depth, base) {

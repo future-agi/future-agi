@@ -11,10 +11,13 @@ from rest_framework.parsers import FormParser
 from rest_framework.permissions import IsAuthenticated
 
 from accounts.aws_marketplace_utils import (
+    LAUNCH_TOKEN_INVALID,
+    AWSMarketplaceUserError,
     claim_launch_link,
     onboard_aws_customer,
     process_aws_launch_software,
     process_aws_onboarding,
+    registration_token_ref,
 )
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
@@ -94,14 +97,19 @@ def aws_marketplace_verify_token(request):
             product_id = parsed_data.get("x-amzn-marketplace-product-id", [None])[0]
             agreement_id = parsed_data.get("x-amzn-marketplace-agreement-id", [None])[0]
 
-        except Exception as parse_error:
-            return _gm.bad_request(f"Invalid form data: {str(parse_error)}")
+        except Exception:
+            logger.exception("aws_marketplace_verify_token_form_invalid")
+            return _gm.bad_request("Invalid form data")
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
+        token_ref = registration_token_ref(registration_token)
         logger.info(
-            f"AWS Marketplace token verification - Token: {registration_token[:20]}..., Product ID: {product_id}, Agreement ID: {agreement_id}"
+            "aws_marketplace_verify_token_received",
+            token_ref=token_ref,
+            product_id=product_id,
+            agreement_id=agreement_id,
         )
 
         try:
@@ -109,7 +117,10 @@ def aws_marketplace_verify_token(request):
                 aws_marketplace_service.resolve_customer_token(registration_token)
             )
         except Exception:
-            return _gm.bad_request("Invalid or expired AWS Marketplace token")
+            logger.exception(
+                "aws_marketplace_verify_token_resolve_failed", token_ref=token_ref
+            )
+            return _gm.bad_request(LAUNCH_TOKEN_INVALID)
 
         onboarding_token, has_user = onboard_aws_customer(
             customer_identifier,
@@ -134,8 +145,9 @@ def aws_marketplace_verify_token(request):
 
         return HttpResponseRedirect(redirect_url)
 
-    except Exception as e:
-        return _gm.bad_request(f"Token verification failed: {str(e)}")
+    except Exception:
+        logger.exception("aws_marketplace_verify_token_failed")
+        return _gm.bad_request("Token verification failed")
 
 
 @swagger_auto_schema(
@@ -174,8 +186,12 @@ def aws_marketplace_signup(request):
 
         return _gm.success_response(response_data)
 
-    except Exception as e:
-        return _gm.bad_request(f"Signup failed: {str(e)}")
+    except AWSMarketplaceUserError as refusal:
+        # A fixed message written in aws_marketplace_utils, not exception text.
+        return _gm.bad_request(f"Signup failed: {refusal.user_message}")
+    except Exception:
+        logger.exception("aws_marketplace_signup_failed")
+        return _gm.bad_request("Signup failed")
 
 
 @swagger_auto_schema(
@@ -203,16 +219,16 @@ def aws_marketplace_launch_software(request):
             body_str = request.body.decode("utf-8")
             parsed = urllib.parse.parse_qs(body_str)
             registration_token = parsed.get("x-amzn-marketplace-token", [None])[0]
-        except Exception as parse_error:
-            return _gm.bad_request(
-                f"Invalid or expired AWS Marketplace token: {str(parse_error)}"
-            )
+        except Exception:
+            logger.exception("aws_marketplace_launch_form_invalid")
+            return _gm.bad_request(LAUNCH_TOKEN_INVALID)
 
         if not registration_token:
             return _gm.bad_request("Missing AWS Marketplace registration token")
 
         logger.info(
-            f"AWS Marketplace launch software - Token: {registration_token[:20]}..."
+            "aws_marketplace_launch_received",
+            token_ref=registration_token_ref(registration_token),
         )
 
         response_data, error_message = process_aws_launch_software(registration_token)
@@ -238,8 +254,9 @@ def aws_marketplace_launch_software(request):
         )
         return HttpResponseRedirect(f"{APP_URL}/auth/jwt/login?{query}")
 
-    except Exception as e:
-        return _gm.bad_request(f"Launch failed: {str(e)}")
+    except Exception:
+        logger.exception("aws_marketplace_launch_failed")
+        return _gm.bad_request("Launch failed")
 
 
 LAUNCH_CLAIM_REFUSED_MESSAGE = "Could not link the AWS Marketplace subscription."

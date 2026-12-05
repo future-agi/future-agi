@@ -74,19 +74,19 @@ def _aws_service():
     return service
 
 
-def _launch():
+def _launch(token="synthetic-registration-token", service=None):
     from accounts.views.aws_marketplace import aws_marketplace_launch_software
 
     request = factory.post(
         LAUNCH_PATH,
-        data="x-amzn-marketplace-token=synthetic-registration-token",
+        data=urllib.parse.urlencode({"x-amzn-marketplace-token": token}),
         content_type="application/x-www-form-urlencoded",
     )
-    with patch.object(utils, "aws_marketplace_service", _aws_service()):
+    with patch.object(utils, "aws_marketplace_service", service or _aws_service()):
         return aws_marketplace_launch_software(request)
 
 
-def _verify_token():
+def _verify_token(token="synthetic-registration-token"):
     from accounts.views import aws_marketplace as views
 
     service = MagicMock()
@@ -101,7 +101,7 @@ def _verify_token():
         VERIFY_PATH,
         data=urllib.parse.urlencode(
             {
-                "x-amzn-marketplace-token": "synthetic-registration-token",
+                "x-amzn-marketplace-token": token,
                 "x-amzn-marketplace-product-id": "form-product-id",
                 "x-amzn-marketplace-agreement-id": "form-agreement-id",
             }
@@ -432,3 +432,186 @@ class TestClaimLaunchLink:
         entitlements.assert_not_called()
         customer.refresh_from_db()
         assert customer.organization_id is None
+
+
+# --------------------------------------------------------------------------
+# Error responses carry fixed messages; logs carry no token characters
+# --------------------------------------------------------------------------
+
+DETAIL = "synthetic-internal-detail-5be1"
+LOGGED_TOKEN = "SYNTHREGTOKEN0123456789abcdefXYZ"
+SIGNUP_PATH = "/accounts/aws-marketplace/signup/"
+
+
+def _body_text(response):
+    return str(getattr(response, "data", ""))
+
+
+def _form_request(path):
+    return factory.post(
+        path,
+        data=urllib.parse.urlencode({"x-amzn-marketplace-token": LOGGED_TOKEN}),
+        content_type="application/x-www-form-urlencoded",
+    )
+
+
+def _signup(body):
+    from accounts.views.aws_marketplace import aws_marketplace_signup
+
+    return aws_marketplace_signup(factory.post(SIGNUP_PATH, body, format="json"))
+
+
+SIGNUP_BODY = {
+    "onboarding_token": "synthetic-onboarding-token",
+    "email": "signup-detail@futureagi.com",
+    "full_name": "Signup Detail",
+}
+
+
+@pytest.mark.django_db
+class TestErrorResponsesHideExceptionText:
+    def test_verify_token_unexpected_error(self):
+        from accounts.views import aws_marketplace as views
+
+        service = _aws_service()
+        with (
+            patch.object(views, "aws_marketplace_service", service),
+            patch.object(
+                views, "onboard_aws_customer", side_effect=RuntimeError(DETAIL)
+            ),
+        ):
+            response = views.aws_marketplace_verify_token(
+                _form_request(VERIFY_PATH)
+            )
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_verify_token_form_error(self):
+        from accounts.views import aws_marketplace as views
+
+        request = _form_request(VERIFY_PATH)
+        with patch("urllib.parse.parse_qs", side_effect=RuntimeError(DETAIL)):
+            response = views.aws_marketplace_verify_token(request)
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_signup_unexpected_error(self):
+        from accounts.views import aws_marketplace as views
+
+        with patch.object(
+            views, "process_aws_onboarding", side_effect=RuntimeError(DETAIL)
+        ):
+            response = _signup(SIGNUP_BODY)
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_signup_keeps_its_fixed_refusal_message(self):
+        response = _signup(SIGNUP_BODY)
+
+        assert response.status_code == 400
+        assert "Signup failed: Invalid or expired onboarding token" in _body_text(
+            response
+        )
+
+    def test_launch_token_resolve_error(self):
+        service = _aws_service()
+        service.resolve_customer_token.side_effect = RuntimeError(DETAIL)
+
+        response = _launch(LOGGED_TOKEN, service=service)
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_launch_processing_error(self, user):
+        _customer(user.organization)
+
+        with patch.object(
+            utils, "create_launch_link_code", side_effect=RuntimeError(DETAIL)
+        ):
+            response = _launch(LOGGED_TOKEN)
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_launch_unexpected_error(self):
+        from accounts.views import aws_marketplace as views
+
+        with patch.object(
+            views, "process_aws_launch_software", side_effect=RuntimeError(DETAIL)
+        ):
+            response = views.aws_marketplace_launch_software(
+                _form_request(LAUNCH_PATH)
+            )
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_launch_form_error(self):
+        from accounts.views import aws_marketplace as views
+
+        request = _form_request(LAUNCH_PATH)
+        with patch("urllib.parse.parse_qs", side_effect=RuntimeError(DETAIL)):
+            response = views.aws_marketplace_launch_software(request)
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+    def test_launch_claim_unexpected_error(self, user):
+        from accounts.views import aws_marketplace as views
+
+        with patch.object(
+            views, "claim_launch_link", side_effect=RuntimeError(DETAIL)
+        ):
+            response = _claim(user, {"code": "synthetic-code"})
+
+        assert response.status_code == 400
+        assert DETAIL not in _body_text(response)
+
+
+@pytest.mark.django_db
+class TestRegistrationTokenNotLogged:
+    @staticmethod
+    def _assert_token_absent(logs):
+        text = str(logs)
+        assert LOGGED_TOKEN not in text
+        assert LOGGED_TOKEN[:20] not in text
+        assert LOGGED_TOKEN[:8] not in text
+        ref = hashlib.sha256(LOGGED_TOKEN.encode("utf-8")).hexdigest()[:12]
+        assert any(entry.get("token_ref") == ref for entry in logs)
+
+    def test_launch_logs_no_token_characters(self, user):
+        from structlog.testing import capture_logs
+
+        _customer(user.organization)
+
+        with capture_logs() as logs:
+            response = _launch(LOGGED_TOKEN)
+
+        assert response.status_code == 302
+        self._assert_token_absent(logs)
+
+    def test_verify_token_logs_no_token_characters(self, user):
+        from structlog.testing import capture_logs
+
+        _customer(user.organization)
+
+        with capture_logs() as logs:
+            response = _verify_token(LOGGED_TOKEN)
+
+        assert response.status_code == 302
+        self._assert_token_absent(logs)
+
+    def test_failed_launch_logs_no_token_characters(self):
+        from structlog.testing import capture_logs
+
+        service = _aws_service()
+        service.resolve_customer_token.side_effect = RuntimeError(DETAIL)
+
+        with capture_logs() as logs:
+            response = _launch(LOGGED_TOKEN, service=service)
+
+        assert response.status_code == 400
+        self._assert_token_absent(logs)
