@@ -38,7 +38,7 @@ body:json {
       "Professional and formal",
       "Detail-oriented"
     ],
-    "communicationStyle": [
+    "communication_style": [
       "Detailed and elaborate"
     ],
     "accent": [
@@ -80,11 +80,11 @@ docs {
   - age_group (optional): Array of age ranges, e.g., ["25-32", "32-40"]
   - profession (optional): Array of professions (maps to occupation field), e.g., ["Engineer", "Manager"]
   - location (optional): Array of locations, e.g., ["San Francisco", "New York"]
-  - personality (optional): Array of personality types, e.g., ["Analytical", "Friendly"]
-  - communication_style (optional): Array of communication styles, e.g., ["Direct", "Detailed"]
+  - personality (required, at least one): Array of personality types, e.g., ["Analytical", "Friendly"]
+  - communication_style (required, at least one): Array of communication styles, e.g., ["Direct", "Detailed"]
   - multilingual (optional): Boolean, default false
   - language (optional): Array of languages (maps to languages field), e.g., ["English", "Hindi"]
-  - accent (optional): Array of accents, e.g., ["American", "British"]
+  - accent (required for voice personas, optional for text): Array of accents, e.g., ["American", "British"]
   - conversation_speed (optional): Array of speeds, e.g., ["1.0"], ["1.0", "1.25"]
   - background_sound (optional): Boolean, e.g., true or false (supports null)
   - finished_speaking_sensitivity (optional): Array of sensitivity strings (1-10), e.g., ["5"], ["5", "6"]
