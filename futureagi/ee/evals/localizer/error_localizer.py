@@ -771,6 +771,8 @@ class ErrorLocalizer:
                 system_prompt_override=SYSTEM_PROMPT.get(modality, ""),
                 tools_override=[],
                 file_images=file_images or None,
+                # The prompt carries the recorded input and output under test.
+                outside_content=True,
             )
 
         result = asyncio.run(_run())

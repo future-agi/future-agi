@@ -33,6 +33,9 @@ class ContextManager:
     # history. The previous 2000 was tight enough that one page of raw API
     # records arrived cut in half.
     MAX_RESULT_CHARS = 6000  # Max chars for a tool result in history
+    # Room for the ⟦TOOL RESULT⟧ markers the agent puts around a result it
+    # has already cut to MAX_RESULT_CHARS, so the next pass does not cut it.
+    RESULT_FRAME_CHARS = 64
     MAX_MESSAGE_CHARS = 4000  # Max chars for any single message in history
     KEEP_RECENT_MESSAGES = 8  # Always keep last N messages uncompacted
 
@@ -347,10 +350,8 @@ class ContextManager:
 
     def truncate_messages(self, messages):
         """Truncate large tool results in the agent loop's message list."""
+        limit = self.MAX_RESULT_CHARS + self.RESULT_FRAME_CHARS
         for msg in messages:
-            if (
-                msg.get("role") == "tool"
-                and len(msg.get("content", "")) > self.MAX_RESULT_CHARS
-            ):
+            if msg.get("role") == "tool" and len(msg.get("content", "")) > limit:
                 msg["content"] = self.truncate_result(msg["content"])
         return messages

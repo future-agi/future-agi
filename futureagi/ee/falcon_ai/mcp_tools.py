@@ -7,7 +7,7 @@ servers, so the agent can call them just like built-in tools.
 from __future__ import annotations
 
 import logging
-from typing import Any, ClassVar, Optional, Type
+from typing import Any, Optional, Type
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
@@ -70,6 +70,9 @@ class MCPToolWrapper(BaseTool):
     description: str = ""
     category: str = "mcp_external"
     input_model: Type[PydanticBaseModel] = PydanticBaseModel
+    # A connector's reply comes from outside the workspace (see
+    # BaseTool.external_output).
+    external_output = True
 
     def __init__(self, connector, tool_schema: dict):
         self._connector = connector

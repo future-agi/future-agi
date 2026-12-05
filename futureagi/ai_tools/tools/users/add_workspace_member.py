@@ -4,12 +4,26 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import format_role, key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.users._workspace_lookup import find_workspace
 
 
 class AddWorkspaceMemberInput(PydanticBaseModel):
-    workspace_id: UUID = Field(description="UUID of the workspace to add the member to")
+    workspace_id: UUID | None = Field(
+        default=None,
+        description=(
+            "UUID of the workspace to add the member to. Give this or "
+            "workspace_name; with neither, the current workspace is used."
+        ),
+    )
+    workspace_name: str | None = Field(
+        default=None,
+        description=(
+            "Name of the workspace in this organization, as the person typed "
+            "it (case is ignored). Used instead of workspace_id."
+        ),
+    )
     user_id: UUID = Field(description="UUID of the user to add")
     role: str = Field(
         default="workspace_member",
@@ -22,16 +36,23 @@ class AddWorkspaceMemberTool(BaseTool):
     name = "add_workspace_member"
     description = (
         "Adds an existing organization user to a workspace with a specified role. "
-        "If the user is already a member, their role is updated. Requires admin permissions."
+        "If the user is already a member, their role is updated. Requires admin "
+        "permissions. Name the workspace by workspace_id or workspace_name; with "
+        "neither, the current workspace is used."
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
+    grants_access = True
+    # The content names people by email (display names are written by
+    # members) and the workspace by id, never by name. A previous role is
+    # shown only if it is a known role value.
+    first_party_output = True
 
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
     ) -> ToolResult:
         from accounts.models.user import User
-        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
@@ -44,13 +65,11 @@ class AddWorkspaceMemberTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        # Validate workspace
-        try:
-            workspace = Workspace.objects.get(
-                id=params.workspace_id, organization=org, is_active=True
-            )
-        except Workspace.DoesNotExist:
-            return ToolResult.not_found("Workspace", str(params.workspace_id))
+        # By id, by name, or the current workspace; always one of this
+        # organization's active workspaces.
+        workspace = find_workspace(context, params.workspace_id, params.workspace_name)
+        if isinstance(workspace, ToolResult):
+            return workspace
 
         # Validate user
         try:
@@ -91,15 +110,15 @@ class AddWorkspaceMemberTool(BaseTool):
                 membership.role = params.role
                 membership.is_active = True
                 membership.save()
-                action = f"updated (role changed from {old_role})"
+                action = f"updated (role changed from {format_role(old_role)})"
 
         info = key_value_block(
             [
-                ("User", f"{target_user.name} ({target_user.email})"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                ("User", f"{target_user.email} (`{target_user.id}`)"),
+                ("Workspace", f"`{workspace.id}`"),
                 ("Role", params.role),
                 ("Action", action.capitalize()),
-                ("Added By", f"{actor.name} ({actor.email})"),
+                ("Added By", actor.email),
             ]
         )
         content = section("Workspace Member Added", info)

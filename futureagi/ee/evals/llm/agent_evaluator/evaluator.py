@@ -2347,6 +2347,8 @@ class AgentEvaluator:
                 file_images=file_images if file_images else None,
                 precontent_blocks=gt_blocks if gt_blocks else None,
                 raise_on_stream_error=True,
+                # The prompt carries recorded traces, spans and dataset rows.
+                outside_content=True,
             )
             # Grade the final answer only. The loop's content joins every
             # turn, and an earlier turn can hold an interim verdict that the

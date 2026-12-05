@@ -7,18 +7,26 @@ inside a delimited block, and text inside the block cannot produce the
 block's own markers.
 
 The markers use the mathematical white square brackets ⟦ ⟧. Recorded text that
-contains either character has it replaced with an ASCII pair, so the only
-⟦ or ⟧ a model ever sees is one this module wrote. Nothing else in the
-recorded text is altered: quotes copied from a block still match the recorded
-value once the same substitution is applied to it.
+contains either character, or its JSON escape (``\\u27e6`` or ``\\u27e7`` in
+any letter case, which a model reads back as the character), has it replaced
+with an ASCII pair, so the only ⟦ or ⟧ a model ever sees is one this module
+wrote. Nothing else in the recorded text is altered: quotes copied from a
+block still match the recorded value once the same substitution is applied to
+it.
 """
 
 import json
+import re
 from typing import Any
 
 DATA_OPEN = "⟦"
 DATA_CLOSE = "⟧"
 _SUBSTITUTES = {DATA_OPEN: "[[", DATA_CLOSE: "]]"}
+# ``json.dumps`` with its default ``ensure_ascii`` writes the markers as
+# ``⟦`` and ``⟧``. Text serialised that way before it reaches
+# ``neutralize`` carries the escapes, not the characters.
+_ESCAPED_MARKER = re.compile(r"\\u27e([67])", re.IGNORECASE)
+_ESCAPED_SUBSTITUTES = {"6": "[[", "7": "]]"}
 
 
 def neutralize(text: Any) -> str:
@@ -29,19 +37,22 @@ def neutralize(text: Any) -> str:
     # "Cls.MEMBER", while ``json.dumps`` writes its value, which is what the
     # model saw before this framing existed.
     s = str.__str__(text) if isinstance(text, str) else str(text)
-    if DATA_OPEN not in s and DATA_CLOSE not in s:
-        return s
-    for marker, replacement in _SUBSTITUTES.items():
-        s = s.replace(marker, replacement)
+    if DATA_OPEN in s or DATA_CLOSE in s:
+        for marker, replacement in _SUBSTITUTES.items():
+            s = s.replace(marker, replacement)
+    if "\\" in s:
+        s = _ESCAPED_MARKER.sub(lambda m: _ESCAPED_SUBSTITUTES[m.group(1)], s)
     return s
 
 
 def neutralize_tree(value: Any) -> Any:
     """``neutralize`` applied to every string, dict key and leaf of a JSON-like value.
 
-    Needed before ``json.dumps``: with the default ``ensure_ascii`` a marker
+    Use before ``json.dumps``: with the default ``ensure_ascii`` a marker
     inside a value is written as ``\\u27e6``, which a model reads back as the
-    marker itself, so substituting after serialisation would miss it.
+    marker itself. ``neutralize`` also replaces that escape in text that was
+    serialised elsewhere, but neutralising the values first keeps the
+    substitution exact.
     """
     if isinstance(value, str):
         return neutralize(value)
