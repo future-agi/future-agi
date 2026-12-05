@@ -6454,6 +6454,7 @@ class HostedHarnessGateway:
         then clean up through the normal attempt protocol, which reads its spend first."""
         from simulate.services.harness_designs import (
             DESIGN_OUTPUT,
+            DESIGN_OUTPUT_MAX_BYTES,
             complete_design,
             unpack_output,
         )
@@ -6462,24 +6463,32 @@ class HostedHarnessGateway:
             str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
         )
         packed = sandbox.process.exec(
-            f"mkdir -p {DESIGN_OUTPUT} && tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} .",
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
             timeout=180,
         )
-        if packed.exit_code:
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
             raise HostedHarnessError(
                 "design_pack_failed",
                 str(packed.result or "")[-500:],
                 status_code=502,
                 retryable=True,
             )
-        body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
-        try:
-            scratch = unpack_output(body)
-        except tarfile.TarError:
+        if packed.exit_code:
+            # Packing again would find it as large: the design ends without an output.
             job = complete_design(attempt, None)
         else:
-            with scratch:
-                job = complete_design(attempt, Path(scratch.name))
+            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            try:
+                scratch = unpack_output(body)
+            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                # Too large, or unreadable: reading it again would end the same way.
+                job = complete_design(attempt, None)
+            else:
+                with scratch:
+                    job = complete_design(attempt, Path(scratch.name))
         attempt.terminal_stage = (
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
