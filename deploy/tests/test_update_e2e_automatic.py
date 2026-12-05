@@ -51,12 +51,25 @@ class AutomaticLifecycleE2E(unittest.TestCase):
         else:
             self.assertEqual(inputs['mode'], 'upgrade')
             self.assertEqual(len(versions), 2)
+        # acceptance.py --scenario runs one upgrade scenario per runner. Without
+        # it, `scenarios` is absent and every scenario of the mode runs. Check
+        # the selection before hours of qualification, and never run zero.
+        default = ('forward', 'restore') if inputs['mode'] == 'upgrade' else ('forward',)
+        selected = inputs.get('scenarios', list(default))
+        self.assertIsInstance(selected, list, 'scenarios must be a list')
+        self.assertTrue(selected, 'scenarios must not be empty')
+        self.assertTrue(all(isinstance(name, str) for name in selected), 'scenarios must be names')
+        self.assertEqual(len(set(selected)), len(selected), 'scenarios must not repeat')
+        self.assertLessEqual(set(selected), set(default), 'unknown scenario for this mode')
+        # In default order: forward (restore=False) before restore (restore=True).
+        restore_flags = tuple(name == 'restore' for name in default if name in selected)
+        self.assertTrue(restore_flags)
         h = e2e.Harness(base=Path(inputs['base']))  # DO NOT call fake-image start().
         with h.automatic_publisher(lane='product', versions=versions, retained_layout=versions[0],
                 candidates={v: inputs['candidates'][v] for v in versions},
                 deployment_dirs=inputs['deployment_dirs'], run_id=inputs['run_id'],
                 deadline=inputs['deadline_monotonic'],
-                acceptance_reserve_seconds=acceptance_reserve_seconds(inputs['mode'])) as publisher:
+                acceptance_reserve_seconds=acceptance_reserve_seconds(inputs['mode'], [name for name in default if name in selected])) as publisher:
             # Qualify the immutable graph ONCE, without any enrolled installation.
             # Repeating full product qualification between cases used up the job
             # deadline without testing any additional installed-scheduler path.
@@ -64,8 +77,8 @@ class AutomaticLifecycleE2E(unittest.TestCase):
                 publisher.prepare(version)
             transitions = {target: publisher.transition(source, target)
                            for source, target in zip(versions, versions[1:])}
-            policy = acceptance_policy(list(transitions.values()))
-            for restore in ((False, True) if inputs['mode'] == 'upgrade' else (False,)):
+            policy = acceptance_policy(list(transitions.values()), mode=inputs['mode'])
+            for restore in restore_flags:
                 cleaned_up = False
                 with self.subTest(scenario='failure-after-migration-restore' if restore else 'forward'):
                     # The preceding case must fully deactivate/clean up before
@@ -92,7 +105,8 @@ class AutomaticLifecycleE2E(unittest.TestCase):
         store = configuration = row = None
         try:
             boot = checkout.install()
-            policy = acceptance_policy([transitions[v] for v in versions[1:]], source_boot_seconds=boot['seconds'])
+            policy = acceptance_policy([transitions[v] for v in versions[1:]], mode=inputs['mode'],
+                                       source_boot_seconds=boot['seconds'])
             verify_data = publisher.seed_and_check(checkout)
             source_images = {c['Config']['Labels']['com.docker.compose.service']: c['Image']
                              for c in checkout.containers()}

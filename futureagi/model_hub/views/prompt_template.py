@@ -157,6 +157,7 @@ from tfc.utils.storage import (
     upload_audio_to_s3_duration,
     upload_document_to_s3,
     upload_image_to_s3,
+    upload_key_prefix,
 )
 
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
@@ -629,6 +630,9 @@ class UploadFileView(APIView):
             media_type = validated_data["type"]
             urls = []
             org_id = self._request_organization_id(request)
+            # Keys name the uploading organization (tempcust/<org_id>/...), so a
+            # script scenario can load only its own organization's upload.
+            key_prefix = upload_key_prefix(org_id)
             if media_type in ["image", "audio", "pdf", "text"]:
                 upload_func = (
                     upload_image_to_s3
@@ -654,12 +658,14 @@ class UploadFileView(APIView):
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             else:
                                 url = upload_func(
                                     item,
                                     bucket_name="fi-customer-data-dev",
                                     org_id=org_id,
+                                    key_prefix=key_prefix,
                                 )
                             file_name = self._file_name_with_extension(file_name, url)
                             urls.append({"url": url, "file_name": file_name})
@@ -2263,11 +2269,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             kb = None
-            if new_config.get("kb_id", None):
-                try:
-                    kb = KnowledgeBaseFile.objects.get(id=new_config.get("kb_id"))
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
+            kb_id = new_config.get("kb_id", None)
+            if kb_id:
+                kb = KnowledgeBaseFile.no_workspace_objects.filter(
+                    request_workspace_filter(request),
+                    id=kb_id,
+                    organization=template.organization,
+                ).first()
+                if kb is None:
+                    return self._gm.bad_request("Knowledge base not found")
             normalized_config = normalize_eval_runtime_config(
                 eval_template.config,
                 {

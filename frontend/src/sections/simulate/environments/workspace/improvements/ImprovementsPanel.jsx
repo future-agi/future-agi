@@ -1,29 +1,58 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Box, Link, MenuItem, TextField, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Link,
+  MenuItem,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 
+import ContentSkeleton from "src/components/content-skeleton";
 import { DataTable } from "src/components/data-table";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
+import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import { paths } from "src/routes/paths";
-import { fDateTime } from "src/utils/format-time";
 import {
   FIX_RUNS_PAGE_SIZE,
+  fixErrorOf,
   isNotFound,
   useEnvironmentFixRuns,
 } from "src/api/simulate-environments/fixRuns";
 import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
+import { useVerifyOptions } from "src/api/simulate-environments/verifyChange";
 
+import { versionLabel } from "src/sections/simulate/epochs/epochGroups";
+
+import SideDrawer from "../../components/SideDrawer";
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
+import { EpochRowMenu } from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
+import LaunchFixDialog, {
+  RunEpochButton,
+  SetupFooter,
+  SetupFrame,
+} from "./LaunchFixDialog";
+import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import { isUncountedAttempt } from "./attemptVerdictView";
 import {
   ALL_STATUSES,
   STATUS_OPTIONS,
+  displayState,
+  dispositionLabel,
   fixName,
-  formatCredits,
   isShipped,
+  isStaleForShip,
   listResult,
+  originOf,
   winnerOf,
 } from "./fixRunView";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
@@ -69,10 +98,13 @@ const attemptLabel = (fix) => {
 };
 
 function AgentLine({ fix }) {
-  const agent = `${fix.agent.name} · v${fix.agent.version_number}`;
+  const origin = originOf(fix)?.label;
+  const text = isOutsideAttempt(fix)
+    ? [attemptLabel(fix), origin].filter(Boolean).join(" · ")
+    : origin || fix.agent?.name || "";
   return (
     <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-      {isOutsideAttempt(fix) ? `${attemptLabel(fix)} · ${agent}` : agent}
+      {text}
     </Typography>
   );
 }
@@ -104,16 +136,69 @@ export function FixResult({ fix }) {
 }
 FixResult.propTypes = { fix: PropTypes.object.isRequired };
 
+export function EpochStatusCell({ fix }) {
+  const disposition = dispositionLabel(fix);
+  const stale = isStaleForShip(fix);
+  const curLabel =
+    fix.current_agent_version?.label ||
+    (fix.current_agent_version?.version_number != null
+      ? `v${fix.current_agent_version.version_number}`
+      : "newer");
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
+      <FixStatusChip state={displayState(fix)} />
+      {disposition && (
+        <Typography
+          noWrap
+          data-testid={`epoch-disposition-label-${fix.id}`}
+          sx={{ typography: "s3", color: "text.subtitle" }}
+        >
+          {`· ${disposition}`}
+        </Typography>
+      )}
+      {stale && (
+        <Tooltip
+          arrow
+          title={`Agent moved on to ${curLabel}. Open this epoch to re-check the change.`}
+        >
+          <Typography
+            noWrap
+            data-testid={`epoch-stale-chip-${fix.id}`}
+            sx={{
+              typography: "s3",
+              fontWeight: 500,
+              color: "status.warning.fg",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {`Stale · ${curLabel}`}
+          </Typography>
+        </Tooltip>
+      )}
+    </Stack>
+  );
+}
+EpochStatusCell.propTypes = { fix: PropTypes.object.isRequired };
+
+function compactVersionLabel(full) {
+  if (!full) return null;
+  // Compact "v3 · main @ 5a19d0e" -> "v3 · 5a19d0e" so the 6-column Env Epochs
+  // table keeps the ⋯ actions menu visible beside the builder rail.
+  return full.replace(/·\s*[^@]+@\s*/, "· ");
+}
+
 const columns = [
   {
     id: "name",
     header: "Name",
-    meta: { flex: 1.6 },
-    minSize: 260,
+    size: 112,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <Box minWidth={0}>
-        <Typography noWrap sx={{ typography: "s2", fontWeight: 600 }}>
+        <Typography
+          noWrap
+          sx={{ typography: "s2", fontWeight: 600, color: "text.primary" }}
+        >
           {fixName(fix)}
         </Typography>
         <AgentLine fix={fix} />
@@ -123,56 +208,119 @@ const columns = [
   {
     id: "status",
     header: "Status",
-    size: 190,
+    size: 228,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => <FixStatusChip state={fix.state} />,
+    cell: ({ row: { original: fix } }) => <EpochStatusCell fix={fix} />,
   },
   {
-    id: "result",
-    header: "Result",
-    size: 190,
+    id: "version",
+    header: "Version",
+    size: 105,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
+    cell: ({ row: { original: fix } }) => {
+      const full = versionLabel(fix);
+      const compact = compactVersionLabel(full);
+      return compact ? (
+        <Tooltip arrow title={full}>
+          <Typography
+            noWrap
+            sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
+          >
+            {compact}
+          </Typography>
+        </Tooltip>
+      ) : (
+        dash
+      );
+    },
   },
   {
     id: "output",
-    header: "Hand-off",
-    size: 150,
+    header: "Pull request",
+    size: 92,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => <HandOff fix={fix} />,
   },
   {
-    id: "cost",
-    header: "Cost",
-    size: 130,
+    id: "result",
+    header: "Result",
+    meta: { flex: 1 },
+    minSize: 195,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => (
-      <Typography
-        noWrap
-        sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
-      >
-        {formatCredits(fix.spent_credits)}
-      </Typography>
-    ),
+    cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
   },
   {
-    id: "createdAt",
-    header: "Created",
-    size: 170,
+    id: "actions",
+    header: "",
+    size: 44,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => (
-      <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-        {fDateTime(fix.created_at)}
-      </Typography>
-    ),
+    cell: ({ row: { original: fix } }) => <EpochRowMenu fix={fix} />,
   },
 ];
 
+// Launches an Epoch from this environment's newest finished run when Run Epoch
+// is clicked on the Epochs tab. Only mounted while open so no extra query fires
+// on tab render.
+function EnvRunEpochDrawer({ envId, onClose }) {
+  const { data, isLoading, isError, error, refetch } = useVerifyOptions(
+    envId,
+    null,
+    { enabled: true },
+  );
+  const latestRunId = data?.baseline_runs?.[0]?.id ?? null;
+  if (latestRunId) {
+    return (
+      <LaunchFixDialog
+        open
+        envId={envId}
+        sourceRunId={latestRunId}
+        onClose={onClose}
+      />
+    );
+  }
+  return (
+    <SideDrawer open onClose={onClose} width={520}>
+      <SetupFrame
+        titleId="env-run-epoch-title"
+        title="Run Epoch"
+        subtitle="Starts from this environment's newest finished run."
+        footer={
+          <SetupFooter onCancel={onClose}>
+            <RunEpochButton disabled />
+          </SetupFooter>
+        }
+      >
+        {isLoading ? (
+          <ContentSkeleton variant="rows" rows={3} />
+        ) : isError ? (
+          <ErrorState
+            title="Could not load runs for this environment"
+            detail={fixErrorOf(error).message || "Reload and try again."}
+            onRetry={() => refetch()}
+          />
+        ) : (
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+            This environment has no finished run yet. Run a simulation first to
+            see what fails, then start an Epoch.
+          </Typography>
+        )}
+      </SetupFrame>
+    </SideDrawer>
+  );
+}
+EnvRunEpochDrawer.propTypes = {
+  envId: PropTypes.string.isRequired,
+  onClose: PropTypes.func.isRequired,
+};
+
 export default function ImprovementsPanel({ env }) {
   const navigate = useNavigate();
+  const { canRun } = useSimulationAccess();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(FIX_RUNS_PAGE_SIZE);
   const [status, setStatus] = useState(ALL_STATUSES);
+  const [launching, setLaunching] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const filtering = status !== ALL_STATUSES;
   const option = STATUS_OPTIONS.find((o) => o.value === status);
   const { fixes, count, isLoading, error } = useEnvironmentFixRuns(env.id, {
@@ -206,6 +354,8 @@ export default function ImprovementsPanel({ env }) {
         minHeight: 0,
         display: "flex",
         flexDirection: "column",
+        px: 2,
+        pb: 2,
       }}
     >
       <ListToolbar>
@@ -226,6 +376,35 @@ export default function ImprovementsPanel({ env }) {
             </MenuItem>
           ))}
         </TextField>
+        <Box sx={{ flex: 1 }} />
+        <Stack direction="row" spacing={1} alignItems="center">
+          <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!canRun}
+              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              onClick={() => setLaunching(true)}
+              data-testid="epochs-tab-run-epoch"
+            >
+              Run Epoch
+            </Button>
+          </ViewerLock>
+          <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={!canRun}
+              startIcon={
+                <Iconify icon="solar:check-circle-linear" width={16} />
+              }
+              onClick={() => setVerifying(true)}
+              data-testid="epochs-tab-verify-change"
+            >
+              Verify a change
+            </Button>
+          </ViewerLock>
+        </Stack>
       </ListToolbar>
       <DataTable
         columns={columns}
@@ -259,6 +438,16 @@ export default function ImprovementsPanel({ env }) {
             setPageSize(size);
             setPage(0);
           }}
+        />
+      )}
+      {launching && (
+        <EnvRunEpochDrawer envId={env.id} onClose={() => setLaunching(false)} />
+      )}
+      {verifying && (
+        <VerifyChangeDrawer
+          open
+          envId={env.id}
+          onClose={() => setVerifying(false)}
         />
       )}
     </Box>
