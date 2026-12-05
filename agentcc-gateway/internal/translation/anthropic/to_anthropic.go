@@ -113,13 +113,7 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
 	// usage.
-	var usage ResponseUsage
-	if resp.Usage != nil {
-		usage = ResponseUsage{
-			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.CompletionTokens,
-		}
-	}
+	usage := responseUsage(resp.Usage)
 
 	// Response ID.
 	id := resp.ID
@@ -203,13 +197,7 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 
 	stopReason := reverseMapFinishReason(choice.FinishReason)
 
-	var usage ResponseUsage
-	if resp.Usage != nil {
-		usage = ResponseUsage{
-			InputTokens:  resp.Usage.PromptTokens,
-			OutputTokens: resp.Usage.CompletionTokens,
-		}
-	}
+	usage := responseUsage(resp.Usage)
 
 	id := resp.ID
 	if id == "" {
@@ -396,4 +384,34 @@ func generateMsgID() string {
 // exposed for use in the stream state machine.
 func reverseMapFinishReasonForStream(openaiReason string) string {
 	return reverseMapFinishReason(openaiReason)
+}
+
+// responseUsage turns the gateway's usage into Anthropic's. Anthropic counts
+// tokens read from cache apart from input_tokens, so the provider's cached
+// count moves out of the prompt count: input_tokens + cache_read_input_tokens
+// is always the prompt count. A missing, unreadable or negative cached count is
+// zero, and one above the prompt count is cut to it.
+func responseUsage(u *models.Usage) ResponseUsage {
+	if u == nil {
+		return ResponseUsage{}
+	}
+	cached := cachedPromptTokens(u)
+	return ResponseUsage{
+		InputTokens:          u.PromptTokens - cached,
+		OutputTokens:         u.CompletionTokens,
+		CacheReadInputTokens: cached,
+	}
+}
+
+func cachedPromptTokens(u *models.Usage) int {
+	if u.PromptTokensDetails == nil {
+		return 0
+	}
+	var details struct {
+		CachedTokens int `json:"cached_tokens"`
+	}
+	if json.Unmarshal(*u.PromptTokensDetails, &details) != nil || details.CachedTokens <= 0 || u.PromptTokens <= 0 {
+		return 0
+	}
+	return min(details.CachedTokens, u.PromptTokens)
 }
