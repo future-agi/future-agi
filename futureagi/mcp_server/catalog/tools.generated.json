@@ -17720,6 +17720,18 @@
         "properties": {
           "test_execution_id": {
             "type": "string"
+          },
+          "failing_only": {
+            "type": "boolean",
+            "default": false
+          },
+          "include": {
+            "type": "string",
+            "enum": [
+              "",
+              "failure_context"
+            ],
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -17740,7 +17752,10 @@
           "path": [
             "test_execution_id"
           ],
-          "query": [],
+          "query": [
+            "failing_only",
+            "include"
+          ],
           "body": []
         }
       },
@@ -18225,7 +18240,9 @@
               "call",
               "trace",
               "transcript",
-              "dataset"
+              "dataset",
+              "error_feed",
+              "failing_case"
             ]
           },
           "project_id": {
@@ -18274,6 +18291,39 @@
             "title": "Production",
             "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
             "type": "boolean"
+          },
+          "picks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EvidenceErrorFeedPick"
+            }
+          },
+          "run_id": {
+            "title": "Run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "scenario_keys": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 2000,
+            "minItems": 1
+          },
+          "variations_per_case": {
+            "title": "Variations per case",
+            "type": "integer",
+            "default": 3,
+            "maximum": 5,
+            "minimum": 1
+          },
+          "reproduce": {
+            "title": "Reproduce",
+            "type": "boolean",
+            "default": true
           },
           "goal": {
             "title": "Goal",
@@ -18369,6 +18419,37 @@
                     "type": "null"
                   }
                 ]
+              }
+            }
+          },
+          "EvidenceErrorFeedPick": {
+            "required": [
+              "cluster_id",
+              "source_id"
+            ],
+            "type": "object",
+            "properties": {
+              "cluster_id": {
+                "title": "Cluster id",
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "source_id": {
+                "title": "Source id",
+                "type": "string",
+                "maxLength": 320,
+                "minLength": 1
+              },
+              "unit": {
+                "title": "Unit",
+                "type": "string",
+                "enum": [
+                  "session",
+                  "call",
+                  "trace"
+                ],
+                "default": "trace"
               }
             }
           },
@@ -18574,6 +18655,11 @@
             "columns",
             "transcripts",
             "production",
+            "picks",
+            "run_id",
+            "scenario_keys",
+            "variations_per_case",
+            "reproduce",
             "goal",
             "starting_data",
             "suite",

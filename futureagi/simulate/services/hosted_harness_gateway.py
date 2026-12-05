@@ -8218,9 +8218,9 @@ def push_scenarios_into_live_sandbox(job: HostedHarnessJob, suite: list[dict]) -
     environment = job.environment or job
     job_ids = [
         environment.id,
-        *environment.simulation_runs.filter(evidence_drafting__isnull=True).values_list(
-            "id", flat=True
-        ),
+        *environment.simulation_runs.filter(
+            evidence_drafting__isnull=True, evidence_reproducing__isnull=True
+        ).values_list("id", flat=True),
     ]
     refs = set(
         HostedHarnessConversationLease.no_workspace_objects.filter(
@@ -8428,7 +8428,8 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             job_id__in=[
                 environment.id,
                 *environment.simulation_runs.filter(
-                    evidence_drafting__isnull=True
+                    evidence_drafting__isnull=True,
+                    evidence_reproducing__isnull=True,
                 ).values_list("id", flat=True),
             ],
             latest_workspace_object_key__isnull=False,

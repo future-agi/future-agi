@@ -639,15 +639,19 @@ class VersionsRead(TypedDict):
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
     environments = _newest_first(
-        HarnessEnvironmentVersion.no_workspace_objects.filter(job=job)
+        HarnessEnvironmentVersion.no_workspace_objects.filter(
+            job=job, evidence_import__isnull=True
+        )
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
         .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
     )
     suites = _newest_first(
-        # A suite version private to a fix is never listed.
-        HarnessSuiteVersion.no_workspace_objects.filter(job=job, fix_run__isnull=True)
+        # Suite versions private to a fix or evidence reproduce run are never listed.
+        HarnessSuiteVersion.no_workspace_objects.filter(
+            job=job, fix_run__isnull=True, evidence_import__isnull=True
+        )
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
@@ -663,7 +667,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             {"stage_outputs": outputs or [], "release_checks": recorded}
         )
         for one, outputs, recorded in HarnessEnvironmentVersion.no_workspace_objects.filter(
-            job=job
+            job=job, evidence_import__isnull=True
         ).values_list("id", "documents__stage_outputs", "documents__release_checks")
     }
 

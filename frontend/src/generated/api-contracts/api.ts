@@ -497,6 +497,8 @@ import type {
   EmbeddingsResponseApi,
   EmptyRequestApi,
   EnterpriseHeartbeatResponseApi,
+  ErrorFeedIssuesResponseApi,
+  ErrorFeedSituationsResponseApi,
   ErrorResponseApi,
   EvalApiLogRowResponseApi,
   EvalApiLogTableResponseApi,
@@ -553,6 +555,7 @@ import type {
   EvalTemplateVersionRestoreResponseApi,
   EvalUsageStatsResponseApi,
   EvalUserTemplateApi,
+  EvidenceCaseIdsApi,
   EvidenceImportAddApi,
   EvidenceImportAddResponseApi,
   EvidenceImportApi,
@@ -602,6 +605,7 @@ import type {
   ExperimentsTableUpdateApi,
   ExtractEntitiesRequestApi,
   ExtractJsonColumnRequestApi,
+  FailingCasesResponseApi,
   FalconAiFilesUploadCreateBody,
   FalconAiMcpConnectorsOauthCallbackListParams,
   FalconEmptyRequestApi,
@@ -862,6 +866,7 @@ import type {
   HuggingFaceDatasetListResponseApi,
   ImagineAnalysisResponseApi,
   ImportAnnotationsApi,
+  ImportedSourcesResponseApi,
   InsightAskApi,
   InsightAskResponseApi,
   InsightConfigListResponseApi,
@@ -1501,6 +1506,10 @@ import type {
   SimulateApiHarnessEnvironmentsDeleteActorParams,
   SimulateApiHarnessEnvironmentsDesignEditsImpactParams,
   SimulateApiHarnessEnvironmentsDesignReviewImpactParams,
+  SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesParams,
+  SimulateApiHarnessEnvironmentsErrorFeedIssueSituationsParams,
+  SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams,
+  SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
   SimulateApiHarnessEnvironmentsListParams,
   SimulateApiHarnessEnvironmentsNudgesParams,
   SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
@@ -1546,6 +1555,7 @@ import type {
   SimulateV3CallExecutionWorkersParams,
   SimulateV3TestExecutionAsksParams,
   SimulateV3TestExecutionCallsParams,
+  SimulateV3TestExecutionReliabilityParams,
   SimulateV3TestExecutionTracesParams,
   SimulateV3TestExecutionTrialRoutesParams,
   SimulationEvidenceRequestApi,
@@ -88221,6 +88231,316 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpoch = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
+  data: EvidenceImportReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess =
+  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError =
+  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl = (
+  id: string,
+  importId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evidence-imports/${importId}/unreject/`;
+};
+
+/**
+ * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ */
+export const simulateApiHarnessEnvironmentsUnrejectEvidenceCases = async (
+  id: string,
+  importId: string,
+  evidenceCaseIdsApi: EvidenceCaseIdsApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse>(
+    getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl(id, importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evidenceCaseIdsApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponse200 =
+  {
+    data: ErrorFeedIssuesResponseApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseSuccess =
+  simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseError =
+  simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponse =
+  | simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseSuccess
+  | simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesUrl = (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/evidence-sources/error-feed/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/evidence-sources/error-feed/`;
+};
+
+/**
+ * Open Error Feed issues on the environment's agent's linked Observe project.
+ */
+export const simulateApiHarnessEnvironmentsErrorFeedEvidenceSources = async (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesResponse>(
+    getSimulateApiHarnessEnvironmentsErrorFeedEvidenceSourcesUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponse200 =
+  {
+    data: ErrorFeedSituationsResponseApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseSuccess =
+  simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseError =
+  simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponse =
+  | simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseSuccess
+  | simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponseError;
+
+export const getSimulateApiHarnessEnvironmentsErrorFeedIssueSituationsUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsErrorFeedIssueSituationsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/evidence-sources/error-feed/situations/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/evidence-sources/error-feed/situations/`;
+};
+
+/**
+ * Expand one Error Feed issue into distinct failing situations (0 LLM calls).
+ */
+export const simulateApiHarnessEnvironmentsErrorFeedIssueSituations = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsErrorFeedIssueSituationsParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsErrorFeedIssueSituationsResponse>(
+    getSimulateApiHarnessEnvironmentsErrorFeedIssueSituationsUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse200 =
+  {
+    data: FailingCasesResponseApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseSuccess =
+  simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseError =
+  simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse =
+  | simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseSuccess
+  | simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesUrl = (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/evidence-sources/failing-cases/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/evidence-sources/failing-cases/`;
+};
+
+/**
+ * Completed runs and failing/flaky cases of this environment for variation generation.
+ */
+export const simulateApiHarnessEnvironmentsFailingCaseEvidenceSources = async (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse>(
+    getSimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse200 = {
+  data: ImportedSourcesResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseSuccess =
+  simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseError =
+  simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
+  | simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseSuccess
+  | simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponseError;
+
+export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/evidence-sources/imported/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/evidence-sources/imported/`;
+};
+
+/**
+ * Which Observe source IDs are already added or drafted in this environment.
+ */
+export const simulateApiHarnessEnvironmentsImportedEvidenceSources = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse>(
+    getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsPeekEvidenceSourceResponse200 = {
   data: EvidencePeekApi;
   status: 200;
@@ -100508,19 +100828,37 @@ export type simulateV3TestExecutionReliabilityResponse =
 
 export const getSimulateV3TestExecutionReliabilityUrl = (
   testExecutionId: string,
+  params?: SimulateV3TestExecutionReliabilityParams,
 ) => {
-  return `/simulate/v3/test-executions/${testExecutionId}/reliability/`;
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/v3/test-executions/${testExecutionId}/reliability/?${stringifiedParams}`
+    : `/simulate/v3/test-executions/${testExecutionId}/reliability/`;
 };
 
 /**
- * The reliability block alone, for the run header.
+ * The reliability block alone, for the run header and failing-case picker.
  */
 export const simulateV3TestExecutionReliability = async (
   testExecutionId: string,
+  params?: SimulateV3TestExecutionReliabilityParams,
   options?: RequestInit,
 ): Promise<simulateV3TestExecutionReliabilityResponse> => {
   return apiMutator<simulateV3TestExecutionReliabilityResponse>(
-    getSimulateV3TestExecutionReliabilityUrl(testExecutionId),
+    getSimulateV3TestExecutionReliabilityUrl(testExecutionId, params),
     {
       ...options,
       method: "GET",

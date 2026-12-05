@@ -115,6 +115,7 @@ def _run_jobs(execution_ids: list[Any]) -> QuerySet[HostedHarnessJob]:
         test_execution_id__in=execution_ids,
         environment__isnull=False,
         fix_run__isnull=True,
+        evidence_reproducing__isnull=True,
     ).order_by("pk")
 
 

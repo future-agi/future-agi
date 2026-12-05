@@ -116,6 +116,8 @@ export const review = (
   production: true,
   simulated: false,
   drafting: false,
+  reproducing: false,
+  reproduce_trials: 0,
   project_id: PROJECT,
   dataset_id: null,
   goal: "reproduce",

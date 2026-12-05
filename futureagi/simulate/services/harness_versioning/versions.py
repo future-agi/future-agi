@@ -2144,7 +2144,10 @@ def move_default(
         # Autosave moves defaults through set_defaults, not here.
         fix_runs.require_no_active_fix(locked)
         versions = model.no_workspace_objects.filter(
-            job=locked, id=version_id, status=VersionStatus.ACTIVE
+            job=locked,
+            id=version_id,
+            status=VersionStatus.ACTIVE,
+            evidence_import__isnull=True,
         )
         if piece == "suite":
             # A suite version private to a fix never becomes the default. The model is

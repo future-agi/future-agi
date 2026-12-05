@@ -27,7 +27,7 @@ const UI_READY = 60_000;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts,
 // importCopy.ts and workspace/scenarios/AddScenariosDrawer.jsx.
 const SEARCH = 'Search by id, name or message';
-const CREATE = 'Create 2 drafts · reproduce the failure';
+const CREATE = 'Create 2 drafts';
 const READY = '2 drafts ready';
 // Routes, pinned from tracer/urls.py (the Sessions grid's read) and simulate/views/harness_environment.py.
 const SESSIONS = '/tracer/trace-session/list_sessions/';

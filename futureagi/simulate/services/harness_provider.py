@@ -3902,6 +3902,9 @@ class HostedHarnessProvider:
         labels = scenario_labels(job)
 
         from simulate.models.harness_quality_review import QualityReviewStatus
+        from simulate.selectors.evidence_import import (
+            scenario_provenance as evidence_scenario_provenance,
+        )
         from simulate.selectors.harness_named_suites import (
             latest_scenario_digests,
             page_named_suite_members,
@@ -3925,6 +3928,7 @@ class HostedHarnessProvider:
         page_keys = [one.scenario_key for one in page]
         tagged = tags_by_key(job, page_keys)
         citations = visible_citations(request, job, page)
+        origins = evidence_scenario_provenance(job, page_keys)
         is_environment = job.environment_id is None
         all_filtered_keys = (
             list(queryset.values_list("scenario_key", flat=True))
@@ -4009,6 +4013,7 @@ class HostedHarnessProvider:
                 **row,
                 "tags": tagged.get(one.scenario_key, []),
                 "source_citations": citations.get(one.scenario_key, []),
+                "evidence_origin": origins.get(one.scenario_key),
                 "recent_runs": recent_runs.get(one.scenario_key, []),
                 "provenance_source": scenario_provenance["provenance_source"],
                 "added_by": scenario_provenance["added_by"],

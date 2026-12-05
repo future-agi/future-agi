@@ -97,6 +97,7 @@ def _candidate(
         hash=content_hash,
         documents__base_defaults=documents["base_defaults"],
     )
+    live = live.filter(evidence_import__isnull=True)
     if model is HarnessSuiteVersion:
         live = live.filter(fix_run__isnull=True)
     live = live.first()
