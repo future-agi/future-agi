@@ -1162,7 +1162,17 @@ class TestFetchAndPersistCallResultActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("status_code", [429, 500, pytest.param(None, id="tls-ca")])
+    @pytest.mark.parametrize(
+        "status_code",
+        [
+            429,
+            500,
+            pytest.param(None, id="tls-ca"),
+            pytest.param(KeyError("call"), id="malformed-missing-key"),
+            pytest.param(TypeError("bad type"), id="malformed-wrong-type"),
+            pytest.param(AttributeError("no attr"), id="malformed-no-attr"),
+        ],
+    )
     async def test_failed_vapi_read_raises_before_storing_artifacts(
         self, call_execution, status_code
     ):
@@ -1174,7 +1184,10 @@ class TestFetchAndPersistCallResultActivity:
         from ee.voice.services.vapi_service import VapiService
         from simulate.temporal.types.activities import FetchAndPersistCallResultInput
 
-        if status_code == 429:
+        if isinstance(status_code, Exception):
+            # A malformed or partial payload that fails normalization.
+            error = status_code
+        elif status_code == 429:
             response = Response()
             response.status_code = status_code
             error = HTTPError(response=response)

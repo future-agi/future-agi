@@ -2684,8 +2684,16 @@ class VapiService(VoiceServiceBlueprint):
                 fagi_call_data = await self.get_call_async(
                     GetCallInput(call_id=provider_call_id, call_data_stored=True)
                 )
-            except (VapiApiError, OSError, ValueError):
-                # Billing uses the monitored duration even if artifacts never arrive.
+            except (
+                VapiApiError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ):
+                # A failed read or a malformed payload. Billing uses the monitored
+                # duration even if artifacts never arrive.
                 if duration_seconds is not None:
                     call.duration_seconds = int(duration_seconds)
                     await call.asave(update_fields=["duration_seconds"])
