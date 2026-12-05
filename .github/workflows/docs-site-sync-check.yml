@@ -5,9 +5,10 @@
 # checkout of future-agi/docs (main) and:
 #   - uploads the resulting diff as the artifact docs-site-sync-diff, so a docs
 #     PR can be opened from it by hand;
-#   - fails on main pushes and manual runs when the docs pages are out of date;
-#   - only reports (never fails) on pull requests, where a data-file change
-#     is expected to differ from the published docs until it reaches main.
+#   - warns (never fails) on pull requests and main pushes: a data-file change
+#     differs from the published docs until its docs PR merges, which follows
+#     the release, so main must stay green meanwhile;
+#   - fails only on manual runs (workflow_dispatch), as an explicit check.
 # Read-only: no token can write to either repository. No schedule.
 name: Docs site sync check
 
@@ -58,10 +59,20 @@ jobs:
       - name: Render the docs pages into the docs checkout
         run: |
           python3 --version
-          python3 scripts/docs_site.py sync .docs-checkout
+          rc=0
+          python3 scripts/docs_site.py sync .docs-checkout || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::scripts/docs_site.py sync exited $rc (for example a generated block marker is missing in the docs checkout)."
+              exit "$rc"
+            fi
+            echo "::warning::scripts/docs_site.py sync exited $rc (for example a generated block marker is missing in the docs checkout)."
+          fi
       - name: Write the diff
         id: diff
         run: |
+          # sync can create a page that is missing; intent-to-add makes new files show in the diff.
+          git -C .docs-checkout add -A --intent-to-add
           git -C .docs-checkout diff > docs-site-sync.diff
           git -C .docs-checkout diff --stat
           if [ -s docs-site-sync.diff ]; then
@@ -76,8 +87,12 @@ jobs:
           name: docs-site-sync-diff
           path: docs-site-sync.diff
           retention-days: 14
-      - name: Fail when the published docs are out of date
-        if: steps.diff.outputs.changed == 'true' && github.event_name != 'pull_request'
+      - name: Warn when the published docs are out of date
+        if: steps.diff.outputs.changed == 'true' && github.event_name != 'workflow_dispatch'
+        run: |
+          echo "::warning::The docs site pages differ from this repository. Open a future-agi/docs PR from the docs-site-sync-diff artifact once this change is released."
+      - name: Fail when the published docs are out of date (manual runs only)
+        if: steps.diff.outputs.changed == 'true' && github.event_name == 'workflow_dispatch'
         run: |
           echo "::error::The docs site pages are out of date with this repository. Open a future-agi/docs PR from the docs-site-sync-diff artifact."
           exit 1
