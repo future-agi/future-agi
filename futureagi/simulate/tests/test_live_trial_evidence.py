@@ -705,6 +705,7 @@ class TestLiveTrialEvidencePreReceipt:
                 "evaluations": [
                     {"name": "Disclosure spoken", "kind": "checkpoint"},
                     "Response accuracy",
+                    {"name": "Whitespace kind check", "kind": "   "},
                     {
                         "name": "Refund rubric",
                         "kind": "eval",
@@ -823,6 +824,7 @@ class TestLiveTrialEvidencePreReceipt:
             optional_template.name,
             "Disclosure spoken",
             "Response accuracy",
+            "Whitespace kind check",
             "Refund rubric",
         }
         assert "Other scenario result-only check" not in live_eval_by_name
@@ -901,6 +903,12 @@ class TestLiveTrialEvidencePreReceipt:
                 "reason": "Answered accurately without omitted-kind ID drift.",
             },
             {
+                "name": "Whitespace kind check",
+                "kind": "   ",
+                "passed": True,
+                "reason": "Matched whitespace-only kind normalization.",
+            },
+            {
                 "name": "Refund rubric",
                 "kind": "eval",
                 "platform_template": template_backed_eval.name,
@@ -976,6 +984,16 @@ class TestLiveTrialEvidencePreReceipt:
         assert (
             final_eval_by_name["Response accuracy"]["id"]
             == live_eval_by_name["Response accuracy"]["id"]
+        )
+        assert final_eval_by_name["Whitespace kind check"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Whitespace kind check"]["id"]
+            == live_eval_by_name["Whitespace kind check"]["id"]
+        )
+        assert (
+            final_eval_by_name["Whitespace kind check"]["kind"]
+            == live_eval_by_name["Whitespace kind check"]["kind"]
+            == LiveTrialEvalKind.EVALUATION.value
         )
         assert final_eval_by_name["Refund rubric"]["status"] == "succeeded"
         assert (

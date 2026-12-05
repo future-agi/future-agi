@@ -1653,10 +1653,7 @@ export function useLiveTrialEvidence(
     staleTime: 0,
     refetchInterval: (activeQuery) => {
       const data = activeQuery.state.data;
-      if (!data) {
-        return false;
-      }
-      if (data.final) {
+      if (data?.final) {
         return hasPendingTrialEvals(data) ? LIVE_POLL_INTERVAL_MS : false;
       }
       return pollFallback ? LIVE_POLL_INTERVAL_MS : false;

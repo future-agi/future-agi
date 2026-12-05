@@ -2122,8 +2122,6 @@ def _harness_eval_identity(
     templates_by_name: Mapping[str, EvalTemplate],
 ) -> tuple[str, LiveTrialEvalKind]:
     canonical_kind = str(item_mapping.get("kind") or "checkpoint").strip()[:50]
-    if not canonical_kind:
-        canonical_kind = "checkpoint"
     subject = str(item_mapping.get("subject") or "")
     worker = worker_subject_id(subject) or ""
 
