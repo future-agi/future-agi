@@ -10,8 +10,8 @@ recording_url untouched, and GET /simulate/v3/call-executions/<id>/ visual_evide
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import io
 import json
 import os
 import struct
@@ -38,7 +38,11 @@ from simulate.services.hosted_harness import (
 )
 from simulate.tests.test_hosted_harness_channels import (
     BASE as GATEWAY_BASE,
+)
+from simulate.tests.test_hosted_harness_channels import (
     _headers as gateway_headers,
+)
+from simulate.tests.test_hosted_harness_channels import (
     _payload as base_job_payload,
 )
 
@@ -202,7 +206,9 @@ def test_post_harness_jobs_rejects_ssrf_and_invalid_surface_fields_with_400(
         format="json",
         HTTP_IDEMPOTENCY_KEY=f"e2e-ssrf-{label}",
     )
-    assert resp.status_code == 400, f"{label} expected 400, got {resp.status_code}: {resp.content}"
+    assert resp.status_code == 400, (
+        f"{label} expected 400, got {resp.status_code}: {resp.content}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -317,7 +323,72 @@ def test_patch_surface_sites_viewer_403_editor_200_provenance_and_v1_v2_reads(
 # ---------------------------------------------------------------------------
 
 
+class _FakeArtifactResponse:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def close(self) -> None:
+        return None
+
+    def release_conn(self) -> None:
+        return None
+
+
+class _InMemoryArtifactStorage:
+    def __init__(self) -> None:
+        self._objects: dict[tuple[str, str], bytes] = {}
+
+    def put_object(
+        self,
+        bucket_name: str,
+        object_name: str,
+        data,
+        length: int,
+        content_type: str = "application/octet-stream",
+        **_kwargs,
+    ) -> None:
+        raw = data.read(length) if hasattr(data, "read") else bytes(data)
+        self._objects[(bucket_name, object_name)] = raw
+
+    def get_object(self, bucket_name: str, object_name: str) -> _FakeArtifactResponse:
+        return _FakeArtifactResponse(self._objects[(bucket_name, object_name)])
+
+    def remove_object(self, bucket_name: str, object_name: str) -> None:
+        self._objects.pop((bucket_name, object_name), None)
+
+
+@contextlib.contextmanager
+def _maybe_fake_storage():
+    if os.getenv("STORAGE_BACKEND") == "minio":
+        yield
+        return
+    fake_storage = _InMemoryArtifactStorage()
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=fake_storage,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_object_url",
+            side_effect=lambda bucket, key: f"https://storage.example/{bucket}/{key}",
+        ),
+    ):
+        yield
+
+
 def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
+    organization, workspace
+):
+    with _maybe_fake_storage():
+        _run_real_hosted_harness_visual_ingestion_and_v3_call_detail(
+            organization, workspace
+        )
+
+
+def _run_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     organization, workspace
 ):
     job, _ = create_hosted_job(
@@ -369,7 +440,9 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     )
     assert begin.status_code == 200, begin.content
 
-    def _put_artifact(kind: str, raw: bytes, content_type: str, scenario_key: str = "desktop-cua-pass"):
+    def _put_artifact(
+        kind: str, raw: bytes, content_type: str, scenario_key: str = "desktop-cua-pass"
+    ):
         digest = hashlib.sha256(raw).hexdigest()
         resp = gw_client.generic(
             "PUT",
@@ -384,17 +457,25 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
         return resp, digest
 
     # 4a. Assert SVG and HTML screenshot uploads FAIL with HTTP 422!
-    svg_bytes = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"
+    svg_bytes = (
+        b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    )
     resp_svg, _ = _put_artifact("screenshot", svg_bytes, "image/svg+xml")
-    assert resp_svg.status_code == 422, f"Expected 422 for SVG screenshot, got {resp_svg.status_code}: {resp_svg.content}"
+    assert resp_svg.status_code == 422, (
+        f"Expected 422 for SVG screenshot, got {resp_svg.status_code}: {resp_svg.content}"
+    )
 
     html_bytes = b"<!doctype html><html><body><script>alert(1)</script></body></html>"
     resp_html, _ = _put_artifact("screenshot", html_bytes, "text/html")
-    assert resp_html.status_code == 422, f"Expected 422 for HTML screenshot, got {resp_html.status_code}: {resp_html.content}"
+    assert resp_html.status_code == 422, (
+        f"Expected 422 for HTML screenshot, got {resp_html.status_code}: {resp_html.content}"
+    )
 
     # 4b. Upload real MP4 recording_video, real JSON visual_timeline, real JSON cua_guards, real PNG screenshot
     mp4_bytes = _real_mp4_bytes()
-    resp_video, video_digest = _put_artifact("recording_video", mp4_bytes, "application/octet-stream")
+    resp_video, video_digest = _put_artifact(
+        "recording_video", mp4_bytes, "application/octet-stream"
+    )
     assert resp_video.status_code == 201, resp_video.content
 
     timeline_payload = {
@@ -403,8 +484,16 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
         "viewport": {"width": 1440, "height": 900},
         "action_counts": {"click": 4, "type": 2, "key": 1},
         "site_changes": [
-            {"t_ms": 1200, "url": "https://portal.acme.example/inbox", "title": "Acme Portal"},
-            {"t_ms": 5400, "url": "https://portal.acme.example/refunds/INV-902", "title": "Invoice INV-902"},
+            {
+                "t_ms": 1200,
+                "url": "https://portal.acme.example/inbox",
+                "title": "Acme Portal",
+            },
+            {
+                "t_ms": 5400,
+                "url": "https://portal.acme.example/refunds/INV-902",
+                "title": "Invoice INV-902",
+            },
         ],
         "steps": [
             {
@@ -455,9 +544,13 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     assert resp_shot.status_code == 201, resp_shot.content
 
     # Verify normalized content types stored on HostedHarnessArtifact rows
-    video_art = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=video_digest)
+    video_art = HostedHarnessArtifact.no_workspace_objects.get(
+        job=job, sha256=video_digest
+    )
     assert video_art.content_type == "video/mp4"
-    shot_art = HostedHarnessArtifact.no_workspace_objects.get(job=job, kind="screenshot")
+    shot_art = HostedHarnessArtifact.no_workspace_objects.get(
+        job=job, kind="screenshot"
+    )
     assert shot_art.content_type == "image/png"
 
     # 4c. Ingest real signed scenario receipt referencing recording_video
@@ -501,17 +594,23 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
         )
     assert res.status_code == 200, res.content
 
-    call = CallExecution.objects.get(hosted_registration__scenario_key="desktop-cua-pass")
+    call = CallExecution.objects.get(
+        hosted_registration__scenario_key="desktop-cua-pass"
+    )
     call.refresh_from_db()
 
     # CRITICAL B1 assertions:
     assert call.simulation_call_type == CallExecution.SimulationCallType.TEXT, (
         f"Expected TEXT modality, got {call.simulation_call_type}"
     )
-    assert not call.recording_url, f"Expected recording_url untouched, got {call.recording_url!r}"
+    assert not call.recording_url, (
+        f"Expected recording_url untouched, got {call.recording_url!r}"
+    )
 
     alk_visual = (call.call_metadata or {}).get("alk_visual_artifacts")
-    assert isinstance(alk_visual, dict), f"Missing alk_visual_artifacts: {call.call_metadata}"
+    assert isinstance(alk_visual, dict), (
+        f"Missing alk_visual_artifacts: {call.call_metadata}"
+    )
     assert alk_visual["video_url"]
     assert alk_visual["surface"] == "desktop"
     assert alk_visual["viewport"] == {"width": 1440, "height": 900}
@@ -538,7 +637,9 @@ def test_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     assert detail_resp.status_code == 200, detail_resp.content
     detail_data = detail_resp.json()
     ev = detail_data.get("visual_evidence")
-    assert isinstance(ev, dict), f"Expected visual_evidence in v3 call detail, got {detail_data.keys()}"
+    assert isinstance(ev, dict), (
+        f"Expected visual_evidence in v3 call detail, got {detail_data.keys()}"
+    )
     assert ev["surface"] == "desktop"
     assert ev["video_url"] == alk_visual["video_url"]
     assert ev["viewport"] == {"width": 1440, "height": 900}

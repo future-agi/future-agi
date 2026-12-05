@@ -170,6 +170,17 @@ def update_ci_relevant(paths):
     )
 
 
+def update_ci_group_relevant(paths):
+    """Whether a merge group needs Update CI's ordinary jobs.
+
+    The pull request list, and every CI definition: a workflow, action or
+    script under .github/ (this file included) can change what any job runs.
+    """
+    return update_ci_relevant(paths) or any(
+        path.startswith(b".github/") for path in paths
+    )
+
+
 # The JSON under deploy/update that the update tool or the qualifier reads at
 # run time: a change to one runs both rehearsals. Listed, not inferred: a new
 # JSON file there (a review record, say) starts no rehearsal until it is added
@@ -267,6 +278,28 @@ def changes(base, head):
     return set(data.split(b"\0")[:-1])
 
 
+def landed_changes(landed, head):
+    """A merge group's paths since the target branch's landed tip, or None.
+
+    merge_group.base_sha is the entry ahead in the queue, which has not landed:
+    a passing group lands every entry ahead of it too. The workflow resolves
+    the landed base (merge base of the target branch and the group head); a
+    missing, malformed, unknown or non-ancestor base, or an empty group, is
+    unknown impact.
+    """
+    try:
+        sha(landed or "")
+        if (
+            landed == head
+            or subprocess.call(["git", "merge-base", "--is-ancestor", landed, head])
+            != 0
+        ):
+            return None
+        return changes(landed, head)
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+
+
 def rehearsal_inputs(paths):
     """(tooling, built): what the two Real rehearsals take from the candidate.
 
@@ -323,7 +356,9 @@ def rehearsal_inputs(paths):
     return tooling, built
 
 
-def plan(event, tested, base, head, mode, standalone=False):
+def plan(
+    event, tested, base, head, mode, standalone=False, landed=None, group_scope=False
+):
     sha(tested)
     if git("rev-parse", "HEAD").decode().strip() != tested:
         raise ValueError("checkout does not match event SHA")
@@ -381,6 +416,18 @@ def plan(event, tested, base, head, mode, standalone=False):
         flags["ordinary_update"] = flags["ordinary_update"] and update_ci_relevant(
             paths
         )
+    landed_paths = None
+    if group_scope and event == "merge_group" and paths is not None:
+        # Off unless the trusted repository variable MERGE_GROUP_SCOPE is
+        # exactly "on". Update CI is not a required check. A group runs its
+        # ordinary jobs only when what it lands (every entry ahead included)
+        # touches the pull request list or a CI definition; unknown impact
+        # runs them.
+        landed_paths = landed_changes(landed, head)
+        if landed_paths is not None and not update_ci_group_relevant(
+            paths | landed_paths
+        ):
+            flags["ordinary_update"] = False
     flags.update(
         error_feed_needed=paths is None
         or any(
@@ -405,6 +452,8 @@ def plan(event, tested, base, head, mode, standalone=False):
         "tested_commit": tested,
         "tested_tree": tree,
         "path_count": None if paths is None else len(paths),
+        # The merge group's landed base when its diff was read, else None.
+        "update_diff_base": None if landed_paths is None else landed,
         "policy_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "mode": "qualified" if active else "full",
         "proposed": proposed,
@@ -430,6 +479,8 @@ def main():
         os.environ["HEAD_SHA"],
         os.environ.get("CI_SCOPE_MODE", ""),
         os.environ.get("STANDALONE_LABEL") == "true",
+        os.environ.get("LANDED_BASE_SHA", ""),
+        os.environ.get("MERGE_GROUP_SCOPE") == "on",
     )
     print(json.dumps(p, sort_keys=True))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

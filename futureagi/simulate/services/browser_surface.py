@@ -135,14 +135,28 @@ def _validate_viewport(raw: Any, field_name: str, errors: dict[str, str]) -> Non
         return
     width = raw.get("width", DEFAULT_VIEWPORT["width"])
     height = raw.get("height", DEFAULT_VIEWPORT["height"])
-    if isinstance(width, bool) or not isinstance(width, int) or not (MIN_VIEWPORT_W <= width <= MAX_VIEWPORT_W):
-        errors[field_name] = f"width must be an integer between {MIN_VIEWPORT_W} and {MAX_VIEWPORT_W}"
+    if (
+        isinstance(width, bool)
+        or not isinstance(width, int)
+        or not (MIN_VIEWPORT_W <= width <= MAX_VIEWPORT_W)
+    ):
+        errors[field_name] = (
+            f"width must be an integer between {MIN_VIEWPORT_W} and {MAX_VIEWPORT_W}"
+        )
         return
-    if isinstance(height, bool) or not isinstance(height, int) or not (MIN_VIEWPORT_H <= height <= MAX_VIEWPORT_H):
-        errors[field_name] = f"height must be an integer between {MIN_VIEWPORT_H} and {MAX_VIEWPORT_H}"
+    if (
+        isinstance(height, bool)
+        or not isinstance(height, int)
+        or not (MIN_VIEWPORT_H <= height <= MAX_VIEWPORT_H)
+    ):
+        errors[field_name] = (
+            f"height must be an integer between {MIN_VIEWPORT_H} and {MAX_VIEWPORT_H}"
+        )
 
 
-def _safe_int(value: Any, default: int, *, min_value: int = 1, max_value: int | None = None) -> int:
+def _safe_int(
+    value: Any, default: int, *, min_value: int = 1, max_value: int | None = None
+) -> int:
     if isinstance(value, bool) or value is None:
         return default
     try:
@@ -156,7 +170,13 @@ def _safe_int(value: Any, default: int, *, min_value: int = 1, max_value: int | 
     return parsed
 
 
-def _safe_float(value: Any, default: float, *, min_value: float = 0.1, max_value: float = MAX_RESET_SECONDS) -> float:
+def _safe_float(
+    value: Any,
+    default: float,
+    *,
+    min_value: float = 0.1,
+    max_value: float = MAX_RESET_SECONDS,
+) -> float:
     if isinstance(value, bool) or value is None:
         return default
     try:
@@ -168,7 +188,7 @@ def _safe_float(value: Any, default: float, *, min_value: float = 0.1, max_value
     return parsed
 
 
-def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
+def validate_surface_metadata(metadata: Mapping[str, Any] | None) -> None:
     """Validate Browser/CUA surface keys in job or environment metadata.
 
     Enforces exact ALK security boundaries at the Platform API edge:
@@ -189,7 +209,10 @@ def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
             if not isinstance(metadata[bool_key], bool):
                 errors[bool_key] = "must be a boolean"
 
-    if "browser_allowed_sites" in metadata and metadata["browser_allowed_sites"] is not None:
+    if (
+        "browser_allowed_sites" in metadata
+        and metadata["browser_allowed_sites"] is not None
+    ):
         sites = metadata["browser_allowed_sites"]
         if not isinstance(sites, list) or not all(isinstance(s, str) for s in sites):
             errors["browser_allowed_sites"] = "must be a list of domain patterns"
@@ -205,18 +228,27 @@ def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
                     break
 
     simulated_hosts: set[str] = set()
-    if "browser_host_overrides" in metadata and metadata["browser_host_overrides"] is not None:
+    if (
+        "browser_host_overrides" in metadata
+        and metadata["browser_host_overrides"] is not None
+    ):
         overrides = metadata["browser_host_overrides"]
         if not isinstance(overrides, Mapping):
-            errors["browser_host_overrides"] = "must be an object mapping hostname -> loopback host:port"
+            errors["browser_host_overrides"] = (
+                "must be an object mapping hostname -> loopback host:port"
+            )
         else:
             for raw_host, raw_target in overrides.items():
                 if not isinstance(raw_host, str) or not isinstance(raw_target, str):
-                    errors["browser_host_overrides"] = "keys and targets must be strings"
+                    errors["browser_host_overrides"] = (
+                        "keys and targets must be strings"
+                    )
                     break
                 host = raw_host.strip().lower()
                 if host.startswith("*.") or not _is_exact_host(host):
-                    errors["browser_host_overrides"] = f"invalid override hostname {raw_host!r}"
+                    errors["browser_host_overrides"] = (
+                        f"invalid override hostname {raw_host!r}"
+                    )
                     break
                 if _parse_loopback_target(raw_target) is None:
                     errors["browser_host_overrides"] = (
@@ -233,27 +265,51 @@ def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
         else:
             for idx, item in enumerate(sim):
                 if not isinstance(item, Mapping):
-                    errors["simulated_sites"] = f"item {idx} must be an object with a valid host"
+                    errors["simulated_sites"] = (
+                        f"item {idx} must be an object with a valid host"
+                    )
                     break
                 host = str(item.get("host") or "").strip().lower()
                 if not _is_exact_host(host):
-                    errors["simulated_sites"] = f"item {idx} has invalid host {item.get('host')!r}"
+                    errors["simulated_sites"] = (
+                        f"item {idx} has invalid host {item.get('host')!r}"
+                    )
                     break
-                if "name" in item and item["name"] is not None and not isinstance(item["name"], str):
+                if (
+                    "name" in item
+                    and item["name"] is not None
+                    and not isinstance(item["name"], str)
+                ):
                     errors["simulated_sites"] = f"item {idx} name must be a string"
                     break
-                if "seed" in item and item["seed"] is not None and not isinstance(item["seed"], str):
+                if (
+                    "seed" in item
+                    and item["seed"] is not None
+                    and not isinstance(item["seed"], str)
+                ):
                     errors["simulated_sites"] = f"item {idx} seed must be a string"
                     break
                 if "pages" in item and item["pages"] is not None:
                     pages = item["pages"]
-                    if isinstance(pages, bool) or not isinstance(pages, int) or not (1 <= pages <= MAX_SIMULATED_PAGES):
-                        errors["simulated_sites"] = f"item {idx} pages must be an integer between 1 and {MAX_SIMULATED_PAGES}"
+                    if (
+                        isinstance(pages, bool)
+                        or not isinstance(pages, int)
+                        or not (1 <= pages <= MAX_SIMULATED_PAGES)
+                    ):
+                        errors["simulated_sites"] = (
+                            f"item {idx} pages must be an integer between 1 and {MAX_SIMULATED_PAGES}"
+                        )
                         break
                 if "reset_seconds" in item and item["reset_seconds"] is not None:
                     rs = item["reset_seconds"]
-                    if isinstance(rs, bool) or not isinstance(rs, (int, float)) or not (0.1 <= float(rs) <= MAX_RESET_SECONDS):
-                        errors["simulated_sites"] = f"item {idx} reset_seconds must be a number between 0.1 and {MAX_RESET_SECONDS}"
+                    if (
+                        isinstance(rs, bool)
+                        or not isinstance(rs, (int, float))
+                        or not (0.1 <= float(rs) <= MAX_RESET_SECONDS)
+                    ):
+                        errors["simulated_sites"] = (
+                            f"item {idx} reset_seconds must be a number between 0.1 and {MAX_RESET_SECONDS}"
+                        )
                         break
                 simulated_hosts.add(host)
 
@@ -274,7 +330,10 @@ def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
     if "browser_viewport" in metadata and metadata["browser_viewport"] is not None:
         _validate_viewport(metadata["browser_viewport"], "browser_viewport", errors)
 
-    if "desktop_environment" in metadata and metadata["desktop_environment"] is not None:
+    if (
+        "desktop_environment" in metadata
+        and metadata["desktop_environment"] is not None
+    ):
         raw_de = metadata["desktop_environment"]
         if not isinstance(raw_de, bool):
             _validate_viewport(raw_de, "desktop_environment", errors)
@@ -286,13 +345,28 @@ def validate_surface_metadata(metadata: Mapping[str, Any]) -> None:
 
     if "action_limit" in metadata and metadata["action_limit"] is not None:
         lim = metadata["action_limit"]
-        if isinstance(lim, bool) or not isinstance(lim, int) or not (1 <= lim <= MAX_ACTION_LIMIT):
-            errors["action_limit"] = f"must be an integer between 1 and {MAX_ACTION_LIMIT}"
+        if (
+            isinstance(lim, bool)
+            or not isinstance(lim, int)
+            or not (1 <= lim <= MAX_ACTION_LIMIT)
+        ):
+            errors["action_limit"] = (
+                f"must be an integer between 1 and {MAX_ACTION_LIMIT}"
+            )
 
-    if "max_parallel_browsers" in metadata and metadata["max_parallel_browsers"] is not None:
+    if (
+        "max_parallel_browsers" in metadata
+        and metadata["max_parallel_browsers"] is not None
+    ):
         mp = metadata["max_parallel_browsers"]
-        if isinstance(mp, bool) or not isinstance(mp, int) or not (1 <= mp <= MAX_PARALLEL_BROWSERS):
-            errors["max_parallel_browsers"] = f"must be an integer between 1 and {MAX_PARALLEL_BROWSERS}"
+        if (
+            isinstance(mp, bool)
+            or not isinstance(mp, int)
+            or not (1 <= mp <= MAX_PARALLEL_BROWSERS)
+        ):
+            errors["max_parallel_browsers"] = (
+                f"must be an integer between 1 and {MAX_PARALLEL_BROWSERS}"
+            )
 
     if errors:
         raise SurfaceValidationError(errors)
@@ -322,10 +396,11 @@ def environment_needs_for_job(
 ) -> list[str]:
     """Derive E2B sandbox ``environment_needs`` (e.g. ``["desktop"]`` or ``["browser"]``) from job payload + contract."""
     meta = effective_surface_metadata(payload)
+    raw_contract = meta.get("contract")
     contract_map: Mapping[str, Any] = (
         contract
         if isinstance(contract, Mapping)
-        else (meta.get("contract") if isinstance(meta.get("contract"), Mapping) else {})
+        else (raw_contract if isinstance(raw_contract, Mapping) else {})
     )
     needs_raw = list(contract_map.get("environment_needs") or [])
     if not needs_raw and isinstance(contract_map.get("how_it_runs"), Mapping):
@@ -338,7 +413,11 @@ def environment_needs_for_job(
         (raw_desktop is True)
         or (isinstance(raw_desktop, Mapping) and raw_desktop.get("enabled", True))
         or works_by == "screen"
-        or ("desktop" in contract_needs and raw_desktop is not False and works_by != "page")
+        or (
+            "desktop" in contract_needs
+            and raw_desktop is not False
+            and works_by != "page"
+        )
     )
     if desktop_enabled:
         return ["desktop"]
@@ -368,7 +447,11 @@ def surface_summary_from_metadata(
     if not needs and isinstance(contract_map.get("how_it_runs"), Mapping):
         needs = list(contract_map["how_it_runs"].get("environment_needs") or [])
 
-    has_desktop = "desktop" in needs or bool(meta.get("desktop_environment")) or meta.get("surface_works_by") == "screen"
+    has_desktop = (
+        "desktop" in needs
+        or bool(meta.get("desktop_environment"))
+        or meta.get("surface_works_by") == "screen"
+    )
     has_browser = (
         "browser" in needs
         or has_desktop
@@ -384,7 +467,9 @@ def surface_summary_from_metadata(
 
     works_by = "screen" if has_desktop else "page"
     raw_vp = meta.get("browser_viewport") or (
-        meta.get("desktop_environment") if isinstance(meta.get("desktop_environment"), Mapping) else None
+        meta.get("desktop_environment")
+        if isinstance(meta.get("desktop_environment"), Mapping)
+        else None
     )
     viewport = {
         "width": _safe_int(
@@ -401,8 +486,14 @@ def surface_summary_from_metadata(
         ),
     }
 
-    overrides = meta.get("browser_host_overrides") if isinstance(meta.get("browser_host_overrides"), Mapping) else {}
-    explicit_sim = meta.get("simulated_sites") if isinstance(meta.get("simulated_sites"), list) else []
+    raw_overrides = meta.get("browser_host_overrides")
+    overrides: Mapping[str, Any] = (
+        raw_overrides if isinstance(raw_overrides, Mapping) else {}
+    )
+    raw_explicit_sim = meta.get("simulated_sites")
+    explicit_sim: list[Any] = (
+        raw_explicit_sim if isinstance(raw_explicit_sim, list) else []
+    )
     simulated_sites: list[dict[str, Any]] = []
     seen_hosts: set[str] = set()
     for s in explicit_sim:
@@ -414,7 +505,9 @@ def surface_summary_from_metadata(
                     "name": str(s.get("name") or host),
                     "host": host,
                     "seed": str(s.get("seed") or "Seed A"),
-                    "pages": _safe_int(s.get("pages"), 1, min_value=1, max_value=MAX_SIMULATED_PAGES),
+                    "pages": _safe_int(
+                        s.get("pages"), 1, min_value=1, max_value=MAX_SIMULATED_PAGES
+                    ),
                     "reset_seconds": _safe_float(s.get("reset_seconds"), 1.2),
                 }
             )
@@ -431,15 +524,26 @@ def surface_summary_from_metadata(
                 }
             )
 
-    allowed_sites = [str(s).strip().lower() for s in (meta.get("browser_allowed_sites") or []) if str(s).strip()]
+    allowed_sites = [
+        str(s).strip().lower()
+        for s in (meta.get("browser_allowed_sites") or [])
+        if str(s).strip()
+    ]
 
     # Only mark readiness checks passed when backed by actual verification or configuration.
     verified_readiness = meta.get("surface_readiness_verified")
     verified_map = verified_readiness if isinstance(verified_readiness, Mapping) else {}
 
-    def _check_entry(check_id: str, label: str, configured_passed: bool | None) -> dict[str, Any]:
+    def _check_entry(
+        check_id: str, label: str, configured_passed: bool | None
+    ) -> dict[str, Any]:
         if check_id in verified_map and isinstance(verified_map[check_id], bool):
-            return {"id": check_id, "label": label, "passed": verified_map[check_id], "status": "verified"}
+            return {
+                "id": check_id,
+                "label": label,
+                "passed": verified_map[check_id],
+                "status": "verified",
+            }
         return {
             "id": check_id,
             "label": label,
@@ -456,9 +560,14 @@ def surface_summary_from_metadata(
         "read_only_writes": bool(meta.get("browser_read_only_writes", False)),
         "allowed_sites": allowed_sites,
         "simulated_sites": simulated_sites,
-        "action_limit": _safe_int(meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT),
+        "action_limit": _safe_int(
+            meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
+        ),
         "max_parallel_browsers": _safe_int(
-            meta.get("max_parallel_browsers"), 25, min_value=1, max_value=MAX_PARALLEL_BROWSERS
+            meta.get("max_parallel_browsers"),
+            25,
+            min_value=1,
+            max_value=MAX_PARALLEL_BROWSERS,
         ),
         "readiness_checks": [
             _check_entry("opens_page", "Opens a page", None),
@@ -466,7 +575,9 @@ def surface_summary_from_metadata(
             _check_entry(
                 "allowed_sites",
                 "Stays on allowed sites",
-                bool(allowed_sites or simulated_sites or meta.get("browser_local_world")),
+                bool(
+                    allowed_sites or simulated_sites or meta.get("browser_local_world")
+                ),
             ),
         ],
     }
@@ -490,7 +601,9 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     video_entry = visual_map.get("recording_video") or rec_map.get("recording_video")
     raw_video_url = ""
     if isinstance(video_entry, Mapping):
-        raw_video_url = str(video_entry.get("recording_url") or video_entry.get("url") or "")
+        raw_video_url = str(
+            video_entry.get("recording_url") or video_entry.get("url") or ""
+        )
     elif isinstance(visual_map.get("video_url"), str):
         raw_video_url = visual_map["video_url"]
     video_url = raw_video_url if _is_safe_media_url(raw_video_url) else ""
@@ -519,8 +632,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     if not any([video_url, timeline, screenshots, cua_guards, surface]):
         return None
 
-    steps = list(timeline.get("steps") or []) if isinstance(timeline, Mapping) else (
-        list(timeline) if isinstance(timeline, list) else []
+    steps = (
+        list(timeline.get("steps") or [])
+        if isinstance(timeline, Mapping)
+        else (list(timeline) if isinstance(timeline, list) else [])
     )
     action_counts: dict[str, int] = {}
     for step in steps:
@@ -547,10 +662,14 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
 
     return {
         "surface": str(surface or "browser"),
-        "works_by": str(visual_map.get("works_by") or ("screen" if surface == "desktop" else "page")),
+        "works_by": str(
+            visual_map.get("works_by") or ("screen" if surface == "desktop" else "page")
+        ),
         "task": str(task_text).strip() or None,
         "persona": str(persona_text).strip() or None,
-        "expected_checks": [str(c) for c in expected_checks if str(c).strip()] if isinstance(expected_checks, list) else [],
+        "expected_checks": [str(c) for c in expected_checks if str(c).strip()]
+        if isinstance(expected_checks, list)
+        else [],
         "viewport": visual_map.get("viewport") or DEFAULT_VIEWPORT,
         "video_url": video_url or None,
         "steps": steps,

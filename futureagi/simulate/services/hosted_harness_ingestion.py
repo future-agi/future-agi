@@ -1712,15 +1712,19 @@ def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -
         raw = _decode_artifact_text(response.read(), field=field)
         return _load_artifact_json(raw, field=field)
     except Exception:  # noqa: BLE001 - best-effort visual artifact read
-        logger.warning("failed reading hosted %s artifact %s", field, artifact.id, exc_info=True)
+        logger.warning(
+            "failed reading hosted %s artifact %s", field, artifact.id, exc_info=True
+        )
         return None
     finally:
         if response is not None:
             try:
                 response.close()
                 response.release_conn()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 - best-effort response cleanup
+                logger.debug(
+                    "failed closing hosted %s artifact response", field, exc_info=True
+                )
 
 
 def _ingest_hosted_visual_artifacts(
@@ -1729,7 +1733,9 @@ def _ingest_hosted_visual_artifacts(
 ) -> None:
     """Persist uploaded Browser/CUA visual artifacts into ``call_metadata["alk_visual_artifacts"]``."""
     video = next((item for item in artifacts if item.kind == "recording_video"), None)
-    timeline_art = next((item for item in artifacts if item.kind == "visual_timeline"), None)
+    timeline_art = next(
+        (item for item in artifacts if item.kind == "visual_timeline"), None
+    )
     guards_art = next((item for item in artifacts if item.kind == "cua_guards"), None)
     shots = [item for item in artifacts if item.kind == "screenshot"]
     if not any([video, timeline_art, guards_art, shots]):
@@ -1767,7 +1773,9 @@ def _ingest_hosted_visual_artifacts(
     timeline_steps = (
         visual.get("timeline", {}).get("steps")
         if isinstance(visual.get("timeline"), dict)
-        else (visual.get("timeline") if isinstance(visual.get("timeline"), list) else [])
+        else (
+            visual.get("timeline") if isinstance(visual.get("timeline"), list) else []
+        )
     )
     frame_step_map: dict[str, tuple[int | None, str]] = {}
     if isinstance(timeline_steps, list):

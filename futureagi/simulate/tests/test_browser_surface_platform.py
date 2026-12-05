@@ -48,16 +48,31 @@ def test_validate_surface_metadata_accepts_valid_browser_and_desktop() -> None:
 @pytest.mark.parametrize(
     "bad_metadata,expected_key",
     [
-        ({"browser_host_overrides": {"app.acme.com": "169.254.169.254:80"}}, "browser_host_overrides"),
-        ({"browser_host_overrides": {"*.acme.com": "127.0.0.1:8000"}}, "browser_host_overrides"),
+        (
+            {"browser_host_overrides": {"app.acme.com": "169.254.169.254:80"}},
+            "browser_host_overrides",
+        ),
+        (
+            {"browser_host_overrides": {"*.acme.com": "127.0.0.1:8000"}},
+            "browser_host_overrides",
+        ),
         ({"browser_first_page": "file:///etc/passwd"}, "browser_first_page"),
         ({"browser_first_page": "javascript:alert(1)"}, "browser_first_page"),
-        ({"browser_first_page": "http://169.254.169.254/latest/meta-data/"}, "browser_first_page"),
-        ({"browser_first_page": "http://metadata.google.internal/"}, "browser_first_page"),
+        (
+            {"browser_first_page": "http://169.254.169.254/latest/meta-data/"},
+            "browser_first_page",
+        ),
+        (
+            {"browser_first_page": "http://metadata.google.internal/"},
+            "browser_first_page",
+        ),
         ({"browser_allowed_sites": ["169.254.169.254"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["10.0.0.5"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["localhost"]}, "browser_allowed_sites"),
-        ({"browser_allowed_sites": ["metadata.google.internal"]}, "browser_allowed_sites"),
+        (
+            {"browser_allowed_sites": ["metadata.google.internal"]},
+            "browser_allowed_sites",
+        ),
         ({"browser_allowed_sites": ["*.local"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["*.com"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["*.io"]}, "browser_allowed_sites"),
@@ -65,7 +80,10 @@ def test_validate_surface_metadata_accepts_valid_browser_and_desktop() -> None:
         ({"browser_allowed_sites": ["10.5"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["0x7f.1"]}, "browser_allowed_sites"),
         ({"browser_allowed_sites": ["169.254.43518"]}, "browser_allowed_sites"),
-        ({"browser_first_page": "http://169.254.43518/latest/meta-data/"}, "browser_first_page"),
+        (
+            {"browser_first_page": "http://169.254.43518/latest/meta-data/"},
+            "browser_first_page",
+        ),
         ({"browser_first_page": "http://127.1/"}, "browser_first_page"),
         ({"browser_first_page": "http://0x7f.0.0.1/"}, "browser_first_page"),
         ({"browser_first_page": "http://10.5:8080/"}, "browser_first_page"),
@@ -75,7 +93,10 @@ def test_validate_surface_metadata_accepts_valid_browser_and_desktop() -> None:
         ({"browser_viewport": {"width": 100, "height": 800}}, "browser_viewport"),
         ({"surface_works_by": "telepathy"}, "surface_works_by"),
         ({"simulated_sites": [{"host": "a.dev", "pages": "nine"}]}, "simulated_sites"),
-        ({"simulated_sites": [{"host": "a.dev", "reset_seconds": "fast"}]}, "simulated_sites"),
+        (
+            {"simulated_sites": [{"host": "a.dev", "reset_seconds": "fast"}]},
+            "simulated_sites",
+        ),
         ({"action_limit": True}, "action_limit"),
     ],
 )
@@ -92,7 +113,9 @@ def test_surface_summary_is_defensive_and_honest_about_readiness() -> None:
     summary = surface_summary_from_metadata(
         {
             "surface_works_by": "screen",
-            "simulated_sites": [{"host": "app.acme.com", "pages": "nine", "reset_seconds": "bad"}],
+            "simulated_sites": [
+                {"host": "app.acme.com", "pages": "nine", "reset_seconds": "bad"}
+            ],
             "browser_allowed_sites": ["app.acme.com"],
             "action_limit": "not-an-int",
         },
@@ -113,8 +136,13 @@ def test_surface_summary_is_defensive_and_honest_about_readiness() -> None:
 
 def test_effective_surface_metadata_preserves_provenance() -> None:
     payload = {
-        "metadata": {"browser_allowed_sites": ["a.example.com"], "surface_works_by": "page"},
-        "surface_overrides": {"browser_allowed_sites": ["a.example.com", "b.example.com"]},
+        "metadata": {
+            "browser_allowed_sites": ["a.example.com"],
+            "surface_works_by": "page",
+        },
+        "surface_overrides": {
+            "browser_allowed_sites": ["a.example.com", "b.example.com"]
+        },
     }
     merged = effective_surface_metadata(payload)
     assert merged["browser_allowed_sites"] == ["a.example.com", "b.example.com"]
@@ -128,7 +156,9 @@ def test_build_visual_evidence_filters_unsafe_urls_and_projects_fields() -> None
                 "surface": "desktop",
                 "works_by": "screen",
                 "video_url": "https://cdn.futureagi.com/demo.mp4",
-                "timeline": {"steps": [{"step": 1, "action": "click", "x": 880, "y": 345}]},
+                "timeline": {
+                    "steps": [{"step": 1, "action": "click", "x": 880, "y": 345}]
+                },
                 "screenshots": [
                     {"step": 1, "url": "javascript:alert(1)"},
                     {"step": 2, "url": "https://cdn.futureagi.com/s2.png"},
@@ -144,7 +174,12 @@ def test_build_visual_evidence_filters_unsafe_urls_and_projects_fields() -> None
     assert ev["screenshots"][0]["url"] == "https://cdn.futureagi.com/s2.png"
 
     unsafe_call = SimpleNamespace(
-        call_metadata={"alk_visual_artifacts": {"surface": "browser", "video_url": "javascript:alert(1)"}}
+        call_metadata={
+            "alk_visual_artifacts": {
+                "surface": "browser",
+                "video_url": "javascript:alert(1)",
+            }
+        }
     )
     assert build_visual_evidence(unsafe_call)["video_url"] is None
 
@@ -156,20 +191,30 @@ def test_view_decorators_on_partial_update_and_surface_sites_are_separate() -> N
     tree = ast.parse(view_file.read_text(encoding="utf-8"))
     methods = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name in ("partial_update", "surface_sites"):
+        if isinstance(node, ast.FunctionDef) and node.name in (
+            "partial_update",
+            "surface_sites",
+        ):
             methods[node.name] = [ast.unparse(d) for d in node.decorator_list]
     assert "partial_update" in methods and "surface_sites" in methods
     pu_decs = "\n".join(methods["partial_update"])
     ss_decs = "\n".join(methods["surface_sites"])
-    assert "viewer_denied" in pu_decs and "HarnessEnvironmentRenameSerializer" in pu_decs
-    assert "viewer_denied" in ss_decs and "HarnessEnvironmentSurfaceSitesSerializer" in ss_decs
+    assert (
+        "viewer_denied" in pu_decs and "HarnessEnvironmentRenameSerializer" in pu_decs
+    )
+    assert (
+        "viewer_denied" in ss_decs
+        and "HarnessEnvironmentSurfaceSitesSerializer" in ss_decs
+    )
     assert "methods=['patch']" in ss_decs or 'methods=["patch"]' in ss_decs
     assert "post" not in ss_decs.lower()
 
 
 def test_mime_normalization_and_hosted_visual_ingestion_logic() -> None:
     """Verify SVG/HTML screenshots are rejected, WebM audio != video, and visual writer is wired."""
-    hhi_file = Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+    hhi_file = (
+        Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+    )
     src = hhi_file.read_text(encoding="utf-8")
     assert "invalid_screenshot_type" in src
     assert 'return "video/webm" if kind == "recording_video" else "audio/webm"' in src
@@ -178,14 +223,18 @@ def test_mime_normalization_and_hosted_visual_ingestion_logic() -> None:
 
 def test_update_environment_surface_sites_uses_no_workspace_objects_lock() -> None:
     """B3: Row lock must use no_workspace_objects.select_for_update() (never workspace-filtered objects)."""
-    svc_file = Path(__file__).resolve().parents[1] / "services" / "harness_environment.py"
+    svc_file = (
+        Path(__file__).resolve().parents[1] / "services" / "harness_environment.py"
+    )
     src = svc_file.read_text(encoding="utf-8")
     assert "HostedHarnessJob.no_workspace_objects.select_for_update()" in src
     assert "HostedHarnessJob.objects.select_for_update()" not in src
 
 
 def test_world_serializer_exposes_surface_field() -> None:
-    ser_file = Path(__file__).resolve().parents[1] / "serializers" / "harness_environment.py"
+    ser_file = (
+        Path(__file__).resolve().parents[1] / "serializers" / "harness_environment.py"
+    )
     src = ser_file.read_text(encoding="utf-8")
     section = src.split("class HarnessEnvironmentWorldSerializer")[1].split("class ")[0]
     assert "surface = serializers.DictField(" in section
@@ -193,7 +242,9 @@ def test_world_serializer_exposes_surface_field() -> None:
 
 def test_hosted_visual_artifacts_load_by_scenario_and_keep_text_modality() -> None:
     """B1: Visual artifacts load by (job, scenario_key) like tool_trace and never force VOICE modality."""
-    hhi_file = Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+    hhi_file = (
+        Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+    )
     src = hhi_file.read_text(encoding="utf-8")
     assert "kind__in=_VISUAL_ARTIFACT_KINDS" in src
     assert "kind__in=_AUDIO_RECORDING_ARTIFACT_KINDS" in src
@@ -201,10 +252,15 @@ def test_hosted_visual_artifacts_load_by_scenario_and_keep_text_modality() -> No
 
 def test_e2b_provider_routes_desktop_needs_to_desktop_template() -> None:
     """P1-7: E2B provider routes desktop environment_needs to desktop_template_reference."""
-    e2b_file = Path(__file__).resolve().parents[1] / "services" / "hosted_sandbox" / "e2b.py"
+    e2b_file = (
+        Path(__file__).resolve().parents[1] / "services" / "hosted_sandbox" / "e2b.py"
+    )
     src = e2b_file.read_text(encoding="utf-8")
     assert "def template_reference_for_needs(" in src
-    assert 'self.template_reference_for_needs((spec.labels or {}).get("environment_needs"))' in src
+    assert (
+        'self.template_reference_for_needs((spec.labels or {}).get("environment_needs"))'
+        in src
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +268,9 @@ def test_e2b_provider_routes_desktop_needs_to_desktop_template() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_seam1_guest_job_document_merges_surface_overrides_without_mutating_provenance() -> None:
+def test_seam1_guest_job_document_merges_surface_overrides_without_mutating_provenance() -> (
+    None
+):
     """Seam 1A: PATCH /surface-sites/ overrides merge into /work/job.json metadata."""
     from simulate.services.hosted_harness_gateway import guest_job_document
 
@@ -245,7 +303,9 @@ def test_seam1_guest_job_document_merges_surface_overrides_without_mutating_prov
     assert payload["metadata"]["surface_works_by"] == "page"
 
 
-def test_seam1_resolved_egress_domains_includes_browser_allowed_sites_and_overrides() -> None:
+def test_seam1_resolved_egress_domains_includes_browser_allowed_sites_and_overrides() -> (
+    None
+):
     """Seam 1B: browser_allowed_sites (initial + surface_overrides) enter egress allowlist."""
     from simulate.services.hosted_harness_gateway import _resolved_egress_domains
 
@@ -263,7 +323,9 @@ def test_seam1_resolved_egress_domains_includes_browser_allowed_sites_and_overri
     assert "old.example.com" not in resolved
 
 
-def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routing() -> None:
+def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routing() -> (
+    None
+):
     """Seam 2: SandboxLaunchSpec receives environment_needs and E2B picks desktop template even with default runtime_name."""
     from unittest.mock import MagicMock, patch
 
@@ -288,7 +350,9 @@ def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routi
     assert _surface_launch_labels({"metadata": {}}) == {}
 
     # Verify all SandboxLaunchSpec call sites in hosted_harness_gateway wire _surface_launch_labels.
-    gw_file = Path(__file__).resolve().parents[1] / "services" / "hosted_harness_gateway.py"
+    gw_file = (
+        Path(__file__).resolve().parents[1] / "services" / "hosted_harness_gateway.py"
+    )
     gw_src = gw_file.read_text(encoding="utf-8")
     assert gw_src.count("**_surface_launch_labels(") >= 3
 
@@ -307,7 +371,9 @@ def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routi
             captured_templates.append(template)
             m = MagicMock()
             m.sandbox_id = "sbx-1"
-            m.commands.run.return_value = SimpleNamespace(exit_code=0, stdout="", stderr="")
+            m.commands.run.return_value = SimpleNamespace(
+                exit_code=0, stdout="", stderr=""
+            )
             return m
 
     fake_e2b = types.SimpleNamespace(Sandbox=_FakeSandbox)
@@ -385,7 +451,9 @@ def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routi
     ]
 
 
-def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots() -> None:
+def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots() -> (
+    None
+):
     """Seam 3 & 4: _ingest_hosted_visual_artifacts links frames/<prefix>.png to screenshot sha256 + step."""
     from unittest.mock import patch
 
@@ -457,7 +525,9 @@ def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots()
             side_effect=_fake_read,
         ),
     ):
-        _ingest_hosted_visual_artifacts([video_art, tl_art, guards_art, shot_art], metadata)
+        _ingest_hosted_visual_artifacts(
+            [video_art, tl_art, guards_art, shot_art], metadata
+        )
 
     call = SimpleNamespace(call_metadata=metadata)
     ev = build_visual_evidence(call)
@@ -546,6 +616,9 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
 
     # Serializer accepts both shapes cleanly
     serialized = HarnessEnvironmentScenarioSerializer(projected, many=True).data
-    assert serialized[0]["surface_task"]["start_url"] == "https://portal.acme-ops.example/queue"
+    assert (
+        serialized[0]["surface_task"]["start_url"]
+        == "https://portal.acme-ops.example/queue"
+    )
     assert serialized[0]["persona"] == {"name": "Finance Operations Analyst"}
     assert serialized[1].get("surface_task") is None

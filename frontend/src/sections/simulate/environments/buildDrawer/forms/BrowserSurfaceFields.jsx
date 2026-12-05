@@ -259,11 +259,11 @@ export default function BrowserSurfaceFields({ value, onChange }) {
                 inputProps={{ "data-testid": "browser-allowed-sites-input" }}
               />
               <Button
-                size="small"
+                size="medium"
                 variant="outlined"
                 onClick={handleAddSite}
                 data-testid="browser-allowed-sites-add"
-                sx={{ whiteSpace: "nowrap", height: 40 }}
+                sx={{ whiteSpace: "nowrap" }}
               >
                 Add site
               </Button>

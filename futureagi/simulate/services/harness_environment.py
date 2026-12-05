@@ -1420,7 +1420,8 @@ def _scenarios(
                 "door_problem": door_problem(
                     faults=doc.get("faults"), actors=actors, targets=targets
                 ),
-                "persona": _persona_of(cells) or normalize_scenario_persona(doc.get("persona")),
+                "persona": _persona_of(cells)
+                or normalize_scenario_persona(doc.get("persona")),
                 "situation": cells.get("situation") or None,
                 "outcome": cells.get("outcome") or None,
                 "status": _status_of(reg, receipts.get(str(reg.id))),
@@ -1429,7 +1430,8 @@ def _scenarios(
                 ),
                 **(
                     {"surface_task": doc["surface_task"]}
-                    if isinstance(doc.get("surface_task"), dict) and doc.get("surface_task")
+                    if isinstance(doc.get("surface_task"), dict)
+                    and doc.get("surface_task")
                     else {}
                 ),
             }
@@ -2063,13 +2065,17 @@ def _world_section_with_surface(
     )
     if surface is None:
         return base
-    section = dict(base) if isinstance(base, dict) else {
-        "runtime": {},
-        "personas": personas,
-        "stores": stores if isinstance(stores, list) else [],
-        "tables": [],
-        "total_rows": 0,
-    }
+    section = (
+        dict(base)
+        if isinstance(base, dict)
+        else {
+            "runtime": {},
+            "personas": personas,
+            "stores": stores if isinstance(stores, list) else [],
+            "tables": [],
+            "total_rows": 0,
+        }
+    )
     section["surface"] = surface
     return section
 
@@ -2089,7 +2095,9 @@ def update_environment_surface_sites(
     )
 
     with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=job.pk)
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            pk=job.pk
+        )
         payload = dict(locked.payload or {})
         existing_overrides = dict(payload.get("surface_overrides") or {})
         new_overrides = {**existing_overrides, **updates}
@@ -2103,5 +2111,6 @@ def update_environment_surface_sites(
     detail = environment_detail(locked)
     world = detail.get("world") if isinstance(detail, dict) else None
     if isinstance(world, dict) and "surface" in world:
-        return world["surface"]
+        surface = world["surface"]
+        return surface if isinstance(surface, dict) else None
     return surface_summary_from_metadata(merged)

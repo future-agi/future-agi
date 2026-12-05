@@ -181,7 +181,7 @@ export default function VisualReplayPane({ visualEvidence }) {
         >
           <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1} sx={{ mb: 0.75 }}>
             <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ letterSpacing: 0.5 }}>
-              SCENARIO TASK
+              Scenario task
             </Typography>
             {visualEvidence.persona ? (
               <Chip
@@ -207,7 +207,6 @@ export default function VisualReplayPane({ visualEvidence }) {
                   variant="soft"
                   color="info"
                   label={chk}
-                  sx={{ fontSize: 11 }}
                 />
               ))}
             </Stack>
@@ -237,9 +236,9 @@ export default function VisualReplayPane({ visualEvidence }) {
           }}
         >
           <Stack direction="row" spacing={0.5}>
-            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "#ef4444" }} />
-            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "#f59e0b" }} />
-            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "#22c55e" }} />
+            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "error.main" }} />
+            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "warning.main" }} />
+            <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />
           </Stack>
           <Typography
             noWrap
@@ -259,13 +258,9 @@ export default function VisualReplayPane({ visualEvidence }) {
           </Typography>
           <Chip
             size="small"
+            color="info"
+            variant="soft"
             label={`${worksByLabel} · ${viewport.width} × ${viewport.height}`}
-            sx={{
-              height: 22,
-              fontSize: 11,
-              bgcolor: "rgba(56,189,248,0.16)",
-              color: "#7dd3fc",
-            }}
           />
         </Stack>
 
@@ -275,7 +270,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             position: "relative",
             width: "100%",
             aspectRatio: `${viewport.width} / ${viewport.height}`,
-            bgcolor: "#020617",
+            bgcolor: "common.black",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -302,7 +297,7 @@ export default function VisualReplayPane({ visualEvidence }) {
               sx={{ width: "100%", height: "100%", objectFit: "contain" }}
             />
           ) : (
-            <Stack alignItems="center" spacing={1} sx={{ color: "#94a3b8", py: 6 }}>
+            <Stack alignItems="center" spacing={1} sx={{ color: "grey.400", py: 6 }}>
               <Iconify icon="solar:videocamera-record-linear" width={28} />
               <Typography variant="caption">
                 No video or keyframe captured for this step
@@ -353,7 +348,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             disabled={!videoUrl}
             aria-label={playing ? "Pause replay" : "Play replay"}
             data-testid="replay-play-toggle"
-            sx={{ color: "#f8fafc" }}
+            sx={{ color: "common.white" }}
           >
             <Iconify
               icon={playing ? "solar:pause-bold" : "solar:play-bold"}
@@ -367,10 +362,8 @@ export default function VisualReplayPane({ visualEvidence }) {
             label={`${SPEEDS[speedIdx]}×`}
             data-testid="replay-speed-toggle"
             sx={{
-              height: 22,
-              fontSize: 11,
-              color: "#e2e8f0",
-              bgcolor: "#334155",
+              color: "grey.200",
+              bgcolor: "grey.700",
               cursor: "pointer",
             }}
           />
@@ -485,7 +478,6 @@ export default function VisualReplayPane({ visualEvidence }) {
                       display: "block",
                       textAlign: "center",
                       fontFamily: "monospace",
-                      fontSize: 10,
                       py: 0.25,
                       bgcolor: blocked ? "error.lighter" : "background.neutral",
                     }}
@@ -586,7 +578,7 @@ export default function VisualReplayPane({ visualEvidence }) {
                 size="small"
                 variant="outlined"
                 label={`${name}: ${count}`}
-                sx={{ height: 20, fontSize: 11, fontFamily: "monospace" }}
+                sx={{ fontFamily: "monospace" }}
               />
             ))}
           </Stack>
@@ -638,7 +630,6 @@ export default function VisualReplayPane({ visualEvidence }) {
                 <Chip
                   size="small"
                   label={step.surface || visualEvidence.surface || "browser"}
-                  sx={{ height: 20, fontSize: 10 }}
                 />
                 <Typography
                   variant="body2"
@@ -648,9 +639,9 @@ export default function VisualReplayPane({ visualEvidence }) {
                   {stepLabel(step)}
                 </Typography>
                 {blocked ? (
-                  <Chip size="small" color="error" label={step.refusal_code || "blocked"} sx={{ height: 20, fontSize: 10 }} />
+                  <Chip size="small" color="error" label={step.refusal_code || "blocked"} />
                 ) : step.changed === true && step.action !== "move" ? (
-                  <Chip size="small" color="success" variant="soft" label="changed" sx={{ height: 20, fontSize: 10 }} />
+                  <Chip size="small" color="success" variant="soft" label="changed" />
                 ) : null}
               </Stack>
             );

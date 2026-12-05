@@ -302,11 +302,13 @@ def _provision_agent_definition(
         else AgentDefinition.AgentTypeChoices.TEXT
     )
     if agent_definition_id:
+        from simulate.services.voice_binding import workspace_scope_q
+
         try:
             agent_definition = AgentDefinition.no_workspace_objects.get(
+                workspace_scope_q(workspace, organization.id),
                 id=agent_definition_id,
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
         except AgentDefinition.DoesNotExist as exc:
@@ -355,7 +357,9 @@ def provision_alk_sim_run_test(
       every conversation case is one datapoint.
 
     ``agent_definition`` is one the caller has already authorised and checked the
-    modality of; ``agent_definition_id`` is resolved in exactly this workspace.
+    modality of; ``agent_definition_id`` is resolved in this workspace's
+    ``workspace_scope_q``, so the default workspace also finds the organization's
+    agents saved with no workspace.
 
     ``enable_tool_evaluation`` starts the run test with the tool-call judge on.
     Defaults to off, since it costs an extra judge per call. A v3 environment
@@ -2222,8 +2226,9 @@ def store_alk_visual_evidence(
     allowed_sites: list[str] | None = None,
 ) -> dict[str, Any]:
     """Persist ALK Browser/Desktop visual artifacts onto ``call_execution.call_metadata``."""
-    with locked_call_metadata_update(call_execution) as locked:
-        metadata = dict(locked.call_metadata or {})
+    stored: dict[str, Any] = {}
+
+    def _mutate(metadata: dict[str, Any]) -> None:
         existing = dict(metadata.get("alk_visual_artifacts") or {})
         existing["surface"] = surface
         if works_by is not None:
@@ -2243,6 +2248,8 @@ def store_alk_visual_evidence(
         if allowed_sites is not None:
             existing["allowed_sites"] = list(allowed_sites)
         metadata["alk_visual_artifacts"] = existing
-        locked.call_metadata = metadata
-        locked.save(update_fields=["call_metadata"])
-        return existing
+        stored.clear()
+        stored.update(existing)
+
+    locked_call_metadata_update(call_execution.id, _mutate)
+    return stored

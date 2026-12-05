@@ -341,9 +341,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ALK_E2B_TEMPLATE_REFERENCE must pin ALK_E2B_TEMPLATE_BUILD_ID"
             )
         self.template_reference = self.runtime_name
-        self.desktop_template_reference = str(
-            getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or ""
-        ) or self.template_reference
+        self.desktop_template_reference = (
+            str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or "")
+            or self.template_reference
+        )
         (
             self.template_cpu_units,
             self.template_memory_mb,
@@ -396,7 +397,11 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
     ) -> str:
         """Select the E2B desktop template when ``desktop`` is requested (P1-7)."""
         if isinstance(environment_needs, str):
-            needs = {part.strip().lower() for part in environment_needs.split(",") if part.strip()}
+            needs = {
+                part.strip().lower()
+                for part in environment_needs.split(",")
+                if part.strip()
+            }
         else:
             needs = {str(n).strip().lower() for n in (environment_needs or ())}
         if "desktop" in needs:
@@ -418,7 +423,9 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             network["deny_out"] = ["0.0.0.0/0"]
             if allow_out:
                 network["allow_out"] = allow_out
-        needs_template = self.template_reference_for_needs((spec.labels or {}).get("environment_needs"))
+        needs_template = self.template_reference_for_needs(
+            (spec.labels or {}).get("environment_needs")
+        )
         template = (
             spec.runtime_name
             if spec.runtime_name and spec.runtime_name != self.template_reference

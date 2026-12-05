@@ -91,7 +91,7 @@ export default function SurfaceTaskChips({
           variant="soft"
           color={categoryColor(category)}
           label={category}
-          sx={{ ...baseSx, fontWeight: 600 }}
+          sx={baseSx}
         />
       )}
       {startUrl && (
@@ -136,7 +136,6 @@ export default function SurfaceTaskChips({
           sx={{
             ...baseSx,
             fontFamily: "ui-monospace, Menlo, monospace",
-            fontWeight: 600,
           }}
         />
       ))}

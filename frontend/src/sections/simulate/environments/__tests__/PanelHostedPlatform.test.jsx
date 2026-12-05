@@ -199,11 +199,14 @@ describe("PanelHostedPlatform", () => {
     expect(screen.getByText("Web simulation (WebRTC)")).toBeInTheDocument();
     expect(screen.getByText("Phone")).toBeInTheDocument();
     expect(screen.getByText("Agent speaks first")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter it exactly as it appears in your LiveKit dashboard, including case."),
+    ).toBeInTheDocument();
 
     const fields = [
       ["returns-line-agent", "returns-agent"],
       ["wss://your-project.livekit.cloud", "wss://demo.livekit.cloud"],
-      ["sk-…", "lk-key"],
+      ["APIxxxxxxxxxxxx", "lk-key"],
       ["secret…", "lk-secret"],
       ["You are a friendly returns agent for Acme…", "You handle returns."],
     ];
@@ -225,7 +228,7 @@ describe("PanelHostedPlatform", () => {
     fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
       target: { value: "wss://demo.livekit.cloud" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
+    fireEvent.change(screen.getByPlaceholderText("APIxxxxxxxxxxxx"), { target: { value: "lk-key" } });
     fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
     fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
       target: { value: "You handle returns." },
@@ -356,7 +359,7 @@ describe("PanelHostedPlatform", () => {
     fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
       target: { value: "wss://demo.livekit.cloud" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
+    fireEvent.change(screen.getByPlaceholderText("APIxxxxxxxxxxxx"), { target: { value: "lk-key" } });
     fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     runPreflight();
