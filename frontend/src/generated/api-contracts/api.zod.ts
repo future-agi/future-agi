@@ -149955,3 +149955,426 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
 });
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansListQueryLimitDefault = 20;
+export const workspaceConfigPlansListQueryLimitMax = 100;
+
+export const workspaceConfigPlansListQueryOffsetDefault = 0;
+export const workspaceConfigPlansListQueryOffsetMin = 0;
+export const workspaceConfigPlansListQueryOffsetMax = 1000000;
+
+export const WorkspaceConfigPlansListQueryParams = zod.object({
+  applied: zod.boolean().optional(),
+  status: zod
+    .enum(["pending", "applying", "applied", "partially_applied", "failed"])
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(workspaceConfigPlansListQueryLimitMax)
+    .default(workspaceConfigPlansListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(workspaceConfigPlansListQueryOffsetMin)
+    .max(workspaceConfigPlansListQueryOffsetMax)
+    .default(workspaceConfigPlansListQueryOffsetDefault),
+});
+
+export const WorkspaceConfigPlansListResponse = zod.object({
+  count: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid(),
+      ref: zod.string().min(1),
+      workspace: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+      }),
+      origin: zod.enum(["file", "promote", "rollback"]),
+      source_label: zod.string(),
+      source_workspace: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+      status: zod.enum([
+        "pending",
+        "applying",
+        "applied",
+        "partially_applied",
+        "failed",
+      ]),
+      summary: zod.object({
+        add: zod.number(),
+        change: zod.number(),
+        remove: zod.number(),
+        adopt: zod.number(),
+      }),
+      has_irreversible: zod.boolean(),
+      can_rollback: zod.boolean(),
+      changes: zod.array(
+        zod.object({
+          kind: zod.enum(["prompts"]),
+          key: zod.string().min(1),
+          op: zod.enum([
+            "add",
+            "change",
+            "remove",
+            "adopt",
+            "revert",
+            "restore",
+            "release",
+          ]),
+          summary: zod.string().min(1),
+          object_id: zod.union([zod.string().uuid(), zod.null()]),
+          base_hash: zod.string().min(1),
+          target_hash: zod.string().min(1),
+          before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+          before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+          removed_at: zod.union([zod.string().min(1), zod.null()]),
+          reversible: zod.boolean(),
+          undo_note: zod.string().min(1),
+          drift: zod.boolean(),
+        }),
+      ),
+      results: zod.array(
+        zod.object({
+          kind: zod.enum(["prompts"]),
+          key: zod.string().min(1),
+          status: zod.enum(["applied", "failed", "not_started"]),
+          error_code: zod.union([zod.string().min(1), zod.null()]),
+          message: zod.union([zod.string().min(1), zod.null()]),
+          object_id: zod.union([zod.string().uuid(), zod.null()]),
+          after_hash: zod.union([zod.string().min(1), zod.null()]),
+          new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+          removed_at: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      is_stale: zod.boolean(),
+      stale_items: zod.array(
+        zod.object({
+          kind: zod.string().min(1),
+          key: zod.string().min(1),
+          reason: zod.string().min(1),
+        }),
+      ),
+      created_by: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      created_at: zod.string().datetime({ offset: true }),
+      applied_by: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      applied_at: zod.union([
+        zod.string().datetime({ offset: true }),
+        zod.null(),
+      ]),
+    }),
+  ),
+});
+
+/**
+ * List plans for the active workspace or create a file/promote plan.
+ */
+export const workspaceConfigPlansCreateBodyOriginDefault = `file`;
+export const workspaceConfigPlansCreateBodySourceLabelDefault = ``;
+export const workspaceConfigPlansCreateBodySourceLabelMax = 255;
+
+export const WorkspaceConfigPlansCreateBody = zod.object({
+  origin: zod
+    .enum(["file", "promote"])
+    .default(workspaceConfigPlansCreateBodyOriginDefault),
+  document: zod.object({}).passthrough().optional(),
+  source_label: zod
+    .string()
+    .max(workspaceConfigPlansCreateBodySourceLabelMax)
+    .default(workspaceConfigPlansCreateBodySourceLabelDefault),
+  source_workspace_id: zod.union([zod.string().uuid(), zod.null()]).optional(),
+});
+
+/**
+ * Retrieve one plan by UUID or short ``plan-xxxxxxxx`` ref with live staleness.
+ */
+export const WorkspaceConfigPlansReadParams = zod.object({
+  ref: zod.string(),
+});
+
+export const WorkspaceConfigPlansReadResponse = zod.object({
+  id: zod.string().uuid(),
+  ref: zod.string().min(1),
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  origin: zod.enum(["file", "promote", "rollback"]),
+  source_label: zod.string(),
+  source_workspace: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+  status: zod.enum([
+    "pending",
+    "applying",
+    "applied",
+    "partially_applied",
+    "failed",
+  ]),
+  summary: zod.object({
+    add: zod.number(),
+    change: zod.number(),
+    remove: zod.number(),
+    adopt: zod.number(),
+  }),
+  has_irreversible: zod.boolean(),
+  can_rollback: zod.boolean(),
+  changes: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      op: zod.enum([
+        "add",
+        "change",
+        "remove",
+        "adopt",
+        "revert",
+        "restore",
+        "release",
+      ]),
+      summary: zod.string().min(1),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      base_hash: zod.string().min(1),
+      target_hash: zod.string().min(1),
+      before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+      before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+      reversible: zod.boolean(),
+      undo_note: zod.string().min(1),
+      drift: zod.boolean(),
+    }),
+  ),
+  results: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      status: zod.enum(["applied", "failed", "not_started"]),
+      error_code: zod.union([zod.string().min(1), zod.null()]),
+      message: zod.union([zod.string().min(1), zod.null()]),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      after_hash: zod.union([zod.string().min(1), zod.null()]),
+      new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  is_stale: zod.boolean(),
+  stale_items: zod.array(
+    zod.object({
+      kind: zod.string().min(1),
+      key: zod.string().min(1),
+      reason: zod.string().min(1),
+    }),
+  ),
+  created_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  created_at: zod.string().datetime({ offset: true }),
+  applied_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  applied_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * Apply a pending settings plan against the server-resolved workspace.
+ */
+export const WorkspaceConfigPlansApplyCreateParams = zod.object({
+  ref: zod.string(),
+});
+
+export const workspaceConfigPlansApplyCreateBodyAcknowledgeIrreversibleDefault =
+  false;
+
+export const WorkspaceConfigPlansApplyCreateBody = zod.object({
+  acknowledge_irreversible: zod
+    .boolean()
+    .default(workspaceConfigPlansApplyCreateBodyAcknowledgeIrreversibleDefault),
+});
+
+export const WorkspaceConfigPlansApplyCreateResponse = zod.object({
+  id: zod.string().uuid(),
+  ref: zod.string().min(1),
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  origin: zod.enum(["file", "promote", "rollback"]),
+  source_label: zod.string(),
+  source_workspace: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  source_plan_ref: zod.union([zod.string().min(1), zod.null()]),
+  status: zod.enum([
+    "pending",
+    "applying",
+    "applied",
+    "partially_applied",
+    "failed",
+  ]),
+  summary: zod.object({
+    add: zod.number(),
+    change: zod.number(),
+    remove: zod.number(),
+    adopt: zod.number(),
+  }),
+  has_irreversible: zod.boolean(),
+  can_rollback: zod.boolean(),
+  changes: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      op: zod.enum([
+        "add",
+        "change",
+        "remove",
+        "adopt",
+        "revert",
+        "restore",
+        "release",
+      ]),
+      summary: zod.string().min(1),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      base_hash: zod.string().min(1),
+      target_hash: zod.string().min(1),
+      before_spec: zod.union([zod.object({}).passthrough(), zod.null()]),
+      before_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+      reversible: zod.boolean(),
+      undo_note: zod.string().min(1),
+      drift: zod.boolean(),
+    }),
+  ),
+  results: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      status: zod.enum(["applied", "failed", "not_started"]),
+      error_code: zod.union([zod.string().min(1), zod.null()]),
+      message: zod.union([zod.string().min(1), zod.null()]),
+      object_id: zod.union([zod.string().uuid(), zod.null()]),
+      after_hash: zod.union([zod.string().min(1), zod.null()]),
+      new_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      removed_at: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  is_stale: zod.boolean(),
+  stale_items: zod.array(
+    zod.object({
+      kind: zod.string().min(1),
+      key: zod.string().min(1),
+      reason: zod.string().min(1),
+    }),
+  ),
+  created_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  created_at: zod.string().datetime({ offset: true }),
+  applied_by: zod.union([
+    zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+    }),
+    zod.null(),
+  ]),
+  applied_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * Create a pending rollback plan that undoes an applied plan's reversible changes.
+ */
+export const WorkspaceConfigPlansRollbackCreateParams = zod.object({
+  ref: zod.string(),
+});
+
+export const WorkspaceConfigPlansRollbackCreateBody = zod.object({});
+
+/**
+ * Return managed settings, drift state, and pullable document for the active workspace.
+ */
+
+export const workspaceConfigStateListResponseDocumentPromptsDescriptionDefault = ``;
+
+export const WorkspaceConfigStateListResponse = zod.object({
+  workspace: zod.object({
+    id: zod.string().uuid(),
+    name: zod.string().min(1),
+  }),
+  items: zod.array(
+    zod.object({
+      kind: zod.enum(["prompts"]),
+      key: zod.string().min(1),
+      object_id: zod.string().uuid(),
+      state: zod.enum(["in_sync", "drift", "missing"]),
+      last_plan: zod.union([zod.string().min(1), zod.null()]),
+    }),
+  ),
+  document: zod.object({
+    version: zod.number(),
+    prompts: zod
+      .record(
+        zod.string(),
+        zod.object({
+          description: zod
+            .string()
+            .default(
+              workspaceConfigStateListResponseDocumentPromptsDescriptionDefault,
+            ),
+          model: zod.string().optional(),
+          configuration: zod.object({}).passthrough().optional(),
+          messages: zod.array(
+            zod.object({
+              role: zod.string().min(1),
+              content: zod.object({}).passthrough(),
+              name: zod.string().optional(),
+              tool_calls: zod.array(zod.object({}).passthrough()).optional(),
+              tool_call_id: zod.string().optional(),
+            }),
+          ),
+          placeholders: zod.array(zod.object({}).passthrough()).optional(),
+        }),
+      )
+      .optional(),
+  }),
+});
