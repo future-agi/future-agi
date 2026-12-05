@@ -36,19 +36,19 @@ async def launch_hosted_harness_job(
     try:
         attempt_id = await _run_db(_launch)
     except HostedHarnessError as exc:
-        # A refusal no retry can change (a missing repository or ref, an unreadable
-        # source) ends the launch now, and its cause reaches the job instead of a
-        # generic launch failure.
+        # End a refused launch without an automatic retry. Keep the source kind
+        # so the build can separately decide whether to offer a manual retry.
+        cause = {
+            "code": exc.code,
+            "message": exc.message,
+            "domain": "infrastructure" if exc.retryable else _refusal_domain(exc.code),
+            "retryable": exc.retryable,
+        }
+        if exc.code == "source_archive_too_large" and exc.details:
+            cause["source_ref_kind"] = exc.details.get("source_ref_kind", "")
         raise ApplicationError(
             exc.message,
-            {
-                "code": exc.code,
-                "message": exc.message,
-                "domain": "infrastructure"
-                if exc.retryable
-                else _refusal_domain(exc.code),
-                "retryable": exc.retryable,
-            },
+            cause,
             type=exc.code,
             non_retryable=not exc.retryable,
         ) from exc
@@ -110,6 +110,8 @@ async def record_hosted_harness_launch_failure(
         if input.code and not input.retryable:
             # A refusal reads in its own words, not as a stop to run again.
             job.failure["retryable"] = False
+        if input.source_ref_kind:
+            job.failure["source_ref_kind"] = input.source_ref_kind
         job.terminal_at = timezone.now()
         with transaction.atomic():
             job.save(

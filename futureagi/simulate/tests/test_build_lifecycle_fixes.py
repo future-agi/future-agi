@@ -1,5 +1,6 @@
 import copy
 import json
+import subprocess
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ from simulate.services.hosted_harness import HostedHarnessError, create_hosted_j
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _seed_contract_for,
+    acquire_source_archive,
 )
 from simulate.tasks.harness_agent_versions import (
     DESIGN_READING_DEADLINE_SECONDS,
@@ -158,12 +160,17 @@ class TestRetryAfterAFailedReading:
         assert job.state == HostedHarnessJob.State.FAILED
         assert not retryable(job)
 
+    @pytest.mark.parametrize("with_failure_details", [True, False])
     def test_a_reading_that_cannot_start_again_leaves_the_build_failed(
-        self, user, workspace, django_capture_on_commit_callbacks
+        self, user, workspace, django_capture_on_commit_callbacks, with_failure_details
     ):
         job = _failed_reading(
             user, workspace, django_capture_on_commit_callbacks, can_retry=True
         )
+        if not with_failure_details:
+            job.failure = "text"
+            job.save(update_fields=["failure"])
+        assert serialize_job(job)["status"]["retry_from"] == "start"
 
         with (
             patch(AUTHORING),
@@ -177,7 +184,9 @@ class TestRetryAfterAFailedReading:
         start.assert_not_called()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.FAILED
-        assert job.failure["code"] == "agent_unreadable"
+        assert job.failure["code"] == (
+            "agent_unreadable" if with_failure_details else "scheduler_unavailable"
+        )
         assert stored_review(job)["status"] == READING_FAILED
 
     def test_a_failed_reading_is_read_again_and_never_built_unapproved(
@@ -595,6 +604,45 @@ class TestReadingThatDies:
         assert job.failure["message"] == "The repository is gone."
         assert job.failure["retryable"] is False
         assert logger.warning.call_args.kwargs["exc_info"] is True
+
+    def test_an_oversized_reading_uses_the_version_ref_for_retry(
+        self,
+        user,
+        workspace,
+        keep_connection,
+        django_capture_on_commit_callbacks,
+        oversized_short_ref,
+    ):
+        source, refusal, moving = oversized_short_ref
+        runtime = _runtime()
+        runtime.source = source
+        job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
+        with (
+            patch(READ, side_effect=refusal),
+            patch(
+                ACTIVITY_INFO,
+                return_value=SimpleNamespace(attempt=1, workflow_run_id="run-1"),
+            ),
+            patch(SIDE_ROW, return_value=runtime),
+            patch(STORED, return_value=None),
+        ):
+            assert run_reading(str(job.id)) == "failed"
+
+        job.refresh_from_db()
+        assert job.failure["retryable"] is moving
+        retry_from = serialize_job(job)["status"]["retry_from"]
+        assert retry_from == ("start" if moving else None)
+        with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
+            if moving:
+                _, point = retry_failed_build(job, user=user, base_url=BASE_URL)
+                assert point == "start"
+                schedule.assert_called_once_with(str(job.id))
+            else:
+                with pytest.raises(HostedHarnessError) as refused:
+                    retry_failed_build(job, user=user, base_url=BASE_URL)
+                assert refused.value.status_code == 409
+                schedule.assert_not_called()
+            start.assert_not_called()
 
     def test_a_reading_that_cannot_be_retried_is_closed_on_its_first_attempt(
         self,
@@ -1037,10 +1085,10 @@ class TestRetryACanceledBuild:
         assert job.state == HostedHarnessJob.State.CANCELED
 
 
-def _failed_build(user, workspace, review):
+def _failed_build(user, workspace, review, **payload_overrides):
     job, _ = create_hosted_job(
         user.organization,
-        _v1_payload(scenario_count=3),
+        _v1_payload(scenario_count=3, **payload_overrides),
         idempotency_key=uuid.uuid4().hex,
         workspace=workspace,
         state=HostedHarnessJob.State.FAILED,
@@ -1063,6 +1111,35 @@ def _retry(api, workspace, job):
     )
 
 
+@pytest.fixture
+def check_build_retry(client, user, workspace, settings):  # noqa: F811
+    settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
+
+    def check(failure, retry_from, **payload_overrides):
+        job = _failed_build(user, workspace, APPROVED, **payload_overrides)
+        job.failure = failure
+        job.save(update_fields=["failure"])
+
+        assert serialize_job(job)["status"]["retry_from"] == retry_from
+        with patch(AUTHORING), patch(START) as start:
+            response = _retry(client, workspace, job)
+
+        job.refresh_from_db()
+        if retry_from is None:
+            assert response.status_code == 409, response.content
+            assert b"build_retry_not_retryable" in response.content
+            start.assert_not_called()
+            assert job.state == HostedHarnessJob.State.FAILED
+            assert job.failure == failure
+        else:
+            assert response.status_code == 202, response.content
+            assert response.json()["resume_from"] == retry_from
+            start.assert_called_once()
+            assert job.state == HostedHarnessJob.State.QUEUED
+
+    return check
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("code", "domain", "retry_from"),
@@ -1070,48 +1147,93 @@ def _retry(api, workspace, job):
         ("github_repository_invalid", "environment", None),
         ("github_ref_invalid", "environment", None),
         ("github_commit_mismatch", "environment", None),
-        ("source_archive_too_large", "environment", None),
         ("github_ref_not_found", "environment", "start"),
         ("sandbox_sdk_missing", "infrastructure", "start"),
         ("git_unavailable", "infrastructure", "start"),
     ],
 )
 def test_launch_failure_retry_matches_the_advertised_resume_point(
-    client,  # noqa: F811
-    user,
-    workspace,
-    settings,
-    code,
-    domain,
-    retry_from,
+    check_build_retry, code, domain, retry_from
 ):
-    settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
-    job = _failed_build(user, workspace, APPROVED)
-    failure = {
-        "domain": domain,
-        "stage": "acquiring_source",
-        "code": code,
-        "retryable": False,
-    }
-    job.failure = failure
-    job.save(update_fields=["failure"])
+    check_build_retry(
+        {
+            "domain": domain,
+            "stage": "acquiring_source",
+            "code": code,
+            "retryable": False,
+        },
+        retry_from,
+    )
 
-    assert serialize_job(job)["status"]["retry_from"] == retry_from
-    with patch(AUTHORING), patch(START) as start:
-        response = _retry(client, workspace, job)
 
-    job.refresh_from_db()
-    if retry_from is None:
-        assert response.status_code == 409, response.content
-        assert b"build_retry_not_retryable" in response.content
-        start.assert_not_called()
-        assert job.state == HostedHarnessJob.State.FAILED
-        assert job.failure == failure
-    else:
-        assert response.status_code == 202, response.content
-        assert response.json()["resume_from"] == retry_from
-        start.assert_called_once()
-        assert job.state == HostedHarnessJob.State.QUEUED
+_BRANCH = _v1_payload()["source"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("source", "retry_from"),
+    [
+        (_BRANCH, "start"),
+        ({**_BRANCH, "ref": None}, "start"),
+        ({**_BRANCH, "ref": "refs/heads/topic"}, "start"),
+        ({**_BRANCH, "commit_sha": "a" * 40}, None),
+        ({**_BRANCH, "ref": "a" * 40}, None),
+        ({**_BRANCH, "ref": "refs/tags/v1"}, None),
+        ({"kind": "archive", "archive_artifact_id": str(uuid.uuid4())}, None),
+    ],
+)
+def test_archive_size_retry_follows_source_pin(check_build_retry, source, retry_from):
+    check_build_retry(
+        {"code": "source_archive_too_large", "retryable": False},
+        retry_from,
+        source=source,
+    )
+
+
+@pytest.fixture(params=["branch", "tag", "commit"])
+def oversized_short_ref(request, tmp_path, monkeypatch, settings):
+    kind = request.param
+    source = {**_BRANCH, "repository": f"acme/{kind}", "ref": "v1"}
+    repo = tmp_path / f"{source['repository']}.git"
+    repo.mkdir(parents=True)
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-b", "main")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.test")
+    git("commit", "--allow-empty", "-qm", "base")
+    git("tag" if kind == "tag" else "branch", "v1")
+    if kind == "commit":
+        source["commit_sha"] = git("rev-parse", "HEAD")
+    monkeypatch.setattr(f"{GATEWAY}.GITHUB_GIT_URL", tmp_path.as_uri())
+    settings.ALK_HOSTED_SOURCE_MAX_BYTES = 1
+    with pytest.raises(HostedHarnessError) as oversized:
+        acquire_source_archive(ORG_ID, None, source, label="size")
+    assert oversized.value.code == "source_archive_too_large"
+    assert oversized.value.details == {"source_ref_kind": kind}
+    return source, oversized.value, kind == "branch"
+
+
+@pytest.mark.django_db
+def test_archive_size_retry_uses_the_ref_git_fetched(
+    check_build_retry, oversized_short_ref
+):
+    source, failure, moving = oversized_short_ref
+    check_build_retry(
+        {"code": failure.code, "retryable": failure.retryable, **failure.details},
+        "start" if moving else None,
+        source=source,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("failure", [None, "text", "{", [], ["text"], 7])
+def test_a_build_without_failure_details_can_be_retried(check_build_retry, failure):
+    check_build_retry(failure, "start")
 
 
 @pytest.mark.django_db

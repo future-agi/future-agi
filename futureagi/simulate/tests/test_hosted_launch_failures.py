@@ -5,6 +5,7 @@ import asyncio
 import subprocess
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -329,6 +330,29 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
         "retryable": False,
     }
     assert person_failure_message(job.failure) == job.failure["message"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_oversized_launch_records_the_fetched_ref_kind(
+    organization, workspace, temporal_test_server_options
+):
+    job = _job(organization, workspace)
+    refusal = HostedHarnessError(
+        "source_archive_too_large",
+        "compressed source exceeds the hosted source limit",
+        status_code=413,
+        details={"source_ref_kind": "tag"},
+    )
+    handlers = SimpleNamespace(
+        launch=activities.launch_hosted_harness_job,
+        record=activities.record_hosted_harness_launch_failure,
+    )
+    with _launch_raising(refusal):
+        asyncio.run(_run_gateway(handlers, str(job.id), temporal_test_server_options))
+
+    job.refresh_from_db()
+    assert job.failure["source_ref_kind"] == "tag"
+    assert job.failure["retryable"] is False
 
 
 # The platform's own refusal (an image without the sandbox SDK) is infrastructure, but

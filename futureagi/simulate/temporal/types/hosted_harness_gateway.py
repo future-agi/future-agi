@@ -33,8 +33,9 @@ class HostedHarnessLaunchFailureInput:
     code: str = ""
     message: str = ""
     domain: str = ""
-    # False for a refusal no retry changes, whose own words a person then reads.
+    # Whether the launch activity could retry automatically.
     retryable: bool = True
+    source_ref_kind: str = ""
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
@@ -32,7 +33,6 @@ _FROZEN_SOURCE_CODES = (
     "github_repository_invalid",
     "github_ref_invalid",
     "github_commit_mismatch",
-    "source_archive_too_large",
 )
 
 
@@ -76,17 +76,38 @@ def _design_unapproved(job: HostedHarnessJob) -> bool:
     )
 
 
+def _failure_details(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _read_for_good(job: HostedHarnessJob) -> bool:
-    return _reading_failed(job) and (job.failure or {}).get("retryable") is False
+    return (
+        _reading_failed(job) and _failure_details(job.failure).get("retryable") is False
+    )
 
 
 def _frozen_source_refused(job: HostedHarnessJob) -> bool:
-    failure = job.failure or {}
-    return (
-        job.state == HostedHarnessJob.State.FAILED
-        and failure.get("retryable") is False
-        and failure.get("code") in _FROZEN_SOURCE_CODES
-    )
+    failure = _failure_details(job.failure)
+    if (
+        job.state != HostedHarnessJob.State.FAILED
+        or failure.get("retryable") is not False
+    ):
+        return False
+    code = failure.get("code")
+    if code != "source_archive_too_large":
+        return code in _FROZEN_SOURCE_CODES
+
+    source = job.payload.get("source") or {}
+    if source.get("kind") != "github" or source.get("commit_sha"):
+        return True
+    ref_kind = failure.get("source_ref_kind")
+    if ref_kind:
+        return ref_kind != "branch"
+    # Older failures did not keep the resolved kind of a short name.
+    ref = source.get("ref") or "HEAD"
+    if ref.startswith("refs/"):
+        return not ref.startswith("refs/heads/")
+    return re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
 
 
 def _sources_unaccepted(job: HostedHarnessJob) -> bool:
@@ -259,7 +280,7 @@ def retry_failed_build(
                 ]
             )
     if reread:
-        return _read_again(locked, previous_failure or {}, user=user)
+        return _read_again(locked, _failure_details(previous_failure), user=user)
     retry = locked.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(

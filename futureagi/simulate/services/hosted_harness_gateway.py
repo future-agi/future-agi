@@ -1528,6 +1528,25 @@ _SOURCE_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _SOURCE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
+def _fetched_ref_kind(checkout: Path, ref: str, pinned_commit: str) -> str:
+    if pinned_commit:
+        return "commit"
+    if ref == "HEAD":
+        return "branch"
+    # FETCH_HEAD describes the ref selected by this fetch, even for a short
+    # name. Ignore any additional tags fetched as not-for-merge.
+    with (checkout / ".git" / "FETCH_HEAD").open("rb") as fetched:
+        for line in fetched:
+            fields = line.split(b"\t", 2)
+            if len(fields) == 3 and not fields[1]:
+                if fields[2].startswith(b"branch '"):
+                    return "branch"
+                if fields[2].startswith(b"tag '"):
+                    return "tag"
+                break
+    return "revision"
+
+
 def acquire_source_archive(
     organization_id: Any,
     workspace_id: Any,
@@ -1614,16 +1633,22 @@ def acquire_source_archive(
                 "resolved checkout does not match commit_sha",
                 status_code=409,
             )
-        shutil.rmtree(checkout / ".git", ignore_errors=True)
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-            tar.add(checkout, arcname="source", recursive=True)
+            tar.add(
+                checkout,
+                arcname="source",
+                filter=lambda entry: None if entry.name == "source/.git" else entry,
+            )
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
                 "source_archive_too_large",
                 "compressed source exceeds the hosted source limit",
                 status_code=413,
+                details={
+                    "source_ref_kind": _fetched_ref_kind(checkout, ref, pinned_commit)
+                },
             )
         body = archive.getvalue()
         archived = store_commit_archive(
