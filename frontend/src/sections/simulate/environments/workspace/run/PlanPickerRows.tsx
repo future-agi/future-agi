@@ -116,6 +116,7 @@ export function SplitRow({
   lockedVersion,
   value,
   line,
+  testOnly = false,
   disabled,
   onChange,
 }: {
@@ -124,6 +125,8 @@ export function SplitRow({
   value?: string | null;
   // Under the picker: the whole split's lock and count.
   line?: ReactNode;
+  // A test-only benchmark release offers no train split.
+  testOnly?: boolean;
   disabled?: boolean;
   // (split or null for all scenarios)
   onChange: (split: string | null) => void;
@@ -148,7 +151,7 @@ export function SplitRow({
         sx={PICKER_SX}
       >
         <MenuItem value={ALL}>{COPY.split.all}</MenuItem>
-        {SPLITS.map((one) => (
+        {SPLITS.filter((one) => !testOnly || one !== "train").map((one) => (
           <MenuItem key={one} value={one}>
             {COPY.split.option(one, lockedVersion[one])}
           </MenuItem>

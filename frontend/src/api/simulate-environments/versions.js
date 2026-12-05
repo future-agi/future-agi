@@ -10,6 +10,10 @@ import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
   designDraftsOf,
@@ -694,7 +698,14 @@ export const toVersions = (data = {}) => {
   const lockedVersions = (
     Array.isArray(data?.locked_versions) ? data.locked_versions : []
   ).map(lockedVersionFromApi);
-  return { ...lists, defaults, empty, lockedVersions };
+  return {
+    ...lists,
+    defaults,
+    empty,
+    lockedVersions,
+    benchmarkRelease: benchmarkReleaseFromApi(data?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(data?.upstream_update),
+  };
 };
 
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {

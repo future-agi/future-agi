@@ -312,12 +312,17 @@ export default function EnvironmentWorkspace() {
       enqueueSnackbar(errorMessage(error), { variant: "error" });
     },
   });
+  const lockedRepeats =
+    env?.benchmarkRelease?.isLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
   // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
   const setRunPlanKeys = (ids, exclude) =>
     setRunDialog((open) => open && { ...open, ids, exclude });
-  const startRun = (ids, trials, { initialPicks, seed, exclude } = {}) => {
+  const startRun = (ids, trials = 1, { initialPicks, seed, exclude } = {}) => {
+    const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -328,14 +333,14 @@ export default function EnvironmentWorkspace() {
       setRunDialog({
         ids,
         exclude,
-        trials,
+        trials: effectiveTrials,
         initialPicks,
         seed,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials, seed, exclude });
+    runMutation.mutate({ ids, trials: effectiveTrials, seed, exclude });
   };
   // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
   const startRunFromTab = (ids, trials, options = {}) => {
@@ -435,11 +440,19 @@ export default function EnvironmentWorkspace() {
       onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
-      onSubmit={(_overrides, ids, resolved, seed, split, exclude) =>
+      onSubmit={(
+        _overrides,
+        ids,
+        resolved,
+        seed,
+        split,
+        exclude,
+        submittedTrials,
+      ) =>
         runMutation.mutate({
           ids,
           exclude,
-          trials: runDialog.trials,
+          trials: lockedRepeats ?? submittedTrials ?? runDialog.trials,
           // Pin what the user reviewed, even if the server defaults move.
           picks: resolved,
           seed,

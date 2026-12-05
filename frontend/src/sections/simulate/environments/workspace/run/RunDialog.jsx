@@ -87,6 +87,11 @@ export default function RunDialog({
   onCollapsedChange,
   overBeside = false,
 }) {
+  const benchmarkLockedRepeats =
+    env?.benchmarkRelease?.isLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
+  const effectiveTrials = benchmarkLockedRepeats ?? trials;
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
@@ -105,7 +110,14 @@ export default function RunDialog({
       ]),
     ),
   );
-  const [split, setSplit] = useState(() => initialPicks?.split || null);
+  // The split the user wants; it applies only while the picked pair is locked.
+  const [split, setSplit] = useState(() => {
+    const initialSplit = initialPicks?.split || null;
+    if (env?.benchmarkRelease?.testOnly && initialSplit === "train") {
+      return null;
+    }
+    return initialSplit;
+  });
   const [splitTouched, setSplitTouched] = useState(false);
   // A re-run's versions: "checking" until their plan resolves, "fellBack" to the defaults when they can't run now.
   const [rerun, setRerun] = useState(() =>
@@ -246,7 +258,7 @@ export default function RunDialog({
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
     exclude: askLeftOut,
-    trials,
+    trials: effectiveTrials,
     enabled:
       open &&
       versioned &&
@@ -349,7 +361,11 @@ export default function RunDialog({
       ? unscorableKeys.filter((key) => !leftOut?.includes(key)).length
       : 0;
   if (!blocked && pickedCount)
-    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials, maxRuns);
+    blocked = runsProblem(
+      Math.max(0, pickedCount - dropped),
+      effectiveTrials,
+      maxRuns,
+    );
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
@@ -446,14 +462,17 @@ export default function RunDialog({
       Boolean(version) && version.pickable !== false;
     const canPinRuns =
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
-    onSubmit?.(
+    const submitted = [
       picks,
       runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
       leftOut,
-    );
+    ];
+    // A benchmark release's locked repeats override the trials the run plan holds.
+    if (benchmarkLockedRepeats != null) submitted.push(effectiveTrials);
+    onSubmit?.(...submitted);
   };
 
   const switchTargets = !fixOffered
@@ -505,18 +524,22 @@ export default function RunDialog({
     ? selection.running
     : pickedCount;
   const scenarioLine = () => {
-    const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
+    const repeats =
+      effectiveTrials > 1 ? ` ${COPY.trials(effectiveTrials)}` : "";
+    const lockNote = benchmarkLockedRepeats
+      ? " · Locked by benchmark release"
+      : "";
     if (blocked) return null;
     if (!runAll)
       return pickedCount == null
         ? null
-        : `${COPY.selectedScenarios(pickedCount)}${repeats}`;
+        : `${COPY.selectedScenarios(pickedCount)}${repeats}${lockNote}`;
     if (runSplit) return null;
     if (!selected.suite) return null;
     if (!needsMembers)
-      return `${COPY.allCurrentScenarios(named(suite))}${repeats}`;
+      return `${COPY.allCurrentScenarios(named(suite))}${repeats}${lockNote}`;
     if (suiteTotal == null) return null;
-    return `${COPY.allScenarios(suiteTotal, named(suite))}${repeats}`;
+    return `${COPY.allScenarios(suiteTotal, named(suite))}${repeats}${lockNote}`;
   };
 
   const blockedToolLines = plan.data && !selection?.held_back?.count && (
@@ -621,6 +644,7 @@ export default function RunDialog({
           {lockedVersion && (
             <SplitRow
               lockedVersion={lockedVersion}
+              testOnly={Boolean(env?.benchmarkRelease?.testOnly)}
               value={runSplit}
               line={splitLine}
               disabled={submitting}
@@ -637,7 +661,7 @@ export default function RunDialog({
               picks={picks}
               keys={selectionKeys}
               exclude={askLeftOut}
-              trials={trials}
+              trials={effectiveTrials}
               readiness={readiness}
               view={readyView}
               selection={selection}
@@ -659,10 +683,12 @@ export default function RunDialog({
           )}
           <TrialsRow
             onProblem={setTrialsProblem}
-            trials={trials}
+            trials={effectiveTrials}
             scenarioCount={scenarioCount}
             disabled={submitting}
-            onChange={onTrialsChange}
+            onChange={
+              benchmarkLockedRepeats != null ? undefined : onTrialsChange
+            }
           />
           <PlanFactRows
             env={env}
@@ -730,7 +756,7 @@ export default function RunDialog({
             // Another suite may hold scenarios this one lacks.
             keys={piece === "suite" ? scenarioIds ?? null : selectionKeys}
             exclude={piece === "suite" ? null : askLeftOut}
-            trials={trials}
+            trials={effectiveTrials}
             enabled={selectionSettled}
             onSwitch={() => pick(piece, saved.id)}
             onKeep={() => setKept((all) => ({ ...all, [piece]: saved.id }))}
@@ -960,6 +986,11 @@ RunDialog.propTypes = {
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     // The agent the environment tests, named beside its version picker.
     testSubject: PropTypes.shape({ name: PropTypes.string }),
+    benchmarkRelease: PropTypes.shape({
+      isLocked: PropTypes.bool,
+      testOnly: PropTypes.bool,
+      repeats: PropTypes.number,
+    }),
   }),
   // Undefined runs every scenario, less excludeIds.
   scenarioIds: PropTypes.arrayOf(PropTypes.string),

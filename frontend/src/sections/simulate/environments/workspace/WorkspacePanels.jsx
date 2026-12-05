@@ -104,8 +104,10 @@ export default function WorkspacePanels({
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
     (backed && !!fixesError);
-  // Versions appears only while versioning is switched on for this environment.
-  const showVersions = Boolean(env?.versioning?.enabled);
+  // Versions appears while versioning is on or an upstream benchmark update is available.
+  const showVersions = Boolean(
+    env?.versioning?.enabled || env?.upstreamUpdate?.available,
+  );
   // Alignment exists only on a composition: a released environment bound to the agent.
   const tabs = WORKSPACE_TABS.filter(
     (t) =>
@@ -364,6 +366,7 @@ WorkspacePanels.propTypes = {
       testExecutionId: PropTypes.string,
     }),
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    upstreamUpdate: PropTypes.shape({ available: PropTypes.bool }),
     actorsTab: PropTypes.oneOf(["edit", "list"]),
     buildStatus: PropTypes.string,
   }).isRequired,
