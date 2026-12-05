@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import shlex
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from threading import Lock
@@ -49,10 +50,9 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     [^"',}\s]+
     """
 )
-_PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
-    re.DOTALL,
-)
+# Every header, overlapping ones too: one header's trailing dashes can start the next.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN [^-\n]*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END [^-\n]*PRIVATE KEY-----))")
 _AUTHORED_CUT = re.compile(r"\n(?=\[truncated after \d+ of \d+ bytes\]$)", re.MULTILINE)
 _CUT_TOKEN_LIMIT_CHARS = 4096
 # Runs in the sandbox, so a manifest's values (process env among them) never leave it.
@@ -187,11 +187,39 @@ def _normalize_log_text(text: str) -> str:
     return without_ansi.translate(_CONTROL_CHARACTER_TRANSLATION)
 
 
+def _redact_private_keys(text: str) -> str:
+    """Replace each BEGIN..END private key block, in one linear pass.
+
+    The spans are the lazy ``BEGIN.*?END`` regex's, leftmost first and non-overlapping:
+    a header's length is fixed by its start, so each BEGIN takes the first END starting
+    at or after its header's end. Header ends rise with their starts, so once one BEGIN
+    has no END after it, no later BEGIN has one either.
+    """
+    end_starts: list[int] = []
+    end_ends: list[int] = []
+    for match in _PRIVATE_KEY_END.finditer(text):
+        end_starts.append(match.start(1))
+        end_ends.append(match.end(1))
+    pieces: list[str] = []
+    cursor = 0
+    for match in _PRIVATE_KEY_BEGIN.finditer(text):
+        start, header_end = match.span(1)
+        if start < cursor:
+            continue
+        index = bisect_left(end_starts, header_end)
+        if index == len(end_starts):
+            break
+        pieces.extend((text[cursor:start], "[REDACTED PRIVATE KEY]"))
+        cursor = end_ends[index]
+    pieces.append(text[cursor:])
+    return "".join(pieces)
+
+
 def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
     for secret in secret_fragments:
         redacted = redacted.replace(secret, "[REDACTED]")
-    redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", redacted)
+    redacted = _redact_private_keys(redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
     redacted = _QUERY_TOKEN.sub(r"\1[REDACTED]", redacted)
     return _SENSITIVE_ASSIGNMENT.sub(r"\1[REDACTED]", redacted)
