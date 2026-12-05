@@ -266,13 +266,14 @@ class PromptSimulationListCreateView(APIView):
                     )
                 eval_configs[position] = eval_config
                 eval_group_id = eval_config_data.get("eval_group")
-                if eval_group_id and not EvalGroup.no_workspace_objects.filter(
-                    Q(organization=user_organization) | Q(is_sample=True),
-                    id=eval_group_id,
-                ).exists():
-                    return self.gm.bad_request(
-                        f"Eval group {eval_group_id} not found."
-                    )
+                if (
+                    eval_group_id
+                    and not EvalGroup.no_workspace_objects.filter(
+                        Q(organization=user_organization) | Q(is_sample=True),
+                        id=eval_group_id,
+                    ).exists()
+                ):
+                    return self.gm.bad_request(f"Eval group {eval_group_id} not found.")
 
             # Create the simulation run
             with transaction.atomic():

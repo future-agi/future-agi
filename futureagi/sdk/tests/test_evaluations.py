@@ -990,7 +990,7 @@ def _organization_template(organization, workspace):
     from model_hub.models.evals_metric import EvalTemplate
 
     return EvalTemplate.no_workspace_objects.create(
-        name=f"Request organization eval {uuid.uuid4().hex[:8]}",
+        name=f"request-organization-eval-{uuid.uuid4().hex[:8]}",
         organization=organization,
         workspace=workspace,
         owner=OwnerChoices.USER.value,

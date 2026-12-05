@@ -106,6 +106,12 @@ def test_sdk_run_eval_passes_kb_id_to_unified_engine(monkeypatch):
         evaluations, "_log_and_deduct_cost_for_standalone_eval", fake_log
     )
     monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+    # The knowledge base check is covered in sdk/tests; this test pins the wiring.
+    monkeypatch.setattr(
+        evaluations,
+        "_resolve_knowledge_base_id",
+        lambda kb_id, organization, workspace: kb_id,
+    )
 
     template = SimpleNamespace(
         id="template-id",

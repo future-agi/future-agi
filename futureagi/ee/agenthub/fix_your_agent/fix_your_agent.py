@@ -203,15 +203,13 @@ class SimulationEvaluator(Evaluator):
             scope = _saved_template_scope(template_id)
         except Exception as e:  # noqa: BLE001 - any failed read refuses the template
             logger.warning(
-                "[RUN_EVAL] Could not read the owner of eval template "
-                f"id={template_id}; not running it directly: {e}"
+                "eval_template_owner_unreadable",
+                template_id=str(template_id),
+                error=str(e),
             )
             raise ForeignTemplateRefused(refusal) from e
         if scope is None:
-            logger.warning(
-                f"[RUN_EVAL] No saved eval template id={template_id}; "
-                "not running it directly"
-            )
+            logger.warning("eval_template_not_saved", template_id=str(template_id))
             raise ForeignTemplateRefused(refusal)
         owner_id, _ = scope
         if owner_id is None:
