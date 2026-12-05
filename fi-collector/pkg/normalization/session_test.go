@@ -37,10 +37,10 @@ func TestNoSession(t *testing.T) {
 		{"bool true", pcommon.NewValueBool(true), false},
 		{"empty bytes", pcommon.NewValueBytes(), true},
 		{"bytes", nonEmptyBytes, false},
-		{"empty slice", pcommon.NewValueSlice(), false},
-		{"slice", nonEmptySlice, false},
-		{"empty map", pcommon.NewValueMap(), false},
-		{"map", nonEmptyMap, false},
+		{"empty slice", pcommon.NewValueSlice(), true},
+		{"slice", nonEmptySlice, true},
+		{"empty map", pcommon.NewValueMap(), true},
+		{"map", nonEmptyMap, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -48,5 +48,20 @@ func TestNoSession(t *testing.T) {
 				t.Errorf("NoSession(%s %q) = %v, want %v", c.v.Type(), c.v.AsString(), got, c.want)
 			}
 		})
+	}
+}
+
+func TestNoSessionCountsListsAndMaps(t *testing.T) {
+	m := pcommon.NewValueMap()
+	m.Map().PutStr("k", "v")
+	before := NonScalarSessionIDs()
+
+	NoSession(pcommon.NewValueSlice())
+	NoSession(m)
+	NoSession(pcommon.NewValueStr(""))
+	NoSession(pcommon.NewValueStr("sess-123"))
+
+	if got := NonScalarSessionIDs() - before; got != 2 {
+		t.Errorf("NonScalarSessionIDs grew by %d, want 2 (one list, one map)", got)
 	}
 }

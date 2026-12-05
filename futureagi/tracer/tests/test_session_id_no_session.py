@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import structlog.testing
 
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.deterministic_id import (
@@ -32,6 +33,12 @@ NO_SESSION_VALUES = [
     pytest.param(0.0, id="float-zero"),
     pytest.param(-0.0, id="float-negative-zero"),
     pytest.param(False, id="false"),
+    pytest.param(b"", id="empty-bytes"),
+    pytest.param([], id="empty-list"),
+    pytest.param(["sess-123"], id="list"),
+    pytest.param((), id="empty-tuple"),
+    pytest.param({}, id="empty-dict"),
+    pytest.param({"id": "sess-123"}, id="dict"),
 ]
 
 SESSION_VALUES = [
@@ -54,6 +61,30 @@ def test_is_no_session_true(value):
 @pytest.mark.parametrize("value", SESSION_VALUES)
 def test_is_no_session_false(value):
     assert is_no_session(value) is False
+
+
+@pytest.mark.parametrize(
+    "value, type_name",
+    [
+        pytest.param(["sess-123"], "list", id="list"),
+        pytest.param({"id": "sess-123"}, "dict", id="dict"),
+    ],
+)
+def test_is_no_session_warns_for_lists_and_maps(value, type_name):
+    with structlog.testing.capture_logs() as records:
+        assert is_no_session(value) is True
+    warnings = [r for r in records if r["event"] == "session_id_not_scalar"]
+    assert len(warnings) == 1
+    assert warnings[0]["value_type"] == type_name
+    assert warnings[0]["log_level"] == "warning"
+
+
+def test_is_no_session_scalar_does_not_warn():
+    with structlog.testing.capture_logs() as records:
+        is_no_session("")
+        is_no_session("sess-123")
+        is_no_session(0)
+    assert not [r for r in records if r["event"] == "session_id_not_scalar"]
 
 
 @pytest.mark.parametrize("value", NO_SESSION_VALUES)
@@ -117,6 +148,17 @@ TYPED_NO_SESSION = [
     pytest.param({"double_value": 0.0}, id="double-zero"),
     pytest.param({"double_value": -0.0}, id="double-negative-zero"),
     pytest.param({"bool_value": False}, id="bool-false"),
+    pytest.param(
+        {"array_value": {"values": [{"string_value": "sess-123"}]}}, id="array"
+    ),
+    pytest.param(
+        {
+            "kvlist_value": {
+                "values": [{"key": "id", "value": {"string_value": "sess-123"}}]
+            }
+        },
+        id="kvlist",
+    ),
 ]
 
 TYPED_SESSION = [
@@ -147,6 +189,21 @@ def test_bulk_path_no_session(session_value):
     session_map, curated = _resolve_session_ids(converted)
     assert session_map == {}
     assert curated == []
+
+
+def test_bulk_path_list_session_does_not_fail_the_batch():
+    no_session = _convert(
+        _parse_otel_request(
+            _payload({"array_value": {"values": [{"string_value": "x"}]}})
+        )
+    )
+    with_session = _convert(_parse_otel_request(_payload({"string_value": "s-1"})))
+
+    session_map, curated = _resolve_session_ids(no_session + with_session)
+
+    assert no_session[0]["session_name"] is None
+    assert len(session_map) == 1
+    assert len(curated) == 1
 
 
 def test_bulk_path_absent_session():

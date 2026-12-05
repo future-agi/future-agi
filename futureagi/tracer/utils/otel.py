@@ -779,9 +779,10 @@ def is_no_session(value: Any) -> bool:
     grouping key, deterministic session id, trace session column) shares this
     rule, and the collector applies the same one (``normalization.NoSession``):
     an absent value, the empty string, the number 0 (int or float, including
-    -0.0) and ``False`` are no session. Every other value is a session,
-    including the strings ``"0"`` and ``"false"``. The rule applies to newly
-    ingested spans only; stored rows are not regrouped.
+    -0.0), ``False``, empty bytes and a list or mapping (which cannot name a
+    session) are no session. Every other value is a session, including the
+    strings ``"0"`` and ``"false"``. The rule applies to newly ingested spans
+    only; stored rows are not regrouped.
     """
     if value is None:
         return True
@@ -789,6 +790,11 @@ def is_no_session(value: Any) -> bool:
         return value == ""
     if isinstance(value, (bool, int, float)):
         return value == 0
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) == 0
+    if isinstance(value, (list, tuple, dict)):
+        logger.warning("session_id_not_scalar", value_type=type(value).__name__)
+        return True
     return False
 
 
