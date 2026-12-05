@@ -99,12 +99,12 @@ def land_batch(evidence_import):
         emitted_at=timezone.now(),
     )
     evidence_drafts.land(environment, conversation, archives.pack_archive(tree), command)
-    # The landing schedules the forget activity, which settles the batch. On this stack
-    # the turn's sandbox start never returns a sandbox (the seeded agent's repository is
-    # not reachable), and its retries and the runtime recovery keep renewing the start's
-    # placeholder claim, which forget waits out until its deadline. Time is planted, not
-    # waited out: each pass ages the claim to now, then settles the batch as the sweep
-    # does (forget), unless the activity already did.
+    # The landing schedules the forget activity, which settles the batch. On these stacks
+    # the turn's sandbox start never returns a sandbox (no stack runs the builder's guest;
+    # on Distributed the seeded source is refused before any fetch). Until a start ends, its
+    # placeholder claim stays live, and forget waits a live claim out until its deadline.
+    # Time is planted, not waited out: each pass ages the claim to now, then settles the
+    # batch as the sweep does (forget), unless the activity already did.
     for _ in range(150):
         HostedHarnessConversationLease._base_manager.filter(
             conversation=conversation, provider_ref__startswith="pending:"
@@ -144,6 +144,10 @@ def end_baseline(evidence_import):
     advance_issue_job(str(job.id))
     job.refresh_from_db()
     run.refresh_from_db()
+    if not job.ending:
+        # The stand-in's whole job: a run left unfailed, or a job not ended, is a
+        # failure here, not a result for the flow to trip over later.
+        raise RuntimeError(f"the job did not end (baseline {run.state})")
     return {"jobId": str(job.id), "baseline": run.state, "ending": job.ending}
 
 

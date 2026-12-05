@@ -18,18 +18,22 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 //   so neither the baseline's gateway workflow nor the job's (AgentFixIssueWorkflow, QUEUE_RUNNER,
 //   simulate/temporal/client.py start_agent_fix_issue_workflow) ever runs there: the job stays open
 //   until the stand-in ends it, and check 9 proves the refusal while it is open.
-// - Distributed serves simulation_runner (worker-reading, e2e/stack/docker-compose.e2e.yml) against
-//   mock-daytona, which serves no guest: the runner fails the baseline (state failed, asserted before
-//   check 9; its launch finds no sandbox) and the job's workflow ends the
-//   job at its next look (advance_issue_job, agent_fix_issue.py:677-685, every
-//   AGENT_FIX_ISSUE_TICK_SECONDS = 60). When that happens is not this flow's to hold, so there the flow
-//   waits for the job to end and checks the refusal the ended job gets by design (check 9); the
-//   refusal while the job is open is pinned in pytest
-//   (test_a_second_run_epoch_is_refused_while_the_imports_job_is_open, test_evidence_run_epoch.py).
+// - Distributed serves simulation_runner (worker-reading, e2e/stack/docker-compose.e2e.yml), so the
+//   runner launches the baseline itself. The environment is seeded there with refuseSourceAtLaunch: its
+//   source ref holds "..", which the launch's source acquisition refuses (github_ref_invalid,
+//   services/hosted_harness_gateway.py acquire_source_archive) before any fetch, installation read or
+//   sandbox call. The refusal is not retryable, so the gateway workflow records it at once
+//   (record_hosted_harness_launch_failure: state failed, stage acquiring_source, domain environment),
+//   with no network and no wait. The job's workflow then ends the job at its next look
+//   (advance_issue_job, agent_fix_issue.py:677-685, every AGENT_FIX_ISSUE_TICK_SECONDS = 60). That
+//   look's timing is the runner's, not this flow's, so there the flow waits for the job to end
+//   (JOB_ENDS) and checks the refusal the ended job gets by design (check 9); the refusal while the job
+//   is open is pinned in pytest (test_a_second_run_epoch_is_refused_while_the_imports_job_is_open,
+//   test_evidence_run_epoch.py).
 // The environment saves an agent version (seedEnvironment's agentVersion), which Epoch changes.
 // Everything else is the product: create, draft, Stop, the review, Run Epoch and its refusals.
-// On these stacks the baseline cannot pass (no sandbox runs a guest), so this flow covers an Epoch
-// that ended by its baseline failing. Coverage it does not claim, pinned in pytest instead: Run Epoch
+// On these stacks the baseline cannot pass (Standalone runs nothing; Distributed refuses its source), so
+// this flow covers an Epoch that ended by its baseline failing. Coverage it does not claim, pinned in pytest instead: Run Epoch
 // after a COMPLETED Epoch (test_after_a_completed_epoch_the_review_says_to_import_more_evidence), a
 // second Epoch from a kept repeat (test_a_kept_repeat_runs_again_in_a_second_epoch_after_a_completed_one), both in
 // simulate/tests/test_evidence_run_epoch.py, and the cap on sources (test_evidence_review_api.py).
@@ -51,6 +55,10 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 // 11. send the third Run Epoch with no case_ids: the serializer refuses it (400), not the next step.
 // 12. (product side) the running backend's nothing-to-run message replaced by its code: the review's
 //     blocker no longer reads in product words.
+// 13. Distributed: seed without refuseSourceAtLaunch: the launch fetches the ref from github.com instead.
+//     Where that fetch fails fast (repository or ref not found), the baseline's failure is not
+//     github_ref_invalid; where it hangs or is retried (300 s per git command, two attempts), the job
+//     does not end within JOB_ENDS and the wait fails first: the network dependence this option removes.
 
 // Routes, pinned from simulate/views/harness_environment.py.
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -60,9 +68,19 @@ const NEXT_STEP = 'Import more evidence, then run Epoch.';
 const NOTHING_TO_RUN = `Nothing in this import is left to run. ${NEXT_STEP}`;
 // Only Standalone leaves the epoch's job open until the runner stand-in ends it (see the header).
 const STANDALONE = process.env.E2E_STACK === 'standalone';
-// Distributed: the job's workflow looks once as it starts, which can be before the baseline fails, then
-// every AGENT_FIX_ISSUE_TICK_SECONDS (60, simulate/temporal/constants.py): two looks and a margin.
-const JOB_ENDS = { timeout: 130_000, intervals: [2000, 5000] };
+// Distributed: how long the job may take to end after Run Epoch. The baseline fails within seconds of
+// dispatch (one launch attempt refused before any fetch, then the failure record: database and Temporal
+// work inside the stack). The job's workflow looks once as it starts, which can be before that failure,
+// then every AGENT_FIX_ISSUE_TICK_SECONDS (60, simulate/temporal/constants.py), so its second look,
+// about 60 s + a few seconds of scheduling and the look itself after dispatch, ends the job. The poll
+// starts after checks 6-8, so it needs at most ~65 s, plus one 5 s poll interval: ~70 s. 90 s leaves
+// ~20 s over that. Test budget (setTimeout 360 s): seed ~30 s + builder stand-in up to 150 s + this
+// 90 s = 270 s, leaving 90 s for the API calls, the baseline read and the probes. A job that misses the
+// second look ends at the third, ~125 s after dispatch. The poll's 90 s count from its own start, after
+// checks 5-8, so whether that job still passes depends on how long those checks took: if the poll
+// started more than ~35 s after dispatch it passes, else it fails. Either way a stalled runner shows in
+// the 'ended' attachment and check 10.
+const JOB_ENDS = { timeout: 90_000, intervals: [2000, 5000] };
 // simulate/selectors/agent_fix.py fewest_failing_cases(): ceil(AGENT_FIX_MIN_FAILING_CASES 12 / 4).
 const FEWEST_SCENARIOS = 3;
 
@@ -111,7 +129,7 @@ test(
         'read the review',
         'run Epoch from the review, keeping three drafted cases',
         'Standalone: run Epoch again while the job is open, then the runner stand-in ends the baseline',
-        'Distributed: the runner fails the baseline and the job\'s workflow ends the job, then run Epoch again',
+        'Distributed: the runner\'s launch refuses the seeded source, failing the baseline, and the job\'s workflow ends the job, then run Epoch again',
         'read the review and run Epoch a third time',
       ],
       backendChecks: [
@@ -119,11 +137,11 @@ test(
         'drafting counts cases, variants included: one batch drafts 20 and one case waits, two batches in all',
         'Stop answers stopped with reason user; the batch in flight keeps its 20 cases and the waiting one is pending again',
         'once the batch lands the review shows 20 drafted cases, one pending, nothing drafting, and no epoch blocker',
-        'Run Epoch answers a measuring epoch, one simulate_agent_fix_issue_job row links the import, the three kept cases are added and the other 18 discarded',
+        'Run Epoch answers a measuring epoch (on Distributed it may already have ended), one simulate_agent_fix_issue_job row links the import, the three kept cases are added and the other 18 discarded',
         "the epoch's baseline is a new run of the environment frozen with exactly the kept cases' scenarios (simulate_hosted_harness_job)",
         "the baseline run is dispatched: its gateway workflow hosted-harness-<run id> exists in Temporal, read in the backend",
         "the job's baseline is that run, and the review's epoch shows its test execution and run test",
-        'Standalone: a second Run Epoch while that job is open is refused with evidence_import_in_epoch; Distributed: the job ends with issue_epoch_baseline_failed once the runner fails its baseline (state failed), and a second Run Epoch is refused with evidence_nothing_to_run; no second job is made',
+        'Standalone: a second Run Epoch while that job is open is refused with evidence_import_in_epoch; Distributed: the job ends with issue_epoch_baseline_failed once the runner\'s launch refuses the seeded source (baseline failed, github_ref_invalid at acquiring_source), and a second Run Epoch is refused with evidence_nothing_to_run; no second job is made',
         'once the baseline fails the review shows the epoch ended with issue_epoch_baseline_failed and "Import more evidence, then run Epoch.", and its epoch blocker is evidence_nothing_to_run with that next step',
         'a third Run Epoch is refused with evidence_nothing_to_run and the same next step, and no second job is made',
       ],
@@ -132,12 +150,13 @@ test(
   async ({ actor, probe }, testInfo) => {
     // Environment seed (~30 s), the builder stand-in (up to 150 s while the forget activity settles the batch),
     // the runner stand-in (~10 s; on Distributed the wait for the job's own workflow to end the job instead,
-    // up to JOB_ENDS) and twelve API calls.
+    // up to JOB_ENDS, see its budget) and twelve API calls.
     test.setTimeout(360_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
     const environment = seedEnvironment({
       organizationId: actor.organizationId, workspaceId: actor.workspaceId, name: `e2e-sim52-env-${suffix}`,
-      agentVersion: true,
+      // Distributed's runner launches the baseline: refused at once, with no fetch (see the header).
+      agentVersion: true, refuseSourceAtLaunch: !STANDALONE,
     });
     const env = environment.environmentId;
     const names = Array.from({ length: 7 }, (_, n) => `e2e-sim52-${suffix}-${n}`);
@@ -189,7 +208,10 @@ test(
     const kept = review.cases.filter((one) => one.status === 'drafted').slice(0, FEWEST_SCENARIOS).map((one) => one.id);
     const runBody = { case_ids: kept, surfaces: ['prompt'], budget_credits: 500 };
     const running = await actor.api.post<Review>(route(env, importId, 'run-epoch/'), runBody);
-    expect(running.epoch?.state).toBe('measuring');
+    // Distributed: the refused baseline and the job workflow's first look can both land before this
+    // response is read, so the epoch may already have ended there; check 10 pins the ending.
+    if (STANDALONE) expect(running.epoch?.state).toBe('measuring');
+    else expect(['measuring', 'ended']).toContain(running.epoch?.state);
     const jobId = running.epoch!.job_id;
     await testInfo.attach('job', { contentType: 'application/json', body: JSON.stringify({ jobId, kept }) });
     expect(await jobs()).toBe(1);
@@ -232,8 +254,8 @@ test(
       const ended = endEvidenceBaseline({ importId });
       await testInfo.attach('ended', { contentType: 'application/json', body: JSON.stringify(ended) });
     } else {
-      // Distributed: the runner serves the baseline and the job's workflow; the baseline's launch finds
-      // no sandbox on mock-daytona, so the run fails, and the workflow's next look ends the job
+      // Distributed: the runner serves the baseline and the job's workflow; the baseline's launch refuses
+      // the seeded source before any fetch, so the run fails, and the workflow's next look ends the job
       // (advance_issue_job, services/agent_fix_issue.py:677-685). Wait for that ending, then check it is
       // _baseline_failed (agent_fix_issue.py:726-730). A launch needs a COMPLETED baseline with judged
       // scenarios (681-690), which no guest gives here, and the only other ending, issue_epoch_timed_out,
@@ -242,20 +264,20 @@ test(
         "SELECT ending->>'code' AS code FROM simulate_agent_fix_issue_job WHERE id = $1", [jobId]))[0].code;
       await expect.poll(ending, JOB_ENDS).not.toBeNull();
       expect(await ending()).toBe('issue_epoch_baseline_failed');
-      const [baselineRun] = await probe.pg<{ state: string; failure: string | null }>(
-        "SELECT state, failure->>'code' AS failure FROM simulate_hosted_harness_job WHERE id = $1", [baselineRow.id]);
+      const [baselineRun] = await probe.pg<{ state: string; code: string | null; stage: string | null; domain: string | null }>(
+        `SELECT state, failure->>'code' AS code, failure->>'stage' AS stage, failure->>'domain' AS domain
+           FROM simulate_hosted_harness_job WHERE id = $1`, [baselineRow.id]);
       await testInfo.attach('ended', { contentType: 'application/json', body: JSON.stringify(baselineRun) });
       // The same ending also covers a COMPLETED run that judged no scenario (agent_fix_issue.py:681-684);
-      // this flow's baseline must have failed, not completed empty. The merge-group run took the gateway
-      // workflow's exhausted-launch path (simulate/temporal/workflows/hosted_harness_gateway_workflow.py:48-71,
-      // "launch exhausted retries"), whose record_hosted_harness_launch_failure sets the run FAILED with the
-      // launch's code, or hosted_launch_failed when it named none
-      // (simulate/temporal/activities/hosted_harness_gateway.py:98-109). A launch the gateway records on an
-      // attempt fails that attempt with sandbox_launch_failed (services/hosted_harness_gateway.py:4035-4042).
-      expect(baselineRun.state).toBe('failed');
-      // The runner ran it: fail_unscheduled_run (hosted_harness.py:2621-2645), the Standalone stand-in's
-      // failure, records scheduler_unavailable, and only for a run whose workflow could not start.
-      expect(baselineRun.failure).not.toBe('scheduler_unavailable');
+      // this flow's baseline must have failed, and by the runner's own launch refusing the seeded ref: the
+      // launch activity raises github_ref_invalid as a non-retryable refusal in the environment domain
+      // (simulate/temporal/activities/hosted_harness_gateway.py, _refusal_domain), and the gateway workflow's
+      // record_hosted_harness_launch_failure sets the run FAILED with that code at stage acquiring_source
+      // (temporal/workflows/hosted_harness_gateway_workflow.py). Not scheduler_unavailable, the Standalone
+      // stand-in's failure (fail_unscheduled_run), nor a fetch's github_repository_not_found.
+      expect(baselineRun).toEqual({
+        state: 'failed', code: 'github_ref_invalid', stage: 'acquiring_source', domain: 'environment',
+      });
 
       // Check 9: the job ended, so import_open_job finds none (is_open: an ENDED phase is not open) and
       // the repeat goes on to _nothing_to_run (agent_fix_issue.py:483-489, 442-454): Run Epoch added the

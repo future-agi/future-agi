@@ -444,10 +444,6 @@ export function landEvidenceBatch(opts: { importId: string }): { drafted: string
   return runEpochSeed<{ drafted: string[] }>('land_batch', opts.importId);
 }
 
-/**
- * Stands in for the runner (the Standalone stack runs no simulation runner): the import's epoch's baseline run fails as one that
- * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. See e2e/lib/evidence_epoch_seed.py.
- */
 /** The import's epoch's baseline run and its dispatch, read in the backend (the probe has no Temporal read). */
 export interface EvidenceBaseline {
   jobId: string;
@@ -463,8 +459,13 @@ export function readEvidenceBaseline(opts: { importId: string }): EvidenceBaseli
   return runEpochSeed<EvidenceBaseline>('baseline', opts.importId);
 }
 
+/**
+ * Stands in for the runner (the Standalone stack runs no simulation runner): the import's epoch's baseline run fails as one that
+ * could not be scheduled, and `advance_issue_job` ends the job, as its workflow does. Fails when the job did not end.
+ * See e2e/lib/evidence_epoch_seed.py.
+ */
 export function endEvidenceBaseline(opts: { importId: string }): {
-  jobId: string; baseline: string; ending: { code: string; message: string } | null;
+  jobId: string; baseline: string; ending: { code: string; message: string };
 } {
   return runEpochSeed('end_baseline', opts.importId);
 }
