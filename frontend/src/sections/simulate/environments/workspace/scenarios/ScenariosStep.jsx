@@ -286,9 +286,7 @@ export default function ScenariosStep({
   const evidenceImportsQuery = useEvidenceImports(evidenceEnvId);
   const draftImports = useMemo(
     () =>
-      Array.isArray(evidenceImportsQuery.data)
-        ? evidenceImportsQuery.data
-        : [],
+      Array.isArray(evidenceImportsQuery.data) ? evidenceImportsQuery.data : [],
     [evidenceImportsQuery.data],
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
@@ -864,7 +862,9 @@ export default function ScenariosStep({
       });
       surfaceValidationOutcome(response, 1);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -877,7 +877,9 @@ export default function ScenariosStep({
       const response = await validateMutation.mutateAsync({});
       surfaceValidationOutcome(response, validatableNotProvedCount);
     } catch {
-      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, { variant: "error" });
+      enqueueSnackbar(LIFECYCLE_COPY.validate.startFailed, {
+        variant: "error",
+      });
     }
   };
 
@@ -1545,22 +1547,22 @@ export default function ScenariosStep({
                     <>
                       {env?.id &&
                         (versioningEnabled || namedSuites.length > 0) && (
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          color="inherit"
-                          onClick={() => setTagsAndSuitesOpen(true)}
-                          startIcon={
-                            <Iconify icon="solar:folder-linear" width={14} />
-                          }
-                          sx={{
-                            ...scenarioToolbarButtonSx,
-                            [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
-                          }}
-                        >
-                          Suites
-                        </Button>
-                      )}
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="inherit"
+                            onClick={() => setTagsAndSuitesOpen(true)}
+                            startIcon={
+                              <Iconify icon="solar:folder-linear" width={14} />
+                            }
+                            sx={{
+                              ...scenarioToolbarButtonSx,
+                              [SCENARIO_TOOLBAR_COMPACT]: { px: 0.75 },
+                            }}
+                          >
+                            Suites
+                          </Button>
+                        )}
                       <CoverageMatrix
                         jobId={env?.id}
                         search={debouncedQuery}
@@ -1595,7 +1597,9 @@ export default function ScenariosStep({
                       {env?.id &&
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
-                            notProvedCount={pageData.proofCounts?.not_proved ?? 0}
+                            notProvedCount={
+                              pageData.proofCounts?.not_proved ?? 0
+                            }
                             validatableCount={validatableNotProvedCount}
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
@@ -1796,7 +1800,9 @@ export default function ScenariosStep({
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
-              showValidateControls={Boolean(!rowsLocked && env?.id && pageData.proofCounts)}
+              showValidateControls={Boolean(
+                !rowsLocked && env?.id && pageData.proofCounts,
+              )}
               reproveCount={reproveCount}
             />
 
@@ -1835,7 +1841,9 @@ export default function ScenariosStep({
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
                 }
-                onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+                onFilterNotProved={
+                  hasStates ? handleFilterNotProved : undefined
+                }
                 mustPassDisabled={amend.isPending}
                 page={page}
                 onPageChange={setPage}
@@ -2040,7 +2048,9 @@ export default function ScenariosStep({
             locked={editLocked}
             savingScenarioKey={savingQualityKey}
             errorMessage={qualityError}
-            onUpdateReview={(payload) => void handleUpdateQualityReview(payload)}
+            onUpdateReview={(payload) =>
+              void handleUpdateQualityReview(payload)
+            }
             onOpenScenario={(scenarioKey) => {
               const target = pageData.rows.find(
                 (row) => row.scenarioKey === scenarioKey,
