@@ -37,7 +37,7 @@ def _get_api_call_type(model: str, template=None, runtime_config=None):
             return APICallTypeChoices.JEV_EVALUATOR.value
         return _ordinary_api_call_type(model)
     except Exception as e:
-        logger.exception(f"Error getting api call type: {e}")
+        logger.exception("api_call_type_lookup_failed", error=str(e))
         return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
 
 
@@ -86,7 +86,7 @@ def _without_unconfigured_jev_label(api_call_type, model, template, runtime_conf
         ):
             return api_call_type
     except Exception as e:
-        logger.exception(f"Error checking the configured model: {e}")
+        logger.exception("configured_model_check_failed", error=str(e))
         return api_call_type
     return _ordinary_api_call_type(model)
 

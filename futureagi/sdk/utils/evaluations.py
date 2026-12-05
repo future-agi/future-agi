@@ -19,7 +19,7 @@ from sdk.utils.helpers import (
     _without_unconfigured_jev_label,
 )
 from tracer.utils.inline_evals import trigger_inline_eval
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.api_calls import APICallStatusChoices
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -146,6 +146,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
+    from tfc.constants.api_calls import APICallTypeChoices
 
     eval_type_id = eval_template.config.get("eval_type_id")
     if not eval_type_id:

@@ -52,7 +52,7 @@ from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.views.develop_optimiser import DevelopOptimizer
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.experiment_runner import ExperimentRunner
-from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
+from sdk.utils.helpers import _get_api_call_type
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.temporal import temporal_activity
 from tfc.utils.distributed_locks import distributed_lock_manager
@@ -283,6 +283,7 @@ def process_single_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
     column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
     # Can only remove the Jev label from what the column gives.
@@ -443,6 +444,7 @@ def process_experiment_evaluation(user_eval_metric):
         from ee.usage.services.metering import check_usage
     except ImportError:
         check_usage = None
+    from sdk.utils.helpers import _without_unconfigured_jev_label
 
     column_model = user_eval_metric.model or ModelChoices.TURING_LARGE.value
     if user_eval_metric.template.template_type == "composite":
