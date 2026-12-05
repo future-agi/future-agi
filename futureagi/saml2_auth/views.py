@@ -1119,8 +1119,8 @@ def _microsoft_graph_get(url, access_token):
 
 
 class _MicrosoftProfile:
-    """Graph /me, read at most once and only when the ID token's addresses
-    match no account or it lacks a field."""
+    """Graph /me, read at most once and only when no proven ID-token address
+    matches an account or the token lacks a field."""
 
     def __init__(self, access_token):
         self._access_token = access_token
@@ -1171,21 +1171,34 @@ def _microsoft_addresses(claims, profile):
             yield value.strip(), "graph"
 
 
-def _microsoft_email(claims, profile):
-    """The address to match or create an account with, where it came from, and
-    the active user it matches.
+def _microsoft_email(claims, profile, domains):
+    """The address to match or create an account with, and the active user it
+    matches.
 
-    The first candidate that matches an active user is used, so a work account
-    whose sign-in name differs from its mail still finds its account. With no
-    match, the first candidate is used for sign-up.
+    Each candidate is proven (_microsoft_domain_proven) before any account is
+    looked up by it, so an unproven address never changes which address is
+    used or whether the sign-in is refused. The first proven candidate that
+    matches an active user is used, so a work account whose sign-in name
+    differs from its mail still finds its account. With no match, the first
+    proven candidate is used for sign-up. With no proven candidate, the
+    address is None and no account has been looked up.
     """
-    first = (None, None, None)
+    first = (None, None)
+    seen = set()
     for email, source in _microsoft_addresses(claims, profile):
+        # The first source of an address carries every proof a later one could.
+        if email.lower() in seen:
+            continue
+        seen.add(email.lower())
+        if not _microsoft_domain_proven(claims, email, source, domains):
+            continue
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user is not None:
-            return email, source, user
+            return email, user
         if first[0] is None:
-            first = (email, source, None)
+            first = (email, None)
+    if not seen:
+        raise Exception("Email not found in Microsoft account.")
     return first
 
 
@@ -1236,7 +1249,21 @@ def _microsoft_verified_domains(access_token):
         raise MicrosoftGraphUnavailable("Directory domains unavailable.") from error
 
 
-def _microsoft_domain_proven(claims, email, source, access_token):
+class _MicrosoftDirectoryDomains:
+    """The directory's verified domains, read at most once per sign-in and
+    only when a candidate needs them."""
+
+    def __init__(self, access_token):
+        self._access_token = access_token
+        self._names = None
+
+    def get(self):
+        if self._names is None:
+            self._names = _microsoft_verified_domains(self._access_token)
+        return self._names
+
+
+def _microsoft_domain_proven(claims, email, source, domains):
     """Whether the signed-in directory has shown it owns the email's domain.
 
     Any directory admin can set a profile address they do not own, so an
@@ -1253,7 +1280,7 @@ def _microsoft_domain_proven(claims, email, source, access_token):
         return isinstance(sign_in, str) and sign_in.strip().lower() == email.lower()
     if source == "email" and email_domain_owner_verified(claims):
         return True
-    return domain in _microsoft_verified_domains(access_token)
+    return domain in domains.get()
 
 
 class MicrosoftCallbackView(APIView):
@@ -1333,20 +1360,11 @@ class MicrosoftCallbackView(APIView):
                 track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
             else:
                 profile = _MicrosoftProfile(access_token)
-                user_email, source, user_model = _microsoft_email(claims, profile)
+                domains = _MicrosoftDirectoryDomains(access_token)
+                # Only proven addresses are matched to accounts.
+                user_email, user_model = _microsoft_email(claims, profile, domains)
                 if not user_email:
-                    raise Exception("Email not found in Microsoft account.")
-
-                # The chosen address must be proven; no other candidate is
-                # tried after a refusal.
-                if not _microsoft_domain_proven(
-                    claims, user_email, source, access_token
-                ):
-                    return _microsoft_refused_redirect(
-                        "unproven_domain_existing_account"
-                        if user_model is not None
-                        else "unproven_domain_new_account"
-                    )
+                    return _microsoft_refused_redirect("unproven_domain")
 
                 if user_model is not None:
                     if not user_model.is_active:

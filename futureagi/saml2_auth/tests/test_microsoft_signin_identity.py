@@ -294,12 +294,12 @@ def _linked_user(tid=DIRECTORY):
 def test_other_directory_cannot_claim_an_existing_account_by_email(
     identity_server, existing_user, caplog, address
 ):
-    # Another directory sets this user's address as its own account's email,
-    # without xms_edov and without owning the domain.
+    # Another directory sets this user's address as its own account's email
+    # and sign-in name, without xms_edov and without owning the domain.
     identity_server["domains"] = [OTHER_DOMAIN]
     identity_server["issue"](
         tid=OTHER_DIRECTORY,
-        claims={"email": address, "preferred_username": f"someone@{OTHER_DOMAIN}"},
+        claims={"email": address, "preferred_username": address},
     )
     caplog.set_level(logging.DEBUG)
     before = AuthToken.objects.count()
@@ -413,7 +413,14 @@ def test_sign_in_name_unlike_mail_finds_the_existing_account(
         assert not MicrosoftIdentityLink.objects.exists()
     assert User.objects.count() == users
     assert not User.objects.filter(email__iexact=SIGN_IN_NAME).exists()
-    assert _paths(identity_server) == GRAPH_READS
+    # The sign-in name is proven first, then Graph /me supplies the mail; the
+    # directory's domains are read once.
+    assert _paths(identity_server) == [
+        ("POST", "/token"),
+        ("GET", "/keys"),
+        ("GET", "/organization"),
+        ("GET", "/me"),
+    ]
 
 
 @pytest.mark.django_db
@@ -435,6 +442,102 @@ def test_graph_mail_is_used_when_the_token_has_no_address(
         assert not MicrosoftIdentityLink.objects.exists()
     assert User.objects.count() == users
     assert _paths(identity_server) == GRAPH_READS
+
+
+MEMBER_EMAIL = f"ms-member@{OTHER_DOMAIN}"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("account", ["present", "absent"])
+def test_unproven_address_account_does_not_change_the_outcome(
+    identity_server, request, monkeypatch, account
+):
+    # Another directory: no email claim, a sign-in name on its own verified
+    # domain, and Graph mail on a domain it has not verified. Whether that mail
+    # has an account must not change the reads or the outcome.
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    existing = (
+        request.getfixturevalue("existing_user") if account == "present" else None
+    )
+    identity_server["domains"] = [OTHER_DOMAIN]
+    identity_server["profile"] = {"displayName": PROFILE, "mail": EMAIL}
+    identity_server["issue"](
+        tid=OTHER_DIRECTORY,
+        claims={"preferred_username": MEMBER_EMAIL},
+        omit=("email",),
+    )
+    users = User.objects.count()
+    _, response = _callback()
+    user = User.objects.get(email=MEMBER_EMAIL)
+    _assert_signed_in(response, user, 0, new_user="true")
+    assert User.objects.count() == users + 1
+    assert _linked_user(OTHER_DIRECTORY) == user
+    assert MicrosoftIdentityLink.objects.count() == 1
+    if existing is not None:
+        assert not AuthToken.objects.filter(user=existing).exists()
+        assert not MicrosoftIdentityLink.objects.filter(user=existing).exists()
+    assert _paths(identity_server) == [
+        ("POST", "/token"),
+        ("GET", "/keys"),
+        ("GET", "/organization"),
+        ("GET", "/me"),
+    ]
+
+
+@pytest.mark.django_db
+def test_unproven_graph_mail_account_does_not_block_proven_sign_up(
+    identity_server, existing_user, monkeypatch
+):
+    # The token's email is proven by xms_edov and has no account. Graph mail
+    # names an existing account on a domain this directory has not verified.
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    identity_server["domains"] = []
+    identity_server["profile"] = {"displayName": PROFILE, "mail": EMAIL}
+    identity_server["issue"](
+        tid=OTHER_DIRECTORY,
+        claims={
+            "email": MEMBER_EMAIL,
+            "preferred_username": MEMBER_EMAIL,
+            "xms_edov": True,
+        },
+    )
+    _, response = _callback()
+    user = User.objects.get(email=MEMBER_EMAIL)
+    _assert_signed_in(response, user, 0, new_user="true")
+    assert _linked_user(OTHER_DIRECTORY) == user
+    assert MicrosoftIdentityLink.objects.count() == 1
+    assert not AuthToken.objects.filter(user=existing_user).exists()
+    assert _paths(identity_server) == GRAPH_READS
+
+
+@pytest.mark.django_db
+def test_proven_candidate_account_is_linked_not_the_unproven_one(
+    identity_server, existing_user
+):
+    # The email claim names one account on a domain this directory has not
+    # verified; the sign-in name names another on its verified domain.
+    member = User.objects.create_user(
+        email=MEMBER_EMAIL,
+        name="Synthetic Member",
+        password="synthetic-password",
+        organization=existing_user.organization,
+    )
+    identity_server["domains"] = [OTHER_DOMAIN]
+    identity_server["issue"](
+        tid=OTHER_DIRECTORY,
+        claims={"email": EMAIL, "preferred_username": MEMBER_EMAIL},
+    )
+    before = AuthToken.objects.filter(user=member).count()
+    _, response = _callback()
+    _assert_signed_in(response, member, before)
+    assert _linked_user(OTHER_DIRECTORY) == member
+    assert MicrosoftIdentityLink.objects.count() == 1
+    assert not AuthToken.objects.filter(user=existing_user).exists()
+    assert _paths(identity_server) == [
+        ("POST", "/token"),
+        ("GET", "/keys"),
+        ("GET", "/organization"),
+    ]
 
 
 @pytest.mark.django_db
@@ -551,20 +654,28 @@ def test_personal_account_sign_in_address_links_and_signs_in(
 
 
 @pytest.mark.django_db
-def test_personal_account_other_address_is_refused(identity_server, existing_user):
-    identity_server["issue"](
-        tid=PERSONAL, claims={"preferred_username": "someone@outlook.example.test"}
-    )
-    before = AuthToken.objects.count()
-    client, response = _callback()
-    _assert_refused(client, response, before, REFUSED)
-    assert not MicrosoftIdentityLink.objects.exists()
+def test_personal_account_other_address_does_not_claim_existing_account(
+    identity_server, existing_user, monkeypatch
+):
+    # The email claim names an existing account but is not the sign-in
+    # address, so it is unproven and never matched; the sign-in address is.
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+    sign_in = "someone@outlook.example.test"
+    identity_server["issue"](tid=PERSONAL, claims={"preferred_username": sign_in})
+    _, response = _callback()
+    user = User.objects.get(email=sign_in)
+    _assert_signed_in(response, user, 0, new_user="true")
+    assert _linked_user(PERSONAL) == user
+    assert not AuthToken.objects.filter(user=existing_user).exists()
+    assert not MicrosoftIdentityLink.objects.filter(user=existing_user).exists()
 
 
 @pytest.mark.django_db
 def test_new_account_with_unproven_domain_is_refused(identity_server):
     address = f"ms-new@{OTHER_DOMAIN}"
     identity_server["domains"] = [DOMAIN]
+    # Every candidate, Graph mail included, is on the unverified domain.
+    identity_server["profile"] = {"displayName": PROFILE, "mail": address}
     identity_server["issue"](
         tid=OTHER_DIRECTORY,
         claims={"email": address, "preferred_username": address},
@@ -775,6 +886,29 @@ def test_signing_keys_are_cached_between_sign_ins(identity_server, existing_user
     _, response = _callback()
     _assert_signed_in(response, existing_user, before)
     assert _paths(identity_server) == [("POST", "/token")]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_state", ["warm", "cold"])
+def test_unknown_signing_key_is_refused_after_one_key_fetch(
+    identity_server, existing_user, cache_state
+):
+    # Pins one /keys fetch for a kid that stays unknown: a warm cache refetches
+    # once, and a cold cache fetches once and does not fetch again.
+    if cache_state == "warm":
+        microsoft_oauth.verify_microsoft_id_token(
+            identity_server["id_token"], CLIENT_ID
+        )
+    else:
+        cache.clear()
+    identity_server["issue"](kid="unknown")
+    identity_server["requests"].clear()
+    before, users = AuthToken.objects.count(), User.objects.count()
+    client, response = _callback()
+    _assert_refused(client, response, before, GENERIC)
+    assert User.objects.count() == users
+    assert not MicrosoftIdentityLink.objects.exists()
+    assert _paths(identity_server) == [("POST", "/token"), ("GET", "/keys")]
 
 
 @pytest.mark.django_db
