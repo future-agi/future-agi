@@ -473,6 +473,18 @@ def test_each_private_key_header_pairs_with_the_first_end_after_it():
     assert spans == [(0, len(block)), (second, second + len(block))]
 
 
+def test_private_key_headers_that_share_dashes_are_still_paired():
+    # Each header starts in the closing dashes of the one before it.
+    first = "-----BEGIN A PRIVATE KEY-----x-----END A PRIVATE KEY"
+    hidden = "-----BEGIN B PRIVATE KEY-----BEGIN C PRIVATE KEY-----\nkey\n"
+    text = first + hidden + "-----END C PRIVATE KEY-----"
+    spans = [(start, end) for start, end, _ in checks._secret_matches(text)]
+    third = text.index("-----BEGIN C")
+    assert spans == [(0, len(first) + 5), (third, len(text))]
+    head = "-----BEGIN X PRIVATE KEY-----END A PRIVATE KEY"
+    assert secret_kinds(head + "-----END B PRIVATE KEY-----") == ["private key"]
+
+
 def secret_kinds(text):
     return [kind for *_, kind in checks._secret_matches(text)]
 

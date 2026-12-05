@@ -71,8 +71,10 @@ _SECRET_PATTERNS = (
 )
 # Private key blocks are found by _private_key_matches. A lazy BEGIN...END pattern
 # scanned to the end of the text for every BEGIN header without an END (quadratic).
-_PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")
-_PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----")
+# The lookaheads list every header, including one that starts in the dashes of the
+# header before it, which a plain finditer would skip.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
 _GENERIC_SECRET = re.compile(
     r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?"
     r"(?P<value>[A-Za-z0-9/+_\-]{16,})",
@@ -90,18 +92,18 @@ def estimate_tokens(text: str) -> int:
 
 def _private_key_matches(text: str) -> list[tuple[int, int, str]]:
     """Each BEGIN header with the first END header after it, in one pass over each."""
-    ends = [(match.start(), match.end()) for match in _PRIVATE_KEY_END.finditer(text)]
+    ends = [(match.start(1), match.end(1)) for match in _PRIVATE_KEY_END.finditer(text)]
     end_starts = [start for start, _ in ends]
     matches: list[tuple[int, int, str]] = []
     covered = 0
     for begin in _PRIVATE_KEY_BEGIN.finditer(text):
-        if begin.start() < covered:
+        if begin.start(1) < covered:
             continue
-        index = bisect_left(end_starts, begin.end())
+        index = bisect_left(end_starts, begin.end(1))
         if index == len(ends):
             break
         covered = ends[index][1]
-        matches.append((begin.start(), covered, "private key"))
+        matches.append((begin.start(1), covered, "private key"))
     return matches
 
 
