@@ -38,6 +38,10 @@ logger = logging.getLogger(__name__)
 # spent attempt or a clustering seed for a row it does not own.
 RECLAIMED = "reclaimed"
 
+# Prefix of the skip reason recorded when billing refuses an entry's evaluator
+# call; billing's error code and its own message follow it.
+USAGE_LIMIT_SKIP = "usage_limit"
+
 
 def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     """Run the eval for one entry and record its terminal status; returns it.
@@ -48,7 +52,8 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     has left RUNNING, and after it when the terminal write is fenced out by a
     claim taken in the meantime. Eval/data failures converge to a terminal
     state; infrastructure read failures propagate to the activity's bounded
-    retry policy.
+    retry policy. An entry whose evaluator call billing refuses is recorded
+    ``"skipped"`` with the refusal as its reason, and nothing is evaluated.
 
     ``feedback_id`` is set when a user's feedback asked for the recompute
     (Recalculate on a task result): the eval is then billed and logged as a
@@ -106,6 +111,22 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         EvalTask.objects.select_related("project").get(id=fresh.eval_task_id).project
     )
     config_hash = resolved_config_hash(config)
+
+    # Billing's pre-check, before anything is billed. It reads Redis and the
+    # database, so like the reads above a billing outage propagates to the
+    # activity's retry rather than letting the entry run unchecked. A refusal
+    # is a skip, not a failure: nothing was evaluated and nothing was billed.
+    refusal = _usage_refusal(config, task_project)
+    if refusal is not None:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=refusal,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
     # Nothing here bounds how long the evaluation itself may take. The only
     # bound on one entry is the run-entry activity's start-to-close ceiling,
@@ -165,6 +186,39 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         fresh.custom_eval_config = config
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:
+    """Billing's refusal of this entry's evaluator call, as the skip reason to
+    record, or None when the call may go ahead.
+
+    The same pre-check the dataset, playground and SDK evaluator paths make
+    before they log a billed call: an unpaid subscription, the free tier's
+    hard cap and a paused budget each refuse. It checks the event the eval
+    core hands the cost log. A composite is not checked here: each of its
+    children is checked as it runs, through the shared evaluator, so checking
+    the composite as well would check the same calls twice. Without the
+    billing module nothing is checked. A billing error raises.
+    """
+    if config.eval_template.template_type == "composite":
+        return None
+    try:
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        return None
+    from tracer.utils.eval import _get_api_call_type
+
+    api_call_type = _get_api_call_type(
+        config.model,
+        template=config.eval_template,
+        runtime_config=config.config,
+    )
+    check = check_usage(str(task_project.organization_id), api_call_type)
+    if check.allowed:
+        return None
+    code = getattr(check, "error_code", None) or "USAGE_LIMIT"
+    reason = getattr(check, "reason", None) or "Usage limit exceeded"
+    return f"{USAGE_LIMIT_SKIP}: {code}: {reason}"
 
 
 def _reseed_eval_clustering(entry: EvalLogger, project_id) -> None:
