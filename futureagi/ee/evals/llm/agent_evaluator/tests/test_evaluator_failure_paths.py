@@ -281,14 +281,14 @@ def test_build_result_invalid_content_is_grading_error(evaluator, log_capture, c
 # ──────────────────────────────────────────────────────────────────────────
 
 
-def test_rebuild_user_anchor_orders_gt_then_text_then_media():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_orders_gt_then_text_then_media():
+    from ee.falcon_ai.user_content import join_user_content
 
     gt = [{"type": "text", "text": "Reference example 1"}]
     media = [
         {"type": "image_url", "image_url": {"url": "https://example.com/x.png"}},
     ]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, media)
+    out = join_user_content("CASE", gt, media)
     assert out == [
         {"type": "text", "text": "Reference example 1"},
         {"type": "text", "text": "CASE"},
@@ -296,28 +296,28 @@ def test_rebuild_user_anchor_orders_gt_then_text_then_media():
     ]
 
 
-def test_rebuild_user_anchor_text_only_gt_stays_string_so_truncation_applies():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_text_only_gt_stays_string_so_truncation_applies():
+    from ee.falcon_ai.user_content import join_user_content
 
     gt = [
         {"type": "text", "text": "Reference example 1"},
         {"type": "text", "text": "Reference example 2"},
     ]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, None)
+    out = join_user_content("CASE", gt, None)
     assert isinstance(out, str)
     assert out == "Reference example 1\n\nReference example 2\n\nCASE"
 
 
-def test_rebuild_user_anchor_text_only_gt_gets_capped_by_eval_client_l1():
+def test_join_user_content_text_only_gt_gets_capped_by_eval_client_l1():
     from ee.evals.llm.agent_evaluator.context.client import (
         PER_MESSAGE_CHARS_CAP,
         EvalLLMClient,
     )
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from ee.falcon_ai.user_content import join_user_content
 
     huge_text = "X" * (PER_MESSAGE_CHARS_CAP * 3)
     gt = [{"type": "text", "text": huge_text}]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, None)
+    out = join_user_content("CASE", gt, None)
     assert isinstance(out, str)
     assert len(out) > PER_MESSAGE_CHARS_CAP
     capped = EvalLLMClient._cap_single_message({"role": "user", "content": out})
@@ -326,10 +326,10 @@ def test_rebuild_user_anchor_text_only_gt_gets_capped_by_eval_client_l1():
     assert "truncated" in capped["content"]
 
 
-def test_rebuild_user_anchor_no_gt_no_media_keeps_string():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_no_gt_no_media_keeps_string():
+    from ee.falcon_ai.user_content import join_user_content
 
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", None, None)
+    out = join_user_content("CASE", None, None)
     assert out == "CASE"
 
 

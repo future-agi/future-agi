@@ -348,6 +348,7 @@ describe("CallDrawer: Open in Traces from a Participants step", () => {
     );
     expect(kept).toEqual({
       traces: false,
+      logs: false,
       workers: true,
       world_changes: false,
     });
