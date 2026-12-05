@@ -73,6 +73,8 @@ test("only a condition ANDed with merge_group counts as merge-group-only", () =>
   assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.MERGE_GROUP_SCOPE == 'on'"), true);
   assert.equal(mergeGroupOnly("${{ github.event_name == 'merge_group' }}"), true);
   assert.equal(mergeGroupOnly("vars.X == 'on' && github.event_name == 'merge_group'"), true);
+  // An OR inside parentheses is one AND term: still merge groups only.
+  assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && (vars.A == 'on' || vars.B == 'on')"), true);
   // Reachable from a pull request: an OR at the top, or no merge_group term.
   assert.equal(mergeGroupOnly("github.event_name == 'merge_group' || github.event_name == 'pull_request'"), false);
   assert.equal(mergeGroupOnly("github.event_name == 'merge_group' && vars.X == 'on' || always()"), false);
