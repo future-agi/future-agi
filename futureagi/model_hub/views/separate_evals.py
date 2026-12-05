@@ -4,10 +4,8 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -138,6 +136,9 @@ from model_hub.services.eval_log_source_navigation import (
     readable_source_project_ids,
     readable_source_projects,
     resolve_eval_log_source_navigation,
+)
+from model_hub.services.eval_template_as_of import (
+    apply_version_to_template as _apply_version_snapshot_to_template,
 )
 from model_hub.utils.api_log_config import parse_api_log_config
 from model_hub.utils.eval_input_validation import EvalConfigError
@@ -4012,72 +4013,6 @@ class EvalTemplateVersionCreateView(APIView):
             )
 
 
-@dataclass(frozen=True)
-class _SnapshotField:
-    """Snapshot column to restore from version → template. Future fields
-    add one entry to ``_VERSION_SNAPSHOT_FIELDS`` below; no apply/capture
-    rewrite needed."""
-
-    name: str
-    transform: Callable[[Any], Any] | None = None
-
-
-# Each entry is nullable on EvalTemplateVersion; NULL → skip on restore
-# so pre-fix rows preserve the live template's current value. eval_tags
-# is list()-copied so later template mutations don't propagate into the
-# version snapshot.
-_VERSION_SNAPSHOT_FIELDS: tuple = (
-    _SnapshotField("output_type_normalized"),
-    _SnapshotField("pass_threshold"),
-    _SnapshotField("choice_scores"),
-    _SnapshotField("error_localizer_enabled"),
-    _SnapshotField("eval_tags", transform=list),
-)
-
-
-def _apply_version_snapshot_to_template(template, version):
-    """Copy a version's snapshot fields onto the live EvalTemplate.
-
-    Shared by SetDefaultVersionView (activating a version) and
-    RestoreVersionView (after creating a mirror version). ``config`` and
-    ``criteria`` are always overwritten; ``model`` is restored only when
-    non-empty; each ``_VERSION_SNAPSHOT_FIELDS`` entry is restored only
-    when non-NULL on the version row. Returns the list of changed field
-    names for ``template.save(update_fields=...)``.
-    """
-    fields_to_update = ["config", "criteria", "updated_at"]
-    template.config = version.config_snapshot or {}
-    template.criteria = version.criteria or ""
-
-    if version.model:
-        template.model = version.model
-        fields_to_update.append("model")
-
-    # Realign eval_type column with restored config so detail view (column)
-    # and runtime (config) don't disagree across cross-type restores.
-    _EVAL_TYPE_ID_TO_COL = {
-        "AgentEvaluator": "agent",
-        "CustomPromptEvaluator": "llm",
-        "CustomCodeEval": "code",
-    }
-    restored_eval_type_id = (template.config or {}).get("eval_type_id")
-    restored_eval_type = _EVAL_TYPE_ID_TO_COL.get(restored_eval_type_id)
-    if restored_eval_type and template.eval_type != restored_eval_type:
-        template.eval_type = restored_eval_type
-        fields_to_update.append("eval_type")
-
-    for snap in _VERSION_SNAPSHOT_FIELDS:
-        value = getattr(version, snap.name)
-        if value is None:
-            continue
-        if snap.transform is not None:
-            value = snap.transform(value)
-        setattr(template, snap.name, value)
-        fields_to_update.append(snap.name)
-
-    return fields_to_update
-
-
 class SetDefaultVersionView(APIView):
     """
     PUT /model-hub/eval-templates/<id>/versions/<version_id>/set-default/
@@ -4215,6 +4150,8 @@ class RestoreVersionView(APIView):
                         if source_version.eval_tags is not None
                         else None
                     ),
+                    choices=copy.deepcopy(source_version.choices),
+                    multi_choice=source_version.multi_choice,
                 )
 
                 EvalTemplateVersion.objects.filter(
