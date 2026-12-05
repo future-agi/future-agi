@@ -3061,6 +3061,7 @@ class HostedHarnessProvider:
             fail_unscheduled_run,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
+        from simulate.services.live_view_flag import live_view_enabled
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
         environment = self._job(request, pk)
@@ -3209,46 +3210,71 @@ class HostedHarnessProvider:
                     environment.id,
                     child.id,
                 )
-                outcome = classify_dispatch_error(exc)
-                if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
-                    if created:
-                        if delete_unstarted_run(child):
-                            return Response(
-                                {
-                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                    "detail": RUN_NOT_CREATED_DETAIL,
-                                },
-                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            )
-                    else:
-                        if fail_unscheduled_run(child):
-                            return Response(
-                                {
-                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                    "detail": RUN_NOT_CREATED_DETAIL,
-                                },
-                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            )
-                        child.refresh_from_db()
-                        if (
-                            child.state == HostedHarnessJob.State.FAILED
-                            and (child.failure or {}).get("code")
-                            == "scheduler_unavailable"
-                        ):
-                            return Response(
-                                {
-                                    "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                    "detail": RUN_NOT_CREATED_DETAIL,
-                                },
-                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            )
-                return Response(
-                    {
-                        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
-                        "idempotency_key": idempotency_key,
-                    },
-                    status=status.HTTP_202_ACCEPTED,
-                )
+                if not live_view_enabled(org=environment.organization):
+                    if fail_unscheduled_run(child):
+                        return Response(
+                            {"detail": "Hosted harness scheduler is unavailable"},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        )
+                    child.refresh_from_db()
+                    if (
+                        child.state == HostedHarnessJob.State.FAILED
+                        and (child.failure or {}).get("code") == "scheduler_unavailable"
+                    ):
+                        return Response(
+                            {"detail": "Hosted harness scheduler is unavailable"},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        )
+                else:
+                    outcome = classify_dispatch_error(exc)
+                    if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
+                        if created:
+                            if delete_unstarted_run(child):
+                                return Response(
+                                    {
+                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                        "detail": RUN_NOT_CREATED_DETAIL,
+                                    },
+                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                )
+                        else:
+                            if fail_unscheduled_run(child):
+                                return Response(
+                                    {
+                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                        "detail": RUN_NOT_CREATED_DETAIL,
+                                    },
+                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                )
+                            child.refresh_from_db()
+                            if (
+                                child.state == HostedHarnessJob.State.FAILED
+                                and (child.failure or {}).get("code")
+                                == "scheduler_unavailable"
+                            ):
+                                return Response(
+                                    {
+                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                        "detail": RUN_NOT_CREATED_DETAIL,
+                                    },
+                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                )
+                    return Response(
+                        {
+                            "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+                            "idempotency_key": idempotency_key,
+                            "environment_id": str(environment.id),
+                            "run_test_id": (
+                                str(child.run_test_id) if child.run_test_id else None
+                            ),
+                            "test_execution_id": (
+                                str(child.test_execution_id)
+                                if child.test_execution_id
+                                else None
+                            ),
+                        },
+                        status=status.HTTP_202_ACCEPTED,
+                    )
 
         manifest = list(
             (child.payload.get("metadata") or {}).get("execution_manifest") or []

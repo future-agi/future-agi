@@ -85,6 +85,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_usage",
     "simulate.tasks.hosted_harness_cancel",
     "simulate.tasks.hosted_harness_submit",
+    "simulate.tasks.live_view_retention",
     "simulate.tasks.agent_scans",
     # The ask's job and its later settle
     "simulate.services.ask_engine",

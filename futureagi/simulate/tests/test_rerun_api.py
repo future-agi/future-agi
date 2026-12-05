@@ -1664,16 +1664,12 @@ class TestTestExecutionRuntimeContracts:
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.EVALUATING
 
+    @patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow")
     @patch("simulate.views.run_test.TestExecutor")
     def test_cancel_stops_a_running_hosted_harness_run(
-        self, mock_test_executor, auth_client, test_execution
+        self, mock_test_executor, mock_cancel_gateway, auth_client, test_execution
     ):
-        mock_test_executor.return_value.cancel_test.return_value = {
-            "success": True,
-            "message": "Cancellation initiated",
-            "test_execution_id": str(test_execution.id),
-        }
-        self._hosted_job_for(test_execution, HostedHarnessJob.State.RUNNING)
+        job = self._hosted_job_for(test_execution, HostedHarnessJob.State.RUNNING)
         test_execution.status = TestExecution.ExecutionStatus.RUNNING
         test_execution.save(update_fields=["status"])
 
@@ -1684,9 +1680,12 @@ class TestTestExecutionRuntimeContracts:
         )
 
         assert response.status_code == status.HTTP_200_OK
-        mock_test_executor.return_value.cancel_test.assert_called_once()
+        mock_cancel_gateway.assert_called_once_with(str(job.id))
+        mock_test_executor.assert_not_called()
         test_execution.refresh_from_db()
+        job.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.CANCELLING
+        assert job.state == HostedHarnessJob.State.CLEANING_UP
 
     @patch("simulate.views.run_test.TestExecutor")
     def test_cancel_stops_grading_on_a_run_with_no_hosted_job(

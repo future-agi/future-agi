@@ -62,8 +62,11 @@ class JWTAuthMiddleware:
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
         reply = send
-        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
-            # Browsers require a selected protocol even to receive a 4003 close.
+        uses_subprotocol_auth = path in AUTH_PATHS or path.startswith(
+            LIVE_RUN_WS_PATH_PREFIX
+        )
+        if uses_subprotocol_auth and AUTH_PROTOCOL in protocols:
+            # Browsers require a selected protocol even to receive a 4003/4401 close.
             async def select_protocol(message):
                 if message["type"] == "websocket.accept":
                     message = {**message, "subprotocol": AUTH_PROTOCOL}

@@ -845,6 +845,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` publishes multi-event Simulation Live View commits as a single internal `live_run.event_batch` Channels group message (unpacked to identical per-event WebSocket wire frames). `false` publishes individual `live_run.event` messages so older ASGI workers without `live_run_event_batch` stay compatible during rolling deploys and rollbacks. Turn it on only after every ASGI pod carries `LiveRunConsumer.live_run_event_batch`."
 
     [[part.section.row]]
+    keys = ["LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES"]
+    default = "`.vapi.ai`"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated host suffixes accepted for Vapi `call_monitor` `listen_url` WebSocket endpoints. Production allows only `wss://` URLs whose hostname matches a configured suffix."
+
+    [[part.section.row]]
+    keys = ["LIVE_VIEW_EVENT_RETENTION_DAYS"]
+    default = "`14`"
+    setups = ["S", "D", "H"]
+    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning."
+
+    [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]

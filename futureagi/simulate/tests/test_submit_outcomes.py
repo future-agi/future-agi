@@ -315,7 +315,10 @@ def test_t12_cleanup_guard_never_deletes_run_with_attempt_and_returns_unconfirme
         raise ConnectionRefusedError("late refusal after attempt registered")
 
     with (
-        override_settings(HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL),
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+        ),
         patch(
             "simulate.temporal.client.start_hosted_harness_gateway_workflow",
             side_effect=_start_then_refuse,
@@ -330,11 +333,14 @@ def test_t12_cleanup_guard_never_deletes_run_with_attempt_and_returns_unconfirme
         )
 
     assert response.status_code == 202, response.content
+    run = environment.simulation_runs.get()
     assert response.json() == {
         "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
         "idempotency_key": idempotency_key,
+        "environment_id": str(environment.id),
+        "run_test_id": str(run.run_test_id),
+        "test_execution_id": str(run.test_execution_id),
     }
-    assert environment.simulation_runs.count() == 1
 
 
 @pytest.mark.parametrize(
@@ -372,17 +378,19 @@ def test_t13_dispatch_timeout_keeps_rows_returns_202_unconfirmed_and_recovers(
         )
 
     assert unconfirmed.status_code == 202, unconfirmed.content
+    # Rows remain committed intact.
+    run = environment.simulation_runs.get()
     unconfirmed_body = unconfirmed.json()
     assert unconfirmed_body == {
         "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
         "idempotency_key": idempotency_key,
+        "environment_id": str(environment.id),
+        "run_test_id": str(run.run_test_id),
+        "test_execution_id": str(run.test_execution_id),
     }
     assert RunSubmitUnconfirmedSerializer(data=unconfirmed_body).is_valid()
     assert HarnessRunSubmitResponseSerializer(data=unconfirmed_body).is_valid()
     assert start_workflow.call_count == 1
-
-    # Rows remain committed intact.
-    run = environment.simulation_runs.get()
     assert run.state == HostedHarnessJob.State.QUEUED
     assert run.test_execution.calls.count() == 2
     assert run.scenario_executions.count() == 2
@@ -876,3 +884,83 @@ def test_queued_orphan_sweeper_is_registered_in_temporal_schedules_and_worker():
         result = sweep_orphaned_queued_harness_runs._original_func()
     assert result["dispatched"] == 0
     sweep_mock.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "dispatch_error",
+    [
+        RuntimeError("unexpected workflow dispatch error"),
+        TimeoutError("temporal rpc timed out"),
+        ConnectionRefusedError("connection refused"),
+    ],
+    ids=["unrecognized-runtime-error", "timeout-error", "connection-refused"],
+)
+def test_flag_off_dispatch_error_preserves_legacy_503_response(
+    user, workspace, dispatch_error
+):
+    environment = _ready_environment(user.organization, workspace)
+    client = _authenticated_client(user)
+    idempotency_key = f"flag-off-dispatch-{uuid4().hex}"
+
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=False,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+            side_effect=dispatch_error,
+        ),
+    ):
+        response = client.post(
+            f"/simulate/api/harness-environments/{environment.id}/run/",
+            {"scenario_ids": ["scenario-a"], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idempotency_key,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 503, response.content
+    assert response.json() == {"detail": "Hosted harness scheduler is unavailable"}
+    run = environment.simulation_runs.get()
+    assert run.state == HostedHarnessJob.State.FAILED
+    assert (run.failure or {}).get("code") == "scheduler_unavailable"
+
+
+def test_flag_on_unrecognized_dispatch_error_includes_committed_run_ids(
+    user, workspace
+):
+    environment = _ready_environment(user.organization, workspace)
+    client = _authenticated_client(user)
+    idempotency_key = f"flag-on-unrecognized-{uuid4().hex}"
+
+    with (
+        override_settings(
+            HARNESS_PUBLIC_BASE_URL=_CALLBACK_URL,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("unexpected workflow dispatch error"),
+        ),
+    ):
+        response = client.post(
+            f"/simulate/api/harness-environments/{environment.id}/run/",
+            {"scenario_ids": ["scenario-a"], "trials": 1},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idempotency_key,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    run = environment.simulation_runs.get()
+    body = response.json()
+    assert body == {
+        "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
+        "idempotency_key": idempotency_key,
+        "environment_id": str(environment.id),
+        "run_test_id": str(run.run_test_id),
+        "test_execution_id": str(run.test_execution_id),
+    }
+    assert RunSubmitUnconfirmedSerializer(data=body).is_valid()

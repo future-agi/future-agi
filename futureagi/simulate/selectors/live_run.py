@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Case, JSONField, Max, Q, Value, When
+from django.db.models import Case, F, JSONField, Max, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -27,6 +28,7 @@ from simulate.constants.live_ended_reasons import (
     resolve_live_ended_reason,
 )
 from simulate.constants.live_view import (
+    MAX_LIVE_VIEW_TRIALS,
     TERMINAL_LIVE_RUN_STATUSES,
     CallMonitorProvider,
     LiveAgentConnector,
@@ -362,6 +364,13 @@ def live_run_snapshot_cache_key(
     )
 
 
+def live_run_liveness_cache_key(test_execution_id: uuid.UUID | str) -> str:
+    return (
+        f"simulate:live-run:liveness:{LIVE_RUN_SNAPSHOT_CACHE_VERSION}"
+        f":{test_execution_id}"
+    )
+
+
 def _read_snapshot_epoch(test_execution_id: str) -> str:
     epoch_key = live_run_snapshot_epoch_cache_key(test_execution_id)
     try:
@@ -406,6 +415,229 @@ def invalidate_live_run_snapshot(
         lambda: _bump_snapshot_epoch(execution_id_text),
         robust=True,
     )
+
+
+_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LIVENESS_LOCAL_LOCK = threading.Lock()
+_LIVENESS_UPDATE_LUA = """
+local key = KEYS[1]
+local incoming_ts_us = tonumber(ARGV[1]) or -1
+local incoming_iso = ARGV[2] or ""
+local incoming_cursor = tonumber(ARGV[3]) or -1
+local ttl = tonumber(ARGV[4]) or 300
+
+local cur_ts_us = tonumber(redis.call("HGET", key, "ts_us")) or -1
+local cur_cursor = tonumber(redis.call("HGET", key, "cursor")) or -1
+
+local changed = false
+if incoming_ts_us >= 0 and incoming_ts_us > cur_ts_us and incoming_iso ~= "" then
+    redis.call("HSET", key, "ts_us", ARGV[1], "last_event_at", incoming_iso)
+    changed = true
+end
+if incoming_cursor > 0 and incoming_cursor > cur_cursor then
+    redis.call("HSET", key, "cursor", ARGV[3])
+    changed = true
+end
+if changed or redis.call("EXISTS", key) == 1 then
+    redis.call("EXPIRE", key, ttl)
+end
+return {
+    redis.call("HGET", key, "last_event_at") or "",
+    redis.call("HGET", key, "cursor") or "",
+}
+"""
+
+
+def _timestamp_to_epoch_us(value: datetime | None) -> int | None:
+    if value is None:
+        return None
+    aware = (
+        value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    )
+    return (aware - _UTC_EPOCH) // timedelta(microseconds=1)
+
+
+def _decode_redis_str(raw: object) -> str | None:
+    if isinstance(raw, bytes):
+        decoded = raw.decode("utf-8", errors="ignore")
+        return decoded or None
+    if isinstance(raw, str):
+        return raw or None
+    return None
+
+
+def _get_liveness_redis_client(*, write: bool = True) -> Any | None:
+    client_wrapper = getattr(cache, "client", None)
+    get_client = getattr(client_wrapper, "get_client", None)
+    if not callable(get_client):
+        return None
+    return get_client(write=write)
+
+
+def _redis_liveness_raw_key(liveness_key: str) -> str:
+    make_key = getattr(cache, "make_key", None)
+    if callable(make_key):
+        return str(make_key(liveness_key))
+    return liveness_key
+
+
+def _read_liveness_cache(test_execution_id: str) -> dict[str, Any] | None:
+    liveness_key = live_run_liveness_cache_key(test_execution_id)
+    try:
+        redis_client = _get_liveness_redis_client(write=False)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(liveness_key)
+            raw_iso, raw_cursor = redis_client.hmget(raw_key, "last_event_at", "cursor")
+            last_event_at = _decode_redis_str(raw_iso)
+            cursor_text = _decode_redis_str(raw_cursor)
+            parsed_cursor = (
+                int(cursor_text)
+                if cursor_text is not None and cursor_text.isdigit()
+                else None
+            )
+            if last_event_at is None and parsed_cursor is None:
+                return None
+            return {"last_event_at": last_event_at, "cursor": parsed_cursor}
+        raw = cache.get(liveness_key)
+    except Exception:
+        logger.warning(
+            "live_run_liveness_cache_read_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": liveness_key},
+            exc_info=True,
+        )
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _write_liveness_cache(
+    test_execution_id: str,
+    *,
+    last_event_at: str | None,
+    cursor: int | None,
+) -> None:
+    liveness_key = live_run_liveness_cache_key(test_execution_id)
+    incoming_dt = _parse_timestamp(last_event_at)
+    incoming_ts_us = _timestamp_to_epoch_us(incoming_dt)
+    incoming_cursor = (
+        cursor
+        if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor > 0
+        else -1
+    )
+
+    try:
+        redis_client = _get_liveness_redis_client(write=True)
+        if redis_client is not None:
+            raw_key = _redis_liveness_raw_key(liveness_key)
+            redis_client.eval(
+                _LIVENESS_UPDATE_LUA,
+                1,
+                raw_key,
+                str(incoming_ts_us if incoming_ts_us is not None else -1),
+                last_event_at if incoming_ts_us is not None and last_event_at else "",
+                str(incoming_cursor),
+                str(LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS),
+            )
+            return
+
+        with _LIVENESS_LOCAL_LOCK:
+            raw_existing = cache.get(liveness_key)
+            existing = raw_existing if isinstance(raw_existing, dict) else {}
+            merged_last_event_at = existing.get("last_event_at")
+            if (
+                incoming_dt is not None
+                and isinstance(last_event_at, str)
+                and last_event_at
+            ):
+                existing_dt = _parse_timestamp(merged_last_event_at)
+                if existing_dt is None or incoming_dt > existing_dt:
+                    merged_last_event_at = last_event_at
+
+            existing_cursor = existing.get("cursor")
+            merged_cursor = (
+                existing_cursor
+                if isinstance(existing_cursor, int)
+                and not isinstance(existing_cursor, bool)
+                else None
+            )
+            if incoming_cursor > 0 and (
+                merged_cursor is None or incoming_cursor > merged_cursor
+            ):
+                merged_cursor = incoming_cursor
+
+            cache.set(
+                liveness_key,
+                {"last_event_at": merged_last_event_at, "cursor": merged_cursor},
+                timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS,
+            )
+    except Exception:
+        logger.warning(
+            "live_run_liveness_cache_write_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": liveness_key},
+            exc_info=True,
+        )
+
+
+def update_live_run_liveness(
+    test_execution_id: uuid.UUID | str | None,
+    *,
+    last_event_at: datetime | None,
+    cursor: int | None = None,
+) -> None:
+    """Refresh lightweight liveness metadata without invalidating the full snapshot cache."""
+    if test_execution_id is None:
+        return
+    if last_event_at is None and (cursor is None or cursor <= 0):
+        return
+    execution_id_text = str(test_execution_id)
+    last_event_at_iso = (
+        _format_timestamp(last_event_at) if last_event_at is not None else None
+    )
+    transaction.on_commit(
+        lambda: _write_liveness_cache(
+            execution_id_text,
+            last_event_at=last_event_at_iso,
+            cursor=cursor,
+        ),
+        robust=True,
+    )
+
+
+def _overlay_cached_liveness(
+    cached: LiveRunSnapshot,
+    test_execution_id: str,
+    *,
+    server_now: datetime,
+) -> LiveRunSnapshot:
+    cursor = cached["cursor"]
+    run_summary: LiveRunSummary = dict(cached["run"])  # type: ignore[assignment]
+    if run_summary.get("status") not in TERMINAL_LIVE_RUN_STATUSES:
+        liveness = _read_liveness_cache(test_execution_id)
+        if liveness is not None:
+            fresh_last_event_at = liveness.get("last_event_at")
+            if isinstance(fresh_last_event_at, str) and fresh_last_event_at:
+                incoming_dt = _parse_timestamp(fresh_last_event_at)
+                cached_dt = _parse_timestamp(run_summary.get("last_event_at"))
+                if incoming_dt is not None and (
+                    cached_dt is None or incoming_dt > cached_dt
+                ):
+                    run_summary["last_event_at"] = fresh_last_event_at
+            fresh_cursor = liveness.get("cursor")
+            if (
+                isinstance(fresh_cursor, int)
+                and not isinstance(fresh_cursor, bool)
+                and fresh_cursor > 0
+            ):
+                cached_cursor_int = (
+                    int(cursor) if isinstance(cursor, str) and cursor.isdigit() else 0
+                )
+                if fresh_cursor > cached_cursor_int:
+                    cursor = str(fresh_cursor)
+    return {
+        "cursor": cursor,
+        "server_now": _format_timestamp(server_now),
+        "run": run_summary,
+        "trials": cached["trials"],
+    }
 
 
 def _read_snapshot_cache(
@@ -617,12 +849,7 @@ def get_live_run_snapshot(
         cache_key = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
         cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
         if cached is not None:
-            return {
-                "cursor": cached["cursor"],
-                "server_now": _format_timestamp(now),
-                "run": cached["run"],
-                "trials": cached["trials"],
-            }
+            return _overlay_cached_liveness(cached, execution_id_text, server_now=now)
         # Reload projection inputs after capturing the cache epoch so a commit between
         # caller scope lookup and epoch read cannot cache pre-commit state under the new epoch.
         fresh_execution = _load_projection_execution(execution.id)
@@ -906,7 +1133,7 @@ def _project_attempt_events(
     # avoid deserializing full utterance text and tool_calls payloads.
     event_rows = list(
         attempt_events.filter(event_type__in=_LIVE_VIEW_EVENT_TYPES)
-        .order_by("sequence")
+        .order_by(F("live_seq").asc(nulls_last=True), "sequence")
         .annotate(
             _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
             _payload_turn=KeyTextTransform("turn", "payload"),
@@ -965,6 +1192,7 @@ def _project_attempt_events(
                 trial_state.started_at = emitted_at
         elif event_type == LiveViewEventType.SCENARIO_RETRIED.value:
             trial_state.started = True
+            trial_state.connected = False
             trial_state.grading = False
             trial_state.turn_indices.clear()
             trial_state.fallback_turn_count = 0
@@ -1094,7 +1322,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
-            )
+            )[:MAX_LIVE_VIEW_TRIALS]
         )
         if execution_rows:
             return [
@@ -1127,7 +1355,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
-            )
+            )[:MAX_LIVE_VIEW_TRIALS]
         )
         if registration_rows:
             return [
@@ -1153,7 +1381,7 @@ def _load_trial_sources(
             "ended_reason",
             "scenario__name",
             "scenario__metadata",
-        )
+        )[:MAX_LIVE_VIEW_TRIALS]
     )
     return [_trial_source_from_call_row(row, must_pass_keys) for row in call_rows]
 

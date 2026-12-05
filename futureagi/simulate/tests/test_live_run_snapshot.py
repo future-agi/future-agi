@@ -1904,3 +1904,345 @@ class TestRunLiveSnapshotEndpoint:
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             denied = client.get(url, HTTP_X_WORKSPACE_ID=str(isolated_workspace.id))
         assert denied.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_snapshot_orders_events_by_live_seq_and_resets_connected_on_retry(
+    organization, workspace
+):
+    from simulate.selectors.live_run import _project_attempt_events
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_ingestion import canonical_digest
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-live-seq-retry",
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="snap-live-seq-retry-sandbox",
+    ).attempt
+    now = timezone.now()
+
+    def _ev(*, seq: int, live_seq: int, event_type: str, payload: dict):
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"evt-{uuid.uuid4().hex}",
+            attempt=attempt,
+            sequence=seq,
+            live_seq=live_seq,
+            stage="running",
+            event_type=event_type,
+            payload=payload,
+            digest=canonical_digest(payload),
+            emitted_at=now,
+            accepted=True,
+        )
+
+    _ev(
+        seq=101,
+        live_seq=1010,
+        event_type=LiveViewEventType.SCENARIO_STARTED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+    _ev(
+        seq=102,
+        live_seq=1011,
+        event_type=LiveViewEventType.CALL_CONNECTED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+    _ev(
+        seq=105,
+        live_seq=1012,
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+        payload={"scenario_key": "s-retry", "turn": 0, "role": "caller", "text": "old"},
+    )
+    _ev(
+        seq=103,
+        live_seq=1015,
+        event_type=LiveViewEventType.SCENARIO_RETRIED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+
+    projection = _project_attempt_events(job, attempt)
+    trial_state = projection.by_scenario_key["s-retry"]
+    assert trial_state.started is True
+    assert trial_state.connected is False
+    assert trial_state.grading is False
+    assert trial_state.turn_count == 0
+
+
+def test_load_trial_sources_caps_at_max_live_view_trials(organization, workspace):
+    from simulate.constants.live_view import MAX_LIVE_VIEW_TRIALS
+    from simulate.selectors.live_run import _load_trial_sources
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-trial-cap",
+    )
+    execution = job.test_execution
+    assert execution is not None
+    seed_call = CallExecution.no_workspace_objects.filter(
+        test_execution=execution
+    ).first()
+    assert seed_call is not None
+    CallExecution.no_workspace_objects.bulk_create(
+        [
+            CallExecution(
+                test_execution=execution,
+                scenario_id=seed_call.scenario_id,
+                status=CallExecution.CallStatus.REGISTERED,
+                call_metadata={"harness_scenario_key": f"sc-cap-{index:04d}"},
+            )
+            for index in range(MAX_LIVE_VIEW_TRIALS + 15)
+        ]
+    )
+
+    sources = _load_trial_sources(execution, None, frozenset())
+    assert len(sources) == MAX_LIVE_VIEW_TRIALS
+
+
+def test_cached_snapshot_overlays_fresh_heartbeat_liveness_without_invalidating_cache(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    from simulate.constants.live_view import AlkV14EventType
+    from simulate.models import HostedHarnessScenario
+    from simulate.selectors.live_run import get_live_run_snapshot
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_event_batch,
+    )
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-heartbeat-liveness",
+    )
+    capability = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="snap-heartbeat-liveness-sandbox",
+    )
+    execution = job.test_execution
+    assert execution is not None
+    registered_key = (
+        HostedHarnessExecution.no_workspace_objects.filter(job=job)
+        .values_list("execution_key", flat=True)
+        .first()
+        or HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .values_list("scenario_key", flat=True)
+        .first()
+    )
+    assert isinstance(registered_key, str) and registered_key
+
+    t0 = timezone.now()
+    first_event = {
+        "event_id": f"evt-{uuid.uuid4().hex}",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "sequence": 1,
+        "emitted_at": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "stage": "running",
+        "type": LiveViewEventType.SCENARIO_STARTED.value,
+        "payload": {"scenario_key": registered_key},
+        "digest": canonical_digest({"scenario_key": registered_key}),
+    }
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch(
+            "simulate.services.hosted_harness_ingestion.timezone.now", return_value=t0
+        ),
+    ):
+        res_start = ingest_event_batch(capability.attempt, [first_event])
+    assert res_start["rejected"] == []
+
+    initial_snapshot = get_live_run_snapshot(execution, use_cache=True, server_now=t0)
+    assert initial_snapshot["cursor"] == "1"
+    initial_last_event_at = initial_snapshot["run"]["last_event_at"]
+    assert initial_last_event_at is not None
+
+    t_hb = t0 + timedelta(seconds=18)
+    hb_payload = {"active": [registered_key], "queued": 0}
+    hb_event = {
+        "event_id": f"evt-{uuid.uuid4().hex}",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "sequence": 2,
+        "emitted_at": t_hb.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "stage": "running",
+        "type": AlkV14EventType.HEARTBEAT.value,
+        "payload": hb_payload,
+        "digest": canonical_digest(hb_payload),
+    }
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch(
+            "simulate.services.hosted_harness_ingestion.timezone.now", return_value=t_hb
+        ),
+    ):
+        res_hb = ingest_event_batch(capability.attempt, [hb_event])
+    assert res_hb["rejected"] == []
+
+    t_poll = t0 + timedelta(seconds=20)
+    with patch(
+        "simulate.selectors.live_run._build_live_run_snapshot_with_expiry",
+        side_effect=AssertionError("Expected snapshot cache hit, not DB rebuild"),
+    ):
+        cached_snapshot = get_live_run_snapshot(
+            execution, use_cache=True, server_now=t_poll
+        )
+
+    assert cached_snapshot["cursor"] == "2"
+    refreshed_last = datetime.fromisoformat(
+        cached_snapshot["run"]["last_event_at"].replace("Z", "+00:00")
+    )
+    server_now_dt = datetime.fromisoformat(
+        cached_snapshot["server_now"].replace("Z", "+00:00")
+    )
+    assert (server_now_dt - refreshed_last).total_seconds() == pytest.approx(
+        2.0, abs=0.05
+    )
+    assert cached_snapshot["run"]["last_event_at"] != initial_last_event_at
+
+
+def test_write_liveness_cache_uses_atomic_redis_lua_eval_and_prevents_regression(
+    organization, workspace
+):
+    from simulate.selectors.live_run import (
+        _LIVENESS_UPDATE_LUA,
+        _read_liveness_cache,
+        _write_liveness_cache,
+    )
+
+    execution_id = str(uuid.uuid4())
+    t_old = datetime(2026, 12, 5, 10, 0, 10, tzinfo=UTC)
+    t_new = datetime(2026, 12, 5, 10, 0, 25, 123456, tzinfo=UTC)
+
+    class _FakeAtomicRedisClient:
+        def __init__(self) -> None:
+            self.hashes: dict[str, dict[str, str]] = {}
+            self.ttls: dict[str, int] = {}
+            self.eval_calls: list[tuple[str, int, tuple[str, ...]]] = []
+            self._lock = threading.Lock()
+
+        def eval(self, script: str, numkeys: int, *args: str):
+            assert script == _LIVENESS_UPDATE_LUA
+            assert numkeys == 1
+            key, ts_arg, iso_arg, cursor_arg, ttl_arg = args
+            self.eval_calls.append((script, numkeys, args))
+            incoming_ts_us = int(ts_arg)
+            incoming_cursor = int(cursor_arg)
+            with self._lock:
+                bucket = self.hashes.setdefault(key, {})
+                cur_ts_us = int(bucket.get("ts_us", "-1"))
+                cur_cursor = int(bucket.get("cursor", "-1"))
+                if incoming_ts_us >= 0 and incoming_ts_us > cur_ts_us and iso_arg:
+                    bucket["ts_us"] = ts_arg
+                    bucket["last_event_at"] = iso_arg
+                if incoming_cursor > 0 and incoming_cursor > cur_cursor:
+                    bucket["cursor"] = cursor_arg
+                self.ttls[key] = int(ttl_arg)
+                return [bucket.get("last_event_at", ""), bucket.get("cursor", "")]
+
+        def hmget(self, key: str, *fields: str):
+            with self._lock:
+                bucket = self.hashes.get(key, {})
+                return [
+                    bucket[f].encode("utf-8") if f in bucket else None for f in fields
+                ]
+
+    fake_redis = _FakeAtomicRedisClient()
+    with patch(
+        "simulate.selectors.live_run._get_liveness_redis_client",
+        return_value=fake_redis,
+    ):
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_new.isoformat().replace("+00:00", "Z"),
+            cursor=12,
+        )
+        # Older out-of-order write must NEVER regress last_event_at or cursor.
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_old.isoformat().replace("+00:00", "Z"),
+            cursor=9,
+        )
+        read_back = _read_liveness_cache(execution_id)
+
+    assert len(fake_redis.eval_calls) == 2
+    assert read_back == {
+        "last_event_at": t_new.isoformat().replace("+00:00", "Z"),
+        "cursor": 12,
+    }
+
+
+def test_write_liveness_cache_local_lock_prevents_overlapping_callback_regression():
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from simulate.selectors.live_run import (
+        _read_liveness_cache,
+        _write_liveness_cache,
+    )
+
+    execution_id = str(uuid.uuid4())
+    t_base = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+    t_old = datetime(2026, 12, 5, 10, 0, 10, tzinfo=UTC)
+    t_new = datetime(2026, 12, 5, 10, 0, 25, tzinfo=UTC)
+
+    local_cache = LocMemCache(f"liveness-lock-test-{uuid.uuid4().hex}", {})
+    orig_get = local_cache.get
+    first_reader_entered = threading.Event()
+    release_first_reader = threading.Event()
+    get_call_count = 0
+
+    def _delayed_first_get(key, *args, **kwargs):
+        nonlocal get_call_count
+        result = orig_get(key, *args, **kwargs)
+        if execution_id in str(key):
+            get_call_count += 1
+            if get_call_count == 1:
+                first_reader_entered.set()
+                release_first_reader.wait(timeout=2.0)
+        return result
+
+    errors: list[BaseException] = []
+
+    def _run_write(ts: datetime, cursor: int) -> None:
+        try:
+            _write_liveness_cache(
+                execution_id,
+                last_event_at=ts.isoformat().replace("+00:00", "Z"),
+                cursor=cursor,
+            )
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    with patch("simulate.selectors.live_run.cache", local_cache):
+        _write_liveness_cache(
+            execution_id,
+            last_event_at=t_base.isoformat().replace("+00:00", "Z"),
+            cursor=1,
+        )
+        with patch.object(local_cache, "get", side_effect=_delayed_first_get):
+            older_thread = threading.Thread(target=_run_write, args=(t_old, 5))
+            newer_thread = threading.Thread(target=_run_write, args=(t_new, 10))
+            older_thread.start()
+            assert first_reader_entered.wait(timeout=2.0)
+            newer_thread.start()
+            threading.Event().wait(0.05)
+            release_first_reader.set()
+            older_thread.join(timeout=5.0)
+            newer_thread.join(timeout=5.0)
+
+        assert not errors
+        assert _read_liveness_cache(execution_id) == {
+            "last_event_at": t_new.isoformat().replace("+00:00", "Z"),
+            "cursor": 10,
+        }
