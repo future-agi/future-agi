@@ -13,12 +13,7 @@ const NodeMetric = ({ icon, value }) => {
   return (
     <Box
       component="span"
-      sx={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 0.5,
-      }}
+      sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
     >
       <SvgColor
         sx={{ height: 12, width: 12, bgcolor: "text.disabled" }}
@@ -82,6 +77,16 @@ export const CustomTreeNode = ({
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
+      }}
+      role="button"
+      tabIndex={0}
+      aria-current={isSelected ? "true" : undefined}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return; // e.g. the expand button
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
       }}
     >
       {/* Node Icon */}

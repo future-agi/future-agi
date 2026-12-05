@@ -177,4 +177,31 @@ describe("ExecutionDetailView node output list", () => {
     rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
     expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
   });
+
+  it("follows the latest executed node across polls until the user picks one", () => {
+    // First poll: only the planner has run, so it is auto-selected.
+    const [plan, research, skipped] = subAgentRun.nodes;
+    useGetExecutionDetail.mockReturnValue({
+      data: {
+        ...subAgentRun,
+        status: "running",
+        nodes: [plan, { ...research, node_execution: null }, skipped],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    const { rerender } = render(
+      <ExecutionDetailView graphId="graph-1" executionId="exec-root" />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("exec-root/ne-plan");
+
+    // Next poll: the planner is still there and the sub-agent has run.
+    useGetExecutionDetail.mockReturnValue({
+      data: { ...subAgentRun, nodes: [...subAgentRun.nodes] },
+      isLoading: false,
+      isError: false,
+    });
+    rerender(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+    expect(screen.getByRole("status")).toHaveTextContent("exec-child/ne-sum");
+  });
 });

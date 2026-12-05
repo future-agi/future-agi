@@ -10,14 +10,8 @@ import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
+import { findByPath } from "../hooks/useResolvedExecution";
 import { EXECUTION_STATUS } from "../utils/workflowExecution";
-
-const hasNode = (nodes, id) => {
-  const [parentId, innerId] = id.split("__");
-  const parent = nodes.find((n) => n.id === parentId);
-  if (!innerId) return Boolean(parent);
-  return Boolean(parent?.sub_graph?.nodes?.some((n) => n.id === innerId));
-};
 
 export default function ExecutionDetailView({ graphId, executionId }) {
   const queryClient = useQueryClient();
@@ -28,6 +22,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
   } = useGetExecutionDetail(graphId, executionId);
 
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+  const pickedRef = useRef(false); // the user picked the selected step
 
   // Invalidate executions list and node details when polling reaches terminal status
   const prevStatusRef = useRef(null);
@@ -35,6 +30,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
   useEffect(() => {
     prevStatusRef.current = null;
     nodeStatusesRef.current = {};
+    pickedRef.current = false;
   }, [executionId]);
   useEffect(() => {
     const status = executionData?.status?.toLowerCase();
@@ -85,13 +81,10 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     nodeStatusesRef.current = newNodeStatuses;
   }, [executionData, executionId, queryClient]);
 
-  // Auto-select the last executed node unless the current pick is in this run
-  const autoSelectRunRef = useRef(executionId);
+  // Auto-select the last executed node unless the user picked one in this run
   useEffect(() => {
-    const sameRun = autoSelectRunRef.current === executionId;
-    autoSelectRunRef.current = executionId;
-    const nodes = executionData?.nodes ?? [];
-    if (sameRun && selectedNodeId && hasNode(nodes, selectedNodeId)) return;
+    pickedRef.current &&= !!findByPath(executionData, selectedNodeId).node;
+    if (pickedRef.current) return;
     if (!executionData?.nodes?.length) {
       setSelectedNodeId(null);
       return;
@@ -125,6 +118,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
 
   const handleGraphNodeClick = useCallback((_event, node) => {
     if (node.id === START_ID || node.id === END_ID) return;
+    pickedRef.current = true;
     setSelectedNodeId(node.id);
   }, []);
 
@@ -211,7 +205,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
               showTitle={false}
               nodes={listNodes}
               selectedNodeId={selectedNodeId}
-              onNodeSelect={setSelectedNodeId}
+              onNodeSelect={(id) => handleGraphNodeClick(null, { id })}
             />
             <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
               <NodeOutputDetail

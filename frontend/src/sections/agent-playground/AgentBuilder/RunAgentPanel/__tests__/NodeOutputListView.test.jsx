@@ -51,3 +51,32 @@ describe("NodeOutputListView search", () => {
     expect(screen.getByText("No matching nodes")).toBeInTheDocument();
   });
 });
+
+describe("NodeOutputListView keyboard", () => {
+  it("selects a step with Enter or Space and marks the selected row", () => {
+    const onNodeSelect = vi.fn();
+    render(
+      <NodeOutputListView
+        nodes={rows}
+        selectedNodeId="n-plan"
+        onNodeSelect={onNodeSelect}
+      />,
+    );
+    const row = (name) => screen.getByText(name).closest('[role="button"]');
+
+    expect(row("Summariser")).toHaveAttribute("tabindex", "0");
+    expect(row("Planner")).toHaveAttribute("aria-current", "true");
+    expect(row("Summariser")).not.toHaveAttribute("aria-current");
+
+    fireEvent.keyDown(row("Summariser"), { key: "Enter" });
+    expect(onNodeSelect).toHaveBeenLastCalledWith("n-research__n-sum");
+    fireEvent.keyDown(row("Planner"), { key: " " });
+    expect(onNodeSelect).toHaveBeenLastCalledWith("n-plan");
+    expect(onNodeSelect).toHaveBeenCalledTimes(2);
+
+    // Enter on the expand button inside a row does not select the row.
+    const toggle = row("Research agent").querySelector("button");
+    fireEvent.keyDown(toggle, { key: "Enter" });
+    expect(onNodeSelect).toHaveBeenCalledTimes(2);
+  });
+});

@@ -35,7 +35,6 @@ export default function NodeOutputListView({
         width: "40%",
         minWidth: 200,
         maxWidth: 280,
-        flexShrink: 0,
         display: "flex",
         flexDirection: "column",
         height: "100%",

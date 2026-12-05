@@ -179,12 +179,64 @@ describe("useResolvedExecution", () => {
         name: "Sub agent",
         type: "agent",
         duration: 0,
-        children: [{ id: "p__i", name: "Inner", type: "llm_prompt" }],
+        children: [
+          { id: "p__i", name: "Inner", type: "llm_prompt", children: [] },
+        ],
       },
     ]);
     expect(listNodes[0].children[0].duration).toBeUndefined();
     expect(run(listNodes[0].children[0].id, data)).toMatchObject({
       nodeExecutionId: "ne-i",
+      resolvedExecutionId: "sg",
+    });
+  });
+
+  it("lists and resolves executed nodes below the first subgraph level", () => {
+    const data = {
+      nodes: [
+        {
+          id: "p",
+          type: "subgraph",
+          name: "Outer agent",
+          node_execution: { id: "ne-p" },
+          sub_graph: {
+            id: "sg",
+            nodes: [
+              {
+                id: "i",
+                type: "subgraph",
+                name: "Inner agent",
+                node_execution: { id: "ne-inner" },
+                sub_graph: {
+                  id: "sg-deep",
+                  nodes: [
+                    {
+                      id: "g",
+                      type: "atomic",
+                      name: "Grandchild",
+                      node_execution: { id: "ne-g" },
+                    },
+                    { id: "pending", type: "atomic", node_execution: null },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const { listNodes } = run(null, data);
+    const inner = listNodes[0].children[0];
+    expect(inner.id).toBe("p__i");
+    expect(inner.children).toEqual([
+      { id: "p__i__g", name: "Grandchild", type: "llm_prompt", children: [] },
+    ]);
+    expect(run("p__i__g", data)).toMatchObject({
+      nodeExecutionId: "ne-g",
+      resolvedExecutionId: "sg-deep",
+    });
+    expect(run("p__i", data)).toMatchObject({
+      nodeExecutionId: "ne-inner",
       resolvedExecutionId: "sg",
     });
   });
