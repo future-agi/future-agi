@@ -1255,8 +1255,11 @@ def _pinned_agent_prompt(test_execution: TestExecution) -> str:
 
     version = test_execution.agent_version
     job_id = (test_execution.execution_metadata or {}).get("harness_job_id")
+    # Only a job of the run's organization is read; any other is no job.
     payload = (
-        HostedHarnessJob._base_manager.filter(id=job_id)
+        HostedHarnessJob._base_manager.filter(
+            id=job_id, organization_id=test_execution.run_test.organization_id
+        )
         .values_list("payload", flat=True)
         .first()
         if job_id
