@@ -12,7 +12,6 @@ import {
 import { approveOption, optionAnswer, optionWords } from "./designQuestion";
 
 export const SCRATCH_COPY = {
-  keepOneUseCase: "Keep at least one use case",
   designChanged:
     "This design changed since you opened it. Look it over again, then approve.",
   editsNotApplied:

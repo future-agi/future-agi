@@ -1366,6 +1366,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "physical row and carry no attribute"
             ),
         ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.latest_filter_predicates": {
         "latest_span_membership_source_sql": filed(

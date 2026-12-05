@@ -113677,6 +113677,429 @@
                 ]
             },
             "parameters": []
+        },
+        "/workspace-config/plans/": {
+            "get": {
+                "operationId": "workspace-config_plans_list",
+                "description": "List plans for the active workspace or create a file/promote plan.",
+                "parameters": [
+                    {
+                        "name": "applied",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean"
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "applying",
+                            "applied",
+                            "partially_applied",
+                            "failed"
+                        ]
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 20,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 1000000,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConfigPlanListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "workspace-config_plans_create",
+                "description": "List plans for the active workspace or create a file/promote plan.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CreatePlanRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConfigPlanResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/workspace-config/plans/{ref}/": {
+            "get": {
+                "operationId": "workspace-config_plans_read",
+                "description": "Retrieve one plan by UUID or short ``plan-xxxxxxxx`` ref with live staleness.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConfigPlanResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "ref",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/workspace-config/plans/{ref}/apply/": {
+            "post": {
+                "operationId": "workspace-config_plans_apply_create",
+                "description": "Apply a pending settings plan against the server-resolved workspace.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ApplyPlanRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConfigPlanResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "ref",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/workspace-config/plans/{ref}/rollback/": {
+            "post": {
+                "operationId": "workspace-config_plans_rollback_create",
+                "description": "Create a pending rollback plan that undoes an applied plan's reversible changes.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RollbackPlanRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConfigPlanResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "ref",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/workspace-config/state/": {
+            "get": {
+                "operationId": "workspace-config_state_list",
+                "description": "Return managed settings, drift state, and pullable document for the active workspace.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WorkspaceConfigStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "workspace-config"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         }
     },
     "definitions": {
@@ -185292,7 +185715,8 @@
                         "sync",
                         "upload",
                         "credentials",
-                        "manual"
+                        "manual",
+                        "move"
                     ]
                 },
                 "archive_artifact_id": {
@@ -185308,6 +185732,23 @@
                 },
                 "settings": {
                     "$ref": "#/definitions/HarnessAgentConfigChange"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "enum": [
+                        "vapi",
+                        "retell",
+                        "retell_chat",
+                        "livekit",
+                        "livekit_bridge"
+                    ]
+                },
+                "assistant_id": {
+                    "title": "Assistant id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 },
                 "secret_values": {
                     "title": "Secret values",
@@ -194935,7 +195376,6 @@
         },
         "HarnessReleaseAgentRequest": {
             "required": [
-                "suite_id",
                 "agent_version_id",
                 "name",
                 "idempotency_key"
@@ -194944,6 +195384,13 @@
             "properties": {
                 "suite_id": {
                     "title": "Suite id",
+                    "description": "The ready environment's suite. Optional with environment_id.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "description": "Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before.",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -197597,7 +198044,7 @@
                         "chat",
                         "voice"
                     ],
-                    "default": "chat"
+                    "x-nullable": true
                 },
                 "template_suite_id": {
                     "title": "Template suite id",
@@ -197761,7 +198208,8 @@
                         "chat",
                         "browser",
                         "computer"
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -198437,6 +198885,75 @@
             },
             "x-nullable": true
         },
+        "HarnessEnvironmentConnectAgent": {
+            "required": [
+                "id",
+                "name",
+                "version_id",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessEnvironmentConnect": {
+            "required": [
+                "job_id",
+                "state",
+                "agent",
+                "failure"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "checking",
+                        "awaiting_approval",
+                        "building",
+                        "ready",
+                        "failed"
+                    ]
+                },
+                "agent": {
+                    "$ref": "#/definitions/HarnessEnvironmentConnectAgent"
+                },
+                "failure": {
+                    "title": "Failure",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessEnvironmentOverview": {
             "required": [
                 "id",
@@ -198461,7 +198978,8 @@
                 "personas_count",
                 "evaluations_count",
                 "run",
-                "agent"
+                "agent",
+                "connect"
             ],
             "type": "object",
             "properties": {
@@ -198500,7 +199018,8 @@
                         "chat",
                         "browser",
                         "computer"
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -198605,6 +199124,9 @@
                 },
                 "agent": {
                     "$ref": "#/definitions/HarnessEnvironmentAgent"
+                },
+                "connect": {
+                    "$ref": "#/definitions/HarnessEnvironmentConnect"
                 }
             }
         },
@@ -266912,6 +267434,602 @@
                         "oss",
                         "enterprise"
                     ]
+                }
+            }
+        },
+        "WorkspaceRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "PlanSummaryCounts": {
+            "required": [
+                "add",
+                "change",
+                "remove",
+                "adopt"
+            ],
+            "type": "object",
+            "properties": {
+                "add": {
+                    "title": "Add",
+                    "type": "integer"
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "integer"
+                },
+                "remove": {
+                    "title": "Remove",
+                    "type": "integer"
+                },
+                "adopt": {
+                    "title": "Adopt",
+                    "type": "integer"
+                }
+            }
+        },
+        "PlanChange": {
+            "required": [
+                "kind",
+                "key",
+                "op",
+                "summary",
+                "object_id",
+                "base_hash",
+                "target_hash",
+                "before_spec",
+                "before_version_id",
+                "removed_at",
+                "reversible",
+                "undo_note",
+                "drift"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompts"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "add",
+                        "change",
+                        "remove",
+                        "adopt",
+                        "revert",
+                        "restore",
+                        "release"
+                    ]
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object_id": {
+                    "title": "Object id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "base_hash": {
+                    "title": "Base hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target_hash": {
+                    "title": "Target hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "before_spec": {
+                    "title": "Before spec",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "before_version_id": {
+                    "title": "Before version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "removed_at": {
+                    "title": "Removed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reversible": {
+                    "title": "Reversible",
+                    "type": "boolean"
+                },
+                "undo_note": {
+                    "title": "Undo note",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "drift": {
+                    "title": "Drift",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ChangeResult": {
+            "required": [
+                "kind",
+                "key",
+                "status",
+                "error_code",
+                "message",
+                "object_id",
+                "after_hash",
+                "new_version_id",
+                "removed_at"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompts"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "applied",
+                        "failed",
+                        "not_started"
+                    ]
+                },
+                "error_code": {
+                    "title": "Error code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "object_id": {
+                    "title": "Object id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "after_hash": {
+                    "title": "After hash",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "new_version_id": {
+                    "title": "New version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "removed_at": {
+                    "title": "Removed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "StaleItem": {
+            "required": [
+                "kind",
+                "key",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ActorRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ConfigPlanResponse": {
+            "required": [
+                "id",
+                "ref",
+                "workspace",
+                "origin",
+                "source_label",
+                "source_workspace",
+                "source_plan_ref",
+                "status",
+                "summary",
+                "has_irreversible",
+                "can_rollback",
+                "changes",
+                "results",
+                "is_stale",
+                "stale_items",
+                "created_by",
+                "created_at",
+                "applied_by",
+                "applied_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace": {
+                    "$ref": "#/definitions/WorkspaceRef"
+                },
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "enum": [
+                        "file",
+                        "promote",
+                        "rollback"
+                    ]
+                },
+                "source_label": {
+                    "title": "Source label",
+                    "type": "string"
+                },
+                "source_workspace": {
+                    "$ref": "#/definitions/WorkspaceRef"
+                },
+                "source_plan_ref": {
+                    "title": "Source plan ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "applying",
+                        "applied",
+                        "partially_applied",
+                        "failed"
+                    ]
+                },
+                "summary": {
+                    "$ref": "#/definitions/PlanSummaryCounts"
+                },
+                "has_irreversible": {
+                    "title": "Has irreversible",
+                    "type": "boolean"
+                },
+                "can_rollback": {
+                    "title": "Can rollback",
+                    "type": "boolean"
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PlanChange"
+                    }
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ChangeResult"
+                    }
+                },
+                "is_stale": {
+                    "title": "Is stale",
+                    "type": "boolean"
+                },
+                "stale_items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/StaleItem"
+                    }
+                },
+                "created_by": {
+                    "$ref": "#/definitions/ActorRef"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "applied_by": {
+                    "$ref": "#/definitions/ActorRef"
+                },
+                "applied_at": {
+                    "title": "Applied at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConfigPlanListResponse": {
+            "required": [
+                "count",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConfigPlanResponse"
+                    }
+                }
+            }
+        },
+        "CreatePlanRequest": {
+            "type": "object",
+            "properties": {
+                "origin": {
+                    "title": "Origin",
+                    "type": "string",
+                    "enum": [
+                        "file",
+                        "promote"
+                    ],
+                    "default": "file"
+                },
+                "document": {
+                    "title": "Document",
+                    "type": "object"
+                },
+                "source_label": {
+                    "title": "Source label",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 255
+                },
+                "source_workspace_id": {
+                    "title": "Source workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ApplyPlanRequest": {
+            "type": "object",
+            "properties": {
+                "acknowledge_irreversible": {
+                    "title": "Acknowledge irreversible",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "RollbackPlanRequest": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        },
+        "ManagedSettingItem": {
+            "required": [
+                "kind",
+                "key",
+                "object_id",
+                "state",
+                "last_plan"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "prompts"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object_id": {
+                    "title": "Object id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "in_sync",
+                        "drift",
+                        "missing"
+                    ]
+                },
+                "last_plan": {
+                    "title": "Last plan",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "PromptSettingMessage": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "object"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "tool_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "tool_call_id": {
+                    "title": "Tool call id",
+                    "type": "string"
+                }
+            }
+        },
+        "PromptSettingSpec": {
+            "required": [
+                "messages"
+            ],
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string"
+                },
+                "configuration": {
+                    "title": "Configuration",
+                    "type": "object"
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptSettingMessage"
+                    }
+                },
+                "placeholders": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                }
+            }
+        },
+        "WorkspaceSettingsDocument": {
+            "required": [
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "prompts": {
+                    "title": "Prompts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/PromptSettingSpec"
+                    }
+                }
+            }
+        },
+        "WorkspaceConfigStateResponse": {
+            "required": [
+                "workspace",
+                "items",
+                "document"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace": {
+                    "$ref": "#/definitions/WorkspaceRef"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedSettingItem"
+                    }
+                },
+                "document": {
+                    "$ref": "#/definitions/WorkspaceSettingsDocument"
                 }
             }
         }
