@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
   within,
 } from "src/utils/test-utils";
@@ -15,6 +16,7 @@ import {
   TYPED_ATTRIBUTE_STRING_FILTER_MAX_UTF8_BYTES,
 } from "src/api/contracts/filter-contract";
 import {
+  FILTER_AUTO_APPLY_DEBOUNCE_MS,
   FILTER_VALUE_PAGE_SIZE,
   PROPERTY_CATALOG_PAGE_SIZE,
 } from "src/config/runtime_limits";
@@ -9185,5 +9187,190 @@ describe("annotator annotation filter (TH-4710)", () => {
         email: "reviewer@futureagi.com",
       }),
     ).toBe("");
+  });
+
+  describe("Observe Voice Annotator picker", () => {
+    const reviewers = [
+      { value: "reviewer-id-asha", label: "Asha Rao" },
+      { value: "reviewer-id-bilal", label: "Bilal Khan" },
+    ];
+
+    const renderVoiceAnnotatorPanel = () => {
+      propertyCatalogMock.mockImplementation(({ search = "" }) =>
+        settledPropertyCatalog({
+          categoryCounts: search
+            ? {
+                all: 0,
+                system_metric: 0,
+                eval_metric: 0,
+                annotation_metric: 0,
+                custom_attribute: 0,
+                custom_column: 0,
+              }
+            : undefined,
+        }),
+      );
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: reviewers,
+      });
+      return renderPanel({
+        projectId: "voice-annotator-picker",
+        source: "voice_calls",
+        tab: "voiceCalls",
+      });
+    };
+
+    // Tab order is not asserted step by step; Tab until the control is reached.
+    const tabTo = async (user, target) => {
+      for (let step = 0; step < 60; step += 1) {
+        if (document.activeElement === target) break;
+        await user.tab();
+      }
+      expect(target).toHaveFocus();
+    };
+
+    const findAnnotatorOption = async () => {
+      await waitFor(() =>
+        expect(propertyCatalogMock).toHaveBeenCalledWith(
+          expect.objectContaining({ search: "Annotator" }),
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText("Property search result count"),
+        ).toHaveTextContent(/^1$/),
+      );
+      return waitFor(() => {
+        const option = document.querySelector(
+          '[data-filter-property-option="annotator"]',
+        );
+        expect(option).toBeInTheDocument();
+        return option;
+      });
+    };
+
+    const expectOneReviewerFilter = (onApply) => {
+      expect(onApply).toHaveBeenCalledTimes(1);
+      const [applied] = onApply.mock.calls[0];
+      expect(applied).toHaveLength(1);
+      expect(applied[0]).toMatchObject({
+        field: "annotator",
+        registryId: "annotation:annotator",
+        operator: "equals",
+        value: ["reviewer-id-bilal"],
+      });
+      const apiFilter = JSON.stringify(buildApiFilterFromPanelRow(applied[0]));
+      expect(apiFilter).toContain("reviewer-id-bilal");
+      expect(apiFilter).not.toContain("Bilal Khan");
+    };
+
+    it("chooses a reviewer with the keyboard and keeps one apply on Escape", async () => {
+      const user = userEvent.setup();
+      const { anchorEl, onApply } = renderVoiceAnnotatorPanel();
+
+      await tabTo(user, screen.getByRole("button", { name: "Property" }));
+      await user.keyboard("{Enter}");
+      expect(screen.getByPlaceholderText("Search properties...")).toHaveFocus();
+      await user.keyboard("Annotator");
+      const annotatorOption = await findAnnotatorOption();
+      await tabTo(user, annotatorOption);
+      await user.keyboard("{Enter}");
+
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      expect(trigger).toBeInTheDocument();
+      await tabTo(user, trigger);
+      await user.keyboard("{Enter}");
+      expect(screen.getByPlaceholderText("Search values...")).toHaveFocus();
+
+      const ashaRow = await screen.findByRole("radio", { name: "Asha Rao" });
+      const bilalRow = screen.getByRole("radio", { name: "Bilal Khan" });
+      await tabTo(user, bilalRow);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(bilalRow).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(ashaRow).toHaveAttribute("aria-checked", "false");
+      expect(trigger).toHaveTextContent("Bilal Khan");
+      expect(trigger).not.toHaveTextContent("reviewer-id-bilal");
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expectOneReviewerFilter(onApply);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(trigger).toHaveFocus());
+      await act(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(resolve, FILTER_AUTO_APPLY_DEBOUNCE_MS + 100);
+          }),
+      );
+      expectOneReviewerFilter(onApply);
+      expect(trigger).toHaveTextContent("Bilal Khan");
+
+      document.body.removeChild(anchorEl);
+    });
+
+    it("still chooses a reviewer with a pointer click", async () => {
+      const { anchorEl, onApply } = renderVoiceAnnotatorPanel();
+
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+        target: { value: "Annotator" },
+      });
+      fireEvent.click(await findAnnotatorOption());
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole("radio", { name: "Bilal Khan" }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("radio", { name: "Bilal Khan" }),
+        ).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(trigger).toHaveTextContent("Bilal Khan");
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expectOneReviewerFilter(onApply);
+
+      document.body.removeChild(anchorEl);
+    });
+
+    it("keeps focus in the search field on a pointer pick, so Escape closes the values", async () => {
+      const user = userEvent.setup();
+      const { anchorEl } = renderVoiceAnnotatorPanel();
+
+      await user.click(screen.getByRole("button", { name: "Property" }));
+      await user.type(
+        screen.getByPlaceholderText("Search properties..."),
+        "Annotator",
+      );
+      await user.click(await findAnnotatorOption());
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      await user.click(trigger);
+      const search = screen.getByPlaceholderText("Search values...");
+      expect(search).toHaveFocus();
+
+      const bilalRow = await screen.findByRole("radio", { name: "Bilal Khan" });
+      await user.click(bilalRow);
+      await waitFor(() =>
+        expect(bilalRow).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(search).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument(),
+      );
+
+      document.body.removeChild(anchorEl);
+    });
   });
 });
