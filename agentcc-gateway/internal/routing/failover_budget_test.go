@@ -178,6 +178,79 @@ func TestFailoverAdmissionExclusionProvenance(t *testing.T) {
 	}
 }
 
+// A target the caller's credential does not grant is excluded with a dispatch
+// rejection. That rejection is the answer only when every target was excluded
+// for it. Mixed with another exclusion or a circuit refusal, in either order,
+// or with a target that was never offered, the answer is ordinary
+// unavailability, which stays retryable, and nothing is called.
+func TestFailoverRejectionDoesNotMaskOtherExclusions(t *testing.T) {
+	rejection := models.ErrForbidden("synthetic target not granted")
+	other := models.ErrForbidden("synthetic other exclusion")
+	all := func(reason string) map[string]string {
+		return map[string]string{"a": reason, "b": reason, "c": reason, "d": reason}
+	}
+	with := func(id, reason string) map[string]string {
+		reasons := all("reject")
+		reasons[id] = reason
+		return reasons
+	}
+	for _, tc := range []struct {
+		name      string
+		reasons   map[string]string // per provider: "reject", "other" or "open"
+		unhealthy string
+		rejected  bool
+	}{
+		{name: "all-rejected", reasons: all("reject"), rejected: true},
+		{name: "other-then-rejected", reasons: with("a", "other")},
+		{name: "rejected-then-other", reasons: with("d", "other")},
+		{name: "open-then-rejected", reasons: with("a", "open")},
+		{name: "rejected-then-open", reasons: with("d", "open")},
+		{name: "rejected-and-one-never-offered", reasons: all("reject"), unhealthy: "d"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := budgetRouter(t)
+			if tc.unhealthy != "" {
+				router.SetHealthy(tc.unhealthy, false)
+			}
+			var admitted, called []string
+			fo := NewFailover(config.FailoverConfig{Enabled: true, MaxAttempts: 1}, router, nil, nil).WithAdmission(func(_ context.Context, id string) (*ProbeLease, error) {
+				admitted = append(admitted, id)
+				switch tc.reasons[id] {
+				case "open":
+					return nil, CircuitOpenError()
+				case "other":
+					return nil, ExcludeTarget(other)
+				}
+				return nil, ExcludeTarget(RejectDispatch(rejection))
+			})
+			result, err := fo.Execute(context.Background(), "model", func(_ context.Context, id, _ string) error {
+				called = append(called, id)
+				return nil
+			})
+			if result != nil || len(called) != 0 {
+				t.Fatalf("an excluded target was called: result=%+v called=%v", result, called)
+			}
+			wantAdmitted := []string{"a", "b", "c", "d"}
+			if tc.unhealthy != "" {
+				wantAdmitted = []string{"a", "b", "c"}
+			}
+			if !reflect.DeepEqual(admitted, wantAdmitted) {
+				t.Fatalf("each offered target must be considered once: %v, want %v", admitted, wantAdmitted)
+			}
+			if tc.rejected {
+				if DispatchRejection(err) != rejection {
+					t.Fatalf("every target rejected: err=%v, want the rejection", err)
+				}
+				return
+			}
+			var apiErr *models.APIError
+			if DispatchRejection(err) != nil || !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable || apiErr.Code != "all_providers_unavailable" {
+				t.Fatalf("mixed exclusions: err=%v, want typed 503 unavailable, not the rejection", err)
+			}
+		})
+	}
+}
+
 func TestFailoverSelectionExhaustedReturnsUnavailable(t *testing.T) {
 	router := budgetRouter(t)
 	for _, id := range []string{"a", "b", "c", "d"} {

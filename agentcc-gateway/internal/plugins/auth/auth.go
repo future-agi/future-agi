@@ -28,6 +28,12 @@ func New(keyStore *authpkg.KeyStore, enabled bool) *Plugin {
 	}
 }
 
+// Authenticates reports whether this pipeline authenticates against the given
+// store. A scheduled replay must not dispatch into an anonymous pipeline.
+func (p *Plugin) Authenticates(store *authpkg.KeyStore) bool {
+	return p != nil && p.enabled && store != nil && p.keyStore == store
+}
+
 func (p *Plugin) Name() string  { return "auth" }
 func (p *Plugin) Priority() int { return 20 } // After IP ACL (10), before RBAC/budget/guardrails.
 
@@ -53,24 +59,27 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// Extract Bearer token from Authorization header.
-	// The header is stored in request context metadata by the handler.
-	authHeader := rc.Metadata["authorization"]
-	if authHeader == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
+	// Only an in-process scheduled replay has a bound key. The periodic key
+	// sync rebuilds key objects, so compare identity (id, organization, hash),
+	// not the pointer. When identity cannot be proven the answer is retryable:
+	// the next attempt binds anew and decides terminally.
+	apiKey := authpkg.ScheduledKey(ctx)
+	if apiKey != nil {
+		cur := p.keyStore.Get(apiKey.ID)
+		if cur == nil || cur.ID != apiKey.ID || cur.KeyHash != apiKey.KeyHash ||
+			cur.Metadata["org_id"] != apiKey.Metadata["org_id"] {
+			return pipeline.ResultError(models.ErrServiceUnavailable("Scheduled key identity could not be confirmed; try again"))
+		}
+		if !cur.IsActive() {
+			return pipeline.ResultError(models.ErrUnauthorized("API key is not active"))
+		}
+		// Identity is proven against the current key, so its current grants
+		// (models, IPs, providers, tools) apply, not the snapshot bound at the
+		// start of the attempt.
+		apiKey = cur
+	} else if rawKey := extractBearerToken(rc.Metadata["authorization"]); rawKey != "" {
+		apiKey = p.keyStore.Authenticate(rawKey)
 	}
-
-	rawKey := extractBearerToken(authHeader)
-	if rawKey == "" {
-		return pipeline.ResultError(models.ErrUnauthorized(
-			"Invalid or missing API key",
-		))
-	}
-
-	// Authenticate the key.
-	apiKey := p.keyStore.Authenticate(rawKey)
 	if apiKey == nil {
 		return pipeline.ResultError(models.ErrUnauthorized(
 			"Invalid or missing API key",

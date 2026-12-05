@@ -232,6 +232,20 @@ func (r *Router) TargetCount(model string) int {
 	return len(r.modelTargets[model])
 }
 
+// everyTargetIn reports whether the model has targets and each one's provider
+// is in set, whether or not the target is healthy.
+func (r *Router) everyTargetIn(model string, set map[string]bool) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	targets := r.modelTargets[model]
+	for _, t := range targets {
+		if !set[t.ProviderID] {
+			return false
+		}
+	}
+	return len(targets) > 0
+}
+
 // Strategy returns the default strategy name.
 func (r *Router) Strategy() string {
 	return r.defaultStrategy.Name()

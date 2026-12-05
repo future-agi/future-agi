@@ -16,9 +16,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
 
-// Scheduled completions and batches call the provider outside the
-// /v1/chat/completions handler. The provider itself chooses the Responses
-// route, so they carry gpt-5.6 tools too.
+// Scheduled completions and batches carry gpt-5.6 tools over the Responses route.
 
 func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 	logs, wantLog := responseDropsLogger(t)
@@ -48,11 +46,10 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 	// The scheduler refuses loopback webhook URLs; this test's hook is local.
 	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 
-	// Created through the store rather than POST /v1/scheduled: that handler
-	// encodes the job after handing it to the scheduler, which the race
-	// detector reports (an existing race, outside this change).
+	// This provider-translation test inserts a due job for the local owner.
 	job := &scheduled.ScheduledJob{
 		ID:          "sched-synthetic-gpt56",
+		Principal:   "local",
 		Status:      scheduled.StatusPending,
 		ScheduledAt: time.Now(),
 		CreatedAt:   time.Now(),

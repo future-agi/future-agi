@@ -441,66 +441,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 		handlers.scheduledRetryAttempts = retryAttempts
 
-		// The execute function calls back into the gateway pipeline.
-		scheduledInspection := s.registerInternalInspection("internal.scheduled", "scheduled executor has no authenticated inspection context")
-		schedExecuteFn := func(requestJSON json.RawMessage) (json.RawMessage, error) {
-			var req models.ChatCompletionRequest
-			if err := json.Unmarshal(requestJSON, &req); err != nil {
-				return nil, fmt.Errorf("invalid scheduled request: %w", err)
-			}
-
-			rc := models.AcquireRequestContext()
-			rc.Inspection = models.NewInspectionState(scheduledInspection)
-			rc.Model = req.Model
-			rc.Request = &req
-			rc.IsStream = false
-
-			provider, err := registry.Resolve(req.Model)
-			if err != nil {
-				rc.Release()
-				return nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
-			}
-			rc.Provider = provider.ID()
-
-			providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
-				noteRouteDrops(nil, callRC, provider, callRC.Request)
-				resp, err := provider.ChatCompletion(callCtx, callRC.Request)
-				if err != nil {
-					return err
-				}
-				recordServedBy(callRC, provider)
-				callRC.Response = resp
-				callRC.ResolvedModel = resp.Model
-				return nil
-			}
-
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			if err := engine.Process(ctx, rc, providerCall); err != nil {
-				rc.Release()
-				return nil, err
-			}
-			resp := rc.Response
-			rc.Release()
-			if resp == nil {
-				return nil, fmt.Errorf("no response from provider")
-			}
-			return json.Marshal(resp)
-		}
-
-		// The scheduler runs in background goroutines. A job's webhook_url is
-		// the API caller's, so it may reach private addresses only when org
-		// provider URLs may.
-		s.scheduler = scheduled.NewScheduler(
-			scheduledStore, schedExecuteFn,
-			cfg.Routing.Scheduled.ResultTTL,
-			cfg.Routing.Scheduled.RetryBackoff,
-			cfg.Routing.Scheduled.WorkerCount,
-			cfg.OrgProviders.AllowPrivateURLs,
-		)
-		slog.Info("scheduled completions enabled",
-			"workers", cfg.Routing.Scheduled.WorkerCount,
-		)
+		s.registerInternalInspection("internal.scheduled", "delegates to inspected chat completion dispatch as the submitting caller")
 	}
 
 	// Build route table. Every registration, including future Handle calls,
@@ -1062,6 +1003,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	})
 
 	s.router = router
+	if handlers.scheduledStore != nil {
+		s.scheduler = scheduled.NewCredentialScheduler(
+			handlers.scheduledStore, s.executeScheduled,
+			cfg.Routing.Scheduled.ResultTTL,
+			cfg.Routing.Scheduled.RetryBackoff,
+			cfg.Routing.Scheduled.WorkerCount,
+			cfg.OrgProviders.AllowPrivateURLs,
+		)
+		slog.Info("scheduled completions enabled", "workers", cfg.Routing.Scheduled.WorkerCount)
+	}
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = router
