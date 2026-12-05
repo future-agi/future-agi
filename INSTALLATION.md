@@ -1284,6 +1284,59 @@ Distributed's MinIO can be mirrored to any S3 endpoint with `mc mirror`. In
 Standalone the stored files live in the `app-data` volume; back that volume up
 alongside Postgres.
 
+### Trajectory item store: backup, restore and retention
+
+When the trajectory item store is in use (ClickHouse schema `040` applied and
+the collector's `FI_TRAJECTORY_DEDUP_MODE` not `off`), a span may hold
+pointers into the `trajectory_items` table instead of its full input and
+output. The two tables must be backed up and restored together, and the
+collectors' Redis "seen" sets must be cleared after a restore.
+
+Back up and restore:
+
+1. Stop the collectors.
+2. Back up `spans` first, then `trajectory_items`
+   (`BACKUP TABLE spans ...`, then `BACKUP TABLE trajectory_items ...`), so
+   the items backup holds everything the spans backup points at.
+3. Restore both tables.
+4. Run `python manage.py trajectory_seen_reset`. It sets a new `traj:epoch`
+   and removes every `traj:seen:*` key, so no collector reuses an item the
+   restore removed. It prints counts only. Seen sets are a cache: the reset
+   removes no stored item, and collectors write each active item once more.
+5. Start the collectors.
+6. Run `python manage.py trajectory_audit --since <backup time>` and expect
+   `"violations": 0`.
+7. Re-apply span soft deletes made after the backup time.
+
+Standalone needs no step 4 on its own: its Redis keeps nothing on disk and the
+updater restores only with the app container stopped, so the collector starts
+with an empty seen store. Distributed runs Redis with `appendonly yes` and
+needs the reset.
+
+Retention. Trajectory items are never deleted. Deleting a trace, session or
+project soft-deletes its spans: the rows stay in `spans` with
+`is_deleted = 1` and can be restored, so the items they point at stay in
+`trajectory_items` too. Readers reach items only through spans that are not
+deleted. No scheduled job or management command removes or rewrites rows of
+`trajectory_items`, so its storage grows with the content collectors store.
+
+Reference audit. `python manage.py trajectory_audit [--since <ISO time>]` is
+report-only: it sends SELECT statements only, opens no Redis connection and
+changes no data. It samples recent spans that use item pointers (the last two
+days by default) and prints counts of referenced items that are missing
+(dangling pointers) or whose newest copy is older than the collector's
+72-hour reuse bound allows. It exits non-zero when it finds either. On
+replicated ClickHouse it reads every replica, through `FI_TRAJECTORY_CH_CLUSTER`
+or the one single-shard cluster whose hosts match the replicas, and it refuses
+on a topology it cannot read that way.
+
+Replaying collector dead-letter spans. If the collector could not insert a
+span batch it writes it to its dead-letter file; the items those spans point
+at were stored already and are never deleted, so the file can be replayed
+into `spans` at any time. After the replay, run
+`python manage.py trajectory_audit --since <failure time>` and expect
+`"violations": 0`.
+
 ---
 
 ## Troubleshooting

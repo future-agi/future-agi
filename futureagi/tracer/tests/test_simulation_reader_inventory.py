@@ -2025,6 +2025,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="trace_sessions",
         ),
     },
+    "tracer.services.clickhouse.v2.trajectory_lifecycle": {
+        "_audit_bucket": filed(
+            NOT_A_USER_READ,
+            why=(
+                "the report-only trajectory_audit command samples recent span "
+                "pointers across all projects; SELECT only, counts only, no view"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.validate": {
         "_DEFAULT_QUERIES": _MIGRATION_PARITY_CHECK,
         "layer_a_counts": _MIGRATION_PARITY_CHECK,
@@ -2961,6 +2970,8 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # The report-only trajectory_audit command; no request imports it.
+        or module == "tracer.services.clickhouse.v2.trajectory_lifecycle"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
     )

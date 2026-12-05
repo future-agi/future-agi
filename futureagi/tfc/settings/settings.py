@@ -1951,6 +1951,16 @@ FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
     "FI_TRAJECTORY_STORE_READ_ENABLED", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
+# every replica through. Empty means discover it from system.clusters (the
+# single-shard cluster whose replica count matches system.replicas); the audit
+# refuses if that fails. The audit issues SELECT statements only.
+FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
+# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
+# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
+# names.
+FI_TRAJECTORY_SEEN_REDIS_DB = 0
+
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_AUDIT_RETENTION_DAYS,
