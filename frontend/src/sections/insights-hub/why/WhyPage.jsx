@@ -30,6 +30,7 @@ import { paths } from "src/routes/paths";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import BehaviourSection from "./BehaviourSection";
 import ChipPopover from "./ChipPopover";
 import Hero from "./Hero";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
@@ -397,6 +398,7 @@ export default function WhyPage() {
         openLane={chip?.source?.lane ?? null}
         onOpenChip={openChip}
       />
+      <BehaviourSection result={result} worse={worse} />
       <ChipPopover
         anchorEl={chip?.anchorEl ?? null}
         source={chip?.source ?? null}
