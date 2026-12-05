@@ -13,6 +13,15 @@ describe("safeInAppPath keeps post-login navigation inside the app", () => {
     ["https://host"],
     // eslint-disable-next-line no-script-url -- Non-http schemes must be rejected.
     ["javascript:alert(1)"],
+    // eslint-disable-next-line no-script-url -- Mixed-case schemes must be rejected too.
+    ["JaVaScRiPt:alert(1)"],
+    ["data:text/html,x"],
+    ["vbscript:x"],
+    ["/.//host"],
+    ["/..//host"],
+    [" //host"],
+    ["\u0001//host"],
+    ["/%E0"],
     [""],
     [null],
     [undefined],
@@ -26,6 +35,7 @@ describe("safeInAppPath keeps post-login navigation inside the app", () => {
     "/mcp/authorize?request_id=x",
     "/dashboard/get-started",
     "/dashboard/settings/members",
+    "/%252F%252Fhost",
   ])("returns the in-app path %s unchanged", (raw) => {
     expect(safeInAppPath(raw)).toBe(raw);
   });

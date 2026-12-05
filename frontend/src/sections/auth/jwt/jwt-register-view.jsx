@@ -104,10 +104,11 @@ export default function JwtRegisterView() {
       if (isValidUtm(val)) utmParams.set(key, val);
     });
 
-    const returnTo = params.get("returnTo");
+    // URLSearchParams.get has already decoded the value; a value that is not
+    // a plain in-app path carries no UTM keys worth keeping.
+    const returnTo = safeInAppPath(params.get("returnTo"));
     if (returnTo) {
-      const decodedReturnTo = decodeURIComponent(returnTo);
-      const innerUrl = new URL(decodedReturnTo, window.location.origin);
+      const innerUrl = new URL(returnTo, window.location.origin);
       const innerParams = new URLSearchParams(innerUrl.search);
 
       utmKeys.forEach((key) => {
