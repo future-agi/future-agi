@@ -42,6 +42,7 @@ const logger = (await import("src/utils/logger")).default;
 const {
   LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
+  LIVE_EVAL_STATUS,
   LIVE_POLL_INTERVAL_MS,
   LIVE_RUN_STATUS,
   LIVE_SOCKET_STATUS,
@@ -2353,5 +2354,149 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
       );
     });
     expect(trialEvidenceCalls).toBe(2);
+  });
+
+  it("keeps polling useLiveTrialEvidence while final=true still has pending evaluations and stops once settled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const executionId = LIVE_VIEW_IDS.testExecutionId;
+      const doneCallId = LIVE_VIEW_IDS.callExecutionPassedId;
+      let trialEvidenceCalls = 0;
+
+      const finalWithPendingEval = {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceFinal,
+        final: true,
+        evals: [
+          {
+            id: "eval-async-1",
+            name: "Policy adherence",
+            kind: "evaluation",
+            score: null,
+            passed: null,
+            reason: null,
+            status: LIVE_EVAL_STATUS.PENDING,
+            required: true,
+          },
+        ],
+      };
+      const finalWithSettledEval = {
+        ...finalWithPendingEval,
+        evals: [
+          {
+            id: "eval-async-1",
+            name: "Policy adherence",
+            kind: "evaluation",
+            score: 0.94,
+            passed: true,
+            reason: "Held policy across all turns.",
+            status: LIVE_EVAL_STATUS.SUCCEEDED,
+            required: true,
+          },
+        ],
+      };
+
+      axios.get.mockImplementation((url) => {
+        if (url === liveTrialEvidencePath(executionId, doneCallId)) {
+          trialEvidenceCalls += 1;
+          return Promise.resolve({
+            data:
+              trialEvidenceCalls === 1
+                ? finalWithPendingEval
+                : finalWithSettledEval,
+          });
+        }
+        return Promise.reject(new Error(`Unexpected GET ${url}`));
+      });
+
+      const queryClient = createQueryClient();
+      const { result, unmount } = renderHook(
+        () =>
+          useLiveTrialEvidence(executionId, doneCallId, {
+            enabled: true,
+            pollFallback: false,
+          }),
+        { wrapper: createWrapper(queryClient) },
+      );
+
+      await waitFor(() => {
+        expect(result.current.isFinal).toBe(true);
+        expect(result.current.evals[0]?.status).toBe(LIVE_EVAL_STATUS.PENDING);
+      });
+      expect(trialEvidenceCalls).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
+      });
+
+      await waitFor(() => {
+        expect(result.current.evals[0]?.status).toBe(
+          LIVE_EVAL_STATUS.SUCCEEDED,
+        );
+        expect(result.current.evals[0]?.score).toBe(0.94);
+      });
+      expect(trialEvidenceCalls).toBe(2);
+
+      // Once all evaluations settle, polling stops cleanly.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS * 3);
+      });
+      expect(trialEvidenceCalls).toBe(2);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers via pollFallback when the initial useLiveTrialEvidence fetch fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const executionId = LIVE_VIEW_IDS.testExecutionId;
+      const runningCallId = LIVE_VIEW_IDS.callExecutionRunningId;
+      let trialEvidenceCalls = 0;
+
+      axios.get.mockImplementation((url) => {
+        if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+          trialEvidenceCalls += 1;
+          if (trialEvidenceCalls === 1) {
+            return Promise.reject(new Error("503 Service Unavailable"));
+          }
+          return Promise.resolve({
+            data: LIVE_VIEW_FIXTURES.trialEvidenceLive,
+          });
+        }
+        return Promise.reject(new Error(`Unexpected GET ${url}`));
+      });
+
+      const queryClient = createQueryClient();
+      const { result, unmount } = renderHook(
+        () =>
+          useLiveTrialEvidence(executionId, runningCallId, {
+            enabled: true,
+            pollFallback: true,
+          }),
+        { wrapper: createWrapper(queryClient) },
+      );
+
+      await waitFor(() => {
+        expect(result.current.error).not.toBeNull();
+      });
+      expect(result.current.evidence).toBeNull();
+      expect(trialEvidenceCalls).toBe(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
+      });
+
+      await waitFor(() => {
+        expect(result.current.error).toBeNull();
+        expect(result.current.evidence).toEqual(
+          LIVE_VIEW_FIXTURES.trialEvidenceLive,
+        );
+      });
+      expect(trialEvidenceCalls).toBe(2);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -7,15 +7,25 @@ import {
   Stack,
   Tooltip,
   Typography,
+  keyframes,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { LIVE_TRIAL_STATE } from "src/api/simulate-environments/liveRun.constants";
 import {
   ACTIVE_LIVE_TRIAL_STATES,
+  LIVE_EVAL_KIND,
+  LIVE_EVAL_KIND_ICON,
   LIVE_EVAL_STATUS,
   LIVE_RUN_COPY,
+  LIVE_SUBGOAL_RESULT,
 } from "./liveRunView.constants";
+
+const pulseIndicator = keyframes`
+  0% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+  100% { opacity: 1; transform: scale(1); }
+`;
 
 function ColumnHeader({ children }) {
   return (
@@ -121,6 +131,23 @@ function formatEvalScore(evalItem) {
   return LIVE_RUN_COPY.rightPane.evalQueued;
 }
 
+function isEvalTerminalError(evalStatus) {
+  return (
+    evalStatus === LIVE_EVAL_STATUS.TIMED_OUT ||
+    evalStatus === LIVE_EVAL_STATUS.FAILED ||
+    evalStatus === LIVE_EVAL_STATUS.ERROR ||
+    evalStatus === LIVE_EVAL_STATUS.SKIPPED
+  );
+}
+
+function isEvalScoringInProgress(evalStatus, trialState) {
+  return (
+    trialState === LIVE_TRIAL_STATE.GRADING ||
+    (trialState === LIVE_TRIAL_STATE.DONE &&
+      evalStatus === LIVE_EVAL_STATUS.PENDING)
+  );
+}
+
 function pendingEvalLabel(evalStatus, trialState, stageType) {
   if (evalStatus === LIVE_EVAL_STATUS.TIMED_OUT) {
     return LIVE_RUN_COPY.rightPane.evalTimedOut;
@@ -134,7 +161,7 @@ function pendingEvalLabel(evalStatus, trialState, stageType) {
   if (evalStatus === LIVE_EVAL_STATUS.SKIPPED) {
     return LIVE_RUN_COPY.rightPane.evalSkipped;
   }
-  if (trialState === LIVE_TRIAL_STATE.GRADING) {
+  if (isEvalScoringInProgress(evalStatus, trialState)) {
     return LIVE_RUN_COPY.rightPane.evalScoring;
   }
   if (trialState === LIVE_TRIAL_STATE.RUNNING) {
@@ -146,47 +173,161 @@ function pendingEvalLabel(evalStatus, trialState, stageType) {
   return LIVE_RUN_COPY.rightPane.evalQueued;
 }
 
-function SubGoalRow({ subgoal }) {
+function resolveSubGoalAppearance(subgoal, trialState) {
+  if (subgoal.passed === true) {
+    return {
+      status: "passed",
+      note: LIVE_RUN_COPY.rightPane.subgoalPassed,
+      noteColor: "text.tertiary",
+      nameColor: "text.primary",
+      nameWeight: 400,
+      isLoading: false,
+    };
+  }
+  if (subgoal.passed === false) {
+    return {
+      status: "failed",
+      note: LIVE_RUN_COPY.rightPane.subgoalFailed,
+      noteColor: "status.danger.fg",
+      nameColor: "text.primary",
+      nameWeight: 400,
+      isLoading: false,
+    };
+  }
+
+  const isPendingResult =
+    !subgoal.result || subgoal.result === LIVE_SUBGOAL_RESULT.PENDING;
+  if (isPendingResult) {
+    if (trialState === LIVE_TRIAL_STATE.GRADING) {
+      return {
+        status: "loading",
+        note: LIVE_RUN_COPY.rightPane.subgoalGrading,
+        noteColor: "primary.main",
+        nameColor: "text.secondary",
+        nameWeight: 500,
+        isLoading: true,
+      };
+    }
+    if (trialState === LIVE_TRIAL_STATE.RUNNING) {
+      return {
+        status: "loading",
+        note: LIVE_RUN_COPY.rightPane.subgoalPending,
+        noteColor: "primary.main",
+        nameColor: "text.secondary",
+        nameWeight: 500,
+        isLoading: true,
+      };
+    }
+    if (
+      trialState === LIVE_TRIAL_STATE.QUEUED ||
+      trialState === LIVE_TRIAL_STATE.NOT_STARTED
+    ) {
+      return {
+        status: "queued",
+        note: LIVE_RUN_COPY.rightPane.subgoalQueued,
+        noteColor: "text.disabled",
+        nameColor: "text.tertiary",
+        nameWeight: 400,
+        isLoading: false,
+      };
+    }
+    return {
+      status: "unmeasured",
+      note: LIVE_RUN_COPY.rightPane.subgoalUnmeasured,
+      noteColor: "text.disabled",
+      nameColor: "text.tertiary",
+      nameWeight: 400,
+      isLoading: false,
+    };
+  }
+
+  if (subgoal.result === LIVE_SUBGOAL_RESULT.NOT_APPLICABLE) {
+    return {
+      status: "unmeasured",
+      note: LIVE_RUN_COPY.rightPane.subgoalNotApplicable,
+      noteColor: "text.disabled",
+      nameColor: "text.tertiary",
+      nameWeight: 400,
+      isLoading: false,
+    };
+  }
+  if (subgoal.result === LIVE_SUBGOAL_RESULT.INCONCLUSIVE) {
+    return {
+      status: "unmeasured",
+      note: LIVE_RUN_COPY.rightPane.subgoalInconclusive,
+      noteColor: "text.disabled",
+      nameColor: "text.tertiary",
+      nameWeight: 400,
+      isLoading: false,
+    };
+  }
+  return {
+    status: "unmeasured",
+    note: LIVE_RUN_COPY.rightPane.subgoalUnmeasured,
+    noteColor: "text.disabled",
+    nameColor: "text.tertiary",
+    nameWeight: 400,
+    isLoading: false,
+  };
+}
+
+function SubGoalRow({ subgoal, trialState }) {
   const isPassed = subgoal.passed === true;
   const isFailed = subgoal.passed === false;
-  const statusNote = isPassed
-    ? LIVE_RUN_COPY.rightPane.subgoalPassed
-    : isFailed
-      ? LIVE_RUN_COPY.rightPane.subgoalFailed
-      : subgoal.result || LIVE_RUN_COPY.rightPane.subgoalPending;
+  const appearance = resolveSubGoalAppearance(subgoal, trialState);
 
   return (
-    <Stack direction="row" spacing={1} alignItems="flex-start">
+    <Stack
+      direction="row"
+      spacing={0.875}
+      alignItems="flex-start"
+      data-testid="live-subgoal-row"
+      data-status={appearance.status}
+    >
       {isPassed ? (
         <Iconify
           icon="solar:check-circle-bold"
-          width={15}
+          width={14}
           sx={{ color: "status.success.fg", flexShrink: 0, mt: "2px" }}
         />
       ) : isFailed ? (
         <Iconify
           icon="solar:close-circle-bold"
-          width={15}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0, mt: "2px" }}
         />
       ) : (
         <Box
           aria-hidden="true"
+          data-testid={
+            appearance.isLoading ? "live-subgoal-loading-indicator" : undefined
+          }
           sx={{
-            width: 13,
-            height: 13,
+            width: 12,
+            height: 12,
             mt: "3px",
             mx: "1px",
             borderRadius: "50%",
             flexShrink: 0,
             border: "1.5px solid",
-            borderColor: "text.disabled",
+            borderColor: appearance.isLoading
+              ? "primary.main"
+              : "text.disabled",
+            ...(appearance.isLoading && {
+              animation: `${pulseIndicator} 1.4s ease-in-out infinite`,
+            }),
           }}
         />
       )}
 
       <Box flex={1} minWidth={0}>
-        <Typography sx={{ typography: "s2", color: "text.primary" }}>
+        <Typography
+          sx={{
+            typography: "s2",
+            color: appearance.nameColor,
+            fontWeight: appearance.nameWeight,
+          }}
+        >
           {subgoal.name}
         </Typography>
         {subgoal.reason && (
@@ -201,11 +342,12 @@ function SubGoalRow({ subgoal }) {
       <Typography
         sx={{
           typography: "s3",
-          color: isFailed ? "status.danger.fg" : "text.tertiary",
+          color: appearance.noteColor,
           flexShrink: 0,
+          whiteSpace: "nowrap",
         }}
       >
-        {statusNote}
+        {appearance.note}
       </Typography>
     </Stack>
   );
@@ -219,6 +361,7 @@ SubGoalRow.propTypes = {
     reason: PropTypes.string,
     judged: PropTypes.bool,
   }).isRequired,
+  trialState: PropTypes.string,
 };
 
 function EvalRow({ evalItem, trialState, stageType }) {
@@ -226,31 +369,51 @@ function EvalRow({ evalItem, trialState, stageType }) {
     evalItem.status === LIVE_EVAL_STATUS.SUCCEEDED ||
     evalItem.score != null ||
     evalItem.passed != null;
-  const dotColor =
-    evalItem.passed === true
-      ? "status.success.solid"
-      : evalItem.passed === false
-        ? "status.danger.solid"
-        : "text.disabled";
+  const isTerminalError = isEvalTerminalError(evalItem.status);
+  const isScoring =
+    !isScored &&
+    !isTerminalError &&
+    isEvalScoringInProgress(evalItem.status, trialState);
+  const isPendingLoading =
+    !isScored &&
+    !isTerminalError &&
+    (trialState === LIVE_TRIAL_STATE.RUNNING || isScoring);
   const scoreValue = formatEvalScore(evalItem);
+  const leadingIcon =
+    LIVE_EVAL_KIND_ICON[evalItem.kind] ||
+    LIVE_EVAL_KIND_ICON[LIVE_EVAL_KIND.EVALUATION];
 
   const trailing = isScored ? (
     <Tooltip title={evalItem.reason || ""} arrow>
       <Stack
         direction="row"
         alignItems="center"
-        spacing={0.625}
+        spacing={0.5}
         sx={{ flexShrink: 0 }}
       >
-        <Box
-          aria-hidden="true"
-          sx={{
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            bgcolor: dotColor,
-          }}
-        />
+        {evalItem.passed === true ? (
+          <Iconify
+            icon="solar:check-circle-bold"
+            width={13}
+            sx={{ color: "status.success.solid", flexShrink: 0 }}
+          />
+        ) : evalItem.passed === false ? (
+          <Iconify
+            icon="solar:close-circle-bold"
+            width={13}
+            sx={{ color: "status.danger.solid", flexShrink: 0 }}
+          />
+        ) : (
+          <Box
+            aria-hidden="true"
+            sx={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              bgcolor: "text.disabled",
+            }}
+          />
+        )}
         <Typography
           sx={{
             typography: "s2",
@@ -264,26 +427,73 @@ function EvalRow({ evalItem, trialState, stageType }) {
       </Stack>
     </Tooltip>
   ) : (
-    <Typography
-      sx={{
-        typography: "s3",
-        color: "text.tertiary",
-        flexShrink: 0,
-      }}
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={0.625}
+      sx={{ flexShrink: 0 }}
     >
-      {pendingEvalLabel(evalItem.status, trialState, stageType)}
-    </Typography>
+      {isPendingLoading && (
+        <Box
+          aria-hidden="true"
+          data-testid="live-eval-loading-indicator"
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            flexShrink: 0,
+            bgcolor: isScoring ? "primary.main" : "text.disabled",
+            animation: `${pulseIndicator} 1.4s ease-in-out infinite`,
+          }}
+        />
+      )}
+      <Typography
+        sx={{
+          typography: "s3",
+          color: isScoring ? "primary.main" : "text.tertiary",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {pendingEvalLabel(evalItem.status, trialState, stageType)}
+      </Typography>
+    </Stack>
   );
 
   return (
     <Stack
       direction="row"
       alignItems="center"
-      spacing={1}
-      sx={{ px: 2, py: 1.25 }}
+      spacing={1.25}
+      data-testid="live-eval-row"
+      data-status={
+        isScored ? "scored" : isPendingLoading ? "loading" : "pending"
+      }
+      sx={{ px: 2, py: 1 }}
     >
+      <Box
+        aria-hidden="true"
+        sx={{
+          width: 28,
+          height: 28,
+          borderRadius: "6px",
+          display: "grid",
+          placeItems: "center",
+          flexShrink: 0,
+          bgcolor: "background.neutral",
+          color: "text.tertiary",
+        }}
+      >
+        <Iconify icon={leadingIcon} width={14} />
+      </Box>
       <Box flex={1} minWidth={0}>
-        <Typography noWrap sx={{ typography: "s2", color: "text.primary" }}>
+        <Typography
+          noWrap
+          sx={{
+            typography: "s2",
+            fontWeight: 600,
+            color: isScored ? "text.primary" : "text.secondary",
+          }}
+        >
           {evalItem.name}
         </Typography>
         {evalItem.required && (
@@ -301,6 +511,7 @@ EvalRow.propTypes = {
   evalItem: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string.isRequired,
+    kind: PropTypes.string,
     status: PropTypes.string,
     score: PropTypes.number,
     passed: PropTypes.bool,
@@ -354,11 +565,12 @@ export default function LiveRunRightPane({
               )}
             </ColumnHeader>
             {subgoals.length > 0 ? (
-              <Stack spacing={1.25} sx={{ px: 2, py: 1.5 }}>
+              <Stack spacing={1.125} sx={{ px: 2, py: 1.5 }}>
                 {subgoals.map((subgoal, index) => (
                   <SubGoalRow
                     key={`${subgoal.name}-${index}`}
                     subgoal={subgoal}
+                    trialState={trial.state}
                   />
                 ))}
               </Stack>

@@ -5,6 +5,7 @@ import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useLiveTrialEvidence } from "src/api/simulate-environments/liveRun";
 import {
+  LIVE_EVAL_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun.constants";
@@ -267,6 +268,50 @@ export default function LiveRunView({
     enabled: Boolean(run && executionId && activeTrialId),
     pollFallback: Boolean(liveRun?.isPollingFallback),
   });
+
+  const activeTrialState = activeTrial?.state ?? null;
+  const activeTrialVerdict = activeTrial?.verdict ?? null;
+  const previousTrialProgressRef = useRef({
+    trialId: activeTrialId,
+    state: activeTrialState,
+    verdict: activeTrialVerdict,
+  });
+  const refetchTrialEvidence = trialEvidence.refetch;
+  const isTrialEvidenceFinal = trialEvidence.isFinal;
+  const hasPendingTrialEvals = useMemo(
+    () =>
+      trialEvidence.evals.some(
+        (evalItem) => evalItem?.status === LIVE_EVAL_STATUS.PENDING,
+      ),
+    [trialEvidence.evals],
+  );
+
+  useEffect(() => {
+    const previous = previousTrialProgressRef.current;
+    previousTrialProgressRef.current = {
+      trialId: activeTrialId,
+      state: activeTrialState,
+      verdict: activeTrialVerdict,
+    };
+    if (!activeTrialId || previous.trialId !== activeTrialId) {
+      return;
+    }
+    const stateChanged = previous.state !== activeTrialState;
+    const verdictChanged = previous.verdict !== activeTrialVerdict;
+    if (!stateChanged && !verdictChanged) {
+      return;
+    }
+    if (!isTrialEvidenceFinal || verdictChanged || hasPendingTrialEvals) {
+      refetchTrialEvidence?.();
+    }
+  }, [
+    activeTrialId,
+    activeTrialState,
+    activeTrialVerdict,
+    hasPendingTrialEvals,
+    isTrialEvidenceFinal,
+    refetchTrialEvidence,
+  ]);
 
   if (!run) {
     if (isLoading) {

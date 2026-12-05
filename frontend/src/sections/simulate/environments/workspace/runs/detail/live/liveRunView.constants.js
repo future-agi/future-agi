@@ -1,8 +1,11 @@
 import {
+  LIVE_EVAL_STATUS,
   LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun.constants";
+
+export { LIVE_EVAL_STATUS };
 import {
   LIVE_AGENT_CONNECTOR,
   LIVE_STAGE_TYPE,
@@ -22,13 +25,25 @@ export const ACTIVE_LIVE_TRIAL_STATES = new Set([
   LIVE_TRIAL_STATE.GRADING,
 ]);
 
-export const LIVE_EVAL_STATUS = Object.freeze({
-  SUCCEEDED: "succeeded",
-  PENDING: "pending",
+export const LIVE_SUBGOAL_RESULT = Object.freeze({
+  PASSED: "passed",
   FAILED: "failed",
-  ERROR: "error",
-  TIMED_OUT: "timed_out",
-  SKIPPED: "skipped",
+  NOT_APPLICABLE: "not_applicable",
+  INCONCLUSIVE: "inconclusive",
+  UNMEASURED: "unmeasured",
+  PENDING: "pending",
+});
+
+export const LIVE_EVAL_KIND = Object.freeze({
+  METRIC: "metric",
+  CHECKPOINT: "checkpoint",
+  EVALUATION: "evaluation",
+});
+
+export const LIVE_EVAL_KIND_ICON = Object.freeze({
+  [LIVE_EVAL_KIND.METRIC]: "solar:chart-square-linear",
+  [LIVE_EVAL_KIND.CHECKPOINT]: "solar:checklist-minimalistic-linear",
+  [LIVE_EVAL_KIND.EVALUATION]: "solar:shield-check-linear",
 });
 
 export const PROVIDER_DISPLAY_NAME = Object.freeze({
@@ -138,6 +153,11 @@ export const LIVE_RUN_COPY = Object.freeze({
     subgoalPassed: "passed",
     subgoalFailed: "missed",
     subgoalPending: "in progress",
+    subgoalGrading: "Grading…",
+    subgoalQueued: "—",
+    subgoalNotApplicable: "not applicable",
+    subgoalInconclusive: "inconclusive",
+    subgoalUnmeasured: "not measured",
     evalsTitle: "Evals",
     evalsPending: "Evaluations score once the scenario finishes.",
     evalsEmpty: "No evals applied",

@@ -675,6 +675,573 @@ class TestLiveTrialEvidencePreReceipt:
         assert len(payload["turns"]) == 1
         assert payload["turns"][0]["text"] == "Newer live_seq text wins."
 
+    def test_running_trial_populates_planned_subgoals_and_configured_evals_then_updates_on_receipt(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="live-pending-rail"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+
+        source_scenario = target.source_scenario
+        source_scenario.sub_goals = [
+            "Verify account ownership",
+            {"name": "Confirm refund policy"},
+        ]
+        source_scenario.save(update_fields=["sub_goals", "updated_at"])
+
+        template_backed_eval = EvalTemplate.objects.create(
+            name=f"Refund Policy Rubric {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "Pass/Fail"},
+        )
+
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                "evaluations": [
+                    {"name": "Disclosure spoken", "kind": "checkpoint"},
+                    "Response accuracy",
+                    {"name": "Whitespace kind check", "kind": "   "},
+                    {
+                        "name": "Refund rubric",
+                        "kind": "eval",
+                        "platform_template": template_backed_eval.name,
+                    },
+                ],
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+
+        required_template = EvalTemplate.objects.create(
+            name=f"Policy Adherence {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        optional_template = EvalTemplate.objects.create(
+            name=f"Tone Quality {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Score"},
+        )
+        result_only_template = EvalTemplate.objects.create(
+            name=f"Other Scenario Harness Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        deleted_template = EvalTemplate.objects.create(
+            name=f"Deleted Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        required_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=required_template,
+            name="Policy adherence",
+            mapping={"transcript": "transcript"},
+            config={"required": True},
+        )
+        optional_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=optional_template,
+            name="",
+            mapping={"transcript": "transcript"},
+            config={},
+        )
+        # Result-only config (mapping={}) created by another scenario's harness ingestion
+        # must never leak as pending onto unrelated trials.
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=result_only_template,
+            name="Other scenario result-only check",
+            mapping={},
+            config={},
+        )
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=deleted_template,
+            name="Deleted eval",
+            mapping={"transcript": "transcript"},
+            config={},
+            deleted=True,
+        )
+
+        ingest_event_batch(
+            attempt,
+            [
+                _make_signed_event(
+                    attempt,
+                    sequence=1,
+                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                ),
+                _make_signed_event(
+                    attempt,
+                    sequence=2,
+                    event_type=LiveViewEventType.SCENARIO_TURN.value,
+                    stage="running",
+                    payload=_make_turn_payload(
+                        scenario_key=target.execution_key,
+                        turn=0,
+                        text="Hello, checking on my refund.",
+                    ),
+                ),
+            ],
+        )
+
+        # 1) Pre-receipt while running: planned sub-goals & runnable/planned evals appear as pending.
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            live_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert live_response.status_code == status.HTTP_200_OK
+        live_payload = live_response.json()
+        _assert_valid_evidence(live_payload)
+
+        assert live_payload["final"] is False
+        assert live_payload["subgoals"] == [
+            {
+                "name": "Verify account ownership",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+            {
+                "name": "Confirm refund policy",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+        ]
+        live_eval_by_name = {item["name"]: item for item in live_payload["evals"]}
+        assert set(live_eval_by_name.keys()) == {
+            "Policy adherence",
+            optional_template.name,
+            "Disclosure spoken",
+            "Response accuracy",
+            "Whitespace kind check",
+            "Refund rubric",
+        }
+        assert "Other scenario result-only check" not in live_eval_by_name
+        assert live_eval_by_name["Policy adherence"] == {
+            "id": str(required_config.id),
+            "name": "Policy adherence",
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": True,
+        }
+        assert live_eval_by_name[optional_template.name] == {
+            "id": str(optional_config.id),
+            "name": optional_template.name,
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": False,
+        }
+        assert (
+            live_eval_by_name["Disclosure spoken"]["kind"]
+            == LiveTrialEvalKind.CHECKPOINT.value
+        )
+        assert live_eval_by_name["Disclosure spoken"]["status"] == "pending"
+        # Omitted `kind` defaults to checkpoint matching `_apply_harness_evaluation_outputs`.
+        assert (
+            live_eval_by_name["Response accuracy"]["kind"]
+            == LiveTrialEvalKind.CHECKPOINT.value
+        )
+        assert live_eval_by_name["Response accuracy"]["status"] == "pending"
+        assert (
+            live_eval_by_name["Refund rubric"]["kind"]
+            == LiveTrialEvalKind.EVALUATION.value
+        )
+        assert live_eval_by_name["Refund rubric"]["status"] == "pending"
+
+        # 2) Receipt lands with partial sub-goals + harness evals (explicit kind, omitted kind,
+        #    and template-backed) + scored required platform eval while optional config is still queued.
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=15))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 15000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[
+                {
+                    "name": "Verify account ownership",
+                    "held": True,
+                    "verdict": "pass",
+                    "reason": "Verified customer identity.",
+                    "judged": False,
+                },
+            ],
+        )
+        receipt["evaluations"] = [
+            {
+                "name": "Disclosure spoken",
+                "kind": "checkpoint",
+                "passed": True,
+                "reason": "Stated disclosure verbatim.",
+            },
+            {
+                "name": "Response accuracy",
+                "passed": True,
+                "reason": "Answered accurately without omitted-kind ID drift.",
+            },
+            {
+                "name": "Whitespace kind check",
+                "kind": "   ",
+                "passed": True,
+                "reason": "Matched whitespace-only kind normalization.",
+            },
+            {
+                "name": "Refund rubric",
+                "kind": "eval",
+                "platform_template": template_backed_eval.name,
+                "passed": True,
+                "reason": "Met template rubric.",
+            },
+        ]
+        receipt["digest"] = canonical_digest(
+            {key: value for key, value in receipt.items() if key != "digest"}
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+
+        call_execution.refresh_from_db()
+        call_execution.eval_outputs = {
+            **(call_execution.eval_outputs or {}),
+            str(required_config.id): {
+                "name": "Policy adherence",
+                "output": "Passed",
+                "reason": "Held refund policy.",
+                "status": "completed",
+            },
+        }
+        call_execution.call_metadata = {
+            **(call_execution.call_metadata or {}),
+            "eval_started": True,
+            "eval_queued": {
+                str(required_config.id): timezone.now().isoformat(),
+                str(optional_config.id): timezone.now().isoformat(),
+            },
+        }
+        call_execution.save(
+            update_fields=["eval_outputs", "call_metadata", "updated_at"]
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            final_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert final_response.status_code == status.HTTP_200_OK
+        final_payload = final_response.json()
+        _assert_valid_evidence(final_payload)
+
+        assert final_payload["final"] is True
+        assert final_payload["subgoals"] == [
+            {
+                "name": "Verify account ownership",
+                "passed": True,
+                "result": LiveTrialSubGoalResult.PASSED.value,
+                "reason": "Verified customer identity.",
+                "judged": False,
+            },
+            {
+                "name": "Confirm refund policy",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            },
+        ]
+        final_eval_by_name = {item["name"]: item for item in final_payload["evals"]}
+        assert "Other scenario result-only check" not in final_eval_by_name
+        assert final_eval_by_name["Policy adherence"]["status"] == "succeeded"
+        assert final_eval_by_name["Policy adherence"]["passed"] is True
+        assert final_eval_by_name["Policy adherence"]["required"] is True
+        assert final_eval_by_name["Disclosure spoken"]["status"] == "succeeded"
+        assert final_eval_by_name["Disclosure spoken"]["passed"] is True
+        assert (
+            final_eval_by_name["Disclosure spoken"]["id"]
+            == live_eval_by_name["Disclosure spoken"]["id"]
+        )
+        # Omitted-kind and template-backed harness eval IDs stay identical from pending -> ingested.
+        assert final_eval_by_name["Response accuracy"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Response accuracy"]["id"]
+            == live_eval_by_name["Response accuracy"]["id"]
+        )
+        assert final_eval_by_name["Whitespace kind check"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Whitespace kind check"]["id"]
+            == live_eval_by_name["Whitespace kind check"]["id"]
+        )
+        assert (
+            final_eval_by_name["Whitespace kind check"]["kind"]
+            == live_eval_by_name["Whitespace kind check"]["kind"]
+            == LiveTrialEvalKind.EVALUATION.value
+        )
+        assert final_eval_by_name["Refund rubric"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Refund rubric"]["id"]
+            == live_eval_by_name["Refund rubric"]["id"]
+        )
+        # Runnable platform eval still queued asynchronously stays pending.
+        assert final_eval_by_name[optional_template.name] == {
+            "id": str(optional_config.id),
+            "name": optional_template.name,
+            "kind": LiveTrialEvalKind.EVALUATION.value,
+            "score": None,
+            "passed": None,
+            "reason": None,
+            "status": "pending",
+            "required": False,
+        }
+
+    def test_closed_cancelled_and_expired_missing_evals_never_stick_on_pending(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="eval-scoring-lifecycle"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+
+        runnable_template = EvalTemplate.objects.create(
+            name=f"Runnable Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        result_only_template = EvalTemplate.objects.create(
+            name=f"Result Only Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        runnable_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=runnable_template,
+            name="Runnable check",
+            mapping={"transcript": "transcript"},
+            config={},
+        )
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=result_only_template,
+            name="Unrelated result-only check",
+            mapping={},
+            config={},
+        )
+
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[],
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+
+        # Case 1: Closed call (eval_completed=True) with no output for runnable_config must not stick on pending.
+        call_execution.refresh_from_db()
+        base_metadata = dict(call_execution.call_metadata or {})
+        base_metadata.pop("eval_queued", None)
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": True,
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            closed_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert closed_response.status_code == status.HTTP_200_OK
+        closed_payload = closed_response.json()
+        _assert_valid_evidence(closed_payload)
+        assert all(item["status"] != "pending" for item in closed_payload["evals"])
+        assert all(
+            item["name"] != "Unrelated result-only check"
+            for item in closed_payload["evals"]
+        )
+
+        # Case 2: Expired eval clock (>30 min since dispatch without progress) settles to timed_out.
+        stale_queued_at = (timezone.now() - timedelta(minutes=45)).isoformat()
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+            "eval_queued": {str(runnable_config.id): stale_queued_at},
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            expired_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert expired_response.status_code == status.HTTP_200_OK
+        expired_payload = expired_response.json()
+        _assert_valid_evidence(expired_payload)
+        expired_by_id = {item["id"]: item for item in expired_payload["evals"]}
+        assert expired_by_id[str(runnable_config.id)]["status"] == "timed_out"
+        assert expired_by_id[str(runnable_config.id)]["reason"] is not None
+
+        # Case 3: Cancelled run settles queued eval to skipped instead of pending.
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+            "eval_queued": {str(runnable_config.id): timezone.now().isoformat()},
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+        job.test_execution.status = TestExecutionModel.ExecutionStatus.CANCELLED
+        job.test_execution.save(update_fields=["status", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            cancelled_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert cancelled_response.status_code == status.HTTP_200_OK
+        cancelled_payload = cancelled_response.json()
+        _assert_valid_evidence(cancelled_payload)
+        cancelled_by_id = {item["id"]: item for item in cancelled_payload["evals"]}
+        assert cancelled_by_id[str(runnable_config.id)]["status"] == "skipped"
+
+    def test_rerun_reverts_subgoals_and_evals_to_pending_without_leaking_prior_attempt_scores(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt_1, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="rerun-pending-reset"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+        target.source_scenario.sub_goals = ["Verify identity"]
+        target.source_scenario.save(update_fields=["sub_goals", "updated_at"])
+
+        template = EvalTemplate.objects.create(
+            name=f"Accuracy {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=template,
+            name="Accuracy check",
+            mapping={"transcript": "transcript"},
+            config={"required": True},
+        )
+
+        receipt_1 = _make_signed_receipt(
+            attempt_1,
+            target,
+            receipt_status="failed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[
+                {
+                    "name": "Verify identity",
+                    "held": False,
+                    "verdict": "fail",
+                    "reason": "Attempt 1 failed.",
+                    "judged": False,
+                }
+            ],
+        )
+        ingest_result_receipt(attempt_1, receipt_1, replay_usage=False)
+        call_execution.refresh_from_db()
+        call_execution.eval_outputs = {
+            **(call_execution.eval_outputs or {}),
+            str(eval_config.id): {
+                "name": "Accuracy check",
+                "output": "Failed",
+                "reason": "Attempt 1 failed eval.",
+                "status": "completed",
+            },
+        }
+        call_execution.save(update_fields=["eval_outputs", "updated_at"])
+
+        job.payload = {
+            **(job.payload or {}),
+            "metadata": {
+                **((job.payload or {}).get("metadata") or {}),
+                RERUN_EXECUTION_KEYS: [target.execution_key],
+                "attempt_cycle_start": 2,
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+        attempt_2 = register_attempt(job.id, endpoint_base_url=BASE_URL).attempt
+        ingest_event_batch(
+            attempt_2,
+            [
+                _make_signed_event(
+                    attempt_2,
+                    sequence=1,
+                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                    stage="running",
+                    payload={"scenario_key": target.execution_key},
+                ),
+            ],
+        )
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert response.status_code == status.HTTP_200_OK
+        payload = response.json()
+        _assert_valid_evidence(payload)
+        assert payload["final"] is False
+        assert payload["subgoals"] == [
+            {
+                "name": "Verify identity",
+                "passed": None,
+                "result": LiveTrialSubGoalResult.PENDING.value,
+                "reason": None,
+                "judged": False,
+            }
+        ]
+        assert payload["evals"] == [
+            {
+                "id": str(eval_config.id),
+                "name": "Accuracy check",
+                "kind": LiveTrialEvalKind.EVALUATION.value,
+                "score": None,
+                "passed": None,
+                "reason": None,
+                "status": "pending",
+                "required": True,
+            }
+        ]
+
     def test_listen_stub_reports_accurate_reasons_without_leaking_urls(
         self, auth_client, organization, workspace
     ):

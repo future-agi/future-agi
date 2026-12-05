@@ -10,7 +10,11 @@ import {
   LIVE_VIEW_FIXTURES,
   LIVE_VIEW_IDS,
 } from "src/api/simulate-environments/__mocks__/liveView";
-import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import {
+  LIVE_RUN_STATUS,
+  LIVE_TRIAL_STATE,
+  LIVE_TRIAL_VERDICT,
+} from "src/api/simulate-environments/liveRun.constants";
 import { registerParticipantsWrapper, resetStageRegistry } from "../stageFor";
 import { registerBuiltInLiveStages } from "../stages";
 import LiveRunView from "../LiveRunView";
@@ -538,5 +542,61 @@ describe("LiveRunView", () => {
     });
 
     expect(screen.getByTestId("live-run-loading")).toBeInTheDocument();
+  });
+
+  it("refetches trial evidence automatically when the viewed trial transitions through grading to done", () => {
+    const runningTrialId = LIVE_VIEW_IDS.callExecutionRunningId;
+    const baseSnapshot = LIVE_VIEW_FIXTURES.snapshotRunning;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const renderTree = (snapshot) => (
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter initialEntries={["/"]}>
+            <LiveRunView
+              env={{
+                id: LIVE_VIEW_IDS.environmentId,
+                name: "Customer Support Line",
+              }}
+              executionId={LIVE_VIEW_IDS.testExecutionId}
+              liveRun={buildLiveRun(snapshot)}
+              selectedTrialId={runningTrialId}
+              onBack={vi.fn()}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(renderTree(baseSnapshot));
+    expect(mockRefetch).not.toHaveBeenCalled();
+
+    const gradingSnapshot = {
+      ...baseSnapshot,
+      trials: baseSnapshot.trials.map((trial) =>
+        trial.call_execution_id === runningTrialId
+          ? { ...trial, state: LIVE_TRIAL_STATE.GRADING }
+          : trial,
+      ),
+    };
+    rerender(renderTree(gradingSnapshot));
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+
+    const doneSnapshot = {
+      ...baseSnapshot,
+      trials: baseSnapshot.trials.map((trial) =>
+        trial.call_execution_id === runningTrialId
+          ? {
+              ...trial,
+              state: LIVE_TRIAL_STATE.DONE,
+              verdict: LIVE_TRIAL_VERDICT.PASSED,
+            }
+          : trial,
+      ),
+    };
+    rerender(renderTree(doneSnapshot));
+    expect(mockRefetch).toHaveBeenCalledTimes(2);
   });
 });
