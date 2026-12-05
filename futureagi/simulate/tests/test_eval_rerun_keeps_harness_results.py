@@ -403,6 +403,33 @@ def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_
 
 @pytest.mark.integration
 @pytest.mark.django_db
+def test_test_detail_refuses_editing_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    original_name = column.name
+
+    with patch(
+        "simulate.views.run_test.is_harness_run_test",
+        return_value=True,
+    ):
+        response = auth_client.post(
+            f"/simulate/run-tests/{call.test_execution.run_test.id}/eval-configs/{column.id}/update/",
+            {"name": "Changed by user"},
+            format="json",
+        )
+
+    assert response.status_code == 400, response.content
+
+    column.refresh_from_db()
+    assert column.name == original_name
+
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
 def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
     organization, workspace, auth_client
 ):
@@ -435,6 +462,7 @@ def test_an_edit_and_rerun_puts_the_harness_verdict_back_when_its_grade_fails(
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
+
 
 
 def _held(call, column):

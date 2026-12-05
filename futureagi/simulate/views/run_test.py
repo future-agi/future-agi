@@ -45,6 +45,7 @@ from simulate.models import (
     SimulatorAgent,
     TestExecution,
 )
+
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
@@ -159,6 +160,7 @@ from simulate.services.call_rerun import (
 )
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    has_own_mapping,
     update_eval_config,
     visible_eval_template_query,
 )
@@ -5540,8 +5542,28 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
-
             try:
+                config_update_fields = {
+                    "config",
+                    "mapping",
+                    "model",
+                    "error_localizer",
+                    "kb_id",
+                    "template_id",
+                    "filters",
+                    "name",
+                }
+
+                if (
+                    config_update_fields.intersection(validated)
+                    and is_harness_run_test(run_test.id)
+                    and not has_own_mapping(eval_config)
+                ):
+                    name = eval_config.name or "This evaluation"
+                    return self._gm.bad_request(
+                        f"{name} is set by the harness and can't be edited here."
+                    )
+
                 update_eval_config(
                     eval_config,
                     validated,
@@ -5550,7 +5572,6 @@ class UpdateEvalConfigView(APIView):
                 )
             except EvalConfigEditRefused as refused:
                 return self._gm.bad_request(str(refused))
-
             # If run is True, trigger rerun on the specified test execution
             # (Phase 0.2: test_execution_id required check moved to EvalConfigUpdateRequestSerializer.validate())
             if run:
