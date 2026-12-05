@@ -15,10 +15,14 @@ import model_hub.tasks  # noqa: F401, E402
 from accounts.models.organization import Organization  # noqa: E402
 from model_hub.models.choices import OwnerChoices  # noqa: E402
 from model_hub.models.evals_metric import EvalTemplate  # noqa: E402
+from tracer.models.observation_span import ObservationSpan  # noqa: E402
 from tracer.models.project import Project  # noqa: E402
 from tracer.models.trace import Trace  # noqa: E402
 from tracer.models.trace_session import TraceSession  # noqa: E402
-from tracer.services.clickhouse.v2.eval_loader import get_trace  # noqa: E402
+from tracer.services.clickhouse.v2.eval_loader import (  # noqa: E402
+    filter_observation_spans_by_trace,
+    get_trace,
+)
 from tracer.utils.eval import (  # noqa: E402
     _MISSING,
     _process_session_mapping,
@@ -152,3 +156,29 @@ def test_clickhouse_fallback_session_traces_skip_other_project_trace(scoped, set
     transcript = _resolve_session_path(session, "transcript")
     assert OWN_MARKER in transcript
     assert OTHER_MARKER not in transcript
+
+
+def test_clickhouse_fallback_spans_are_pinned_to_project(scoped, settings):
+    # Not forced: the stand-in reader has no span read, so the span read falls
+    # back to Postgres, which is the read under test.
+    settings.EVAL_SPAN_READ_SOURCE = "clickhouse"
+    other_trace = scoped["other_trace"]
+    ObservationSpan.objects.create(
+        id=f"span_{uuid4().hex[:16]}",
+        project=scoped["other_project"],
+        trace=other_trace,
+        name="other span",
+        observation_type="llm",
+        input={"q": OTHER_MARKER},
+    )
+
+    spans = filter_observation_spans_by_trace(
+        str(other_trace.id), project_id=str(scoped["own_project"].id)
+    )
+    assert spans == []
+
+    # Control: the span is found in its own project.
+    in_own_project = filter_observation_spans_by_trace(
+        str(other_trace.id), project_id=str(scoped["other_project"].id)
+    )
+    assert [s.name for s in in_own_project] == ["other span"]

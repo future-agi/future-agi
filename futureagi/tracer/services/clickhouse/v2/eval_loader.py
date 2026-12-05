@@ -271,7 +271,12 @@ def filter_observation_spans_by_trace(
             raise EvalTelemetryReadError(
                 "Evaluation trace spans could not be loaded from ClickHouse."
             ) from e
-        return list(ObservationSpan.objects.filter(trace_id=trace_id, deleted=deleted))
+        # The same trace id can name another project's spans.
+        return list(
+            ObservationSpan.objects.filter(
+                trace_id=trace_id, project_id=project_id, deleted=deleted
+            )
+        )
 
     out = []
     for ch_row in ch_rows:
