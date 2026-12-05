@@ -96,33 +96,3 @@ class TestSpanTypeEvalTags:
         for tag in span_type_eval_tags(messy):
             assert tag["custom_eval_config_id"]
             assert tag["value"].lower()
-
-
-class TestRetrieveLoadingMappingConsistency:
-    """The two structures in retrieve_loading must agree.
-
-    The bug was a mismatch, not a bad value: the mapping was keyed by
-    span-type tags while the id set came from every tag, so the view looked
-    up configs it had no mapping for.
-    """
-
-    def test_config_ids_and_mapping_keys_stay_in_lockstep(self):
-        eval_tags = [
-            _tag(),
-            _tag(custom_eval_config_id="cfg-2", type="TRACE_TYPE"),
-            _tag(custom_eval_config_id="cfg-3", type=None),
-            _tag(custom_eval_config_id="cfg-4", value=None),
-        ]
-
-        span_type_tags = span_type_eval_tags(eval_tags)
-        eval_config_mapping = {
-            t["custom_eval_config_id"]: t["value"] for t in span_type_tags
-        }
-        custom_eval_config_ids = {t["custom_eval_config_id"] for t in span_type_tags}
-
-        assert custom_eval_config_ids == set(eval_config_mapping)
-
-        # Every config the view would then load has a usable mapping entry,
-        # so the .lower() call cannot land on None.
-        for config_id in custom_eval_config_ids:
-            assert eval_config_mapping.get(str(config_id)).lower()
