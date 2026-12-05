@@ -11,8 +11,41 @@ export function validateNoCapabilityLeakInText(
   text: string,
   label?: string,
   forbiddenSentinels?: string[],
-  options?: { checkJwt?: boolean; checkCapabilityKeys?: boolean },
+  options?: {
+    checkJwt?: boolean;
+    checkCapabilityKeys?: boolean;
+    checkCapabilityUrls?: boolean;
+    exemptJwtValues?: string[];
+  },
 ): void;
+export function auditBrowserT17Capture(
+  capture: {
+    domHtml: string;
+    consoleMessages: string[];
+    localStorage: Array<[string, string]>;
+    sessionStorage: Array<[string, string]>;
+    responses: Array<{
+      url: string;
+      pathname: string;
+      contentType: string;
+      cacheControl: string;
+      bodyText: string;
+    }>;
+  },
+  options: {
+    label?: string;
+    executionId: string;
+    sentinel: string;
+    allowAuthorizedTrialPath?: boolean;
+  },
+): {
+  domBytes: number;
+  consoleMessagesChecked: number;
+  localStorageKeysChecked: number;
+  sessionStorageKeysChecked: number;
+  responsesChecked: number;
+  authorizedTrialResponsesChecked: number;
+};
 
 export interface SnapshotMonitorController {
   samples: LiveRunSnapshot[];

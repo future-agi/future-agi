@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 
 import {
+  auditBrowserT17Capture,
   createSnapshotMonitorController,
   validateNoCapabilityLeakInText,
   validateNoListenUrlLeaked,
@@ -229,6 +230,154 @@ test('rejects camelCase controlUrl/monitorUrl and https listen/monitor/control U
   );
   assert.throws(
     () => validateNoCapabilityLeakInText('{"controlUrl":"https://example.com"}', 'console'),
+    /leaked forbidden capability key/,
+  );
+});
+
+
+test('catches delimited terminal /listen, /monitor, and /control HTTPS URLs in JSON, HTML, and text', () => {
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        '{"opaque":"https://aws.vapi.ai/call/call-9/control"}',
+        'json-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        '<a href="https://aws.vapi.ai/call/call-9/listen">Listen</a>',
+        'html-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        'GET https://aws.vapi.ai/call/call-9/monitor status=200',
+        'space-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.doesNotThrow(() =>
+    validateNoCapabilityLeakInText(
+      'GET https://app.futureagi.com/simulate/monitoring status=200',
+      'benign-monitoring',
+    ),
+  );
+});
+
+test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit JWT/key leaks while exempting session auth JWT', () => {
+  const b64u = (text) =>
+    Buffer.from(text, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const sessionJwt = `${b64u('{"alg":"HS256","typ":"JWT"}')}.${b64u('{"sub":"session-user"}')}.${b64u('session-sig-0123456789abcdef')}`;
+  const livekitJwt = `${b64u('{"alg":"HS256","typ":"JWT"}')}.${b64u('{"sub":"livekit-viewer","video":{"room":"r1"}}')}.${b64u('livekit-sig-0123456789abcdef')}`;
+  const sentinel = 'wss://monitor.vapi.ai/calls/s1/listen?sig=sentinel-secret';
+  const baseCapture = () => ({
+    domHtml: `<div data-session="${sessionJwt}">Run detail</div>`,
+    consoleMessages: ['connected'],
+    localStorage: [['accessToken', sessionJwt]],
+    sessionStorage: [],
+    responses: [
+      {
+        url: 'http://localhost:8100/assets/index-abc123.js',
+        pathname: '/assets/index-abc123.js',
+        contentType: 'application/javascript',
+        cacheControl: 'public',
+        bodyText: 'const placeholder = "wss://your-project.livekit.cloud"; const key = { listen_url: null };',
+      },
+      {
+        url: 'http://localhost:8100/simulate/v3/test-executions/exec-1/live/trials/trial-1/',
+        pathname: '/simulate/v3/test-executions/exec-1/live/trials/trial-1/',
+        contentType: 'application/json',
+        cacheControl: 'no-store, private',
+        bodyText: JSON.stringify({
+          listen: { available: true, url: sentinel, token: livekitJwt },
+          turns: [],
+        }),
+      },
+    ],
+  });
+
+  // Clean capture with exempted session JWT, static bundle placeholder, and authorized trial endpoint passes.
+  const ok = auditBrowserT17Capture(baseCapture(), {
+    label: 'clean',
+    executionId: 'exec-1',
+    sentinel,
+    allowAuthorizedTrialPath: true,
+  });
+  assert.equal(ok.authorizedTrialResponsesChecked, 1);
+
+  // text/plain response leaking a capability URL must fail.
+  const textLeakUrl = baseCapture();
+  textLeakUrl.responses.push({
+    url: 'http://localhost:8100/simulate/v3/debug/export.txt',
+    pathname: '/simulate/v3/debug/export.txt',
+    contentType: 'text/plain; charset=utf-8',
+    cacheControl: '',
+    bodyText: 'upstream=https://aws.vapi.ai/call/call-9/control status=200',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(textLeakUrl, {
+        label: 'text-plain-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // text/plain response leaking a LiveKit JWT must fail.
+  const textLeakJwt = baseCapture();
+  textLeakJwt.responses.push({
+    url: 'http://localhost:8100/simulate/v3/debug/export.txt',
+    pathname: '/simulate/v3/debug/export.txt',
+    contentType: 'text/plain',
+    cacheControl: '',
+    bodyText: `viewer_token=${livekitJwt}`,
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(textLeakJwt, {
+        label: 'text-plain-jwt',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked JWT capability token/,
+  );
+
+  // Live DOM leaking a LiveKit JWT must fail even though session accessToken is exempted.
+  const domLeakJwt = baseCapture();
+  domLeakJwt.domHtml = `<div data-token="${livekitJwt}">Live audio</div>`;
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(domLeakJwt, {
+        label: 'dom-livekit-jwt',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked JWT capability token/,
+  );
+
+  // Live DOM leaking a capability key must fail.
+  const domLeakKey = baseCapture();
+  domLeakKey.domHtml = `<script id="state">{"controlUrl":"https://example.com/ok"}</script>`;
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(domLeakKey, {
+        label: 'dom-key',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
     /leaked forbidden capability key/,
   );
 });

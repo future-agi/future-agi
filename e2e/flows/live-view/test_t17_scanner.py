@@ -282,3 +282,54 @@ def test_log_scanner_requires_execution_id_coverage_and_rejects_stale_logs(
     )
     assert worker_bytes > 0
     assert worker_findings == []
+
+
+def test_delimited_https_listen_monitor_control_urls_in_json_html_and_logs(
+    tmp_path: Path,
+) -> None:
+    json_blob = '{"opaque":"https://aws.vapi.ai/call/call-9/control"}'
+    html_blob = '<a href="https://aws.vapi.ai/call/call-9/listen">Listen</a>'
+    plain_log_line = "GET https://aws.vapi.ai/call/call-9/monitor status=200"
+
+    assert any(
+        f.startswith("capability_url:")
+        for f in find_capability_leaks_in_value(json_blob, sentinels=(SAMPLE_SENTINEL,))
+    )
+    assert any(
+        f.startswith("capability_url:")
+        for f in find_capability_leaks_in_value(html_blob, sentinels=(SAMPLE_SENTINEL,))
+    )
+    assert any(
+        f.startswith("capability_url:")
+        for f in find_capability_leaks_in_value(
+            plain_log_line, sentinels=(SAMPLE_SENTINEL,)
+        )
+    )
+    # Benign prefixes like /monitoring, /controller, /listener must not false-positive.
+    assert (
+        find_capability_leaks_in_value(
+            {
+                "docs": "https://app.futureagi.com/simulate/monitoring",
+                "ctrl": "https://app.futureagi.com/api/controller",
+                "lst": "https://app.futureagi.com/api/listener",
+            },
+            sentinels=(SAMPLE_SENTINEL,),
+        )
+        == []
+    )
+
+    log_file = tmp_path / "delimited-urls.log"
+    log_file.write_text(
+        f"INFO exec=exec-delim-1 {json_blob}\n"
+        f"INFO {html_blob}\n"
+        f"INFO {plain_log_line}\n",
+        encoding="utf-8",
+    )
+    _, findings = inspect_log_file_for_leaks(
+        log_file,
+        sentinels=(SAMPLE_SENTINEL,),
+        required_execution_id="exec-delim-1",
+    )
+    assert "capability_url:line:1" in findings
+    assert "capability_url:line:2" in findings
+    assert "capability_url:line:3" in findings

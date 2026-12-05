@@ -253,22 +253,12 @@ test(
         const runningExecId = runningSubmitResp.body.test_execution_id;
         const runningRunTestId = runningSubmitResp.body.run_test_id;
 
-        let liveSnapshotGets = 0;
-        let liveEventsGets = 0;
+        const liveApiRequests: string[] = [];
         let liveWsAttempts = 0;
         page.on('request', (outgoing) => {
           const pathname = new URL(outgoing.url()).pathname;
-          if (
-            pathname === LIVE_VIEW_PATHS.liveSnapshot(completedExecId) ||
-            pathname === LIVE_VIEW_PATHS.liveSnapshot(runningExecId)
-          ) {
-            liveSnapshotGets += 1;
-          }
-          if (
-            pathname === LIVE_VIEW_PATHS.liveEvents(completedExecId) ||
-            pathname === LIVE_VIEW_PATHS.liveEvents(runningExecId)
-          ) {
-            liveEventsGets += 1;
+          if (/^\/simulate\/.*\/live(?:\/|$)/.test(pathname)) {
+            liveApiRequests.push(`${outgoing.method()} ${pathname}`);
           }
         });
         page.on('websocket', (websocket) => {
@@ -312,8 +302,7 @@ test(
         await assertMatchesLegacyDevBaseline(page, { isRunning: false });
         await captureUiReviewScreenshot(page, testInfo, 'flag-off-run-detail');
 
-        expect(liveSnapshotGets).toBe(0);
-        expect(liveEventsGets).toBe(0);
+        expect(liveApiRequests).toEqual([]);
         expect(liveWsAttempts).toBe(0);
         expect(pageErrors).toEqual([]);
       } finally {
@@ -366,6 +355,14 @@ test(
       ],
     });
 
+    const mockLiveApiRequests: string[] = [];
+    page.on('request', (outgoing) => {
+      const pathname = new URL(outgoing.url()).pathname;
+      if (/^\/simulate\/.*\/live(?:\/|$)/.test(pathname)) {
+        mockLiveApiRequests.push(`${outgoing.method()} ${pathname}`);
+      }
+    });
+
     const controller = await installLiveViewRoutes(
       page,
       { environmentId, runTestId, testExecutionId },
@@ -390,6 +387,7 @@ test(
     await captureUiReviewScreenshot(page, testInfo, 'flag-off-run-detail');
 
     expect(controller.counters.snapshotGets).toBe(0);
+    expect(mockLiveApiRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
   },
 );

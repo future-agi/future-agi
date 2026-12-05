@@ -95,7 +95,6 @@ services:
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
       LIVE_VIEW_BACKEND_LOG_PATH: ${LIVE_VIEW_BACKEND_LOG_PATH:-/tmp/futureagi-e2e-backend.log}
-      LIVE_VIEW_WORKER_LOG_PATH: ${LIVE_VIEW_WORKER_LOG_PATH:-/tmp/futureagi-e2e-worker.log}
       HARNESS_FAKE_GUEST_BASE_URL: ${HARNESS_FAKE_GUEST_BASE_URL:-http://127.0.0.1:80}
   worker:
     # Async code evals use the same isolated executor as the playground.

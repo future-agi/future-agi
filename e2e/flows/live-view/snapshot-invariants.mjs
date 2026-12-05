@@ -25,7 +25,7 @@ const FORBIDDEN_CAPABILITY_KEYS = new Set([
 ]);
 
 const CAPABILITY_URL_PATTERN =
-  /(?:wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|control|token=|auth=|sig=)|https?:\/\/[^\s"'<>]*(?:\/(?:listen|monitor|control)(?:\/|[?&#]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+\/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=))/i;
+  /(?:wss?:\/\/[^\s"'<>]*(?:listen|vapi|livekit|monitor|control|token=|auth=|sig=)|https?:\/\/[^\s"'<>]*(?:\/(?:listen|monitor|control)(?=[/?#"'\s<>\]\)},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+\/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=))/i;
 
 const CAPABILITY_KEY_TEXT_PATTERN =
   /(?:^|[\s{"',])(?:listen_?url|livekit_?token|livekit_?api_?key|livekit_?api_?secret|monitor_?url|control_?url|call_?monitor_?url)(?:["']?\s*[:=])/i;
@@ -44,10 +44,13 @@ function decodeBase64UrlJsonObject(segment) {
   }
 }
 
-function containsJwtToken(text) {
+function containsJwtToken(text, exemptJwtSet = null) {
   JWT_CANDIDATE_PATTERN.lastIndex = 0;
   let match;
   while ((match = JWT_CANDIDATE_PATTERN.exec(text)) !== null) {
+    if (exemptJwtSet && exemptJwtSet.has(match[1])) {
+      continue;
+    }
     const [headerSeg, payloadSeg] = match[1].split('.');
     const header = decodeBase64UrlJsonObject(headerSeg);
     const payload = decodeBase64UrlJsonObject(payloadSeg);
@@ -183,31 +186,191 @@ export function validateNoListenUrlLeaked(payload, label = 'payload', forbiddenS
   inspectString(serialized, '$serialized');
 }
 
+const AUTH_TOKEN_STORAGE_KEYS = new Set(['accessToken', 'refreshToken']);
+
+function isStaticFrontendAssetPath(pathname) {
+  return (
+    pathname.startsWith('/assets/') ||
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/node_modules/')
+  );
+}
+
 export function validateNoCapabilityLeakInText(
   text,
   label = 'text',
   forbiddenSentinels = [],
   options = {},
 ) {
-  const { checkJwt = true, checkCapabilityKeys = true } = options;
+  const {
+    checkJwt = true,
+    checkCapabilityKeys = true,
+    checkCapabilityUrls = true,
+    exemptJwtValues = [],
+  } = options;
   const sentinels = forbiddenSentinels.filter(
     (sentinel) => typeof sentinel === 'string' && sentinel.length > 0,
   );
+  const exemptJwtSet =
+    exemptJwtValues.length > 0
+      ? new Set(exemptJwtValues.filter((val) => typeof val === 'string' && val.length > 0))
+      : null;
   const content = String(text ?? '');
   for (const sentinel of sentinels) {
     if (content.includes(sentinel)) {
       throw new Error(`${label}: leaked forbidden sentinel`);
     }
   }
-  if (CAPABILITY_URL_PATTERN.test(content)) {
+  if (checkCapabilityUrls && CAPABILITY_URL_PATTERN.test(content)) {
     throw new Error(`${label}: leaked capability URL`);
   }
   if (checkCapabilityKeys && CAPABILITY_KEY_TEXT_PATTERN.test(content)) {
     throw new Error(`${label}: leaked forbidden capability key`);
   }
-  if (checkJwt && containsJwtToken(content)) {
+  if (checkJwt && containsJwtToken(content, exemptJwtSet)) {
     throw new Error(`${label}: leaked JWT capability token`);
   }
+}
+
+export function auditBrowserT17Capture(capture, options) {
+  const {
+    label = 'browser-t17',
+    executionId,
+    sentinel,
+    allowAuthorizedTrialPath = false,
+  } = options;
+  const authorizedTrialPrefix = `/simulate/v3/test-executions/${executionId}/live/trials/`;
+  const domHtml = String(capture.domHtml ?? '');
+  const consoleMessages = capture.consoleMessages ?? [];
+  const localStorageEntries = capture.localStorage ?? [];
+  const sessionStorageEntries = capture.sessionStorage ?? [];
+  const capturedResponses = capture.responses ?? [];
+
+  const exemptJwtValues = [];
+  for (const [key, value] of [...localStorageEntries, ...sessionStorageEntries]) {
+    if (AUTH_TOKEN_STORAGE_KEYS.has(key) && typeof value === 'string' && value.trim()) {
+      exemptJwtValues.push(value.trim());
+    }
+  }
+
+  validateNoCapabilityLeakInText(domHtml, `${label}:dom`, [sentinel], {
+    checkJwt: true,
+    checkCapabilityKeys: true,
+    checkCapabilityUrls: true,
+    exemptJwtValues,
+  });
+
+  for (let index = 0; index < consoleMessages.length; index += 1) {
+    validateNoCapabilityLeakInText(consoleMessages[index], `${label}:console[${index}]`, [sentinel], {
+      checkJwt: true,
+      checkCapabilityKeys: true,
+      checkCapabilityUrls: true,
+      exemptJwtValues,
+    });
+  }
+
+  for (const [key, value] of localStorageEntries) {
+    validateNoCapabilityLeakInText(`${key}=${value}`, `${label}:localStorage.${key}`, [sentinel], {
+      checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key),
+      checkCapabilityKeys: true,
+      checkCapabilityUrls: true,
+      exemptJwtValues,
+    });
+  }
+  for (const [key, value] of sessionStorageEntries) {
+    validateNoCapabilityLeakInText(`${key}=${value}`, `${label}:sessionStorage.${key}`, [sentinel], {
+      checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key),
+      checkCapabilityKeys: true,
+      checkCapabilityUrls: true,
+      exemptJwtValues,
+    });
+  }
+
+  let authorizedTrialResponsesChecked = 0;
+  for (const entry of capturedResponses) {
+    const pathname = String(entry.pathname ?? '');
+    const contentType = String(entry.contentType ?? '').toLowerCase();
+    const cacheControl = String(entry.cacheControl ?? '');
+    const bodyText = String(entry.bodyText ?? '');
+    const isAuthorizedTrialEndpoint =
+      allowAuthorizedTrialPath && pathname.startsWith(authorizedTrialPrefix);
+
+    if (isAuthorizedTrialEndpoint) {
+      authorizedTrialResponsesChecked += 1;
+      if (contentType.includes('application/json')) {
+        if (!cacheControl.toLowerCase().includes('no-store')) {
+          throw new Error(
+            `${label}: authorized trial response ${pathname} must carry Cache-Control: no-store`,
+          );
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(bodyText);
+        } catch {
+          parsed = null;
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const sanitized = { ...parsed };
+          if (sanitized.listen && typeof sanitized.listen === 'object') {
+            const listenObj = { ...sanitized.listen };
+            delete listenObj.url;
+            delete listenObj.token;
+            sanitized.listen = listenObj;
+          }
+          validateNoListenUrlLeaked(
+            sanitized,
+            `${label}:authorized-trial-non-listen:${pathname}`,
+            [sentinel],
+          );
+        } else {
+          validateNoCapabilityLeakInText(
+            bodyText,
+            `${label}:authorized-trial-raw:${pathname}`,
+            [sentinel],
+            { exemptJwtValues },
+          );
+        }
+        continue;
+      }
+      validateNoCapabilityLeakInText(
+        bodyText,
+        `${label}:authorized-trial-non-json:${pathname}`,
+        [sentinel],
+        { exemptJwtValues },
+      );
+      continue;
+    }
+
+    const isAuthTokenEndpoint =
+      pathname.startsWith('/accounts/token') || pathname.startsWith('/accounts/e2e/');
+    const isStaticAsset = isStaticFrontendAssetPath(pathname);
+
+    validateNoCapabilityLeakInText(bodyText, `${label}:http-text:${pathname}`, [sentinel], {
+      checkJwt: !isAuthTokenEndpoint,
+      checkCapabilityKeys: !isStaticAsset,
+      checkCapabilityUrls: !isStaticAsset,
+      exemptJwtValues,
+    });
+
+    if (contentType.includes('json') && !isAuthTokenEndpoint) {
+      let parsed;
+      try {
+        parsed = JSON.parse(bodyText);
+      } catch {
+        continue;
+      }
+      validateNoListenUrlLeaked(parsed, `${label}:http:${pathname}`, [sentinel]);
+    }
+  }
+
+  return {
+    domBytes: domHtml.length,
+    consoleMessagesChecked: consoleMessages.length,
+    localStorageKeysChecked: localStorageEntries.length,
+    sessionStorageKeysChecked: sessionStorageEntries.length,
+    responsesChecked: capturedResponses.length,
+    authorizedTrialResponsesChecked,
+  };
 }
 
 export function createSnapshotMonitorController(expectedPath) {

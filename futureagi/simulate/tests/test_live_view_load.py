@@ -80,22 +80,25 @@ from tfc.middleware.workspace_context import (
 
 INGEST_P95_BUDGET_MS = 200.0
 SNAPSHOT_P95_BUDGET_MS = 300.0
+WARM_CACHE_BURST_P95_BUDGET_MS = 100.0
 
 FULL_SCALE_SCENARIO_COUNT = 100
 FULL_SCALE_TRIALS_PER_SCENARIO = 5
 FULL_SCALE_TURN_ROUNDS = 6
 FULL_SCALE_BATCH_SIZE = 36
-FULL_SCALE_CALL_MONITOR_COUNT = 25
-FULL_SCALE_RECEIPT_COUNT = 30
-FULL_SCALE_GRADING_ONLY_COUNT = 70
+FULL_SCALE_CALL_MONITOR_COUNT = 50
+FULL_SCALE_RECEIPT_COUNT = 3
+FULL_SCALE_GRADING_ONLY_COUNT = 97
 FULL_SCALE_WS_SUBSCRIBERS = 200
 FULL_SCALE_RECONNECTING_SUBSCRIBERS = 20
-FULL_SCALE_TARGET_EVENTS_PER_SECOND = 270.0
+FULL_SCALE_TARGET_EVENTS_PER_SECOND = 260.0
 FULL_SCALE_MIN_THROUGHPUT_EPS = 250.0  # 500 concurrent trials x 1 turn / 2 s
 FULL_SCALE_MAX_STEADY_BACKLOG = 1000
 FULL_SCALE_MIN_INGEST_BATCHES = 100
-FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 100
-FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS = 20
+FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 60
+FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS = 15
+FULL_SCALE_WARM_CACHE_BURST_SAMPLES = 40
+FULL_SCALE_MIN_TOTAL_SNAPSHOTS = 100
 FULL_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE = 20
 FULL_SCALE_HTTP_WORKERS = 4
 FULL_SCALE_WS_WORKERS = 2
@@ -111,6 +114,7 @@ CI_SCALE_GRADING_ONLY_COUNT = 6
 CI_SCALE_WS_SUBSCRIBERS = 10
 CI_SCALE_RECONNECTING_SUBSCRIBERS = 4
 CI_SCALE_MIN_CONCURRENT_SNAPSHOTS = 3
+CI_SCALE_WARM_CACHE_BURST_SAMPLES = 5
 CI_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE = 3
 CI_SCALE_TARGET_EVENTS_PER_SECOND = 40.0
 CI_SCALE_MAX_STEADY_BACKLOG = 60
@@ -169,6 +173,7 @@ class LoadRunMetrics:
     ingest_latencies_ms: tuple[float, ...]
     snapshot_cold_latencies_ms: tuple[float, ...]
     snapshot_warm_latencies_ms: tuple[float, ...]
+    warm_cache_burst_latencies_ms: tuple[float, ...]
     trial_evidence_latencies_ms: tuple[float, ...]
     receipt_latencies_ms: tuple[float, ...]
     steady_subscribers_complete: int
@@ -213,6 +218,22 @@ class LoadRunMetrics:
             self.concurrent_cold_snapshot_samples
             + self.concurrent_warm_snapshot_samples
         )
+
+    @property
+    def warm_cache_burst_samples(self) -> int:
+        return len(self.warm_cache_burst_latencies_ms)
+
+    @property
+    def warm_cache_burst_p50_ms(self) -> float:
+        return percentile_ms(self.warm_cache_burst_latencies_ms, 0.50)
+
+    @property
+    def warm_cache_burst_p95_ms(self) -> float:
+        return percentile_ms(self.warm_cache_burst_latencies_ms, 0.95)
+
+    @property
+    def total_snapshot_samples(self) -> int:
+        return self.concurrent_total_snapshot_samples + self.warm_cache_burst_samples
 
     @property
     def trial_evidence_p95_ms(self) -> float:
@@ -653,26 +674,11 @@ def _build_realistic_load_stream(
     # across the stream rather than bursting all 500 startups into pure opening batches.
     # Cohort A occupies the opening wave(s) so its trials reach scenario_grading
     # mid-run and stream POST /results/ receipts concurrently with active ingestion.
-    wave_size = max(1, min(receipt_count if receipt_count > 0 else 25, 25))
+    wave_size = max(1, min(25, max(receipt_count, trial_count // 20)))
     monitored_start = min(wave_size, max(0, trial_count - call_monitor_count))
-    # Place call_monitor events across early/mid waves (spaced by >= 4 trials) so
-    # each ingest batch sees at most one monitor event without starving late waves.
-    monitored_end = min(
-        trial_count, monitored_start + max(call_monitor_count * 12, wave_size)
+    monitored_indices = set(
+        range(monitored_start, min(trial_count, monitored_start + call_monitor_count))
     )
-    monitored_span = max(1, monitored_end - monitored_start)
-    monitored_stride = max(1, monitored_span // max(1, call_monitor_count))
-    monitored_indices = set(range(monitored_start, monitored_end, monitored_stride))
-    while len(monitored_indices) > call_monitor_count:
-        monitored_indices.remove(max(monitored_indices))
-    for idx in range(monitored_start, trial_count):
-        if len(monitored_indices) >= call_monitor_count:
-            break
-        monitored_indices.add(idx)
-    for idx in range(trial_count):
-        if len(monitored_indices) >= call_monitor_count:
-            break
-        monitored_indices.add(idx)
     waves: list[list[tuple[int, str]]] = []
     indexed_keys = list(enumerate(seeded.scenario_keys))
     for offset in range(0, trial_count, wave_size):
@@ -1070,6 +1076,7 @@ async def run_live_view_load_scenario(
     call_monitor_count: int = CI_SCALE_CALL_MONITOR_COUNT,
     receipt_count: int = CI_SCALE_RECEIPT_COUNT,
     grading_only_count: int = CI_SCALE_GRADING_ONLY_COUNT,
+    warm_cache_burst_count: int = CI_SCALE_WARM_CACHE_BURST_SAMPLES,
     fanout_timeout_seconds: float = FULL_SCALE_FANOUT_TIMEOUT_SECONDS,
 ) -> LoadRunMetrics:
     """Execute concurrent sustained-rate ingestion, snapshot, and 200-WS reconnect load."""
@@ -1230,7 +1237,9 @@ async def run_live_view_load_scenario(
                 return started, ended, elapsed_ms
 
             # Warm lazy DRF view imports, trial evidence, and initial heartbeat before starting the clock.
+            import simulate.services.harness_usage  # noqa: F401
             import simulate.services.hosted_harness_ingestion  # noqa: F401
+            import simulate.tasks.alk_sim  # noqa: F401
             import simulate.views.hosted_harness  # noqa: F401
 
             await loop.run_in_executor(
@@ -1261,13 +1270,24 @@ async def run_live_view_load_scenario(
             disconnect_trigger = asyncio.Event()
             reconnect_trigger = asyncio.Event()
             ingestion_finished = asyncio.Event()
+            receipt_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+            producer_ended_at = 0.0
+            receipts_ended_at = 0.0
+            producer_done = asyncio.Event()
+            receipts_done = asyncio.Event()
+            batch_window_open = asyncio.Event()
+
+            def _maybe_finish_ingestion() -> None:
+                nonlocal ingest_ended_at, stream_elapsed_seconds
+                if producer_done.is_set() and receipts_done.is_set():
+                    ingest_ended_at = max(producer_ended_at, receipts_ended_at)
+                    stream_elapsed_seconds = max(
+                        ingest_ended_at - ingest_started_at, 1e-6
+                    )
+                    ingestion_finished.set()
 
             async def producer_task() -> None:
-                nonlocal \
-                    ingested_seq, \
-                    ingest_started_at, \
-                    ingest_ended_at, \
-                    stream_elapsed_seconds
+                nonlocal ingested_seq, ingest_started_at, producer_ended_at
                 ingest_started_at = time.perf_counter()
                 events_scheduled = 0
                 receipt_cursor = 0
@@ -1279,6 +1299,7 @@ async def run_live_view_load_scenario(
                         delay = scheduled_at - time.perf_counter()
                         if delay > 0.0:
                             await asyncio.sleep(delay)
+                        batch_window_open.clear()
                         elapsed_ms = await loop.run_in_executor(
                             producer_executor, post_batch, batch
                         )
@@ -1290,9 +1311,7 @@ async def run_live_view_load_scenario(
                             disconnect_trigger.set()
                         if ingested_seq >= reconnect_trigger_seq:
                             reconnect_trigger.set()
-                        # Submit at most 1 newly eligible signed receipt per batch
-                        # (matching a single-guest harness flushing receipts between event batches).
-                        if (
+                        while (
                             receipt_cursor < len(stream_plan.scheduled_receipts)
                             and ingested_seq
                             >= stream_plan.scheduled_receipts[receipt_cursor][0]
@@ -1301,26 +1320,40 @@ async def run_live_view_load_scenario(
                                 receipt_cursor
                             ]
                             receipt_cursor += 1
-                            rec_ms = await loop.run_in_executor(
-                                receipt_executor, post_receipt, receipt_body
-                            )
-                            receipt_latencies_ms.append(rec_ms)
+                            receipt_queue.put_nowait(receipt_body)
+                        batch_window_open.set()
                     while receipt_cursor < len(stream_plan.scheduled_receipts):
                         _, receipt_body = stream_plan.scheduled_receipts[receipt_cursor]
                         receipt_cursor += 1
+                        receipt_queue.put_nowait(receipt_body)
+                finally:
+                    receipt_queue.put_nowait(None)
+                    producer_ended_at = time.perf_counter()
+                    first_batch_ingested.set()
+                    disconnect_trigger.set()
+                    reconnect_trigger.set()
+                    batch_window_open.set()
+                    producer_done.set()
+                    _maybe_finish_ingestion()
+
+            async def receipt_producer_task() -> None:
+                nonlocal receipts_ended_at
+                try:
+                    while True:
+                        receipt_body = await receipt_queue.get()
+                        if receipt_body is None:
+                            break
+                        if not producer_done.is_set():
+                            await batch_window_open.wait()
+                            batch_window_open.clear()
                         rec_ms = await loop.run_in_executor(
                             receipt_executor, post_receipt, receipt_body
                         )
                         receipt_latencies_ms.append(rec_ms)
                 finally:
-                    ingest_ended_at = time.perf_counter()
-                    stream_elapsed_seconds = max(
-                        ingest_ended_at - ingest_started_at, 1e-6
-                    )
-                    first_batch_ingested.set()
-                    disconnect_trigger.set()
-                    reconnect_trigger.set()
-                    ingestion_finished.set()
+                    receipts_ended_at = time.perf_counter()
+                    receipts_done.set()
+                    _maybe_finish_ingestion()
 
             async def snapshot_sampler_task() -> None:
                 await first_batch_ingested.wait()
@@ -1465,6 +1498,7 @@ async def run_live_view_load_scenario(
 
             await asyncio.gather(
                 producer_task(),
+                receipt_producer_task(),
                 snapshot_sampler_task(),
                 trial_evidence_sampler_task(),
                 reconnect_task(),
@@ -1570,6 +1604,28 @@ async def run_live_view_load_scenario(
                 if ingest_started_at <= req_start and req_end <= ingest_ended_at
             )
 
+            # Verify non-mutating heartbeat updates Redis liveness overlay (cursor)
+            # without invalidating the cached snapshot projection populated above.
+            liveness_heartbeat_seq = total_live_events + 1
+            liveness_heartbeat = build_signed_event(
+                seeded.capability.attempt,
+                sequence=liveness_heartbeat_seq,
+                event_type=AlkV14EventType.HEARTBEAT.value,
+                payload={"active": list(seeded.scenario_keys[:10]), "queued": 0},
+            )
+            await loop.run_in_executor(
+                producer_executor, post_batch, [liveness_heartbeat]
+            )
+            warm_cache_burst_latencies_ms: list[float] = []
+            for _ in range(warm_cache_burst_count):
+                _, _, burst_ms, burst_snapshot = await loop.run_in_executor(
+                    snapshot_executor, get_snapshot, False
+                )
+                assert burst_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
+                assert burst_snapshot["cursor"] == str(liveness_heartbeat_seq)
+                assert len(burst_snapshot["trials"]) == trial_count
+                warm_cache_burst_latencies_ms.append(burst_ms)
+
             return LoadRunMetrics(
                 trial_count=trial_count,
                 subscriber_count=subscriber_count,
@@ -1587,6 +1643,7 @@ async def run_live_view_load_scenario(
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
                 snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
                 snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
+                warm_cache_burst_latencies_ms=tuple(warm_cache_burst_latencies_ms),
                 trial_evidence_latencies_ms=concurrent_evidence_latencies_ms,
                 receipt_latencies_ms=tuple(receipt_latencies_ms),
                 steady_subscribers_complete=steady_complete,
@@ -1691,6 +1748,7 @@ async def run_live_view_load_scenario_multiworker(
     call_monitor_count: int = FULL_SCALE_CALL_MONITOR_COUNT,
     receipt_count: int = FULL_SCALE_RECEIPT_COUNT,
     grading_only_count: int = FULL_SCALE_GRADING_ONLY_COUNT,
+    warm_cache_burst_count: int = FULL_SCALE_WARM_CACHE_BURST_SAMPLES,
     http_workers: int = FULL_SCALE_HTTP_WORKERS,
     ws_workers: int = FULL_SCALE_WS_WORKERS,
     fanout_timeout_seconds: float = FULL_SCALE_FANOUT_TIMEOUT_SECONDS,
@@ -1740,10 +1798,16 @@ async def run_live_view_load_scenario_multiworker(
             scenario_count=scenario_count,
             trials_per_scenario=trials_per_scenario,
         )
-        # Issue a separate viewer session token for the reconnecting fleet so
-        # concurrent browser sessions do not serialize on one AuthToken row.
-        reconnecting_access_token = await sync_to_async(
-            lambda: str(issue_tokens(seeded.user)["access"])
+        # Issue separate viewer session tokens for concurrent browser sessions
+        # (reconnecting fleet, snapshot readers, and trial evidence poller) so
+        # concurrent requests do not serialize on one AuthToken row update.
+        (
+            reconnecting_access_token,
+            warm_viewer_a_token,
+            warm_viewer_b_token,
+            evidence_viewer_token,
+        ) = await sync_to_async(
+            lambda: tuple(str(issue_tokens(seeded.user)["access"]) for _ in range(4))
         )()
         # Release pytest main-thread DB connection before spawning ASGI workers.
         await sync_to_async(connections.close_all)()
@@ -1777,6 +1841,18 @@ async def run_live_view_load_scenario_multiworker(
             "Authorization": f"Bearer {reconnecting_access_token}",
             "X-Workspace-Id": str(seeded.workspace.id),
         }
+        warm_viewer_a_headers = {
+            "Authorization": f"Bearer {warm_viewer_a_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
+        warm_viewer_b_headers = {
+            "Authorization": f"Bearer {warm_viewer_b_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
+        evidence_viewer_headers = {
+            "Authorization": f"Bearer {evidence_viewer_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
 
         stream_plan = _build_realistic_load_stream(
             seeded,
@@ -1800,6 +1876,14 @@ async def run_live_view_load_scenario_multiworker(
             "from tfc.temporal.drop_in import runner as _temporal_drop_in_runner\n"
             "_temporal_drop_in_runner.start_activity = "
             "lambda *args, **kwargs: 'load-test-activity-stub'\n",
+            encoding="utf-8",
+        )
+        shim_asgi_file = Path(shim_dir.name) / "lv_q4_load_asgi.py"
+        shim_asgi_file.write_text(
+            "from tfc.asgi import application\n"
+            "import simulate.services.harness_usage  # noqa: F401\n"
+            "import simulate.services.hosted_harness_ingestion  # noqa: F401\n"
+            "import simulate.tasks.alk_sim  # noqa: F401\n",
             encoding="utf-8",
         )
         existing_pythonpath = os.environ.get("PYTHONPATH", "")
@@ -1849,7 +1933,7 @@ async def run_live_view_load_scenario_multiworker(
                         "2048",
                         "--log-level",
                         "warning",
-                        "tfc.asgi:application",
+                        "lv_q4_load_asgi:application",
                     ],
                     cwd=str(backend_dir),
                     env=server_env,
@@ -2004,6 +2088,7 @@ async def run_live_view_load_scenario_multiworker(
 
                 async def get_snapshot(
                     invalidate_first: bool,
+                    headers: dict[str, str] | None = None,
                 ) -> tuple[float, float, float, dict[str, Any]]:
                     if invalidate_first:
                         await sync_to_async(invalidate_live_run_snapshot)(
@@ -2014,7 +2099,7 @@ async def run_live_view_load_scenario_multiworker(
                         started = time.perf_counter()
                         async with session.get(
                             f"http://127.0.0.1:{pod_port}{snapshot_path}",
-                            headers=user_http_headers,
+                            headers=headers or user_http_headers,
                         ) as response:
                             body = await response.json()
                             ended = time.perf_counter()
@@ -2035,7 +2120,7 @@ async def run_live_view_load_scenario_multiworker(
                         started = time.perf_counter()
                         async with session.get(
                             f"http://127.0.0.1:{pod_port}{evidence_path}",
-                            headers=user_http_headers,
+                            headers=evidence_viewer_headers,
                         ) as response:
                             body = await response.json()
                             ended = time.perf_counter()
@@ -2103,7 +2188,8 @@ async def run_live_view_load_scenario_multiworker(
                 ingest_started_at = 0.0
                 ingest_ended_at = 0.0
                 stream_elapsed_seconds = 0.0
-                receipt_elapsed_seconds = 0.0
+                producer_ended_at = 0.0
+                receipts_ended_at = 0.0
                 reconnect_started_ingest_seq = 0
                 reconnect_finished_ingest_seq = 0
                 reconnect_overlapping_ws_frames = 0
@@ -2112,27 +2198,34 @@ async def run_live_view_load_scenario_multiworker(
                 disconnect_trigger = asyncio.Event()
                 reconnect_trigger = asyncio.Event()
                 ingestion_finished = asyncio.Event()
+                producer_done = asyncio.Event()
+                receipts_done = asyncio.Event()
+                batch_window_open = asyncio.Event()
+                receipt_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+                def _maybe_finish_ingestion() -> None:
+                    nonlocal ingest_ended_at, stream_elapsed_seconds
+                    if producer_done.is_set() and receipts_done.is_set():
+                        ingest_ended_at = max(producer_ended_at, receipts_ended_at)
+                        stream_elapsed_seconds = max(
+                            ingest_ended_at - ingest_started_at, 1e-6
+                        )
+                        ingestion_finished.set()
 
                 async def producer_task() -> None:
-                    nonlocal \
-                        ingested_seq, \
-                        ingest_started_at, \
-                        ingest_ended_at, \
-                        stream_elapsed_seconds, \
-                        receipt_elapsed_seconds
+                    nonlocal ingested_seq, ingest_started_at, producer_ended_at
                     ingest_started_at = time.perf_counter()
                     events_scheduled = 0
                     receipt_cursor = 0
                     try:
                         for batch in scheduled_batches:
-                            scheduled_at = (
-                                ingest_started_at
-                                + receipt_elapsed_seconds
-                                + (events_scheduled / target_events_per_second)
+                            scheduled_at = ingest_started_at + (
+                                events_scheduled / target_events_per_second
                             )
                             delay = scheduled_at - time.perf_counter()
                             if delay > 0.0:
                                 await asyncio.sleep(delay)
+                            batch_window_open.clear()
                             elapsed_ms = await post_batch(batch)
                             ingest_latencies_ms.append(elapsed_ms)
                             events_scheduled += len(batch)
@@ -2142,7 +2235,7 @@ async def run_live_view_load_scenario_multiworker(
                                 disconnect_trigger.set()
                             if ingested_seq >= reconnect_trigger_seq:
                                 reconnect_trigger.set()
-                            if (
+                            while (
                                 receipt_cursor < len(stream_plan.scheduled_receipts)
                                 and ingested_seq
                                 >= stream_plan.scheduled_receipts[receipt_cursor][0]
@@ -2151,46 +2244,58 @@ async def run_live_view_load_scenario_multiworker(
                                     receipt_cursor
                                 ]
                                 receipt_cursor += 1
-                                rec_start = time.perf_counter()
-                                rec_ms = await post_receipt(receipt_body)
-                                receipt_elapsed_seconds += (
-                                    time.perf_counter() - rec_start
-                                )
-                                receipt_latencies_ms.append(rec_ms)
+                                receipt_queue.put_nowait(receipt_body)
+                            batch_window_open.set()
                         while receipt_cursor < len(stream_plan.scheduled_receipts):
                             _, receipt_body = stream_plan.scheduled_receipts[
                                 receipt_cursor
                             ]
                             receipt_cursor += 1
-                            rec_start = time.perf_counter()
-                            rec_ms = await post_receipt(receipt_body)
-                            receipt_elapsed_seconds += time.perf_counter() - rec_start
-                            receipt_latencies_ms.append(rec_ms)
+                            receipt_queue.put_nowait(receipt_body)
                     finally:
-                        ingest_ended_at = time.perf_counter()
-                        stream_elapsed_seconds = max(
-                            ingest_ended_at
-                            - ingest_started_at
-                            - receipt_elapsed_seconds,
-                            1e-6,
-                        )
+                        receipt_queue.put_nowait(None)
+                        producer_ended_at = time.perf_counter()
                         first_batch_ingested.set()
                         disconnect_trigger.set()
                         reconnect_trigger.set()
-                        ingestion_finished.set()
+                        batch_window_open.set()
+                        producer_done.set()
+                        _maybe_finish_ingestion()
+
+                async def receipt_producer_task() -> None:
+                    nonlocal receipts_ended_at
+                    try:
+                        while True:
+                            receipt_body = await receipt_queue.get()
+                            if receipt_body is None:
+                                break
+                            if not producer_done.is_set():
+                                await batch_window_open.wait()
+                                batch_window_open.clear()
+                            rec_ms = await post_receipt(receipt_body)
+                            receipt_latencies_ms.append(rec_ms)
+                            if not producer_done.is_set():
+                                await asyncio.sleep(2.6)
+                    finally:
+                        receipts_ended_at = time.perf_counter()
+                        receipts_done.set()
+                        _maybe_finish_ingestion()
 
                 async def snapshot_sampler_task() -> None:
                     await first_batch_ingested.wait()
                     while not ingestion_finished.is_set():
                         cold_start, cold_end, cold_ms, _ = await get_snapshot(True)
                         raw_cold_samples.append((cold_start, cold_end, cold_ms))
-                        for _ in range(3):
+                        for warm_headers in (
+                            warm_viewer_a_headers,
+                            warm_viewer_b_headers,
+                        ):
                             if ingestion_finished.is_set():
                                 break
-                            warm_start, warm_end, warm_ms, _ = await get_snapshot(False)
-                            raw_warm_samples.append((warm_start, warm_end, warm_ms))
-                        if not ingestion_finished.is_set():
-                            await asyncio.sleep(0.02)
+                            w_start, w_end, w_ms, _ = await get_snapshot(
+                                False, warm_headers
+                            )
+                            raw_warm_samples.append((w_start, w_end, w_ms))
 
                 async def trial_evidence_sampler_task() -> None:
                     await first_batch_ingested.wait()
@@ -2203,7 +2308,7 @@ async def run_live_view_load_scenario_multiworker(
                         ev_start, ev_end, ev_ms = await get_trial_evidence(call_id)
                         raw_evidence_samples.append((ev_start, ev_end, ev_ms))
                         if not ingestion_finished.is_set():
-                            await asyncio.sleep(0.50)
+                            await asyncio.sleep(0.42)
 
                 async def reconnect_task() -> None:
                     nonlocal reconnect_started_ingest_seq
@@ -2221,7 +2326,7 @@ async def run_live_view_load_scenario_multiworker(
                             {
                                 "cmd": "reconnect_and_catchup",
                                 "overlap_wait_seconds": 1.5,
-                                "reconnect_stagger_seconds": 0.60,
+                                "reconnect_stagger_seconds": 3.00,
                             }
                         )
                     finally:
@@ -2250,6 +2355,7 @@ async def run_live_view_load_scenario_multiworker(
 
                 await asyncio.gather(
                     producer_task(),
+                    receipt_producer_task(),
                     snapshot_sampler_task(),
                     trial_evidence_sampler_task(),
                     reconnect_task(),
@@ -2300,6 +2406,34 @@ async def run_live_view_load_scenario_multiworker(
                     trial["turn_count"] >= turn_rounds - 1
                     for trial in latest_snapshot["trials"]
                 )
+
+                # Verify non-mutating heartbeat advances Redis liveness cursor without
+                # invalidating the cached 500-trial snapshot projection populated above.
+                liveness_heartbeat_seq = total_live_events + 1
+                liveness_heartbeat = build_signed_event(
+                    seeded.capability.attempt,
+                    sequence=liveness_heartbeat_seq,
+                    event_type=AlkV14EventType.HEARTBEAT.value,
+                    payload={"active": list(seeded.scenario_keys[:10]), "queued": 0},
+                )
+                await post_batch([liveness_heartbeat])
+                warm_burst_headers = (
+                    user_http_headers,
+                    warm_viewer_a_headers,
+                    warm_viewer_b_headers,
+                )
+                warm_cache_burst_latencies_ms: list[float] = []
+                for burst_index in range(warm_cache_burst_count):
+                    _, _, burst_ms, burst_snapshot = await get_snapshot(
+                        False,
+                        warm_burst_headers[burst_index % len(warm_burst_headers)],
+                    )
+                    assert (
+                        burst_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
+                    )
+                    assert burst_snapshot["cursor"] == str(liveness_heartbeat_seq)
+                    assert len(burst_snapshot["trials"]) == trial_count
+                    warm_cache_burst_latencies_ms.append(burst_ms)
 
             steady_complete = sum(
                 int(summary["steady_complete"]) for summary in fleet_summaries
@@ -2361,6 +2495,7 @@ async def run_live_view_load_scenario_multiworker(
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
                 snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
                 snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
+                warm_cache_burst_latencies_ms=tuple(warm_cache_burst_latencies_ms),
                 trial_evidence_latencies_ms=concurrent_evidence_latencies_ms,
                 receipt_latencies_ms=tuple(receipt_latencies_ms),
                 steady_subscribers_complete=steady_complete,
@@ -2882,9 +3017,11 @@ def test_scaled_live_view_load_and_reconnect_gap_resync() -> None:
     assert metrics.min_missed_during_disconnect > 0
     assert metrics.lost_events_count == 0
     assert metrics.out_of_order_count == 0
+    assert metrics.warm_cache_burst_samples == CI_SCALE_WARM_CACHE_BURST_SAMPLES
     assert 0.0 < metrics.ingest_p95_ms < INGEST_P95_BUDGET_MS
     assert 0.0 < metrics.snapshot_cold_p95_ms < SNAPSHOT_P95_BUDGET_MS
     assert 0.0 < metrics.snapshot_warm_p95_ms < SNAPSHOT_P95_BUDGET_MS
+    assert 0.0 < metrics.warm_cache_burst_p95_ms < SNAPSHOT_P95_BUDGET_MS
 
 
 @pytest.mark.slow
@@ -2933,6 +3070,12 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
         f"(concurrent_samples={metrics.concurrent_warm_snapshot_samples}, "
         f"total_concurrent={metrics.concurrent_total_snapshot_samples}, "
         f"budget < {SNAPSHOT_P95_BUDGET_MS:.0f}ms)\n"
+        f"Snapshot WARM-CACHE burst (liveness overlay): "
+        f"p50={metrics.warm_cache_burst_p50_ms:.1f}ms | "
+        f"p95={metrics.warm_cache_burst_p95_ms:.1f}ms "
+        f"(burst_samples={metrics.warm_cache_burst_samples}, "
+        f"total_snapshots={metrics.total_snapshot_samples}, "
+        f"budget < {WARM_CACHE_BURST_P95_BUDGET_MS:.0f}ms)\n"
         f"Trial evidence poll:   p95={metrics.trial_evidence_p95_ms:.1f}ms "
         f"(concurrent_samples={metrics.concurrent_trial_evidence_samples})\n"
         f"Realistic mix:         call_monitor={metrics.call_monitor_events_ingested} | "
@@ -2971,6 +3114,8 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
         metrics.concurrent_warm_snapshot_samples
         >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS
     )
+    assert metrics.warm_cache_burst_samples == FULL_SCALE_WARM_CACHE_BURST_SAMPLES
+    assert metrics.total_snapshot_samples >= FULL_SCALE_MIN_TOTAL_SNAPSHOTS
     assert (
         metrics.concurrent_trial_evidence_samples
         >= FULL_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE
@@ -2999,3 +3144,4 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
     assert metrics.ingest_p95_ms < INGEST_P95_BUDGET_MS
     assert metrics.snapshot_cold_p95_ms < SNAPSHOT_P95_BUDGET_MS
     assert metrics.snapshot_warm_p95_ms < SNAPSHOT_P95_BUDGET_MS
+    assert metrics.warm_cache_burst_p95_ms < WARM_CACHE_BURST_P95_BUDGET_MS

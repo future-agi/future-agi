@@ -200,7 +200,6 @@ if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
 
     def _e2e_start_harness_wf(
         job_id: str,
-        *,
         endpoint_base_url: str,
         max_infrastructure_attempts: int,
         initial_backoff_seconds: float,
@@ -217,10 +216,10 @@ if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
             )
         return _orig_start_harness_wf(
             job_id,
-            endpoint_base_url=endpoint_base_url,
-            max_infrastructure_attempts=max_infrastructure_attempts,
-            initial_backoff_seconds=initial_backoff_seconds,
-            max_backoff_seconds=max_backoff_seconds,
+            endpoint_base_url,
+            max_infrastructure_attempts,
+            initial_backoff_seconds,
+            max_backoff_seconds,
             allow_completed_replay=allow_completed_replay,
         )
 
@@ -276,6 +275,12 @@ if LIVE_VIEW_BACKEND_LOG_PATH or LIVE_VIEW_WORKER_LOG_PATH:
                 LOGGING["loggers"][_logger_name].setdefault("handlers", []).append(
                     "e2e_live_view_backend"
                 )
+        if not LIVE_VIEW_WORKER_LOG_PATH:
+            _fg_cfg = LOGGING["loggers"].setdefault(
+                "simulate.testing.fake_guest",
+                {"handlers": ["console"], "level": "INFO", "propagate": True},
+            )
+            _fg_cfg.setdefault("handlers", []).append("e2e_live_view_backend")
     if LIVE_VIEW_WORKER_LOG_PATH:
         Path(LIVE_VIEW_WORKER_LOG_PATH).parent.mkdir(parents=True, exist_ok=True)
         LOGGING["handlers"]["e2e_live_view_worker"] = {
@@ -284,13 +289,18 @@ if LIVE_VIEW_BACKEND_LOG_PATH or LIVE_VIEW_WORKER_LOG_PATH:
             "formatter": "structured",
             "encoding": "utf-8",
         }
+        if not LIVE_VIEW_BACKEND_LOG_PATH and "" in LOGGING["loggers"]:
+            LOGGING["loggers"][""].setdefault("handlers", []).append(
+                "e2e_live_view_worker"
+            )
         for _worker_logger in (
             "celery",
             "simulate.testing.fake_guest",
             "simulate.tasks",
+            "tfc.temporal",
         ):
-            _entry = LOGGING["loggers"].setdefault(
+            _logger_cfg = LOGGING["loggers"].setdefault(
                 _worker_logger,
                 {"handlers": ["console"], "level": "INFO", "propagate": True},
             )
-            _entry.setdefault("handlers", []).append("e2e_live_view_worker")
+            _logger_cfg.setdefault("handlers", []).append("e2e_live_view_worker")

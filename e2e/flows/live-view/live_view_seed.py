@@ -73,7 +73,7 @@ T17_CAPABILITY_URL_RE = re.compile(
     r"(?:"
     r"wss?://[^\s\"'<>]*(?:listen|monitor|control|livekit|vapi|[?&](?:token|access_token|auth|sig)=)[^\s\"'<>]*"
     r"|"
-    r"https?://[^\s\"'<>]*(?:/(?:listen|monitor|control)(?:/|[?&#]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s\"'<>]*"
+    r"https?://[^\s\"'<>]*(?:/(?:listen|monitor|control)(?=[/?#\"'\s<>\]\)\},;]|$)|(?:listen|monitor|control)\.[a-z0-9.-]+/|[?&](?:listen_url|monitor_url|control_url|livekit_token|access_token|sig)=)[^\s\"'<>]*"
     r")",
     re.IGNORECASE,
 )
@@ -1106,7 +1106,7 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
     import urllib.error
     import urllib.request
 
-    from simulate.models import HostedHarnessEvent, HostedHarnessJob
+    from simulate.models import CallExecution, HostedHarnessEvent, HostedHarnessJob
 
     execution_id = str(options["execution_id"])
     trial_id = str(options["trial_id"])
@@ -1172,11 +1172,24 @@ def _inspect_t17_leaks(options: dict[str, Any]) -> dict[str, Any]:
         if require_worker_log or (
             worker_path_obj.is_file() and worker_path_obj.stat().st_size > 0
         ):
+            call_execution_ids = tuple(
+                str(call_id)
+                for call_id in CallExecution.no_workspace_objects.filter(
+                    test_execution_id=execution_id
+                ).values_list("id", flat=True)
+            )
             required_worker_tokens = (
                 tuple(
-                    token
-                    for token in (execution_id, str(job_id) if job_id else "")
-                    if token
+                    dict.fromkeys(
+                        token
+                        for token in (
+                            execution_id,
+                            str(job_id) if job_id else "",
+                            trial_id,
+                            *call_execution_ids,
+                        )
+                        if token
+                    )
                 )
                 if require_worker_log
                 else ()

@@ -8,6 +8,7 @@ import type { ApiClient } from '../../lib/api-client';
 import { E2E } from '../../lib/env';
 import { resolveBackendContainer, runSeedScript, seedSuffix } from '../../lib/simulate-seed';
 import {
+  auditBrowserT17Capture,
   createSnapshotMonitorController,
   validateLiveCountsInvariant,
   validateNoCapabilityLeakInText,
@@ -1262,6 +1263,85 @@ export async function waitForTerminalResultsLoaded(
   }
 }
 
+function resolveDistributedWorkerContainer(backendContainer: string): string | null {
+  try {
+    const project = execFileSync(
+      'docker',
+      ['inspect', '--format', '{{index .Config.Labels "com.docker.compose.project"}}', backendContainer],
+      { encoding: 'utf-8' },
+    ).trim();
+    if (!project) return null;
+    const rows = execFileSync(
+      'docker',
+      [
+        'ps',
+        '--filter',
+        `label=com.docker.compose.project=${project}`,
+        '--filter',
+        'label=com.docker.compose.service=worker',
+        '--format',
+        '{{.Names}}',
+      ],
+      { encoding: 'utf-8' },
+    )
+      .trim()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return rows.length === 1 ? rows[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function stageDistributedWorkerLogInBackend(
+  workerContainer: string,
+  backendContainer: string,
+  workerLogPath: string,
+  coverageHints: string[],
+  requireWorkerLog: boolean,
+): string {
+  const deadline = Date.now() + (requireWorkerLog ? 5_000 : 0);
+  let workerLogContent = '';
+  let lastError: unknown = null;
+  while (true) {
+    try {
+      workerLogContent = execFileSync('docker', ['exec', workerContainer, 'cat', workerLogPath], {
+        encoding: 'utf-8',
+        maxBuffer: 32 * 1024 * 1024,
+      });
+      lastError = null;
+      if (
+        workerLogContent.length > 0 &&
+        (!requireWorkerLog ||
+          coverageHints.length === 0 ||
+          coverageHints.some((token) => workerLogContent.includes(token)))
+      ) {
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+    }
+    if (Date.now() >= deadline) break;
+    execFileSync('sleep', ['0.15']);
+  }
+  if (lastError && workerLogContent.length === 0) {
+    if (requireWorkerLog) {
+      throw new Error(
+        `T17 audit failed: could not read distributed worker log ${workerLogPath} from container ${workerContainer}`,
+      );
+    }
+    return '';
+  }
+  const stagedPath = `/tmp/e2e-distributed-worker-${seedSuffix()}.log`;
+  execFileSync('docker', ['exec', '-i', backendContainer, 'sh', '-c', `cat > "${stagedPath}"`], {
+    input: workerLogContent,
+    encoding: 'utf-8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return stagedPath;
+}
+
 /** Verifies T17 across persisted events, per-run backend/worker logs, anonymous access, and cross-org access. */
 export function inspectT17Leaks(options: {
   executionId: string;
@@ -1277,23 +1357,53 @@ export function inspectT17Leaks(options: {
     options.backendLogPath ??
     process.env.LIVE_VIEW_BACKEND_LOG_PATH ??
     (isLocalBackend ? '' : '/tmp/futureagi-e2e-backend.log');
-  const workerLogPath =
+  let workerLogPath =
     options.workerLogPath ??
     process.env.LIVE_VIEW_WORKER_LOG_PATH ??
     (isLocalBackend ? '' : '/tmp/futureagi-e2e-worker.log');
-  return runLiveViewSeedScript({
-    SEED_SUFFIX: seedSuffix(),
-    LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
-      action: 'inspect_t17_leaks',
-      execution_id: options.executionId,
-      trial_id: options.trialId,
-      sentinel: options.sentinel,
-      base_url: options.baseUrl ?? (isLocalBackend ? E2E.apiUrl : ''),
-      backend_log_path: backendLogPath,
-      worker_log_path: workerLogPath,
-      require_worker_log: options.requireWorkerLog ?? false,
-    }),
-  }) as T17LeakInspectionResult;
+  const requireWorkerLog = options.requireWorkerLog ?? false;
+
+  let stagedWorkerLogPath = '';
+  let backendContainerForCleanup = '';
+  if (!isLocalBackend && workerLogPath) {
+    const backendContainer = resolveBackendContainer();
+    const workerContainer = resolveDistributedWorkerContainer(backendContainer);
+    if (workerContainer) {
+      stagedWorkerLogPath = stageDistributedWorkerLogInBackend(
+        workerContainer,
+        backendContainer,
+        workerLogPath,
+        [options.executionId, options.trialId].filter(Boolean),
+        requireWorkerLog,
+      );
+      workerLogPath = stagedWorkerLogPath;
+      backendContainerForCleanup = backendContainer;
+    }
+  }
+
+  try {
+    return runLiveViewSeedScript({
+      SEED_SUFFIX: seedSuffix(),
+      LIVE_VIEW_SEED_OPTIONS: JSON.stringify({
+        action: 'inspect_t17_leaks',
+        execution_id: options.executionId,
+        trial_id: options.trialId,
+        sentinel: options.sentinel,
+        base_url: options.baseUrl ?? (isLocalBackend ? E2E.apiUrl : ''),
+        backend_log_path: backendLogPath,
+        worker_log_path: workerLogPath,
+        require_worker_log: requireWorkerLog,
+      }),
+    }) as T17LeakInspectionResult;
+  } finally {
+    if (stagedWorkerLogPath && backendContainerForCleanup) {
+      try {
+        execFileSync('docker', ['exec', backendContainerForCleanup, 'rm', '-f', stagedWorkerLogPath]);
+      } catch {
+        // Best-effort cleanup of staged temp log copy.
+      }
+    }
+  }
 }
 
 export interface LiveT17BrowserAuditResult {
@@ -1310,12 +1420,10 @@ export interface LiveT17BrowserAuditHandle {
   dispose: () => void;
 }
 
-const AUTH_TOKEN_STORAGE_KEYS = new Set(['accessToken', 'refreshToken']);
-
 /**
- * Attaches live T17 browser listeners (console + all HTTP response bodies) and
- * audits live DOM (`page.content()`), console, localStorage, sessionStorage, and
- * captured HTTP responses while a call is actively live or on a public share page.
+ * Attaches live T17 browser listeners (console + all textual HTTP response bodies)
+ * and audits live DOM (`page.content()`), console, localStorage, sessionStorage,
+ * and captured HTTP responses while a call is actively live or on a public share page.
  */
 export function attachLiveT17BrowserAudit(
   page: Page,
@@ -1326,7 +1434,6 @@ export function attachLiveT17BrowserAudit(
   },
 ): LiveT17BrowserAuditHandle {
   const { executionId, sentinel, allowAuthorizedTrialPath = false } = options;
-  const authorizedTrialPrefix = `/simulate/v3/test-executions/${executionId}/live/trials/`;
   const consoleMessages: string[] = [];
   const capturedResponses: Array<{
     url: string;
@@ -1386,19 +1493,6 @@ export function attachLiveT17BrowserAudit(
     }
 
     const domHtml = await page.content();
-    validateNoCapabilityLeakInText(domHtml, `${label}:dom`, [sentinel], {
-      checkJwt: false,
-      checkCapabilityKeys: false,
-    });
-
-    for (let index = 0; index < consoleMessages.length; index += 1) {
-      validateNoCapabilityLeakInText(
-        consoleMessages[index],
-        `${label}:console[${index}]`,
-        [sentinel],
-      );
-    }
-
     const storageSnapshot = await page.evaluate(() => {
       const readStorage = (storage: Storage): Array<[string, string]> => {
         const entries: Array<[string, string]> = [];
@@ -1416,81 +1510,21 @@ export function attachLiveT17BrowserAudit(
       };
     });
 
-    for (const [key, value] of storageSnapshot.localStorage) {
-      validateNoCapabilityLeakInText(
-        `${key}=${value}`,
-        `${label}:localStorage.${key}`,
-        [sentinel],
-        { checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key), checkCapabilityKeys: true },
-      );
-    }
-    for (const [key, value] of storageSnapshot.sessionStorage) {
-      validateNoCapabilityLeakInText(
-        `${key}=${value}`,
-        `${label}:sessionStorage.${key}`,
-        [sentinel],
-        { checkJwt: !AUTH_TOKEN_STORAGE_KEYS.has(key), checkCapabilityKeys: true },
-      );
-    }
-
-    let authorizedTrialResponsesChecked = 0;
-    for (const entry of capturedResponses) {
-      const isAuthorizedTrialEndpoint =
-        allowAuthorizedTrialPath && entry.pathname.startsWith(authorizedTrialPrefix);
-      if (isAuthorizedTrialEndpoint) {
-        authorizedTrialResponsesChecked += 1;
-        if (entry.contentType.includes('application/json')) {
-          expect(
-            entry.cacheControl.toLowerCase(),
-            `${label}: authorized trial response ${entry.pathname} must carry Cache-Control: no-store`,
-          ).toContain('no-store');
-          try {
-            const parsed = JSON.parse(entry.bodyText) as Record<string, unknown>;
-            const sanitized: Record<string, unknown> = { ...parsed };
-            if (sanitized.listen && typeof sanitized.listen === 'object') {
-              const listenObj = { ...(sanitized.listen as Record<string, unknown>) };
-              delete listenObj.url;
-              sanitized.listen = listenObj;
-            }
-            validateNoListenUrlLeaked(
-              sanitized,
-              `${label}:authorized-trial-non-listen:${entry.pathname}`,
-              [sentinel],
-            );
-          } catch (err) {
-            if (err instanceof SyntaxError) continue;
-            throw err;
-          }
-        }
-        continue;
-      }
-
-      if (entry.bodyText.includes(sentinel)) {
-        throw new Error(`${label}: leaked sentinel in HTTP response ${entry.pathname}`);
-      }
-      if (
-        entry.contentType.includes('application/json') &&
-        !entry.pathname.startsWith('/accounts/token') &&
-        !entry.pathname.startsWith('/accounts/e2e/')
-      ) {
-        try {
-          const parsed = JSON.parse(entry.bodyText) as unknown;
-          validateNoListenUrlLeaked(parsed, `${label}:http:${entry.pathname}`, [sentinel]);
-        } catch (err) {
-          if (err instanceof SyntaxError) continue;
-          throw err;
-        }
-      }
-    }
-
-    return {
-      domBytes: domHtml.length,
-      consoleMessagesChecked: consoleMessages.length,
-      localStorageKeysChecked: storageSnapshot.localStorage.length,
-      sessionStorageKeysChecked: storageSnapshot.sessionStorage.length,
-      responsesChecked: capturedResponses.length,
-      authorizedTrialResponsesChecked,
-    };
+    return auditBrowserT17Capture(
+      {
+        domHtml,
+        consoleMessages,
+        localStorage: storageSnapshot.localStorage,
+        sessionStorage: storageSnapshot.sessionStorage,
+        responses: capturedResponses,
+      },
+      {
+        label,
+        executionId,
+        sentinel,
+        allowAuthorizedTrialPath,
+      },
+    );
   };
 
   return {
