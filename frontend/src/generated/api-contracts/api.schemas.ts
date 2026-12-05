@@ -64244,6 +64244,10 @@ export type SimulateApiAgentFixRunsListParams = {
    */
   environment_id?: string;
   /**
+   * The agent whose epochs to list; left out, the epochs of every agent in the workspace.
+   */
+  agent_definition_id?: string;
+  /**
    * Only the epochs whose environment's name or agent's name holds it.
    * @minLength 1
    * @maxLength 255

@@ -60384,8 +60384,8 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
 });
 
 /**
- * A user's epochs: an environment's, or without ``environment_id``, those
-of every environment in the workspace; newest first.
+ * A user's epochs: an environment's, an agent's, or those of every
+environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsListQuerySearchMax = 255;
 
@@ -60398,6 +60398,13 @@ export const SimulateApiAgentFixRunsListQueryParams = zod.object({
     .optional()
     .describe(
       "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+    ),
+  agent_definition_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "The agent whose epochs to list; left out, the epochs of every agent in the workspace.",
     ),
   search: zod
     .string()

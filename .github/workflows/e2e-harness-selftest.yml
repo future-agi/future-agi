@@ -20,6 +20,10 @@ on:
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/contracts-regen.yml"
+      # contracts-regen.test.mjs reads these: a new generator must re-run it.
+      - "frontend/package.json"
+      - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
@@ -50,6 +54,10 @@ on:
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
       - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/contracts-regen.yml"
+      # contracts-regen.test.mjs reads these: a new generator must re-run it.
+      - "frontend/package.json"
+      - "frontend/scripts/generate-*.mjs"
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
