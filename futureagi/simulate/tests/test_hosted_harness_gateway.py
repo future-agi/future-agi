@@ -7854,6 +7854,170 @@ def test_a_build_beside_a_chat_records_both_ledgers_under_distinct_stage_names(
     ]
 
 
+# The lazy regex the private key redaction replaced; every span must stay the same.
+_OLD_PRIVATE_KEY = (
+    r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----"
+)
+_KEY_REDACTED = "[REDACTED PRIVATE KEY]"
+
+
+@pytest.mark.parametrize(
+    ("raw", "redacted"),
+    [
+        ("", ""),
+        ("no key here", "no key here"),
+        (
+            "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIx\n"
+            "-----END RSA PRIVATE KEY-----\nb",
+            "a\n[REDACTED PRIVATE KEY]\nb",
+        ),
+        # An empty label, and an empty body.
+        (
+            "-----BEGIN PRIVATE KEY-----body-----END PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]",
+        ),
+        (
+            "-----BEGIN PRIVATE KEY----------END PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]",
+        ),
+        # The two labels need not agree, and a label may itself say PRIVATE KEY.
+        (
+            "-----BEGIN EC PRIVATE KEY-----k-----END OPENSSH PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]",
+        ),
+        (
+            "-----BEGIN PRIVATE KEY PRIVATE KEY-----a-----END PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]",
+        ),
+        # A label holds no dash and no newline.
+        (
+            "-----BEGIN X-Y PRIVATE KEY-----a-----END PRIVATE KEY-----",
+            "-----BEGIN X-Y PRIVATE KEY-----a-----END PRIVATE KEY-----",
+        ),
+        (
+            "-----BEGIN A\nB PRIVATE KEY-----a-----END PRIVATE KEY-----",
+            "-----BEGIN A\nB PRIVATE KEY-----a-----END PRIVATE KEY-----",
+        ),
+        (
+            "-----BEGIN PUBLIC KEY-----a-----END PUBLIC KEY-----",
+            "-----BEGIN PUBLIC KEY-----a-----END PUBLIC KEY-----",
+        ),
+        # No END, and an END before any BEGIN.
+        (
+            "x-----BEGIN PRIVATE KEY-----secret",
+            "x-----BEGIN PRIVATE KEY-----secret",
+        ),
+        (
+            "-----END PRIVATE KEY-----a-----BEGIN PRIVATE KEY-----b",
+            "-----END PRIVATE KEY-----a-----BEGIN PRIVATE KEY-----b",
+        ),
+        (
+            "-----END PRIVATE KEY-----a-----BEGIN PRIVATE KEY-----b"
+            "-----END PRIVATE KEY-----c",
+            "-----END PRIVATE KEY-----a[REDACTED PRIVATE KEY]c",
+        ),
+        # Several keys, and several ENDs: each BEGIN takes the first END after it.
+        (
+            "-----BEGIN PRIVATE KEY-----k1-----END PRIVATE KEY-----\nmid\n"
+            "-----BEGIN PRIVATE KEY-----k2-----END PRIVATE KEY-----\ntail",
+            "[REDACTED PRIVATE KEY]\nmid\n[REDACTED PRIVATE KEY]\ntail",
+        ),
+        (
+            "-----BEGIN PRIVATE KEY-----a-----END PRIVATE KEY-----b"
+            "-----END PRIVATE KEY-----c",
+            "[REDACTED PRIVATE KEY]b-----END PRIVATE KEY-----c",
+        ),
+        # A second BEGIN before the first END is swallowed by the first key.
+        (
+            "-----BEGIN PRIVATE KEY-----a-----BEGIN PRIVATE KEY-----b"
+            "-----END PRIVATE KEY-----c",
+            "[REDACTED PRIVATE KEY]c",
+        ),
+        # A BEGIN whose dashes end the previous key cannot start another one.
+        (
+            "-----BEGIN PRIVATE KEY-----a-----END PRIVATE KEY-----BEGIN PRIVATE KEY"
+            "-----b-----END PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]BEGIN PRIVATE KEY-----b-----END PRIVATE KEY-----",
+        ),
+        # An END on the BEGIN header's own dashes does not close it...
+        (
+            "-----BEGIN PRIVATE KEY-----END PRIVATE KEY-----x",
+            "-----BEGIN PRIVATE KEY-----END PRIVATE KEY-----x",
+        ),
+        (
+            "x-----BEGIN PRIVATE KEY------END PRIVATE KEY-----y",
+            "x-----BEGIN PRIVATE KEY------END PRIVATE KEY-----y",
+        ),
+        # ...but an END on that END's trailing dashes does.
+        (
+            "-----BEGIN PRIVATE KEY-----END A PRIVATE KEY-----END B PRIVATE KEY-----x",
+            "[REDACTED PRIVATE KEY]x",
+        ),
+        # A BEGIN on the trailing dashes of a BEGIN the previous key ended inside.
+        (
+            "-----BEGIN PRIVATE KEY-----a-----END PRIVATE KEY-----BEGIN Q PRIVATE KEY"
+            "-----BEGIN R PRIVATE KEY-----b-----END PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]BEGIN Q PRIVATE KEY[REDACTED PRIVATE KEY]",
+        ),
+    ],
+)
+def test_private_key_redaction_keeps_the_lazy_regex_spans(raw, redacted):
+    import re
+
+    from simulate.services.hosted_harness_diagnostics import (
+        _redact,
+        _redact_private_keys,
+    )
+
+    assert _redact_private_keys(raw) == redacted
+    # The table is checked against the replaced regex itself.
+    old = re.compile(_OLD_PRIVATE_KEY, re.DOTALL)
+    assert old.sub(_KEY_REDACTED, raw) == redacted
+    assert _redact(f"<{raw}>", ()) == f"<{redacted}>"
+
+
+def test_private_key_redaction_matches_the_lazy_regex_on_every_short_input():
+    import itertools
+    import re
+
+    from simulate.services.hosted_harness_diagnostics import _redact_private_keys
+
+    old = re.compile(_OLD_PRIVATE_KEY, re.DOTALL)
+    # Pieces that chain into headers sharing their dashes, split labels and runs.
+    pieces = (
+        "-----BEGIN PRIVATE KEY",
+        "-----END A PRIVATE KEY",
+        "-----",
+        "-",
+        "x",
+        "\n",
+    )
+    for length in range(6):
+        for parts in itertools.product(pieces, repeat=length):
+            text = "".join(parts)
+            assert _redact_private_keys(text) == old.sub(_KEY_REDACTED, text), text
+    # Longer chains of headers only, so BEGINs and ENDs can share dashes in turn.
+    headers = ("-----BEGIN PRIVATE KEY", "-----END A PRIVATE KEY", "-----")
+    for length in range(9):
+        for parts in itertools.product(headers, repeat=length):
+            text = "".join(parts)
+            assert _redact_private_keys(text) == old.sub(_KEY_REDACTED, text), text
+
+
+def test_private_key_redaction_of_a_begin_flood_is_linear():
+    from simulate.services.hosted_harness_diagnostics import _redact_private_keys
+
+    # No END: the lazy regex scanned to the end from every BEGIN, quadratic in size.
+    text = ("-----BEGIN RSA PRIVATE KEY-----\n" + "x" * 40 + "\n") * 20_000
+
+    started = time.perf_counter()
+    redacted = _redact_private_keys(text)
+    took = time.perf_counter() - started
+
+    assert redacted == text
+    assert took < 2.0, f"{took:.2f}s for {len(text)} characters"
+
+
 def test_process_log_capture_labels_the_builds_logs_apart_from_the_runs(tmp_path):
     from simulate.services.hosted_harness_diagnostics import _process_log_command
 
