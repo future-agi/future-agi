@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 from django.conf import settings
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.test import override_settings
 from redis.exceptions import RedisError
 from rest_framework.test import APIRequestFactory
@@ -622,6 +623,37 @@ def test_correct_secret_from_new_address_gives_back_its_failure_slot(
     )
     assert refused.status_code == 429
     assert refused.data["error"] == "slow_down"
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_unavailable_client_registry_gives_back_its_failure_slot(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": "wrong-secret",
+    }
+    # No secret is checked while the client registry is unavailable, so none
+    # of these requests keeps a slot in the shared failure budget.
+    with patch.object(
+        MCPOAuthClient.objects, "get", side_effect=DatabaseError("unavailable")
+    ):
+        for index in range(10):
+            response = _post_token(
+                api_client, payload, remote_addr=f"203.0.113.{100 + index}"
+            )
+            assert response.status_code == 503
+
+    failed = _post_token(api_client, payload, remote_addr="203.0.113.120")
+    assert failed.status_code == 401
+    assert failed.data["error"] == "invalid_client"
 
 
 @override_settings(
