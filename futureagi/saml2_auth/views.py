@@ -22,7 +22,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import generate_encrypted_message
-from accounts.gcp_marketplace_utils import encode_oauth_state, read_oauth_state
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -44,6 +43,7 @@ from saml2_auth.models import (
     SAMLMetadataModel,
     SamlResponseCandidate,
 )
+from saml2_auth.oauth_state import begin_oauth_login, consume_oauth_login
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
     SAMLAuthLoginQuerySerializer,
@@ -738,12 +738,21 @@ class Auth0LoginView(APIView):
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
 
-        # Microsoft's callback does not read the state back, so it would build a
-        # second free organization and strand the paid one.
+        if provider not in ("google", "github", "microsoft"):
+            return self._gm.bad_request("Not Implemented")
+
+        # Marketplace sign-up runs through resolve_sso_user, which the
+        # Microsoft callback does not use, so it would build a second free
+        # organization and strand the paid one.
         if onboarding_token and provider == "microsoft":
             return self._gm.bad_request(
                 "Marketplace sign-up supports Google and GitHub sign-in"
             )
+
+        # The state ties the callback to this browser. A Marketplace
+        # customer's onboarding token is kept with it on the server, so they
+        # still land in the organization the procurement account created.
+        login = begin_oauth_login(request, provider, onboarding_token)
 
         if provider == "google":
             params = {
@@ -751,41 +760,34 @@ class Auth0LoginView(APIView):
                 "client_id": AUTH0_CLIENT_ID,
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
+                "state": login.state,
             }
-            # A Marketplace customer who picks Google over the sign-up form must
-            # still land in the organization the procurement account created.
-            if onboarding_token:
-                params["state"] = encode_oauth_state(onboarding_token)
             auth_url = f"https://{AUTH0_DOMAIN}/auth?" + urllib.parse.urlencode(params)
-            return self._gm.success_response({"url": auth_url})
         elif provider == "github":
             params = {
                 "client_id": GITHUB_CLIENT_ID,
                 "redirect_uri": GITHUB_CALLBACK_URL,
                 "scope": "user:email",  # adjust scopes as needed
+                "state": login.state,
             }
-            # A Marketplace customer who picks GitHub over the sign-up form must
-            # still land in the organization the procurement account created.
-            if onboarding_token:
-                params["state"] = encode_oauth_state(onboarding_token)
             auth_url = f"{GITHUB_OAUTH_URL}/authorize?" + urllib.parse.urlencode(params)
             logger.info("oauth_redirect_started", provider="github")
-            return self._gm.success_response({"url": auth_url})
-        elif provider == "microsoft":
+        else:
             params = {
                 "client_id": MICROSOFT_CLIENT_ID,
                 "redirect_uri": MICROSOFT_CALLBACK_URL,
                 "response_type": "code",
                 "scope": "openid profile email User.Read",
-                # "state": some_random_string,  # recommended: generate and store in session for CSRF protection
+                "state": login.state,
+                "nonce": login.nonce,
             }
             auth_url = f"{MICROSOFT_OAUTH_URL}/authorize?" + urllib.parse.urlencode(
                 params
             )
             logger.info("oauth_redirect_started", provider="microsoft")
-            return self._gm.success_response({"url": auth_url})
-        else:
-            return self._gm.bad_request("Not Implemented")
+        response = self._gm.success_response({"url": auth_url})
+        login.set_cookie(response)
+        return response
 
 
 def resolve_sso_user(user_email, name, onboarding_token, mode):
@@ -841,6 +843,11 @@ class Auth0CallbackView(APIView):
                 raise Exception("Authorization code not provided.")
             logger.info("oauth_callback_received", provider="auth0")
 
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "google", request.validated_query_data.get("state")
+            )
+
             # Exchange code for access token
             token_url = f"https://{AUTH0_DOMAIN}/token"
             token_payload = {
@@ -872,9 +879,7 @@ class Auth0CallbackView(APIView):
                 logger.info("oauth_identity_decoded", provider="auth0")
 
                 user_email = decoded.get("email")
-                onboarding_token = read_oauth_state(
-                    request.validated_query_data.get("state")
-                )
+                onboarding_token = login.onboarding_token
 
                 name = decoded.get("name")
                 if not name:
@@ -971,6 +976,11 @@ class GithubCallbackView(APIView):
 
             logger.info("oauth_callback_received", provider="github")
 
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "github", request.validated_query_data.get("state")
+            )
+
             token_url = f"{GITHUB_OAUTH_URL}/access_token"
             token_payload = {
                 "client_id": GITHUB_CLIENT_ID,
@@ -1037,14 +1047,10 @@ class GithubCallbackView(APIView):
             #     # return self._gm.bad_request("Email must be a work email")
             #     raise Exception("Email must be a work email")
 
-            onboarding_token = read_oauth_state(
-                request.validated_query_data.get("state")
-            )
-
             user_model, next_url, new_org = resolve_sso_user(
                 user_email,
                 name,
-                onboarding_token,
+                login.onboarding_token,
                 MixpanelModes.GITHUB.value,
             )
 
@@ -1309,6 +1315,11 @@ class MicrosoftCallbackView(APIView):
 
             logger.info("oauth_callback_received", provider="microsoft")
 
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "microsoft", request.validated_query_data.get("state")
+            )
+
             # Exchange code for access token
             token_url = f"{MICROSOFT_OAUTH_URL}/token"
             token_payload = {
@@ -1340,9 +1351,11 @@ class MicrosoftCallbackView(APIView):
 
             # The account is the (tid, oid) pair from a verified ID token. A
             # profile address is not proof of identity: any directory admin can
-            # set it.
+            # set it. The token must also carry this sign-in's nonce.
             claims = verify_microsoft_id_token(
-                token_json.get("id_token"), MICROSOFT_CLIENT_ID
+                token_json.get("id_token"),
+                MICROSOFT_CLIENT_ID,
+                expected_nonce=login.nonce,
             )
             tenant_id = claims["tid"].lower()
             object_id = claims["oid"].lower()

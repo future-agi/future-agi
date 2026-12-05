@@ -1,0 +1,147 @@
+"""Tie each social sign-in callback to a sign-in the same browser started.
+
+The sign-in page asks /saml2_auth/login/ for the provider's authorize URL.
+That response puts a random ``state`` (and, for Microsoft, an OpenID Connect
+``nonce``) in the URL and sets an HttpOnly cookie holding a random browser
+value. The server keeps, under a hash of the state: the provider, a hash of
+the browser value, the nonce and any Marketplace onboarding token.
+
+A callback completes a sign-in only when its state was issued here, for the
+same provider, less than OAUTH_LOGIN_TTL_SECONDS ago, the browser presents the
+matching cookie, and the state has not been used before. All of this is
+checked before the authorization code is exchanged.
+"""
+
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from dataclasses import dataclass
+
+import structlog
+from django.conf import settings
+from django.core.cache import cache
+
+logger = structlog.get_logger(__name__)
+
+# Long enough to pick an account and approve consent at the provider.
+OAUTH_LOGIN_TTL_SECONDS = 600
+OAUTH_BROWSER_COOKIE = "fai_oauth_b"
+OAUTH_COOKIE_PATH = "/saml2_auth/"
+
+_STATE_KEY_PREFIX = "oauth_login_state:"
+_USED_KEY_PREFIX = "oauth_login_state_used:"
+# secrets.token_urlsafe(32) is 43 URL-safe characters.
+_BROWSER_VALUE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+_MAX_STATE_LENGTH = 128
+
+
+class OAuthStateRefused(Exception):
+    """The callback does not belong to a sign-in this browser started."""
+
+
+@dataclass(frozen=True)
+class OAuthLoginStart:
+    state: str
+    nonce: str
+    browser_value: str
+
+    def set_cookie(self, response):
+        response.set_cookie(
+            OAUTH_BROWSER_COOKIE,
+            self.browser_value,
+            max_age=OAUTH_LOGIN_TTL_SECONDS,
+            httponly=True,
+            samesite="Lax",
+            secure=settings.ENV_TYPE not in {"local", "test", "development"},
+            path=OAUTH_COOKIE_PATH,
+        )
+
+
+@dataclass(frozen=True)
+class OAuthLogin:
+    nonce: str
+    onboarding_token: str | None
+
+
+def _now():
+    return time.time()
+
+
+def _random_value():
+    return secrets.token_urlsafe(32)
+
+
+def new_nonce():
+    return _random_value()
+
+
+def _digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def begin_oauth_login(request, provider, onboarding_token=""):
+    """Record a new sign-in for ``provider`` and return its state and nonce.
+
+    The caller puts ``state`` (and ``nonce`` for Microsoft) in the authorize
+    URL and calls ``set_cookie`` on its response. A browser that already holds
+    a well-formed cookie keeps it, so two sign-ins started in two tabs of the
+    same browser both complete.
+    """
+    browser_value = request.COOKIES.get(OAUTH_BROWSER_COOKIE, "")
+    if not _BROWSER_VALUE.match(browser_value):
+        browser_value = _random_value()
+    state = _random_value()
+    nonce = new_nonce() if provider == "microsoft" else ""
+    cache.set(
+        _STATE_KEY_PREFIX + _digest(state),
+        {
+            "provider": provider,
+            "browser_hash": _digest(browser_value),
+            "nonce": nonce,
+            "onboarding_token": onboarding_token or "",
+            "expires_at": _now() + OAUTH_LOGIN_TTL_SECONDS,
+        },
+        timeout=OAUTH_LOGIN_TTL_SECONDS + 60,
+    )
+    return OAuthLoginStart(state=state, nonce=nonce, browser_value=browser_value)
+
+
+def _refuse(provider, reason):
+    # reason is a fixed code; the state and cookie values stay out of logs.
+    logger.info("oauth_state_refused", provider=provider, reason=reason)
+    raise OAuthStateRefused(reason)
+
+
+def consume_oauth_login(request, provider, state):
+    """Check a callback's state against this browser and use it up.
+
+    Returns the sign-in's nonce and onboarding token. Raises OAuthStateRefused
+    when the state is missing, unknown, expired, for another provider, from
+    another browser, or already used.
+    """
+    if not isinstance(state, str) or not state or len(state) > _MAX_STATE_LENGTH:
+        _refuse(provider, "state_missing")
+    digest = _digest(state)
+    entry = cache.get(_STATE_KEY_PREFIX + digest)
+    if not isinstance(entry, dict):
+        _refuse(provider, "state_unknown")
+    if entry.get("provider") != provider:
+        _refuse(provider, "provider_mismatch")
+    if not _now() < entry.get("expires_at", 0):
+        _refuse(provider, "state_expired")
+    browser_value = request.COOKIES.get(OAUTH_BROWSER_COOKIE, "")
+    if not browser_value or not hmac.compare_digest(
+        _digest(browser_value), entry.get("browser_hash", "")
+    ):
+        _refuse(provider, "browser_mismatch")
+    # Only the first callback to claim the state may continue, even when two
+    # arrive at once.
+    if not cache.add(_USED_KEY_PREFIX + digest, True, timeout=OAUTH_LOGIN_TTL_SECONDS):
+        _refuse(provider, "state_used")
+    cache.delete(_STATE_KEY_PREFIX + digest)
+    return OAuthLogin(
+        nonce=entry.get("nonce") or "",
+        onboarding_token=entry.get("onboarding_token") or None,
+    )

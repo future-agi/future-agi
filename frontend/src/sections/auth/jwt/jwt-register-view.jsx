@@ -372,8 +372,11 @@ export default function JwtRegisterView() {
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
+        { withCredentials: true },
       );
       logger.debug("Service provider response:", {
         provider,

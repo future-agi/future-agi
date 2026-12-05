@@ -415,8 +415,11 @@ export default function JwtLoginView() {
       [PropertyName.mode]: provider,
     });
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axiosInstance.get(
         endpoints.auth.service(provider),
+        { withCredentials: true },
       );
       logger.debug("Service provider response:", {
         provider,
