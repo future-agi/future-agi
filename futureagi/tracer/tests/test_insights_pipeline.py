@@ -1307,9 +1307,10 @@ def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
     InsightRun.all_objects.filter(pk=run.pk).update(deleted=True)
 
     assert pipeline.retry_failed(str(run.id)) == []
-    assert sorted(units.values_list("status", "error")) == [
-        ("failed", "provider timeout")
-    ] * 3
+    assert (
+        sorted(units.values_list("status", "error"))
+        == [("failed", "provider timeout")] * 3
+    )
 
     InsightRun.all_objects.filter(pk=run.pk).update(deleted=False)
 
