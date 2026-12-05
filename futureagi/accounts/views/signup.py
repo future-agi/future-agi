@@ -449,14 +449,9 @@ def user_signup(request):
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        # Explicit nulls override identifying fields merged from request context.
         logger.info(
-            "signup_request",
-            host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            "signup_request", http_path=None, client_ip=None, ip=None, user_email=None
         )
 
         email = data.get("email", "")
@@ -528,7 +523,14 @@ def user_signup(request):
             raise
 
         if is_oss():
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info(
+                "signup_auto_login",
+                user_id=str(user.id),
+                http_path=None,
+                client_ip=None,
+                ip=None,
+                user_email=None,
+            )
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -552,7 +554,10 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            http_path=None,
+            client_ip=None,
+            ip=None,
+            user_email=None,
         )
         return _gm.bad_request(
             {
@@ -565,8 +570,10 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
-            errors=exc.detail,
+            http_path=None,
+            client_ip=None,
+            ip=None,
+            user_email=None,
         )
         return _gm.bad_request(
             {

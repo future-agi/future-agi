@@ -5,14 +5,18 @@ Tests for user registration, logout, password reset, and account management.
 """
 
 import os
+from contextvars import copy_context
+from unittest.mock import Mock, patch
 
 import pytest
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.test import override_settings
 from rest_framework import status
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.test import APIClient
-from unittest.mock import patch
+from structlog.contextvars import merge_contextvars
+from structlog.testing import capture_logs
 
 
 def assert_unknown_field(response, field_name):
@@ -1932,6 +1936,76 @@ def no_outbound_email():
         patch("accounts.views.signup.track_mixpanel_event"),
     ):
         yield mail
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "work_address,outcome,status_code",
+    [
+        (True, "signup_auto_login", 200),
+        (False, "signup_rejected_personal_email", 400),
+        (True, "signup_validation_failed", 400),
+    ],
+)
+def test_signup_info_logs_omit_identity(
+    api_client,
+    second_user,
+    no_outbound_email,
+    settings,
+    monkeypatch,
+    work_address,
+    outcome,
+    status_code,
+):
+    payload = _oss_signup_payload(
+        "signup-log@example.test",
+        full_name="Synthetic Signup Name",
+        company_name="Synthetic Signup Company",
+    )
+    marker = "synthetic-private-validator-detail"
+    if outcome == "signup_validation_failed":
+        monkeypatch.setattr(
+            "accounts.views.signup.first_signup",
+            Mock(side_effect=DRFValidationError({"password": [marker]})),
+        )
+    monkeypatch.setenv("ALLOW_ANY_EMAIL", "false")
+    settings.MIDDLEWARE = [
+        *settings.MIDDLEWARE,
+        "tfc.telemetry.middleware.OTelContextMiddleware",
+        "tfc.logging.middleware.CallbackRequestMiddleware",
+    ]
+    settings.AUTH_TRUSTED_PROXY_CIDRS = ["198.51.100.0/24"]
+    address = "192.0.2.18"
+    path = "/accounts/signup/"
+    api_client.force_login(second_user)
+    with (
+        _oss(),
+        patch("accounts.utils.is_work_email", return_value=work_address),
+        capture_logs(processors=[merge_contextvars]) as logs,
+    ):
+        response = copy_context().run(
+            api_client.post, path, payload, format="json", REMOTE_ADDR=address
+        )
+
+    assert response.status_code == status_code
+    if outcome == "signup_validation_failed":
+        assert response.json()["result"]["field_errors"]["password"] == [marker]
+    records = [entry for entry in logs if entry["event"] in ("signup_request", outcome)]
+    assert [entry["event"] for entry in records] == ["signup_request", outcome]
+    for entry in records:
+        assert entry["log_level"] == "info"
+        assert entry["http_method"] == "POST"
+        for value in (
+            payload["email"],
+            payload["full_name"],
+            payload["company_name"],
+            second_user.email,
+            address,
+            path,
+            marker,
+        ):
+            assert value not in str(entry)
 
 
 @pytest.mark.integration
