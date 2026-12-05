@@ -12,7 +12,11 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from tracer.utils.normalization import CONTRACT, normalize_attributes
-from tracer.utils.otel import _convert_single_span, calculate_cost
+from tracer.utils.otel import (
+    _convert_single_span,
+    calculate_cost,
+    calculate_cost_from_tokens,
+)
 from tracer.views.otlp import OTLPTraceView, _ingestion_hold
 
 PRODUCERS = [
@@ -28,6 +32,14 @@ USAGE_KEYS = [
     "gen_ai.usage.reasoning.output_tokens",
 ]
 
+def test_unpriced_model_cost_is_unknown():
+    cost = calculate_cost_from_tokens(
+        prompt_tokens=100,
+        completion_tokens=20,
+        model="definitely-unpriced-test-model",
+    )
+
+    assert cost is None
 
 @pytest.mark.parametrize("scope", PRODUCERS)
 @pytest.mark.parametrize("usage_key", USAGE_KEYS)

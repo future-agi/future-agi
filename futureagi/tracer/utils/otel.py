@@ -1834,6 +1834,7 @@ def calculate_cost_from_tokens(
             )
             cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
         else:
+            cost = None
             if organization_id is not None:
                 cache_key = f"custom_model_pricing:{organization_id}:{model}"
                 custom_pricing = cache.get(cache_key)
@@ -1870,11 +1871,10 @@ def calculate_cost_from_tokens(
                             f"Custom model pricing not found for org_id={organization_id}, model={model}"
                         )
                         cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
-                        cost = 0
-                        return cost
+                        return None
 
                 if custom_pricing.get("not_found"):
-                    cost = 0
+                    cost = None
                 else:
                     # input_cost/output_cost are entered in the UI as price per
                     # million tokens ("Input/Output Token Cost Per Million
