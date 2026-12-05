@@ -426,6 +426,7 @@ class UpdateCallStatusInput:
     test_execution_id: Optional[str] = (
         None  # If provided, marks TestExecution as RUNNING
     )
+    result_storage_error: Optional[str] = None
 
 
 @dataclass
@@ -847,6 +848,7 @@ class FetchAndPersistCallResultInput:
     end_reason: Optional[str] = None
     provider_data: dict[str, Any] = field(default_factory=dict)
     provider_config: dict[str, Any] = field(default_factory=dict)
+    allow_missing_provider_data: bool = False  # Only for failure/cancellation cleanup.
 
 
 @dataclass

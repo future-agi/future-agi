@@ -25,7 +25,7 @@ try:
     )
 except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
-from ee.voice.exceptions import VapiApiError
+from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
 from simulate.pydantic_schemas.chat import (
     ChatMessage,
     ChatRole,
@@ -2680,19 +2680,15 @@ class VapiService(VoiceServiceBlueprint):
         fagi_call_data = None
         if provider_call_id:
             try:
-                loop = asyncio.get_running_loop()
-                fagi_call_data = await loop.run_in_executor(
-                    None,
-                    lambda: self.get_call(
-                        GetCallInput(call_id=provider_call_id, call_data_stored=True)
-                    ),
+                fagi_call_data = await self.get_call_async(
+                    GetCallInput(call_id=provider_call_id, call_data_stored=True)
                 )
-            except Exception as e:
-                logger.warning(
-                    "vapi_fetch_call_data_failed",
-                    call_id=call_execution_id,
-                    error=str(e),
-                )
+            except Exception:
+                # Billing uses the monitored duration even if artifacts never arrive.
+                if duration_seconds is not None:
+                    call.duration_seconds = int(duration_seconds)
+                    await call.asave(update_fields=["duration_seconds"])
+                raise VapiCallDataFetchError("VAPI call data unavailable.") from None
 
         message_count = 0
         has_agent_message = False

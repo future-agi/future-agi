@@ -40,8 +40,8 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
     Update CallExecution status in database.
 
     Updates intermediate workflow progress (REGISTERED, ONGOING, etc.).
-    CreateCallExecution status is NOT updated here - it stays ONGOING until
-    persist_call_result updates it to final status (COMPLETED/FAILED/CANCELLED).
+    Result persistence normally finalizes CreateCallExecution. If that step failed,
+    mark the linked row failed here without repeating any provider writes.
 
     If test_execution_id is provided and status is REGISTERED, also updates
     TestExecution status from PENDING to RUNNING (first slot allocated).
@@ -59,7 +59,22 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
         call = await CallExecution.objects.aget(id=input.call_id)
         call.status = input.status
-        await call.asave(update_fields=["status"])
+        update_fields = ["status"]
+        if (
+            input.status == CallExecution.CallStatus.FAILED
+            and input.result_storage_error
+        ):
+            from django.utils import timezone
+
+            from simulate.models.run_test import CreateCallExecution
+
+            call.ended_reason = input.result_storage_error
+            call.ended_at = call.ended_at or timezone.now()
+            update_fields.extend(["ended_reason", "ended_at"])
+            await CreateCallExecution.objects.filter(
+                call_execution_id=input.call_id
+            ).aupdate(status=CreateCallExecution.CallStatus.FAILED)
+        await call.asave(update_fields=update_fields)
 
         activity.logger.info(f"Updated call status: {input.call_id} -> {input.status}")
 
