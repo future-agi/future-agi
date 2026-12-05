@@ -490,8 +490,7 @@ class WorkspaceInviteAPIView(APIView):
                         # or deactivated, whatever invite was left open. The
                         # invite must also be one that can still be accepted.
                         never_activated = (
-                            not target_user.is_active
-                            and not target_user.ever_activated
+                            not target_user.is_active and not target_user.ever_activated
                         )
                         if never_activated:
                             pending_invites = list(
