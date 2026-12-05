@@ -1,7 +1,7 @@
 """backend-ci.yml "code-executor base pin is new": the verdict on a change to
 what goes into futureagi/code-executor-base (a file of RECIPE, its build
-recipe; .github/scripts/ci_scope.py's PIN_INPUTS runs the job on exactly
-those files).
+recipe; .github/scripts/ci_scope.py's PIN_INPUTS decides when the job
+runs).
 
 Base tags are immutable, so such a change must ship under a pin
 (ARG CODE_EXECUTOR_BASE in futureagi/code-executor/Dockerfile) that is either
@@ -90,9 +90,8 @@ BUILD_CONTEXT = "futureagi/code-executor"
 # digest-pinned syntax, blank or comment lines inside a continued
 # instruction, characters outside printable ASCII except printable text in
 # a comment line after the first instruction, quoted or escaped flags,
-# a --from= that is not an earlier stage). The same test keeps PIN_INPUTS
-# in .github/scripts/ci_scope.py and the legacy pathspec in backend-ci.yml
-# equal to this list, so a change to any of these files runs the check.
+# a --from= that is not an earlier stage). Whenever the check runs, it
+# compares every file listed here.
 RECIPE = (
     "futureagi/code-executor/Dockerfile.base",
     "futureagi/code-executor/requirements.sandbox.txt",

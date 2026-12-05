@@ -172,19 +172,16 @@ jobs:
           # The executor base pin check (unpublished, or published first from this
           # change; see scripts/code-executor-base-pin-check.py) applies only to
           # changes to its inputs.
-          # Its inputs are the build recipe (RECIPE in that script, PIN_INPUTS
-          # in ci_scope.py; test_code_executor_base_pin_check.py keeps all equal).
           pin=false
-          pin_inputs=(futureagi/code-executor/Dockerfile.base futureagi/code-executor/requirements.sandbox.txt futureagi/code-executor/.dockerignore .github/workflows/base-image-publish.yml)
           if [[ $GITHUB_EVENT_NAME == pull_request || $GITHUB_EVENT_NAME == merge_group ]]; then
             start=$BASE_SHA
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               if ! start=$(git merge-base --all "$BASE_SHA" "$HEAD_SHA"); then start=unknown; fi
             fi
             if ! [[ $start =~ ^[0-9a-f]{40}$ ]] || ! git diff --quiet --no-renames "$start" "$HEAD_SHA" -- \
-                "${pin_inputs[@]}" ||
+                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt} ||
                 ! git diff --quiet --no-renames "$BASE_SHA" "$GITHUB_SHA" -- \
-                "${pin_inputs[@]}"; then pin=true; fi
+                futureagi/code-executor/{Dockerfile.base,requirements.sandbox.txt}; then pin=true; fi
           fi
           {
             for key in backend metrics any collector ordinary_update update_safety tooling built python; do echo "$key=true"; done

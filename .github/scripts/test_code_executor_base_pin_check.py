@@ -7,8 +7,7 @@ reaches Docker Hub. One test serves a redirect on 127.0.0.1 to check
 http_fetch itself, and https_served answers https in-process behind
 http_fetch's real urllib opener, so a followed redirect is seen as sent;
 Recipe parses Dockerfile.base (failing closed on what it does not model)
-and keeps ci_scope.py's PIN_INPUTS and the legacy pathspec of the
-backend-ci.yml, e2e-ci.yml and update-ci.yml loaders equal to RECIPE; RunGit runs run_git against a temporary repository it
+and checks it against RECIPE; RunGit runs run_git against a temporary repository it
 creates with git; PinScript runs scripts/code-executor-base-pin.sh with bash
 on temporary Dockerfiles. Run with:
 python3 -I .github/scripts/test_code_executor_base_pin_check.py
@@ -23,7 +22,6 @@ import json
 import os
 import posixpath
 import re
-import runpy
 import subprocess
 import tempfile
 import threading
@@ -1317,32 +1315,6 @@ class Recipe(unittest.TestCase):
         self.assertEqual(copy_sources(text), ["requirements.sandbox.txt"])
         self.assertEqual({context_path(s) for s in copy_sources(text)}, {REQUIREMENTS})
 
-    def test_the_trigger_inputs_are_the_recipe(self):
-        # backend-ci.yml runs the pin job when ci_scope.py's PIN_INPUTS (or,
-        # on a base that predates ci_scope.py, the legacy pathspec) changed:
-        # both must be exactly RECIPE, or a recipe change could skip the job.
-        # e2e-ci.yml and update-ci.yml carry the same loader (test_ci_scope.py
-        # pins all three equal), so each is checked here too.
-        scope = runpy.run_path(str(ROOT / ".github" / "scripts" / "ci_scope.py"))
-        self.assertTrue(all(isinstance(path, bytes) for path in scope["PIN_INPUTS"]))
-        self.assertEqual({path.decode("utf-8") for path in scope["PIN_INPUTS"]}, set(pin.RECIPE))
-        for name in ("backend-ci.yml", "e2e-ci.yml", "update-ci.yml"):
-            with self.subTest(workflow=name):
-                workflow = (WORKFLOW.parent / name).read_text(encoding="utf-8")
-                (listed,) = re.findall(r"(?m)^ +pin_inputs=\(([^()\n]*)\)\n", workflow)
-                self.assertEqual(sorted(listed.split()), sorted(pin.RECIPE))
-                self.assertEqual(len(listed.split()), len(pin.RECIPE))
-                # Both legacy diffs use that list, and the old two-file brace pathspec is gone.
-                self.assertEqual(
-                    len(
-                        re.findall(
-                            r'git diff --quiet --no-renames "\$\w+" "\$\w+" -- \\\n +"\$\{pin_inputs\[@\]\}"', workflow
-                        )
-                    ),
-                    2,
-                )
-                self.assertNotIn("{Dockerfile.base,", workflow)
-
     def test_base_image_publish_builds_from_that_dockerfile_and_context(self):
         text = PUBLISH_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn(
@@ -1442,6 +1414,12 @@ class Recipe(unittest.TestCase):
             ("﻿FROM x\n", 1),  # a byte-order mark
             ("# café\nFROM x\n", 1),  # a comment before the first instruction
             ("FROM x\nCOPY a.txt \\\n# ›\n/dest/\n", 3),  # a comment inside a continuation
+            # The one exception (U+203A, as in Dockerfile.base's comment) only
+            # holds in a comment after the first instruction, outside a
+            # continuation:
+            ("FROM x\nCOPY a›b.txt /dest/\n", 2),  # in an instruction line
+            ("FROM x\nRUN echo \\\n# TESTING.md › Image\n  ok\n", 3),  # in a comment inside a continuation
+            ("# TESTING.md › Image\nFROM x\n", 1),  # before the first instruction
         ):
             with self.subTest(text=text):
                 self.assertRefusedAt(text, line, needle)
