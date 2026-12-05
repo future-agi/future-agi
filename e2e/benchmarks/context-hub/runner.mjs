@@ -6,18 +6,22 @@ import { COMMIT, SHA256, canonical, digest, exactSet, requireValue, token } from
 import { JOBS, getJob } from './jobs.mjs';
 
 // Approved environments: the GCP test project, E2B sandboxes, and a CI job's own
-// ephemeral Blacksmith runner (identified by runner label and Actions run).
+// ephemeral runner (identified by runner label and Actions run): a Blacksmith
+// runner, or the GitHub-hosted ubuntu-24.04 runner (environment 'github').
 export function approvedEnvironment(value) {
   if (value?.environment === 'gcp') return value.project === 'fagi-omega-staging';
   if (value?.environment === 'blacksmith') {
     return /^blacksmith-\d+vcpu-ubuntu-\d{4}$/.test(value.runner ?? '') && /^\d+$/.test(value.run_id ?? '');
   }
+  if (value?.environment === 'github') {
+    return value.runner === 'ubuntu-24.04' && /^\d+$/.test(value.run_id ?? '');
+  }
   return value?.environment === 'e2b';
 }
 
 export function validateProvenance(value) {
-  requireValue(value && ['gcp', 'e2b', 'blacksmith'].includes(value.environment), 'Approved cloud provenance required');
-  requireValue(approvedEnvironment(value), 'Wrong GCP project or Blacksmith runner identity');
+  requireValue(value && ['gcp', 'e2b', 'blacksmith', 'github'].includes(value.environment), 'Approved cloud provenance required');
+  requireValue(approvedEnvironment(value), 'Wrong GCP project or CI runner identity');
   for (const key of ['product_base', 'product_head', 'product_tree', 'sdk_commit']) requireValue(COMMIT.test(value[key]), `Missing real ${key}`);
   for (const key of ['fixture_hash', 'runtime_digest']) requireValue(SHA256.test(value[key]), `Missing ${key}`);
   for (const key of ['package_hashes', 'lockfile_hashes']) requireValue(Array.isArray(value[key]) && value[key].length > 0 && value[key].every((hash) => SHA256.test(hash)), `Missing ${key}`);
