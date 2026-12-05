@@ -304,12 +304,14 @@ class WorkflowTest(unittest.TestCase):
             "run: python3 -I futureagi/.ci/migration_leaves.py futureagi\n", steps
         )
         # Every shard and the other heavy jobs wait for plan.
-        # The shards also wait for their prepared environment (shard-env).
-        self.assertIn(
-            "needs: [changes, plan, shard-env]", self.job("backend-ci.yml", "test")
-        )
         for job in ("saml-multiworker", "migrated-database", "agentic-eval"):
             self.assertIn("needs: [changes, plan]", self.job("backend-ci.yml", job))
+        # The shards also wait for their prepared environment (shard-env) and
+        # read the runner pool choice (shard-runner, hosted unless opted in).
+        self.assertIn(
+            "needs: [changes, plan, shard-env, shard-runner]",
+            self.job("backend-ci.yml", "test"),
+        )
         # Django's own check is still there, and the final check still needs it.
         self.assertIn(
             "run: uv run --no-sync python manage.py makemigrations --check --dry-run\n",

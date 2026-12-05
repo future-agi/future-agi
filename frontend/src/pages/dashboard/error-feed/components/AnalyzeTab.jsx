@@ -17,8 +17,8 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import ReactMarkdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import { useErrorFeedStore } from "../store";
 import { useFollowUpRunner } from "../useAnalyzeRunner";

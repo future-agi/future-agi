@@ -534,16 +534,20 @@ class WiringTest(unittest.TestCase):
         self.setup = (ACTION / "setup.sh").read_text()
 
     def test_the_build_job_runs_exactly_when_the_shards_do(self):
-        # A skipped build job would skip every shard that needs it.
+        # The shards' condition names changes and plan itself (shard-runner),
+        # so a failed or skipped build job never skips them: they install
+        # their own. The build job runs on the shards' backend term.
         def condition(job):
             return re.search(r"\n    if: (.+)\n", job).group(1)
 
-        self.assertEqual(
-            condition(self.shard), "needs.changes.outputs.backend == 'true'"
-        )
-        self.assertEqual(condition(self.build), condition(self.shard))
+        backend = "needs.changes.outputs.backend == 'true'"
+        self.assertEqual(condition(self.build), backend)
+        self.assertIn(backend, condition(self.shard))
+        self.assertNotIn("shard-env", condition(self.shard))
         self.assertIn("\n    needs: changes\n", self.build)
-        self.assertIn("\n    needs: [changes, plan, shard-env]\n", self.shard)
+        self.assertIn(
+            "\n    needs: [changes, plan, shard-env, shard-runner]\n", self.shard
+        )
         # The other profiles are gated inside the action, never on the job.
         self.assertIn("profile: ${{ inputs.backend_setup || 'baseline' }}", self.build)
 
@@ -562,8 +566,8 @@ class WiringTest(unittest.TestCase):
                 self.assertRegex(found, r"timeout-minutes: \d+\n")
 
     def test_the_build_job_outlasts_all_its_step_caps(self):
-        # A failed job (not step) skips every shard and fails the required
-        # check, so the job's own timeout must never be what ends it: it sits
+        # A failed job (not step) turns the run red and hands the shards
+        # nothing, so the job's own timeout must never be what ends it: it sits
         # 10 minutes or more above every step cap together, leaving room for
         # the checkout and the post steps (uv and apt caches) after the handoff.
         job_cap = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.build).group(1))
@@ -691,6 +695,8 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         key = step(self.action, "id: key\n", 4)
         self.assertIn("if: inputs.profile == 'baseline'", key)
+        # Off-pool shards (apt-cache-prefix set) never compute a key.
+        self.assertIn("&& inputs.apt-cache-prefix == ''", key)
         self.assertIn('venv.sh" key >> "$GITHUB_OUTPUT"', key)
         fetch = step(self.action, "id: fetch\n", 4)
         self.assertIn("inputs.prepared != ''", fetch)

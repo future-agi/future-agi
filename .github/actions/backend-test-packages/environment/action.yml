@@ -9,17 +9,21 @@ runs:
       uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
       with:
         version: "0.13.9"
-        enable-cache: true
+        enable-cache: ${{ inputs.uv-cache }}
         cache-dependency-glob: futureagi/uv.lock
     - uses: ./.github/actions/backend-test-packages
+      with:
+        cache-key-prefix: ${{ inputs.apt-cache-prefix }}
     # The key of the baseline environment: every input that decides what
     # `uv sync` puts in futureagi/.venv on this runner (venv.sh); none when
     # the runner has no system Python 3.12.3. The other profiles always
     # install. So do paired timing runs (workflow_dispatch): shard-env builds
     # nothing for them, so baseline is offered nothing and still measures
-    # the full install beside overlap and tuned.
+    # the full install beside overlap and tuned. Off-pool merge-queue shards
+    # (apt-cache-prefix set) never take an environment built on a hosted
+    # runner, and their image may not export ImageVersion, so they have no key.
     - id: key
-      if: inputs.profile == 'baseline'
+      if: inputs.profile == 'baseline' && inputs.apt-cache-prefix == ''
       shell: bash
       working-directory: futureagi
       env:
@@ -82,6 +86,14 @@ inputs:
     description: >-
       The sha256 of that environment's archive (shard-env job output, not part
       of the artifact); it is unpacked only when its bytes have this digest.
+    default: ""
+  uv-cache:
+    # Off-pool merge-queue shards pass "false": no uv cache restore or save.
+    description: Whether setup-uv restores and saves its cache ("true" or "false").
+    default: "true"
+  apt-cache-prefix:
+    # Off-pool merge-queue shards pass "mq-bs-", a key no other run asks for.
+    description: Prefix for the apt package cache key; empty keeps the shared key.
     default: ""
 outputs:
   key:
