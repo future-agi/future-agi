@@ -142,6 +142,7 @@ class ComposeContractTests(unittest.TestCase):
         }
         production_env.update(
             **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
             FRONTEND_URL="http://localhost:3100", VITE_HOST_API="http://localhost:8100",
         )
         for overlays in (
@@ -550,11 +551,34 @@ class ProductionCatalogContractTests(unittest.TestCase):
         self.env.update(
             **PRODUCTION_PINS,
             FRONTEND_URL="https://app.example.com",
-            VITE_HOST_API="https://api.example.com",
+            BASE_URL="https://app.example.com/api",
+            VITE_HOST_API="/api",
             PROPERTY_CATALOG_API_PASSWORD="reader '\"\\$${not_an_env}\n\t ü",
             PROPERTY_CATALOG_CONSUMER_PASSWORD="writer '\"\\$${not_an_env}\n\t ø",
             COMPOSE_PROFILES="full",
         )
+
+    def test_production_requires_public_api_url(self):
+        env = self.env.copy()
+        url = env.pop("BASE_URL")
+        overlay = "deploy/docker-compose.production.yml"
+        for missing in ({}, {"BASE_URL": ""}):
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "BASE_URL"):
+                compose(overlay, **env, **missing)
+
+        services = compose(overlay, BASE_URL=url, **env)["services"]
+        workers = [name for name in services if name.startswith("worker")]
+        bootstrap_jobs = [
+            "postgres-schema-bootstrap",
+            "clickhouse-native-bootstrap",
+            "clickhouse-cdc-bootstrap",
+            "metrics-schema-bootstrap",
+            "peerdb-init",
+            "peerdb-temporal-init",
+        ]
+        apps = ["backend", "serving", "agentcc-gateway"]
+        for name in [*apps, *workers, *bootstrap_jobs]:
+            self.assertEqual(services[name]["environment"].get("BASE_URL"), url, name)
 
     def test_all_production_application_images_require_explicit_pins(self):
         for key in PRODUCTION_PINS:
