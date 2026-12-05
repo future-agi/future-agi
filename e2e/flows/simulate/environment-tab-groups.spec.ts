@@ -19,7 +19,7 @@ test('SIM-E2E-071: the environment rail groups its views, and the gear opens Set
             'close the drawer', 'open the old ?tab=settings link', 'close the drawer, then go Back'],
     backendChecks: ['the environment\'s contract names lookup_order, the tool Tools & data shows'],
     browserChecks: ['World opens its first view, Tools & data, listing lookup_order, with the second row '
-                      + 'listing Tools & data then Contract',
+                      + 'listing Tools & data, Contract, then Actors (the seed has a world actor)',
                     'Contract in the second row opens Contract and keeps World lit',
                     'the gear opens a dialog named Settings with Contract still selected behind it, and the URL '
                       + 'stays on Contract',
@@ -51,7 +51,7 @@ test('SIM-E2E-071: the environment rail groups its views, and the gear opens Set
     await page.goto(`${detailUrl}?tab=overview`);
     await rail('World').click({ timeout: UI_READY });
     await expect(page).toHaveURL(/[?&]tab=world\b/);
-    await expect(views.getByRole('tab')).toHaveText(['Tools & data', 'Contract']);
+    await expect(views.getByRole('tab')).toHaveText(['Tools & data', 'Contract', 'Actors']);
     await expect(view('Tools & data')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('button', { name: 'Show the contract of lookup_order' })).toBeVisible();
 
