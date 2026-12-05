@@ -1145,7 +1145,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 if total > max_bytes:
                     raise AttachmentTooLarge()
             return base64.b64encode(b"".join(chunks)).decode("utf-8")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any read failure is noted as an unreadable attachment
             FalconAIConsumer._log_unreadable_attachment(falcon_file, exc)
             return None
         finally:
@@ -1154,8 +1154,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 try:
                     response.close()
                     response.release_conn()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - cleanup must not fail the turn
+                    logger.debug(
+                        "falcon_attachment_cleanup_failed",
+                        file_id=str(falcon_file.id),
+                        error_type=type(exc).__name__,
+                    )
 
     async def _await_attachment_read(self, falcon_file, deadline):
         """The image as base64 text, or None when the read fails or runs late.
