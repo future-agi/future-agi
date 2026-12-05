@@ -958,12 +958,28 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             total_tokens=F("total_tokens") + turn_tokens
         )
 
+    def _file_filters(self, file_ids):
+        """Lookup filters for uploads this socket may attach.
+
+        Same scope as a conversation: the socket's user and organization, and
+        the socket's workspace when one was resolved. Any other id is skipped
+        exactly like an unknown one.
+        """
+        filters = {
+            "id__in": file_ids,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
+
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
         from ee.falcon_ai.models import FalconFile
 
-        files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
+        files = FalconFile.objects.filter(**self._file_filters(file_ids))
         return [
             {
                 "id": str(f.id),
@@ -988,10 +1004,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = FalconFile.objects.filter(
-            id__in=file_ids,
-            user=self.user,
-        )
+        files = FalconFile.objects.filter(**self._file_filters(file_ids))
 
         text_parts = []
         images = []
