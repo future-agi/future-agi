@@ -7,6 +7,7 @@ import io
 import json
 import pathlib
 import re
+import subprocess
 import tempfile
 import unittest
 
@@ -455,7 +456,20 @@ class RepositoryTest(unittest.TestCase):
                 ("agentic_eval", "AGENTIC_EVAL_SPLITS"),
             )
         }
-        durations = shard_plan.read_durations(ROOT / "futureagi/.test_durations")
+        # The committed bytes, not the working copy: the plan job may have
+        # restored another run's cached timings over it before this test runs.
+        # A plan that fails on those cached bytes takes the workflow's
+        # documented no-plan fallback instead of turning this run red.
+        with tempfile.TemporaryDirectory() as tmp:
+            committed = pathlib.Path(tmp) / "test_durations"
+            committed.write_bytes(
+                subprocess.run(
+                    ["git", "-C", str(ROOT), "show", "HEAD:futureagi/.test_durations"],
+                    check=True,
+                    capture_output=True,
+                ).stdout
+            )
+            durations = shard_plan.read_durations(committed)
         plan, _ = shard_plan.build(str(ROOT / "futureagi"), matrix(**splits), durations)
         plan = shard_plan.validate(json.loads(shard_plan.serialize(plan)))
         for (suite, leg), paths in own_files(ROOT / "futureagi", plan).items():
