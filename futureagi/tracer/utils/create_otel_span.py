@@ -63,7 +63,8 @@ def _flat_view(span: dict) -> dict:
     """The span in the shape the batch scrubber reads.
 
     This payload nests resource attributes under ``resource``; the scrubber reads
-    them from ``resource_attributes``.
+    them from ``resource_attributes``. Span events are under ``events`` in both,
+    and conversion stores them as the span's events.
     """
     resource = span.get("resource")
     if not isinstance(resource, dict):
@@ -72,6 +73,7 @@ def _flat_view(span: dict) -> dict:
         "project_name": _project_name(span),
         "attributes": span.get("attributes"),
         "resource_attributes": resource.get("attributes"),
+        "events": span.get("events"),
     }
 
 
@@ -103,6 +105,8 @@ def _write_back(span: dict, view: dict) -> None:
     scrubbed = view["resource_attributes"]
     if isinstance(resource, dict) and scrubbed is not resource.get("attributes"):
         resource["attributes"] = scrubbed
+    if view["events"] is not span.get("events"):
+        span["events"] = view["events"]
 
 
 def scrub_pii_in_otel_spans(
