@@ -302,6 +302,14 @@ def test_dry_run_is_default_writes_nothing_and_reports_planned_work(
     assert rep["holes_before"]["row_has_value"]["total"] == 4
     assert rep["holes_before"]["row_is_empty_too"]["total"] == 0
     assert rep["holes_after"] is None
+    assert rep["pinned_blanks_before"] == {
+        "total": 0,
+        "count_per_field": {},
+        "row_has_value": {"total": 0, "count_per_field": {}},
+        "row_is_empty_too": {"total": 0, "count_per_field": {}},
+    }
+    assert rep["pinned_blanks_after"] is None
+    assert "pinned_blanks_before" in txt
 
 
 def test_write_aligns_only_differing_single_user_templates_and_gives_row_back(
@@ -395,8 +403,8 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         criteria="Rich criteria {{response}}",
     )
     # Older unpinned "other" version: blank config_snapshot & criteria must stay blank
-    # (only pinned versions get blank config/criteria filled), while all kept-from-row
-    # holes are filled without overwriting non-empty model.
+    # (only pinned versions get blank config/criteria filled), while all eight
+    # kept-from-row holes are filled.
     v_other = _create_version(
         rich_t,
         user,
@@ -404,7 +412,7 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         workspace,
         config_snapshot={},
         criteria="",
-        model="turing_small",
+        model="",
         output_type_normalized=None,
         pass_threshold=None,
         choice_scores=None,
@@ -412,6 +420,15 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         eval_tags=None,
         choices=None,
         multi_choice=None,
+    )
+    # Second older unpinned version with a non-empty model to confirm existing values are kept.
+    v_other_keep_model = _create_version(
+        rich_t,
+        user,
+        organization,
+        workspace,
+        model="turing_small",
+        choices=None,
     )
     # Pinned by binding: blank criteria & config_snapshot, empty model, non-empty choices & threshold.
     v_binding_pin = _create_version(
@@ -531,8 +548,16 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
     assert rep["errors"] == {"count": 0, "count_per_type": {}}
     assert (
         EvalTemplateVersion.objects.filter(eval_template=rich_t, deleted=False).count()
-        == 4
+        == 5
     )
+    assert rep["pinned_blanks_before"]["row_has_value"] == {
+        "total": 2,
+        "count_per_field": {"config_snapshot": 2, "criteria": 2},
+    }
+    assert rep["pinned_blanks_after"]["row_has_value"] == {
+        "total": 0,
+        "count_per_field": {},
+    }
     assert (
         EvalTemplateVersion.objects.filter(eval_template=falsy_t, deleted=False).count()
         == 1
@@ -542,12 +567,12 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         EvalTemplate.all_objects.get(pk=falsy_t.pk).updated_at == falsy_updated_before
     )
 
-    # Check v_other (unpinned): kept-from-row holes filled and non-empty model preserved,
+    # Check v_other (unpinned): all eight kept-from-row holes filled,
     # while blank config_snapshot and criteria stay blank (not filled on unpinned versions).
     v_other.refresh_from_db()
     assert v_other.config_snapshot == {}
     assert v_other.criteria == ""
-    assert v_other.model == "turing_small"
+    assert v_other.model == "turing_large"
     assert v_other.output_type_normalized == "deterministic"
     assert v_other.pass_threshold == 0.75
     assert v_other.choice_scores == {"Alpha": 1.0, "Beta": 0.0}
@@ -555,6 +580,11 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
     assert v_other.eval_tags == ["tag-a", "tag-b"]
     assert v_other.choices == ["Alpha", "Beta"]
     assert v_other.multi_choice is True
+
+    # Non-empty model on an existing version is preserved.
+    v_other_keep_model.refresh_from_db()
+    assert v_other_keep_model.model == "turing_small"
+    assert v_other_keep_model.choices == ["Alpha", "Beta"]
 
     # Check v_binding_pin: filled blank config_snapshot, blank criteria, & empty model; preserved choices & threshold.
     v_binding_pin.refresh_from_db()
@@ -592,6 +622,14 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
     assert falsy_v.pass_threshold == 0.0
     assert falsy_v.error_localizer_enabled is False
     assert falsy_v.eval_tags == []
+
+    # Second write after pinned fills writes nothing.
+    state_after_first = _snapshot_table_state()
+    second = run_alignment_pass(write=True)
+    assert second["templates_aligned"]["count"] == 0
+    assert second["versions_filled"]["count"] == 0
+    assert second["pinned_blanks_after"]["row_has_value"]["total"] == 0
+    assert _snapshot_table_state() == state_after_first
 
 
 def test_default_version_with_blank_criteria_or_config_creates_new_default_first_then_fills_old(
@@ -750,6 +788,7 @@ def test_write_takes_drift_report_differing_and_hole_counts_to_zero(
     assert before_report["templates_differing_from_default"]["count"] == 2
     assert before_report["differing_only_by_save_model_key"]["count"] == 1
     assert before_report["versions_that_blank"]["count"] == 1
+    assert before_report["versions_that_blank"]["row_has_value"]["pinned"] == 1
     assert before_report["versions_with_a_kept_from_row_hole"]["total"] == 3
     assert before_report["default_names_another_class"]["count"] == 1
     assert before_report["composites"]["count"] == 1
@@ -760,6 +799,7 @@ def test_write_takes_drift_report_differing_and_hole_counts_to_zero(
     assert after_report["templates_differing_from_default"]["count"] == 0
     assert after_report["differing_only_by_save_model_key"]["count"] == 1
     assert after_report["versions_that_blank"]["count"] == 0
+    assert after_report["versions_that_blank"]["row_has_value"]["pinned"] == 0
     assert after_report["versions_with_a_kept_from_row_hole"]["total"] == 0
     assert after_report["default_names_another_class"]["count"] == 0
     assert after_report["composites"]["count"] == 1
@@ -1095,17 +1135,41 @@ def test_alignment_pass_delegates_kept_from_row_holes_to_shared_classifier(
     from model_hub.services import eval_version_alignment_pass as pass_mod
 
     t = _make_template(organization, workspace, name="align-shared-classifier")
-    v = _create_version(t, user, organization, workspace, choices=None, model="")
+    v = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+        choices=None,
+        model="",
+    )
 
-    with mock.patch.object(
-        pass_mod,
-        "classify_kept_from_row_holes",
-        wraps=pass_mod.classify_kept_from_row_holes,
-    ) as spy:
-        updates = pass_mod._plan_version_fills(t, v, is_pinned=False)
+    with (
+        mock.patch.object(
+            pass_mod,
+            "classify_kept_from_row_holes",
+            wraps=pass_mod.classify_kept_from_row_holes,
+        ) as hole_spy,
+        mock.patch.object(
+            pass_mod,
+            "classify_blank_fields",
+            wraps=pass_mod.classify_blank_fields,
+        ) as blank_spy,
+    ):
+        unpinned_updates = pass_mod._plan_version_fills(t, v, is_pinned=False)
+        pinned_updates = pass_mod._plan_version_fills(t, v, is_pinned=True)
 
-    spy.assert_called_once_with(t, v)
-    assert set(updates.keys()) == {"choices", "model"}
+    assert hole_spy.call_count == 2
+    blank_spy.assert_called_once_with(t, v)
+    assert set(unpinned_updates.keys()) == {"choices", "model"}
+    assert set(pinned_updates.keys()) == {
+        "choices",
+        "config_snapshot",
+        "criteria",
+        "model",
+    }
 
 
 def test_write_locks_template_row_before_reading_versions(
@@ -1445,3 +1509,272 @@ def test_version_with_both_hole_kinds_counts_under_row_has_value_before_write_an
     assert after["row_has_value"]["count_per_field"] == {}
     assert after["row_is_empty_too"]["total"] == 1
     assert after["row_is_empty_too"]["count_per_field"] == {"choice_scores": 1}
+
+
+def test_version_pinned_after_first_write_is_filled_on_second_write(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-late-pin-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    t = _make_template(organization, workspace, name="align-late-pin-template")
+    v_old = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+    _create_version(t, user, organization, workspace)
+
+    # First write: v_old is unpinned, so its blank config_snapshot and criteria stay blank.
+    first = run_alignment_pass(write=True, template_id=str(t.id))
+    assert first["templates_aligned"]["count"] == 0
+    assert first["versions_filled"]["count"] == 0
+    assert first["pinned_blanks_before"]["row_has_value"]["total"] == 0
+    assert first["pinned_blanks_after"]["row_has_value"]["total"] == 0
+    v_old.refresh_from_db()
+    assert v_old.config_snapshot == {}
+    assert v_old.criteria == ""
+
+    # Pin v_old after the first write.
+    UserEvalMetric.objects.create(
+        name="align-late-pin-binding",
+        template=t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v_old,
+    )
+
+    # Second write: now pinned, v_old gets both blanks filled from the row.
+    second = run_alignment_pass(write=True, template_id=str(t.id))
+    assert second["templates_aligned"]["count"] == 0
+    assert second["versions_filled"] == {
+        "count": 1,
+        "count_per_field": {"config_snapshot": 1, "criteria": 1},
+    }
+    assert second["pinned_blanks_before"]["row_has_value"] == {
+        "total": 1,
+        "count_per_field": {"config_snapshot": 1, "criteria": 1},
+    }
+    assert second["pinned_blanks_after"]["row_has_value"] == {
+        "total": 0,
+        "count_per_field": {},
+    }
+    v_old.refresh_from_db()
+    assert v_old.config_snapshot == t.config
+    assert v_old.criteria == t.criteria
+
+    # Third write: no-op.
+    state_after_second = _snapshot_table_state()
+    third = run_alignment_pass(write=True, template_id=str(t.id))
+    assert third["templates_aligned"]["count"] == 0
+    assert third["versions_filled"]["count"] == 0
+    assert _snapshot_table_state() == state_after_second
+
+
+def test_pinned_blank_criteria_empty_on_row_too_counted_not_fillable_and_gate_is_zero(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_drift_report import format_report
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-blank-both-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-blank-both-criteria",
+        criteria="",
+    )
+    v_pin = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="",
+    )
+    v_default = _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="",
+    )
+    UserEvalMetric.objects.create(
+        name="align-blank-both-pin",
+        template=t,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=v_pin,
+    )
+
+    before_report = build_report()
+    sec4a_before = before_report["versions_that_blank"]
+    assert sec4a_before["count"] == 2
+    assert sec4a_before["row_has_value"] == {
+        "total": 0,
+        "default": 0,
+        "pinned": 0,
+        "count_per_field": {},
+    }
+    assert sec4a_before["row_is_empty_too"] == {
+        "total": 2,
+        "default": 1,
+        "pinned": 1,
+        "count_per_field": {"criteria": 2},
+    }
+    by_vid = {item["version_id"]: item for item in sec4a_before["items"]}
+    assert by_vid[str(v_pin.id)]["row_has_value"] == []
+    assert by_vid[str(v_pin.id)]["row_is_empty_too"] == ["criteria"]
+    assert by_vid[str(v_default.id)]["row_has_value"] == []
+    assert by_vid[str(v_default.id)]["row_is_empty_too"] == ["criteria"]
+
+    formatted_report = format_report(before_report)
+    assert "4a. versions_that_blank" in formatted_report
+    assert "row_has_value (total=0, default=0, pinned=0)" in formatted_report
+    assert (
+        "row_is_empty_too (not fillable) (total=2, default=1, pinned=1)"
+        in formatted_report
+    )
+
+    state_before = _snapshot_table_state()
+
+    txt_out = io.StringIO()
+    call_command("align_eval_versions", "--write", stdout=txt_out)
+    txt = txt_out.getvalue()
+    assert "pinned_blanks_before" in txt
+    assert "pinned_blanks_after" in txt
+    assert "not fillable" in txt.lower()
+    assert str(t.id) not in txt
+    assert str(v_pin.id) not in txt
+
+    json_out = io.StringIO()
+    call_command("align_eval_versions", "--write", "--json", stdout=json_out)
+    raw_json = json_out.getvalue()
+    rep = json.loads(raw_json)
+    assert str(t.id) not in raw_json
+    assert str(v_pin.id) not in raw_json
+    assert rep["templates_aligned"]["count"] == 0
+    assert rep["versions_filled"]["count"] == 0
+    assert rep["pinned_blanks_before"] == {
+        "total": 1,
+        "count_per_field": {"criteria": 1},
+        "row_has_value": {"total": 0, "count_per_field": {}},
+        "row_is_empty_too": {"total": 1, "count_per_field": {"criteria": 1}},
+    }
+    assert rep["pinned_blanks_after"] == rep["pinned_blanks_before"]
+    assert _snapshot_table_state() == state_before
+
+    v_pin.refresh_from_db()
+    assert v_pin.criteria == ""
+
+    after_report = build_report()["versions_that_blank"]
+    assert after_report["row_has_value"]["pinned"] == 0
+    assert after_report["row_is_empty_too"]["pinned"] == 1
+
+
+def test_system_template_pinned_blank_counted_by_report_gate_and_untouched_by_pass(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    ds = Dataset.no_workspace_objects.create(
+        name="align-sys-pin-ds",
+        organization=organization,
+        workspace=workspace,
+    )
+    # System template 1: non-default pinned version with blank config_snapshot & criteria.
+    sys_t1 = _make_template(
+        organization,
+        workspace,
+        name="align-sys-pin-t1",
+        owner=OwnerChoices.SYSTEM.value,
+        criteria="System criteria 1 {{response}}",
+    )
+    sys_v_pin = _create_version(
+        sys_t1,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+    )
+    _create_version(sys_t1, user, organization, workspace)
+    UserEvalMetric.objects.create(
+        name="align-sys-pin-binding",
+        template=sys_t1,
+        dataset=ds,
+        organization=organization,
+        workspace=workspace,
+        config={},
+        pinned_version=sys_v_pin,
+    )
+
+    # System template 2: single version that is BOTH default and pinned by a composite child.
+    sys_t2 = _make_template(
+        organization,
+        workspace,
+        name="align-sys-pin-t2",
+        owner=OwnerChoices.SYSTEM.value,
+        criteria="System criteria 2 {{response}}",
+    )
+    sys_v_default_and_pin = _create_version(
+        sys_t2,
+        user,
+        organization,
+        workspace,
+        criteria="",
+    )
+    parent_comp = EvalTemplate.no_workspace_objects.create(
+        name="align-sys-pin-parent",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        template_type=COMPOSITE,
+        config={},
+    )
+    CompositeEvalChild.objects.create(
+        parent=parent_comp,
+        child=sys_t2,
+        order=0,
+        weight=1.0,
+        pinned_version=sys_v_default_and_pin,
+    )
+
+    before_sec4a = build_report()["versions_that_blank"]
+    assert before_sec4a["row_has_value"] == {
+        "total": 2,
+        "default": 0,
+        "pinned": 2,
+        "count_per_field": {"config_snapshot": 1, "criteria": 2},
+    }
+
+    state_before = _snapshot_table_state()
+    pass_res = run_alignment_pass(write=True)
+    assert pass_res["templates_aligned"]["count"] == 0
+    assert pass_res["versions_filled"]["count"] == 0
+    assert pass_res["pinned_blanks_before"]["row_has_value"]["total"] == 0
+    assert pass_res["pinned_blanks_after"]["row_has_value"]["total"] == 0
+    assert pass_res["skipped_counts"]["system_templates"] >= 2
+    assert _snapshot_table_state() == state_before
+
+    sys_v_pin.refresh_from_db()
+    assert sys_v_pin.config_snapshot == {}
+    assert sys_v_pin.criteria == ""
+    sys_v_default_and_pin.refresh_from_db()
+    assert sys_v_default_and_pin.criteria == ""
+
+    after_sec4a = build_report()["versions_that_blank"]
+    assert after_sec4a["row_has_value"]["pinned"] == 2

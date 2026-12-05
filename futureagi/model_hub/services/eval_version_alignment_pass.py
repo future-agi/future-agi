@@ -17,9 +17,12 @@ from model_hub.services.eval_template_as_of import (
     differing_graded_fields,
 )
 from model_hub.services.eval_version_drift_report import (
+    classify_blank_fields,
     classify_kept_from_row_holes,
     count_kept_from_row_holes,
+    count_pinned_blanks,
     format_kept_from_row_holes,
+    format_pinned_blanks,
     get_pinned_version_ids,
 )
 
@@ -103,15 +106,12 @@ def _plan_version_fills(
     updates: dict[str, Any] = {}
 
     if is_pinned:
-        if (
-            not version.config_snapshot
-            and isinstance(template.config, dict)
-            and template.config
-        ):
-            updates["config_snapshot"] = copy.deepcopy(template.config)
-
-        if not version.criteria and template.criteria:
-            updates["criteria"] = template.criteria
+        fillable_blanks, _empty_blanks = classify_blank_fields(template, version)
+        for field_name in fillable_blanks:
+            if field_name == "config_snapshot":
+                updates["config_snapshot"] = copy.deepcopy(template.config)
+            elif field_name == "criteria":
+                updates["criteria"] = template.criteria
 
     fillable_kept_from_row, _empty_too = classify_kept_from_row_holes(template, version)
     for field_name in fillable_kept_from_row:
@@ -355,6 +355,10 @@ def run_alignment_pass(
         pinned_version_ids=pinned_before,
         template_id=target_uuid,
     )
+    pinned_blanks_before = count_pinned_blanks(
+        pinned_version_ids=pinned_before,
+        template_id=target_uuid,
+    )
     skipped_counts = _count_skipped(target_uuid)
 
     has_live_version = EvalTemplateVersion.objects.filter(
@@ -404,6 +408,7 @@ def run_alignment_pass(
             save_only_count += so
             unalignable_count += un
         holes_after = None
+        pinned_blanks_after = None
     else:
         for row in _iter_chunks(eligible_qs.values("id")):
             templates_scanned += 1
@@ -435,7 +440,15 @@ def run_alignment_pass(
             filled_count += outcome["filled_count"]
             filled_count_per_field.update(outcome["filled_field_counts"])
 
-        holes_after = count_kept_from_row_holes(template_id=target_uuid)
+        pinned_after = get_pinned_version_ids(template_id=target_uuid)
+        holes_after = count_kept_from_row_holes(
+            pinned_version_ids=pinned_after,
+            template_id=target_uuid,
+        )
+        pinned_blanks_after = count_pinned_blanks(
+            pinned_version_ids=pinned_after,
+            template_id=target_uuid,
+        )
 
     return {
         "mode": "write" if write else "dry_run",
@@ -450,6 +463,8 @@ def run_alignment_pass(
         },
         "holes_before": holes_before,
         "holes_after": holes_after,
+        "pinned_blanks_before": pinned_blanks_before,
+        "pinned_blanks_after": pinned_blanks_after,
         "skipped_save_model_key_only": {
             "count": save_only_count,
         },
@@ -508,6 +523,15 @@ def format_alignment_report(result: dict[str, Any]) -> str:
             f"default={ha['default']}, pinned={ha['pinned']}, other={ha['other']})"
         )
         lines.extend(format_kept_from_row_holes(ha, indent="   "))
+
+    pbb = result["pinned_blanks_before"]
+    lines.append(f"pinned_blanks_before (total={pbb['total']})")
+    lines.extend(format_pinned_blanks(pbb, indent="   "))
+
+    pba = result["pinned_blanks_after"]
+    if pba is not None:
+        lines.append(f"pinned_blanks_after (total={pba['total']})")
+        lines.extend(format_pinned_blanks(pba, indent="   "))
 
     unalignable = result["unalignable_templates"]
     if unalignable["count"]:
