@@ -102,6 +102,15 @@ const refusalOf = (error) => {
  * Connect an agent that runs on Vapi, Retell AI, a LiveKit project or a phone
  * number: voice, or chat on Retell. Standalone connections open Agents;
  * embedded callers receive the mapped saved agent via `onConnected`.
+ *
+ * @param {Object} props
+ * @param {"vapi" | "retell" | "livekit" | "phone"} props.platform
+ * @param {"voice" | "text"} [props.agentType]
+ * @param {"voice" | "text"} [props.modality]
+ * @param {(agent: ReturnType<typeof import("src/api/agents/connectedAgents").mapConnectedAgent>) => void} [props.onConnected]
+ * @param {(busy: boolean) => void} [props.onBusyChange]
+ * @param {string | null} [props.prefillProjectId]
+ * @param {string | null} [props.prefillProjectName]
  */
 export default function PlatformConnectFlow({
   platform,
