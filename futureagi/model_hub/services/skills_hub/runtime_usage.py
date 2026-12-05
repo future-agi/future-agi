@@ -291,8 +291,13 @@ def runtime_diagnosis(
     readable_projects: int,
     consumers: Sequence[Mapping],
     loads: int,
+    fetched_ever: bool = False,
 ):
-    """Whitelisted fetch metadata only; capability comes from ST7, not a guess."""
+    """Whitelisted fetch metadata only; capability comes from ST7, not a guess.
+
+    `consumers` covers the read window; `fetched_ever` says whether any fetch
+    was recorded at all, so an empty window is not reported as never fetched.
+    """
     public = [
         {
             "label": row.get("label", ""),
@@ -312,7 +317,7 @@ def runtime_diagnosis(
     elif loads:
         state = "partially_recording" if capable < len(public) else "recording"
     elif not public:
-        state = "never_fetched"
+        state = "not_fetched_in_window" if fetched_ever else "never_fetched"
     elif capable:
         state = "awaiting_loads"
     elif not sdk:
