@@ -5,9 +5,7 @@ import {
   Button,
   ButtonBase,
   Chip,
-  Collapse,
   Stack,
-  Tooltip,
   Typography,
   keyframes,
 } from "@mui/material";
@@ -686,38 +684,29 @@ export default function LiveParticipantsStrip({
           data-testid="participants-live-status"
         />
 
-        <Tooltip
-          arrow
-          title={
-            sequenceOpen
-              ? LIVE_PARTICIPANTS_COPY.hideSequenceLabel
-              : LIVE_PARTICIPANTS_COPY.showSequenceLabel
+        <Button
+          size="small"
+          variant="outlined"
+          color="inherit"
+          data-testid="participants-toggle-sequence"
+          aria-expanded={sequenceOpen}
+          aria-controls={sequencePanelId}
+          onClick={() => setSequenceOpen((previous) => !previous)}
+          startIcon={
+            <Iconify
+              icon={
+                sequenceOpen
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:diagram-down-linear"
+              }
+              width={14}
+            />
           }
         >
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            data-testid="participants-toggle-sequence"
-            aria-expanded={sequenceOpen}
-            aria-controls={sequencePanelId}
-            onClick={() => setSequenceOpen((previous) => !previous)}
-            startIcon={
-              <Iconify
-                icon={
-                  sequenceOpen
-                    ? "solar:alt-arrow-up-linear"
-                    : "solar:diagram-down-linear"
-                }
-                width={14}
-              />
-            }
-          >
-            {sequenceOpen
-              ? LIVE_PARTICIPANTS_COPY.hideSequenceLabel
-              : LIVE_PARTICIPANTS_COPY.showSequenceLabel}
-          </Button>
-        </Tooltip>
+          {sequenceOpen
+            ? LIVE_PARTICIPANTS_COPY.hideSequenceLabel
+            : LIVE_PARTICIPANTS_COPY.showSequenceLabel}
+        </Button>
       </Stack>
 
       {isCompact ? (
@@ -769,7 +758,7 @@ export default function LiveParticipantsStrip({
         </Box>
       )}
 
-      <Collapse in={sequenceOpen} timeout={prefersReducedMotion ? 0 : "auto"}>
+      {sequenceOpen && (
         <Box
           id={sequencePanelId}
           data-testid="live-participants-sequence-panel"
@@ -796,7 +785,7 @@ export default function LiveParticipantsStrip({
             </Typography>
           )}
         </Box>
-      </Collapse>
+      )}
     </Box>
   );
 }

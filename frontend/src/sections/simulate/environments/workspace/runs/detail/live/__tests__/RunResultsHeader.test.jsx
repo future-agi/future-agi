@@ -337,4 +337,28 @@ describe("RunResultsHeader (F18, D5, T20, T22)", () => {
       screen.getByTestId("run-results-evaluated-requested"),
     ).toHaveTextContent("1 evaluated of 2 requested");
   });
+
+  it("renders 'Stop requested' chip on run-results-status-chip for settled endpoint stops", () => {
+    renderHeader(
+      {
+        run: buildRun({
+          status: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
+          stop: {
+            status: "requested",
+            kind: "endpoint",
+            provider: null,
+            requested_at: "2026-12-05T02:02:00Z",
+            confirmed_at: null,
+            confirmed_by: null,
+          },
+        }),
+        cost: clone(LIVE_VIEW_FIXTURES.costProvisional),
+      },
+      queryClient,
+    );
+
+    const statusChip = screen.getByTestId("run-results-status-chip");
+    expect(statusChip).toHaveTextContent("Stop requested");
+    expect(statusChip).not.toHaveTextContent("Stop not confirmed");
+  });
 });

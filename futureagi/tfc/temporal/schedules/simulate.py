@@ -94,6 +94,14 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Re-dispatch queued hosted harness runs older than 2 minutes whose workflow never started",
     ),
     ScheduleConfig(
+        schedule_id="prune-old-live-view-events",
+        activity_name="prune_old_live_view_events",
+        interval_seconds=86400,
+        jitter_seconds=300,
+        queue="default",
+        description="Prune aged heartbeat and scenario_turn live-view events for terminal hosted harness jobs",
+    ),
+    ScheduleConfig(
         schedule_id="harness-github-poll",
         activity_name="poll_harness_github_heads",
         interval_seconds=600,

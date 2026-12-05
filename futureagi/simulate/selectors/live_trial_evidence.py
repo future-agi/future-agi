@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection, transaction
-from django.db.models import F, Q
+from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 
 from model_hub.models.evals_metric import EvalTemplate
@@ -240,6 +241,7 @@ def resolve_trial_listen(
     is_final: bool,
     run_status: LiveRunStatus,
     agent: LiveRunAgent,
+    user_id: uuid.UUID | int | str | None = None,
 ) -> LiveTrialListen:
     """Resolve member-only live audio listen availability and capability/token handle."""
     del (
@@ -258,21 +260,30 @@ def resolve_trial_listen(
         scenario_key=scenario_key,
         agent=agent,
         trial_state=trial_state,
+        user_id=user_id,
     )
 
 
 def get_live_trial_evidence(
     execution: TestExecution,
     call_execution: CallExecution,
+    *,
+    user_id: uuid.UUID | int | str | None = None,
 ) -> LiveTrialEvidence:
     """Build strictly read-only live or receipt-authoritative evidence for one trial."""
     with consistent_live_trial_read():
-        return _build_live_trial_evidence(execution, call_execution)
+        return _build_live_trial_evidence(
+            execution,
+            call_execution,
+            user_id=user_id,
+        )
 
 
 def _build_live_trial_evidence(
     execution: TestExecution,
     call_execution: CallExecution,
+    *,
+    user_id: uuid.UUID | int | str | None = None,
 ) -> LiveTrialEvidence:
     job = _related_harness_job(execution)
     (
@@ -402,6 +413,7 @@ def _build_live_trial_evidence(
             is_final=True,
             run_status=run_status,
             agent=agent,
+            user_id=user_id,
         )
         return {
             "turns": turns,
@@ -461,6 +473,7 @@ def _build_live_trial_evidence(
         is_final=False,
         run_status=run_status,
         agent=agent,
+        user_id=user_id,
     )
     return {
         "turns": turns,
@@ -720,11 +733,13 @@ def _project_live_turns(
     event_rows = list(
         HostedHarnessEvent.no_workspace_objects.filter(
             attempt_id=attempt.id,
+            live_seq__isnull=False,
             accepted=True,
             event_type__in=_TRIAL_LIVE_EVENT_TYPES,
-            payload__scenario_key=scenario_key,
         )
-        .order_by(F("live_seq").asc(nulls_last=True), "sequence")
+        .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
+        .filter(_payload_scenario_key=scenario_key)
+        .order_by("live_seq", "sequence")
         .values_list("event_type", "emitted_at", "payload")
     )
     if not event_rows:

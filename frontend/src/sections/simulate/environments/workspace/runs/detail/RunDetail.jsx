@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import {
   Button,
   IconButton,
   Link,
+  Skeleton,
   Tab,
   Tooltip,
 } from "@mui/material";
@@ -43,6 +44,7 @@ import {
   liveRunTrialsKeyPrefix,
   useLiveRun,
 } from "src/api/simulate-environments/liveRun";
+import { isTerminalLiveRunStatus } from "src/api/simulate-environments/liveRun.constants";
 import { runCostKey } from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
@@ -100,8 +102,7 @@ import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
-import "./live/stages";
-import LiveRunView from "./live/LiveRunView";
+const LiveRunView = lazy(() => import("./live/LiveRunView"));
 import LiveStopBanner from "./live/LiveStopBanner";
 import {
   LIVE_STOP_BANNER_VARIANT,
@@ -112,6 +113,22 @@ import { RunShareButton } from "./live/RunShareDialog";
 import RunStopHistoryLine from "./live/RunStopHistoryLine";
 import { LIVE_RUN_VIEW_MODE } from "./live/runCost.constants";
 import { useLiveToResultsHandoff } from "./live/useLiveToResultsHandoff";
+
+function LiveRunViewFallback() {
+  return (
+    <Stack
+      data-testid="live-run-view-loading"
+      spacing={2}
+      sx={{ p: 2.5, width: "100%" }}
+    >
+      <Skeleton variant="rounded" height={56} />
+      <Stack direction="row" spacing={2} sx={{ minHeight: 360 }}>
+        <Skeleton variant="rounded" width={260} height={360} />
+        <Skeleton variant="rounded" sx={{ flex: 1 }} height={360} />
+      </Stack>
+    </Stack>
+  );
+}
 
 function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
@@ -203,16 +220,29 @@ export default function RunDetail({
           position: null,
         }
       : null);
+  const liveRunMatchesCurrent =
+    Boolean(liveRun?.run) &&
+    (!liveRun.run.test_execution_id ||
+      liveRun.run.test_execution_id === executionId);
   const liveGroupBar =
     liveViewAllowed && liveGroup?.id ? (
       <LiveRunGroupBar
         group={liveGroup}
         currentExecutionId={executionId}
         currentEnvironmentId={env?.id}
+        currentRunCounts={
+          liveRunMatchesCurrent ? liveRun.run.counts ?? null : null
+        }
+        currentRunStatus={
+          liveRunMatchesCurrent ? liveRun.run.status ?? null : null
+        }
       />
     ) : null;
+  const isLiveRunTerminal = Boolean(
+    liveRun.isTerminal || isTerminalLiveRunStatus(liveRun.run?.status),
+  );
   const liveSnapshotActive = Boolean(
-    liveViewAllowed && liveRun.snapshot && !liveRun.isTerminal,
+    liveViewAllowed && liveRun.run?.status && !isLiveRunTerminal,
   );
   const liveSnapshotPending = Boolean(
     liveViewAllowed &&
@@ -468,15 +498,17 @@ export default function RunDetail({
 
   if (showLiveView) {
     return (
-      <LiveRunView
-        env={env}
-        executionId={executionId}
-        liveRun={liveRun}
-        onBack={back}
-        creditBanner={creditBanner}
-        groupBarSlot={liveGroupBar}
-        {...liveSlots}
-      />
+      <Suspense fallback={<LiveRunViewFallback />}>
+        <LiveRunView
+          env={env}
+          executionId={executionId}
+          liveRun={liveRun}
+          onBack={back}
+          creditBanner={creditBanner}
+          groupBarSlot={liveGroupBar}
+          {...liveSlots}
+        />
+      </Suspense>
     );
   }
 

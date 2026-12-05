@@ -11,6 +11,7 @@ from typing import Any, TypedDict, cast
 from django.core.exceptions import ObjectDoesNotExist
 from django.db.models import Count, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
@@ -162,6 +163,7 @@ class SharedTrialRow(TypedDict):
     ended_reason: SharedTrialEndedReason | None
     started_at: datetime | None
     ended_at: datetime | None
+    duration_ms: int | None
     turn_count: int
 
 
@@ -611,6 +613,51 @@ def _derive_trial_outcome(
     return state, None, ended
 
 
+def _parse_receipt_timestamp(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    parsed = parse_datetime(raw.strip())
+    if not isinstance(parsed, datetime) or timezone.is_naive(parsed):
+        return None
+    return parsed
+
+
+def _resolve_trial_duration_ms(
+    *,
+    call: CallExecution,
+    receipt_body: Mapping[str, Any],
+    started_at: datetime | None,
+    ended_at: datetime | None,
+) -> int | None:
+    receipt_call = receipt_body.get("call")
+    if isinstance(receipt_call, Mapping):
+        receipt_duration_ms = _non_negative_int(receipt_call.get("duration_ms"))
+        if receipt_duration_ms is not None:
+            return receipt_duration_ms
+    raw_duration_seconds = getattr(call, "duration_seconds", None)
+    if (
+        isinstance(raw_duration_seconds, (int, float))
+        and not isinstance(raw_duration_seconds, bool)
+        and math.isfinite(float(raw_duration_seconds))
+        and float(raw_duration_seconds) > 0
+    ):
+        return round(float(raw_duration_seconds) * 1000)
+    if started_at is not None and ended_at is not None:
+        delta_ms = max(0, round((ended_at - started_at).total_seconds() * 1000))
+        if delta_ms > 0:
+            return delta_ms
+    if (
+        isinstance(raw_duration_seconds, (int, float))
+        and not isinstance(raw_duration_seconds, bool)
+        and raw_duration_seconds == 0
+        and (call.ended_at is not None or call.completed_at is not None)
+    ):
+        return 0
+    if started_at is not None and ended_at is not None:
+        return 0
+    return None
+
+
 def _fallback_turn_counts(call_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
     if not call_ids:
         return {}
@@ -839,6 +886,22 @@ def _build_shared_report_in_context(
             elif state == LiveTrialState.DONE and verdict == LiveTrialVerdict.FAILED:
                 critical["failed"] += 1
 
+        receipt_call = receipt_body.get("call")
+        receipt_call_map = receipt_call if isinstance(receipt_call, Mapping) else {}
+        trial_started_at = call.started_at or _parse_receipt_timestamp(
+            receipt_call_map.get("started_at")
+        )
+        trial_ended_at = (
+            call.ended_at
+            or call.completed_at
+            or _parse_receipt_timestamp(receipt_call_map.get("ended_at"))
+        )
+        trial_duration_ms = _resolve_trial_duration_ms(
+            call=call,
+            receipt_body=receipt_body,
+            started_at=trial_started_at,
+            ended_at=trial_ended_at,
+        )
         row = SharedTrialRow(
             call_execution_id=str(call.id),
             scenario_id=scenario_id,
@@ -852,8 +915,9 @@ def _build_shared_report_in_context(
             state=state.value,
             verdict=verdict.value if verdict is not None else None,
             ended_reason=ended_reason,
-            started_at=call.started_at,
-            ended_at=call.ended_at or call.completed_at,
+            started_at=trial_started_at,
+            ended_at=trial_ended_at,
+            duration_ms=trial_duration_ms,
             turn_count=turn_count,
         )
         sort_key = (

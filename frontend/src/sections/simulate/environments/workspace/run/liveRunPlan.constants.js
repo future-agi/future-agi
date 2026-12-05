@@ -64,6 +64,40 @@ export const READINESS_LINE_STATUS_ROLE = Object.freeze({
   [READINESS_LINE_STATUS.STALE]: "warning",
 });
 
+const READINESS_STATUS_RANK = Object.freeze({
+  [READINESS_LINE_STATUS.BLOCKED]: 0,
+  [READINESS_LINE_STATUS.STALE]: 1,
+  [READINESS_LINE_STATUS.UNTESTED]: 2,
+  [READINESS_LINE_STATUS.PARTIAL]: 3,
+  [READINESS_LINE_STATUS.UNAVAILABLE]: 4,
+  [READINESS_LINE_STATUS.SUPPORTED]: 5,
+});
+
+const readinessStatusRank = (status) =>
+  READINESS_STATUS_RANK[status] ?? Object.keys(READINESS_STATUS_RANK).length;
+
+export const dedupeReadinessLines = (
+  readinessLines = [],
+  excludedCheckIds = null,
+) => {
+  const byCheckId = new Map();
+  const order = [];
+  for (const line of readinessLines) {
+    if (!line?.check) continue;
+    if (excludedCheckIds?.has(line.check)) continue;
+    const existing = byCheckId.get(line.check);
+    if (!existing) {
+      byCheckId.set(line.check, line);
+      order.push(line.check);
+    } else if (
+      readinessStatusRank(line.status) < readinessStatusRank(existing.status)
+    ) {
+      byCheckId.set(line.check, line);
+    }
+  }
+  return order.map((checkId) => byCheckId.get(checkId));
+};
+
 export const BLOCKER_FIELD_META = Object.freeze({
   [BLOCKER_EDITABLE_FIELD.START_COMMAND]: Object.freeze({
     title: "Starts and replies",
@@ -162,6 +196,10 @@ export const LIVE_RUN_PLAN_COPY = Object.freeze({
   selectedAllScenarios: (count, suiteName) =>
     `Selected: all ${plural(count, "scenario", "scenarios")} in ${suiteName}.`,
   readinessTitle: "Ready to run",
+  cantStartTitle: "Can't start",
+  readinessSummaryLabel: "Readiness",
+  heldBackSubtitle: "never sent, recorded as not run",
+  heldBackScenariosCount: (count) => plural(count, "scenario", "scenarios"),
   readinessNoBlocker: "No blocker",
   readinessBlockers: (count) =>
     count ? `${plural(count, "blocker", "blockers")} to fix` : "No blocker",

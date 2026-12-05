@@ -504,7 +504,9 @@ describe("Run group routed integration flow (F26 + F27 + T19)", () => {
     await user.click(within(picker).getByRole("button", { name: "Run in 3" }));
 
     // Navigates automatically to live Member 1 (LiveRunView) with LiveRunGroupBar mounted via groupBarSlot.
-    expect(await screen.findByTestId("live-run-view")).toBeVisible();
+    expect(
+      await screen.findByTestId("live-run-view", {}, { timeout: 10000 }),
+    ).toBeVisible();
     const bar = await screen.findByTestId("live-run-group-bar");
     expect(
       await within(bar).findByText("Run group · 3 environments"),

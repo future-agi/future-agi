@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import * as notistack from "notistack";
 import {
+  LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
   isTerminalLiveRunStatus,
@@ -14,6 +16,7 @@ import {
 } from "src/api/simulate-environments/runEvals";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import { stopChipOf } from "../../runStop";
+import { RUN_STOP_KIND, cancellingRunToastKey } from "./liveStop.constants";
 import {
   LIVE_RUN_VIEW_MODE,
   TERMINAL_RUN_STATUS_META,
@@ -42,12 +45,44 @@ const NON_FINISHED_CALL_STATUSES = new Set([
  * Derives the canonical terminal run status chip key from `run.status` or `run.stop`.
  * @param {Object | null | undefined} run
  */
+const ENDPOINT_STOP_STATUSES = new Set([
+  LIVE_RUN_STATUS.STOP_REQUESTED,
+  LIVE_RUN_STATUS.STOP_UNCONFIRMED,
+  LIVE_RUN_STATUS.STOPPED,
+  LIVE_RUN_STATUS.INTERRUPTED,
+  "cancelling",
+  "cancelled",
+]);
+
+const ACTIVE_NON_TERMINAL_STATUSES = new Set([
+  LIVE_RUN_STATUS.QUEUED,
+  LIVE_RUN_STATUS.RUNNING,
+  LIVE_RUN_STATUS.STOP_REQUESTED,
+]);
+
 export function deriveTerminalRunStatus(run) {
-  if (run?.status && TERMINAL_RUN_STATUS_META[run.status]) {
+  if (
+    run?.stop?.kind === RUN_STOP_KIND.ENDPOINT &&
+    (!run?.status || ENDPOINT_STOP_STATUSES.has(run.status))
+  ) {
+    return LIVE_RUN_STATUS.STOP_REQUESTED;
+  }
+  if (
+    run?.status &&
+    isTerminalLiveRunStatus(run.status) &&
+    TERMINAL_RUN_STATUS_META[run.status]
+  ) {
     return run.status;
   }
+  if (ACTIVE_NON_TERMINAL_STATUSES.has(run?.status)) {
+    return null;
+  }
   const fromStop = stopChipOf(run?.stop);
-  if (fromStop && TERMINAL_RUN_STATUS_META[fromStop]) {
+  if (
+    fromStop &&
+    fromStop !== LIVE_RUN_STATUS.STOP_REQUESTED &&
+    TERMINAL_RUN_STATUS_META[fromStop]
+  ) {
     return fromStop;
   }
   return null;
@@ -502,6 +537,15 @@ export function useLiveToResultsHandoff({
     if (!isTerminalLiveRunStatus(status)) {
       setHasHandedOff(false);
       return;
+    }
+
+    const toastKey = cancellingRunToastKey(executionId);
+    if (
+      toastKey &&
+      Object.prototype.hasOwnProperty.call(notistack, "closeSnackbar") &&
+      typeof notistack.closeSnackbar === "function"
+    ) {
+      notistack.closeSnackbar(toastKey);
     }
 
     const transitionedFromActive =

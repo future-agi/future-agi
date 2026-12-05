@@ -65,6 +65,9 @@ const NON_STOP_LIVE_RUN_STATUSES = new Set([
 
 export const DEFAULT_VISIBLE_STOP_HISTORY = 3;
 
+export const cancellingRunToastKey = (executionId) =>
+  executionId ? `simulate-cancelling-run:${executionId}` : null;
+
 export const LIVE_STOP_COPY = Object.freeze({
   stopButtonAriaLabel: "Stop simulation",
   stoppingLabel: "Stopping…",
@@ -177,7 +180,10 @@ export function resolveStopBannerModel(
   const resolvedVariant = resolveStopBannerVariant(runStatus, stop, variant);
   const isWarning = isStopWarningStatus(stop.status);
 
-  if (resolvedVariant === LIVE_STOP_BANNER_VARIANT.RESULTS) {
+  if (
+    resolvedVariant === LIVE_STOP_BANNER_VARIANT.RESULTS ||
+    stop.status === RUN_STOP_STATUS.CLEANUP_FAILED
+  ) {
     const note = stopNoteOf(stop, { voice });
     if (!note) return null;
     return {

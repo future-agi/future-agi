@@ -59,7 +59,7 @@ export const SHARED_RUN_STATUS_META = Object.freeze({
   [LIVE_RUN_STATUS.QUEUED]: { role: "neutral", label: "Queued" },
   [LIVE_RUN_STATUS.RUNNING]: { role: "info", label: "Running" },
   [LIVE_RUN_STATUS.STOP_REQUESTED]: {
-    role: "neutral",
+    role: "warning",
     label: "Stop requested",
   },
 });

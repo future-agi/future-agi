@@ -371,7 +371,14 @@ export default function SequenceDiagram({
         </Box>
       </Box>
       <Box
-        sx={{ px: 2, py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+        data-testid="sequence-diagram-help"
+        sx={{
+          px: 2,
+          py: 1.5,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
       >
         {sel ? (
           <StepDetail
@@ -383,7 +390,14 @@ export default function SequenceDiagram({
             linkOf={linkOf}
           />
         ) : (
-          <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+          <Typography
+            sx={{
+              typography: "s2",
+              color: "text.tertiary",
+              whiteSpace: "normal",
+              overflowWrap: "break-word",
+            }}
+          >
             {C.pickHint}
           </Typography>
         )}

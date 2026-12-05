@@ -389,6 +389,74 @@ describe("SharedRunReportPage (T18, E2E-15)", () => {
     expect(screen.getByText(/1–25 of 500|1-25 of 500/)).toBeInTheDocument();
   });
 
+  it("formats real trial duration_ms and duration_s values instead of 0s", async () => {
+    server.use(
+      http.get("*/simulate/v3/shared-runs/:token/", () =>
+        HttpResponse.json({
+          ...RICH_SHARED_REPORT,
+          trials: [
+            {
+              call_execution_id: "55555555-5555-4555-8555-555555555601",
+              scenario_id: "55555555-5555-4555-8555-555555555701",
+              scenario_key: "dur-ms",
+              scenario_name: "Duration from duration_ms",
+              persona_label: "Caller 1",
+              trial_index: 1,
+              critical: false,
+              state: "done",
+              verdict: "passed",
+              ended_reason: null,
+              started_at: "2026-12-04T10:12:00.000Z",
+              ended_at: "2026-12-04T10:12:00.000Z",
+              duration_ms: 4200,
+              turn_count: 2,
+            },
+            {
+              call_execution_id: "55555555-5555-4555-8555-555555555602",
+              scenario_id: "55555555-5555-4555-8555-555555555702",
+              scenario_key: "dur-subsec",
+              scenario_name: "Subsecond duration_ms",
+              persona_label: "Caller 2",
+              trial_index: 1,
+              critical: false,
+              state: "done",
+              verdict: "passed",
+              ended_reason: null,
+              started_at: "2026-12-04T10:12:00.000Z",
+              ended_at: "2026-12-04T10:12:00.000Z",
+              duration_ms: 450,
+              turn_count: 2,
+            },
+            {
+              call_execution_id: "55555555-5555-4555-8555-555555555603",
+              scenario_id: "55555555-5555-4555-8555-555555555703",
+              scenario_key: "dur-s",
+              scenario_name: "Duration from duration_s",
+              persona_label: "Caller 3",
+              trial_index: 1,
+              critical: false,
+              state: "done",
+              verdict: "passed",
+              ended_reason: null,
+              started_at: null,
+              ended_at: null,
+              duration_s: 65,
+              turn_count: 4,
+            },
+          ],
+        }),
+      ),
+    );
+
+    renderReportRoute(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`);
+    expect(
+      await screen.findByText("Duration from duration_ms"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("4s")).toBeInTheDocument();
+    expect(screen.getByText("0.5s")).toBeInTheDocument();
+    expect(screen.getByText("1m 5s")).toBeInTheDocument();
+  });
+
   it("redacts run share tokens from analytics URLs on both public route patterns", () => {
     expect(analyticsUrl(`/shared-runs/${LIVE_VIEW_IDS.shareToken}`)).toBe(
       "/shared-runs/:token",

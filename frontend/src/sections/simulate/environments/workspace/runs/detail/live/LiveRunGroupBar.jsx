@@ -203,6 +203,8 @@ export default function LiveRunGroupBar({
   group,
   currentExecutionId = null,
   currentEnvironmentId = null,
+  currentRunCounts = null,
+  currentRunStatus = null,
   onSelectMember,
 }) {
   const { allowed: liveViewAllowed } = useFeatureAllowed(
@@ -213,6 +215,9 @@ export default function LiveRunGroupBar({
   const groupQuery = useRunGroup(groupId, {
     enabled: Boolean(liveViewAllowed && groupId),
   });
+
+  const effectiveCurrentCounts = currentRunCounts ?? null;
+  const effectiveCurrentStatus = currentRunStatus ?? null;
 
   if (!liveViewAllowed || !groupId) {
     return null;
@@ -366,10 +371,22 @@ export default function LiveRunGroupBar({
                   currentEnvironmentId &&
                   member.environment_id === currentEnvironmentId),
             );
+            const syncedMember =
+              isCurrent && (effectiveCurrentCounts || effectiveCurrentStatus)
+                ? {
+                    ...member,
+                    ...(effectiveCurrentStatus
+                      ? { status: effectiveCurrentStatus }
+                      : {}),
+                    ...(effectiveCurrentCounts
+                      ? { counts: effectiveCurrentCounts }
+                      : {}),
+                  }
+                : member;
             return (
               <GroupMemberPill
                 key={`${member.environment_id}-${member.position ?? 0}`}
-                member={member}
+                member={syncedMember}
                 isCurrent={isCurrent}
                 onSelectMember={onSelectMember}
               />
@@ -481,5 +498,7 @@ LiveRunGroupBar.propTypes = {
   }),
   currentExecutionId: PropTypes.string,
   currentEnvironmentId: PropTypes.string,
+  currentRunCounts: PropTypes.object,
+  currentRunStatus: PropTypes.string,
   onSelectMember: PropTypes.func,
 };

@@ -1388,6 +1388,19 @@ SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
 LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
     "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Allowed host suffixes for Vapi live listen capability WebSocket URLs.
+LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES = tuple(
+    suffix.strip().lower()
+    for suffix in os.getenv("LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES", ".vapi.ai").split(
+        ","
+    )
+    if suffix.strip()
+)
+# Retention window (in days) before pruning high-volume heartbeat/scenario_turn
+# rows from simulate_hosted_harness_event for terminal jobs.
+LIVE_VIEW_EVENT_RETENTION_DAYS = max(
+    1, int(os.getenv("LIVE_VIEW_EVENT_RETENTION_DAYS", "14"))
+)
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are

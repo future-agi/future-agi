@@ -135,13 +135,24 @@ export function readinessView(report) {
       ? "unchecked"
       : report?.answer?.kind) ||
     "unchecked";
-  const rowsById = new Map((report?.rows || []).map((row) => [row.id, row]));
+  const rowsById = new Map();
+  (report?.rows || []).forEach((row) => {
+    if (!row?.id) return;
+    const existing = rowsById.get(row.id);
+    if (!existing || rank(row.status) < rank(existing.status)) {
+      rowsById.set(row.id, row);
+    }
+  });
+  const seenAreaIds = new Set();
+  const uniqueAreas = (report?.areas || []).filter((area) => {
+    if (!area?.id || seenAreaIds.has(area.id)) return false;
+    seenAreaIds.add(area.id);
+    return true;
+  });
   // The actions the server says failed the check.
   const named = state === "failed" && validation.error?.failed_actions;
   const failed = new Set((named || []).map((one) => one?.action));
-  const lines = (report?.areas || []).map((area) =>
-    areaLine(area, rowsById, failed),
-  );
+  const lines = uniqueAreas.map((area) => areaLine(area, rowsById, failed));
   const { requested = 0, grading } = report?.selection || {};
   // The server sends fix_groups only while Fix is on.
   const grouped = Boolean(report?.fix_groups);

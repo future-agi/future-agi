@@ -50,15 +50,50 @@ const EMPTY_LIST = Object.freeze([]);
 const DEFAULT_ROWS_PER_PAGE = 25;
 const ROWS_PER_PAGE_OPTIONS = Object.freeze([25, 50, 100]);
 
+function formatDurationMilliseconds(durationMs) {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs)) {
+    return null;
+  }
+  const safeMs = Math.max(0, durationMs);
+  if (safeMs > 0 && safeMs < 1000) {
+    return safeMs < 100
+      ? `${Math.round(safeMs)}ms`
+      : `${(safeMs / 1000).toFixed(1)}s`;
+  }
+  return formatDuration(Math.round(safeMs / 1000));
+}
+
 function formatRangeDuration(startedAt, endedAt) {
   const start = toValidDate(startedAt);
   const end = toValidDate(endedAt);
   if (!start || !end) return null;
-  const seconds = Math.max(
-    0,
-    Math.round((end.getTime() - start.getTime()) / 1000),
-  );
-  return formatDuration(seconds);
+  return formatDurationMilliseconds(end.getTime() - start.getTime());
+}
+
+function formatTrialDuration(trial) {
+  if (
+    typeof trial?.duration_ms === "number" &&
+    Number.isFinite(trial.duration_ms) &&
+    trial.duration_ms >= 0
+  ) {
+    if (trial.duration_ms > 0) {
+      return formatDurationMilliseconds(trial.duration_ms);
+    }
+    const fromRange = formatRangeDuration(trial.started_at, trial.ended_at);
+    return fromRange && fromRange !== "0s" ? fromRange : "0s";
+  }
+  if (
+    typeof trial?.duration_s === "number" &&
+    Number.isFinite(trial.duration_s) &&
+    trial.duration_s >= 0
+  ) {
+    if (trial.duration_s > 0) {
+      return formatDurationMilliseconds(trial.duration_s * 1000);
+    }
+    const fromRange = formatRangeDuration(trial.started_at, trial.ended_at);
+    return fromRange && fromRange !== "0s" ? fromRange : "0s";
+  }
+  return formatRangeDuration(trial?.started_at, trial?.ended_at);
 }
 
 function matchesTrialFilter(trial, filter) {
@@ -1008,10 +1043,7 @@ export default function SharedRunReportPage({ token: tokenProp = null }) {
                                   label: trial.verdict,
                                 }
                               : null;
-                            const durationText = formatRangeDuration(
-                              trial.started_at,
-                              trial.ended_at,
-                            );
+                            const durationText = formatTrialDuration(trial);
                             const trialMeta = [
                               trial.persona_label,
                               Number.isFinite(trial.trial_index)

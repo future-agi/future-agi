@@ -1375,3 +1375,79 @@ def test_cleanup_failed_in_cleaning_up_job_state_is_shareable_as_cleanup_failed(
         f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
     ).json()
     assert report["status"] == LiveRunStatus.CLEANUP_FAILED.value
+
+
+@override_settings(
+    SIMULATE_LIVE_VIEW_ENABLED=True,
+    FRONTEND_BASE_URL="https://app.futureagi.com",
+)
+def test_shared_report_populates_trial_duration_ms_from_receipt_and_call_fallbacks(
+    auth_client, api_client, user, workspace
+):
+    run = _create_hosted_run(
+        user=user,
+        workspace=workspace,
+        scenario_keys=("receipt-dur", "call-dur-sec"),
+        job_state=HostedHarnessJob.State.COMPLETED,
+        exec_status=TestExecution.ExecutionStatus.COMPLETED,
+    )
+    calls = list(run.test_execution.calls.order_by("created_at"))
+    call_receipt, call_fallback = calls
+
+    # Case 1: wall-clock timestamps only 200ms apart (would round to 0s),
+    # while authoritative receipt call.duration_ms is 4200 ms.
+    receipt = _attach_receipt(run, call_receipt, receipt_status="passed", turns=2)
+    t_now = timezone.now()
+    receipt.body["call"]["started_at"] = (
+        t_now - timedelta(milliseconds=200)
+    ).isoformat()
+    receipt.body["call"]["ended_at"] = t_now.isoformat()
+    receipt.body["call"]["duration_ms"] = 4200
+    receipt.save(update_fields=["body", "updated_at"])
+    call_receipt.started_at = t_now - timedelta(milliseconds=200)
+    call_receipt.ended_at = t_now
+    call_receipt.completed_at = t_now
+    call_receipt.call_metadata = {
+        **(call_receipt.call_metadata or {}),
+        "hosted_harness_receipt": receipt.body,
+    }
+    call_receipt.save(
+        update_fields=[
+            "started_at",
+            "ended_at",
+            "completed_at",
+            "call_metadata",
+            "updated_at",
+        ]
+    )
+
+    # Case 2: no receipt duration_ms, call.duration_seconds=18 with sub-second timestamps.
+    call_fallback.started_at = t_now - timedelta(milliseconds=100)
+    call_fallback.ended_at = t_now
+    call_fallback.completed_at = t_now
+    call_fallback.duration_seconds = 18
+    call_fallback.status = CallExecution.CallStatus.COMPLETED
+    call_fallback.save(
+        update_fields=[
+            "started_at",
+            "ended_at",
+            "completed_at",
+            "duration_seconds",
+            "status",
+            "updated_at",
+        ]
+    )
+
+    create_resp = auth_client.post(
+        f"/simulate/v3/test-executions/{run.test_execution_id}/share/",
+        {},
+        format="json",
+    )
+    assert create_resp.status_code == status.HTTP_201_CREATED, create_resp.content
+    report = api_client.get(
+        f"/simulate/v3/shared-runs/{create_resp.json()['token']}/"
+    ).json()
+    assert SharedRunReportResponseSerializer(data=report).is_valid(), report
+    trials_by_id = {row["call_execution_id"]: row for row in report["trials"]}
+    assert trials_by_id[str(call_receipt.id)]["duration_ms"] == 4200
+    assert trials_by_id[str(call_fallback.id)]["duration_ms"] == 18000

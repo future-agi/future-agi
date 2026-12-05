@@ -2961,6 +2961,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             RunPlanEditableField.START_COMMAND.value in data
             or RunPlanEditableField.SESSION_ID.value in data
         )
+        if editing_agent and not live_view_enabled(org=request_organization(request)):
+            return Response(
+                build_error_envelope(
+                    "Simulation live view is not enabled for this organization.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="live_view_disabled",
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
         job = self._job(request, pk, designs=not editing_agent)
         if job is None:
             return Response(

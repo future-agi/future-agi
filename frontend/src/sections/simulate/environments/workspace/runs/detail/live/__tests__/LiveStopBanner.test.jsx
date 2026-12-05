@@ -229,7 +229,7 @@ describe("LiveStopBanner", () => {
         />,
       );
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Cleanup failed: the stop wasn't confirmed after 10 minutes. Finished trials are kept.",
+        "The stop wasn't confirmed after 10 minutes, so the agent may still be running. Finished trials are kept.",
       );
 
       rerender(
@@ -379,5 +379,18 @@ describe("LiveStopStatusChip and resolveLiveStopChipStatus", () => {
     expect(resolveLiveStopChipStatus(LIVE_RUN_STATUS.RUNNING, oldStop)).toBe(
       LIVE_RUN_STATUS.RUNNING,
     );
+  });
+
+  it("uses warning role (amber dot) for stop_requested status chip", async () => {
+    const { STATUS_META } = await import("../../../runs.constants");
+    expect(STATUS_META.stop_requested.role).toBe("warning");
+
+    render(
+      <LiveStopStatusChip
+        runStatus={LIVE_RUN_STATUS.STOP_REQUESTED}
+        stop={buildStop({ status: RUN_STOP_STATUS.REQUESTED })}
+      />,
+    );
+    expect(screen.getByText("Stop requested")).toBeInTheDocument();
   });
 });

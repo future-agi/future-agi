@@ -260,6 +260,11 @@ describe("LiveParticipantsStrip", () => {
       "live-participants-sequence-panel",
     );
     expect(
+      within(sequencePanel).getByTestId("sequence-diagram-help"),
+    ).toHaveTextContent(
+      /Pick a step to see the exact message and what came back\./,
+    );
+    expect(
       within(sequencePanel).getByRole("group", {
         name: /Sequence of \d+ steps/,
       }),

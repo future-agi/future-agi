@@ -436,11 +436,14 @@ describe("RunDetail real useLiveRun resume & rerun cache invalidation", () => {
       );
     });
 
-    await waitFor(() => {
-      expect(liveFetchCount).toBeGreaterThanOrEqual(2);
-      expect(screen.queryByTestId("run-results-header")).toBeNull();
-      expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(liveFetchCount).toBeGreaterThanOrEqual(2);
+        expect(screen.queryByTestId("run-results-header")).toBeNull();
+        expect(screen.getByTestId("live-run-view")).toBeInTheDocument();
+      },
+      { timeout: 10000 },
+    );
 
     expect(useLiveRunSocket).toHaveBeenLastCalledWith(
       EXECUTION_ID,

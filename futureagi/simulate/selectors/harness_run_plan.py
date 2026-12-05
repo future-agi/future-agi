@@ -509,11 +509,13 @@ def _unversioned_runnable_count(
 
 def latest_environment_blocker_candidate(
     environment: HostedHarnessJob,
-    default_version: AgentVersion,
+    default_version: AgentVersion | None,
     *,
     statuses: frozenset[str],
 ) -> HarnessAgentVersionRuntime | None:
     """Return the newest applicable environment-specific AGENT_PAYLOAD candidate for ``default_version``."""
+    if default_version is None:
+        return None
     from simulate.services.harness_agent_versions import _turned_down
     from simulate.services.harness_versioning.read import _activation_outcome
 

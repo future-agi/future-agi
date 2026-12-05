@@ -119,28 +119,35 @@ describe("createLivekitListenClient", () => {
     const secretUrl = "wss://livekit.internal.example";
     const secretToken = "eyJhbGciOiJIUzI1NiJ9.secret-livekit-jwt";
 
-    const client = createLivekitListenClient({ onConnected });
-    const connectPromise = client.connect(secretUrl, secretToken);
-
+    const client = createLivekitListenClient({
+      onConnected,
+      createRoom: ({ Room }) => {
+        const createdRoom = new Room({
+          adaptiveStream: false,
+          dynacast: false,
+          disconnectOnPageLeave: true,
+        });
+        createdRoom.remoteParticipants.set("agent-1", {
+          trackPublications: new Map([
+            [
+              "pub-existing-audio",
+              { kind: Track.Kind.Audio, track: existingAudioTrack },
+            ],
+            ["pub-existing-video", existingVideoPub],
+          ]),
+          audioTrackPublications: new Map([
+            [
+              "pub-existing-audio",
+              { kind: Track.Kind.Audio, track: existingAudioTrack },
+            ],
+          ]),
+        });
+        return createdRoom;
+      },
+    });
+    expect(await client.connect(secretUrl, secretToken)).toBe(true);
     expect(mockRooms).toHaveLength(1);
     const room = mockRooms[0];
-    room.remoteParticipants.set("agent-1", {
-      trackPublications: new Map([
-        [
-          "pub-existing-audio",
-          { kind: Track.Kind.Audio, track: existingAudioTrack },
-        ],
-        ["pub-existing-video", existingVideoPub],
-      ]),
-      audioTrackPublications: new Map([
-        [
-          "pub-existing-audio",
-          { kind: Track.Kind.Audio, track: existingAudioTrack },
-        ],
-      ]),
-    });
-
-    await connectPromise;
 
     expect(room.connect).toHaveBeenCalledWith(secretUrl, secretToken, {
       autoSubscribe: true,
@@ -283,21 +290,26 @@ describe("createLivekitListenClient", () => {
     const existingPlayClient = createLivekitListenClient({
       onConnected: existingPlayConnected,
       onError: existingPlayError,
+      createRoom: ({ Room }) => {
+        const createdRoom = new Room();
+        createdRoom.remoteParticipants.set("agent-1", {
+          audioTrackPublications: new Map([
+            [
+              "pub-blocked",
+              { kind: Track.Kind.Audio, track: blockedExistingTrack },
+            ],
+          ]),
+        });
+        return createdRoom;
+      },
     });
-    const existingConnectPromise = existingPlayClient.connect(
-      "wss://lk.example",
-      "token-existing-play",
-    );
+    expect(
+      await existingPlayClient.connect(
+        "wss://lk.example",
+        "token-existing-play",
+      ),
+    ).toBe(false);
     const existingRoom = mockRooms[0];
-    existingRoom.remoteParticipants.set("agent-1", {
-      audioTrackPublications: new Map([
-        [
-          "pub-blocked",
-          { kind: Track.Kind.Audio, track: blockedExistingTrack },
-        ],
-      ]),
-    });
-    expect(await existingConnectPromise).toBe(false);
     expect(existingPlayConnected).not.toHaveBeenCalled();
     expect(existingPlayError).toHaveBeenCalledTimes(1);
     expect(blockedExistingTrack.detach).toHaveBeenCalledTimes(1);
@@ -438,21 +450,24 @@ describe("createLivekitListenClient", () => {
       setVolume: vi.fn(),
     };
 
-    const client = createLivekitListenClient({ onConnected, onError });
-    const connectPromise = client.connect("wss://lk.example", "token-unsub");
-    const room = mockRooms[0];
-    room.remoteParticipants.set("agent-1", {
-      audioTrackPublications: new Map([
-        ["pub-unsub", { kind: Track.Kind.Audio, track: existingTrack }],
-      ]),
+    const client = createLivekitListenClient({
+      onConnected,
+      onError,
+      createRoom: ({ Room }) => {
+        const createdRoom = new Room();
+        createdRoom.remoteParticipants.set("agent-1", {
+          audioTrackPublications: new Map([
+            ["pub-unsub", { kind: Track.Kind.Audio, track: existingTrack }],
+          ]),
+        });
+        return createdRoom;
+      },
     });
-
-    // Wait until startAudio finishes and syncExistingParticipants attaches existingTrack.
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(existingTrack.attach).toHaveBeenCalledTimes(1);
+    const connectPromise = client.connect("wss://lk.example", "token-unsub");
+    await vi.waitFor(() => {
+      expect(existingTrack.attach).toHaveBeenCalledTimes(1);
+    });
+    const room = mockRooms[0];
     // Track is unsubscribed while its initial play() is still pending; pause() rejects play() with AbortError.
     room.emit(RoomEvent.TrackUnsubscribed, existingTrack);
 
@@ -543,6 +558,9 @@ describe("createLivekitListenClient", () => {
     });
 
     const connectPromise = client.connect("wss://lk.example", "token-abort");
+    await vi.waitFor(() => {
+      expect(typeof resolveConnect).toBe("function");
+    });
     client.stop();
     resolveConnect();
     const result = await connectPromise;
@@ -594,5 +612,63 @@ describe("createLivekitListenClient", () => {
       false,
     );
     expect(missingCredsError).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads livekit-client dynamically only on valid connect(), handles stop() mid-import, and surfaces import failure", async () => {
+    const loadLivekitClient = vi.fn(async () => ({
+      Room: vi.fn(),
+      RoomEvent,
+      Track,
+    }));
+
+    // Creating a client or rejecting an invalid URL must never trigger dynamic import.
+    const invalidClient = createLivekitListenClient({
+      loadLivekitClient,
+      onError: vi.fn(),
+    });
+    expect(loadLivekitClient).not.toHaveBeenCalled();
+    expect(await invalidClient.connect("https://bad.example", "tok")).toBe(
+      false,
+    );
+    expect(loadLivekitClient).not.toHaveBeenCalled();
+
+    // Stopping while dynamic import is in flight aborts cleanly without constructing a Room.
+    let resolveImport;
+    const deferredLoad = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveImport = resolve;
+        }),
+    );
+    const createRoom = vi.fn();
+    const onConnected = vi.fn();
+    const onError = vi.fn();
+    const abortingClient = createLivekitListenClient({
+      loadLivekitClient: deferredLoad,
+      createRoom,
+      onConnected,
+      onError,
+    });
+    const abortedConnect = abortingClient.connect("wss://lk.example", "tok-1");
+    expect(deferredLoad).toHaveBeenCalledTimes(1);
+    abortingClient.stop();
+    resolveImport({ Room: vi.fn(), RoomEvent, Track });
+    expect(await abortedConnect).toBe(false);
+    expect(createRoom).not.toHaveBeenCalled();
+    expect(onConnected).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    // Dynamic import rejection surfaces onError cleanly.
+    const onImportError = vi.fn();
+    const failingClient = createLivekitListenClient({
+      loadLivekitClient: vi.fn(async () => {
+        throw new Error("ChunkLoadError");
+      }),
+      onError: onImportError,
+    });
+    expect(await failingClient.connect("wss://lk.example", "tok-2")).toBe(
+      false,
+    );
+    expect(onImportError).toHaveBeenCalledTimes(1);
   });
 });

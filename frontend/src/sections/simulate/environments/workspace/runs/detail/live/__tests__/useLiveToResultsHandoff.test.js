@@ -28,6 +28,7 @@ import {
   RUN_TRIAL_SCOPE,
   buildFinishedOnlyServerFilters,
   deriveResultsSummary,
+  deriveTerminalRunStatus,
   filterStoppedRunResultCalls,
   partitionTerminalRunTrials,
   projectFinishedOnlyRunCalls,
@@ -537,5 +538,55 @@ describe("useLiveToResultsHandoff (F17, D9, T20)", () => {
       error: 1,
     });
     expect(projected.groups[0].count).toBe(101);
+  });
+
+  it("maps endpoint stop runs to stop_requested in deriveTerminalRunStatus even when status is stop_unconfirmed", () => {
+    expect(
+      deriveTerminalRunStatus({
+        status: LIVE_RUN_STATUS.STOP_UNCONFIRMED,
+        stop: {
+          status: "requested",
+          kind: "endpoint",
+          requested_at: "2026-12-05T02:02:00Z",
+          confirmed_at: null,
+        },
+      }),
+    ).toBe(LIVE_RUN_STATUS.STOP_REQUESTED);
+
+    expect(
+      deriveTerminalRunStatus({
+        status: LIVE_RUN_STATUS.COMPLETED,
+        stop: {
+          status: "requested",
+          kind: "endpoint",
+          requested_at: "2026-12-05T02:02:00Z",
+          confirmed_at: null,
+        },
+      }),
+    ).toBe(LIVE_RUN_STATUS.COMPLETED);
+
+    expect(
+      deriveTerminalRunStatus({
+        status: LIVE_RUN_STATUS.RUNNING,
+        stop: {
+          status: "unconfirmed",
+          kind: "endpoint",
+          requested_at: "2026-12-05T02:02:00Z",
+          confirmed_at: null,
+        },
+      }),
+    ).toBeNull();
+
+    expect(
+      deriveTerminalRunStatus({
+        status: LIVE_RUN_STATUS.STOP_REQUESTED,
+        stop: {
+          status: "requested",
+          kind: "sandbox",
+          requested_at: "2026-12-05T02:02:00Z",
+          confirmed_at: null,
+        },
+      }),
+    ).toBeNull();
   });
 });

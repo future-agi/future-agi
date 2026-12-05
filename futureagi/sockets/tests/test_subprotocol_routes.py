@@ -24,6 +24,7 @@ from sockets.simulation_consumer import SimulationUpdateConsumer
 from tfc.middleware.jwt_auth import (
     AUTH_PROTOCOL,
     INVALID_TOKEN_CLOSE_CODE,
+    LIVE_RUN_INVALID_TOKEN_CLOSE_CODE,
     QUERY_TOKEN_AUTH_EVENT,
     JWTAuthMiddleware,
 )
@@ -181,6 +182,26 @@ def test_refused_subprotocol_token_gets_the_invalid_token_close_code(path):
         closed = await socket.receive_output(timeout=10)
         assert closed["type"] == "websocket.close"
         assert closed["code"] == INVALID_TOKEN_CLOSE_CODE
+        await socket.wait()
+
+    with patch("tfc.middleware.jwt_auth.logger") as logger:
+        asyncio.run(run())
+    assert query_token_events(logger) == []
+
+
+def test_live_run_socket_uses_subprotocol_and_refuses_invalid_token_with_4401():
+    live_run_path = f"/ws/simulate/runs/{uuid4()}/"
+
+    async def run():
+        socket = WebsocketCommunicator(
+            APPLICATION,
+            live_run_path,
+            subprotocols=offer("synthetic-invalid-token"),
+        )
+        assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+        closed = await socket.receive_output(timeout=10)
+        assert closed["type"] == "websocket.close"
+        assert closed["code"] == LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
         await socket.wait()
 
     with patch("tfc.middleware.jwt_auth.logger") as logger:

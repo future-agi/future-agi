@@ -15,7 +15,8 @@ from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Q
+from django.db.models import F, Q
+from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -290,15 +291,28 @@ def _trial_has_final_receipt_or_grading(
         return True
     if not scenario_key:
         return False
-    return bool(
+    latest_lifecycle_event = (
         HostedHarnessEvent.no_workspace_objects.filter(
             attempt__job_id=job.id,
             attempt__attempt_number__gte=min_attempt,
-            event_type=AlkV14EventType.SCENARIO_GRADING,
+            event_type__in=(
+                AlkV14EventType.SCENARIO_GRADING,
+                "scenario_retried",
+                "scenario_started",
+            ),
             accepted=True,
-            payload__scenario_key=scenario_key,
-        ).exists()
+        )
+        .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
+        .filter(_payload_scenario_key=scenario_key)
+        .order_by(
+            "-attempt__attempt_number",
+            F("live_seq").desc(nulls_last=True),
+            "-sequence",
+        )
+        .values_list("event_type", flat=True)
+        .first()
     )
+    return latest_lifecycle_event == AlkV14EventType.SCENARIO_GRADING
 
 
 def _is_voice_listen_supported(agent: Mapping[str, Any]) -> bool:
@@ -523,17 +537,51 @@ def _resolve_platform_livekit_credentials() -> _LiveKitCredentials | None:
     )
 
 
+def _stored_sandbox_connector(job: HostedHarnessJob | None) -> str:
+    if job is None or not isinstance(job.payload, Mapping):
+        return ""
+    payload_agent = job.payload.get("agent")
+    if not isinstance(payload_agent, Mapping):
+        return ""
+    return str(payload_agent.get("connector") or "").strip().lower()
+
+
+def _expected_livekit_room_prefix(
+    *,
+    job: HostedHarnessJob | None,
+    scenario_key: str,
+) -> str | None:
+    if job is None or not scenario_key:
+        return None
+    attempt_number = job.current_attempt_number
+    if not isinstance(attempt_number, int) or attempt_number <= 0:
+        latest_attempt_number = (
+            HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id)
+            .order_by("-attempt_number")
+            .values_list("attempt_number", flat=True)
+            .first()
+        )
+        if not isinstance(latest_attempt_number, int) or latest_attempt_number <= 0:
+            return None
+        attempt_number = latest_attempt_number
+    return f"harness-{str(job.id)[:8]}-a{attempt_number}-{scenario_key}-s"
+
+
 def _resolve_livekit_credentials(
     *,
     job: HostedHarnessJob | None,
     execution: TestExecution,
     agent: Mapping[str, Any],
 ) -> _LiveKitCredentials | None:
-    connector = str(agent.get("connector") or "").strip().lower()
-    if connector == LiveAgentConnector.LIVEKIT.value:
-        return _resolve_customer_livekit_credentials(job=job, execution=execution)
-    if connector in _PLATFORM_LIVEKIT_CONNECTORS:
+    stored_connector = _stored_sandbox_connector(job)
+    if stored_connector in _PLATFORM_LIVEKIT_CONNECTORS:
         return _resolve_platform_livekit_credentials()
+    if stored_connector == LiveAgentConnector.LIVEKIT.value:
+        return _resolve_customer_livekit_credentials(job=job, execution=execution)
+    if job is None:
+        connector = str(agent.get("connector") or "").strip().lower()
+        if connector == LiveAgentConnector.LIVEKIT.value:
+            return _resolve_customer_livekit_credentials(job=None, execution=execution)
     return None
 
 
@@ -572,8 +620,11 @@ def _mint_livekit_viewer_token(
     api_key: str,
     api_secret: str,
     room_name: str,
+    expected_room_prefix: str,
     ttl_seconds: int,
 ) -> str:
+    if not expected_room_prefix or not room_name.startswith(expected_room_prefix):
+        raise ValueError("LiveKit room_name does not match expected harness prefix")
     from livekit import api as livekit_api
 
     viewer_identity = f"{_LIVEKIT_VIEWER_IDENTITY_PREFIX}{uuid.uuid4().hex[:12]}"
@@ -612,6 +663,7 @@ def resolve_trial_listen(
     agent: Mapping[str, Any] | None = None,
     trial_state: LiveTrialState | None = None,
     now: datetime | None = None,
+    user_id: uuid.UUID | int | str | None = None,
 ) -> LiveTrialListenPayload:
     """Resolve a member-only live listen handle for one trial.
 
@@ -715,11 +767,26 @@ def resolve_trial_listen(
         )
         return _unavailable(LiveListenUnavailableReason.NOT_READY)
 
+    expected_room_prefix = _expected_livekit_room_prefix(
+        job=job,
+        scenario_key=resolved_scenario_key,
+    )
+    if expected_room_prefix is None or not livekit_monitor["room_name"].startswith(
+        expected_room_prefix
+    ):
+        logger.warning(
+            "live listen livekit room prefix mismatch execution_id=%s scenario_key=%s",
+            execution.id,
+            resolved_scenario_key,
+        )
+        return _unavailable(LiveListenUnavailableReason.NOT_READY)
+
     try:
         livekit_token = _mint_livekit_viewer_token(
             api_key=credentials.api_key,
             api_secret=credentials.api_secret,
             room_name=livekit_monitor["room_name"],
+            expected_room_prefix=expected_room_prefix,
             ttl_seconds=token_ttl_seconds,
         )
     except Exception as exc:  # noqa: BLE001 - fail-closed without logging secrets
@@ -730,6 +797,21 @@ def resolve_trial_listen(
             type(exc).__name__,
         )
         return _unavailable(LiveListenUnavailableReason.NOT_READY)
+
+    logger.info(
+        "live_listen_livekit_token_minted user_id=%s execution_id=%s scenario_key=%s ttl_seconds=%d",
+        str(user_id) if user_id is not None else "unknown",
+        execution.id,
+        resolved_scenario_key,
+        token_ttl_seconds,
+        extra={
+            "event": "live_listen_livekit_token_minted",
+            "user_id": str(user_id) if user_id is not None else None,
+            "execution_id": str(execution.id),
+            "scenario_key": resolved_scenario_key,
+            "ttl_seconds": token_ttl_seconds,
+        },
+    )
 
     token_expires_at = _format_utc_iso(
         current_time + timedelta(seconds=token_ttl_seconds)

@@ -583,6 +583,10 @@ class TestRunPlanBlockers:
 
 
 class TestSingleFieldBlockerPatch:
+    @pytest.fixture(autouse=True)
+    def _enable_live_view(self, settings):
+        settings.SIMULATE_LIVE_VIEW_ENABLED = True
+
     def test_patch_start_command_creates_checked_version_preserving_other_settings(
         self,
         auth_client,
@@ -1916,3 +1920,49 @@ class TestSingleFieldBlockerPatch:
         assert rename_response.status_code == 200, rename_response.content
         environment.refresh_from_db()
         assert environment.name == "Renamed Design"
+
+    def test_patch_agent_fields_rejected_with_404_when_live_view_disabled(
+        self,
+        auth_client,
+        user,
+        workspace,
+        storage,
+        settings,
+    ):
+        environment = _with_rich_agent_settings(
+            _ten_certified(user, workspace, storage, "rpb-patch-flag-off")
+        )
+        version_count_before = AgentVersion.no_workspace_objects.filter(
+            organization=user.organization
+        ).count()
+        settings.SIMULATE_LIVE_VIEW_ENABLED = False
+        settings.SIMULATE_LIVE_VIEW_ORG_IDS = frozenset()
+
+        for field_name, field_value in (
+            (RunPlanEditableField.START_COMMAND.value, "uvicorn app:app --port 8000"),
+            (RunPlanEditableField.SESSION_ID.value, "conversation_id"),
+        ):
+            blocked = _patch_env(auth_client, environment.id, {field_name: field_value})
+            assert blocked.status_code == 404, blocked.content
+            assert blocked.json()["code"] == "live_view_disabled"
+
+        assert (
+            AgentVersion.no_workspace_objects.filter(
+                organization=user.organization
+            ).count()
+            == version_count_before
+        )
+
+        # Plain rename remains available when live view is off.
+        renamed = _patch_env(auth_client, environment.id, {"name": "Renamed Env"})
+        assert renamed.status_code == 200, renamed.content
+        assert renamed.json()["overview"]["name"] == "Renamed Env"
+
+        # Enabling live view via org allowlist re-enables inline blocker PATCH.
+        settings.SIMULATE_LIVE_VIEW_ORG_IDS = frozenset({str(user.organization_id)})
+        allowed = _patch_env(
+            auth_client,
+            environment.id,
+            {RunPlanEditableField.SESSION_ID.value: "conversation_id"},
+        )
+        assert allowed.status_code == 200, allowed.content
