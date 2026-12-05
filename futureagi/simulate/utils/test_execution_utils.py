@@ -207,9 +207,7 @@ class TestExecutionUtils:
 
             if op == "is_null":
                 # A value in either cost field makes the column non-null.
-                return queryset.filter(
-                    **{f"{field}__isnull": True for field in fields}
-                )
+                return queryset.filter(**{f"{field}__isnull": True for field in fields})
             if op == "is_not_null":
                 return queryset.filter(any_field_q("isnull", False))
 

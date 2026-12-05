@@ -155,9 +155,7 @@ def test_cost_is_null_only_when_both_fields_are_null(make_calls, column_id, valu
 def test_existing_number_comparisons_are_unchanged(
     make_calls, column_id, field, op, value, expected
 ):
-    calls, queryset = make_calls(
-        [{field: number} for number in (None, 0, 10, 20)]
-    )
+    calls, queryset = make_calls([{field: number} for number in (None, 0, 10, 20)])
 
     assert _filter_ids(queryset, column_id, op, filter_value=value) == {
         calls[index].id for index in expected
@@ -181,9 +179,7 @@ def test_existing_number_comparisons_are_unchanged(
 def test_internal_number_membership_comparisons_are_unchanged(
     make_calls, column_id, field, op, expected
 ):
-    calls, queryset = make_calls(
-        [{field: number} for number in (None, 0, 10, 20)]
-    )
+    calls, queryset = make_calls([{field: number} for number in (None, 0, 10, 20)])
 
     # Numeric membership is internal compatibility, not a public query operator.
     filters = [
