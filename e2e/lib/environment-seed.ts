@@ -83,13 +83,13 @@ def key(name):
     return name.replace("_", "-")
 
 
-def payload():
-    # The v1 job request. A seeded environment never builds, but a run of it launched by a
-    # stack's simulation runner acquires this source (simulate/services/hosted_harness_gateway.py
-    # acquire_source_archive). With SEED_REFUSE_SOURCE_AT_LAUNCH=1 the ref holds "..", which
-    # that acquisition refuses (github_ref_invalid) before any fetch: such a run fails at once,
-    # with no network. The ref still matches the job serializer's pattern.
-    ref = "e2e..invalid" if os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1" else "main"
+def payload(organization, workspace, suffix):
+    from fixture_github_source import fixture_github_source
+
+    source = fixture_github_source(
+        organization, workspace, suffix,
+        refuse_at_launch=os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1",
+    )
     refs = {
         name: {"key": f"harness-{name.lower()}", "manager": "platform-vault",
                "purpose": "target_provider", "version": "1"}
@@ -97,7 +97,7 @@ def payload():
     }
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {"kind": "github", "repository": "acme/agent", "ref": ref, "visibility": "public"},
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
         "scenario_count": len(SCENARIOS),
         "seed": 42,
@@ -185,7 +185,8 @@ def main():
     name = os.environ["SEED_NAME"]
 
     environment, _ = create_hosted_job(
-        organization, payload(), idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace
+        organization, payload(organization, workspace, suffix),
+        idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace,
     )
     HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(name=name)
     attempt = register_attempt(environment.id, endpoint_base_url="https://e2e-seed.invalid").attempt
@@ -294,13 +295,13 @@ export function seedEnvironment(opts: {
   /**
    * Seed a source ref the run launch refuses (github_ref_invalid, stage acquiring_source)
    * before any fetch, so a run a simulation runner launches fails at once and with no
-   * network. Off: the ref is "main", which a launch fetches from github.com.
+   * network. Otherwise the launch reads the pinned commit from workspace storage.
    */
   refuseSourceAtLaunch?: boolean;
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
   const suffix = seedSuffix();
-  return runEnvironmentScript(container, SEED_SCRIPT, `env-seed-${suffix}.py`, {
+  return runEnvironmentScript(container, SEED_SCRIPT, `env-seed-${suffix}.pyz`, {
     SEED_ORG_ID: opts.organizationId,
     SEED_WORKSPACE_ID: opts.workspaceId,
     SEED_SUFFIX: suffix,

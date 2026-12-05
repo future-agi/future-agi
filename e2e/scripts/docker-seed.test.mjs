@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { unzipSync } from 'fflate';
 import { businessLedger } from '../lib/skills-r3/j2-oracle.mjs';
 import { attachGuest } from '../lib/skills-r3/j6-guest.mjs';
 import { registerHooks } from 'node:module';
@@ -12,7 +14,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { runSeedScript, landEvidenceBatch } = await import(seed);
+const { runSeedScript, runEnvironmentScript, landEvidenceBatch } = await import(seed);
 const { runDocker } = await import('../lib/docker-command.ts');
 
 test('private Docker failures omit child arguments and partial output, including in the cause', (t) => {
@@ -48,6 +50,27 @@ test('seed copy, execution and evidence landing have separate deadlines', (t) =>
   assert.deepEqual(runSeedScript('fixture-backend', 'seed.py', 'seed.py', {}), { drafted: [] });
   assert.deepEqual(landEvidenceBatch({ importId: 'import' }), { drafted: [] });
   assert.deepEqual(calls, [['cp', 30_000], ['exec', 120_000], ['cp', 30_000], ['exec', 240_000]]);
+});
+
+test('the copied environment archive contains the entry point and its source fixture', (t) => {
+  const main = 'from fixture_github_source import fixture_github_source\n';
+  const calls = [];
+  t.mock.method(childProcess, 'execFileSync', (_file, args) => {
+    calls.push(args[0]);
+    if (args[0] === 'cp') {
+      assert.equal(args[2], 'fixture-backend:/tmp/seed.pyz');
+      const entries = unzipSync(readFileSync(args[1]));
+      assert.deepEqual(Object.keys(entries).sort(), ['__main__.py', 'fixture_github_source.py']);
+      assert.equal(Buffer.from(entries['__main__.py']).toString(), main);
+      assert.deepEqual(Buffer.from(entries['fixture_github_source.py']), readFileSync(new URL('../lib/fixture_github_source.py', import.meta.url)));
+    } else {
+      assert.equal(args[1], 'fixture-backend');
+      assert.match(args.at(-1), /python \/tmp\/seed\.pyz$/);
+    }
+    return '{}';
+  });
+  assert.deepEqual(runEnvironmentScript('fixture-backend', main, 'seed.pyz', {}), {});
+  assert.deepEqual(calls, ['cp', 'exec']);
 });
 
 test('business ledger timeouts identify the probe and container', (t) => {
