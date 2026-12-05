@@ -27,6 +27,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
+    RunStopRecord,
     SimulateEvalConfig,
     SimulationRunShareLink,
     TestExecution,
@@ -245,6 +246,11 @@ def derive_run_status(
     """Derive canonical LiveRunStatus without storing a parallel run state machine."""
     if job is not None:
         if (
+            job.state != HostedHarnessJob.State.COMPLETED
+            and cancel_status(job) == RunStopRecord.Status.CLEANUP_FAILED.value
+        ):
+            return LiveRunStatus.CLEANUP_FAILED
+        if (
             job.state == HostedHarnessJob.State.CLEANING_UP
             and job.cancel_requested_at is not None
         ):
@@ -267,8 +273,6 @@ def derive_run_status(
             cancel_state = cancel_status(job)
             if cancel_state in {"confirmed", None}:
                 return LiveRunStatus.STOPPED
-            if cancel_state == "cleanup_failed":
-                return LiveRunStatus.CLEANUP_FAILED
             if cancel_state == "unconfirmed":
                 return LiveRunStatus.STOP_UNCONFIRMED
             if stop_kind(job.payload or {}) == "endpoint":
@@ -573,7 +577,11 @@ def _derive_trial_outcome(
         return state, None, ended
 
     if call.status == CallExecution.CallStatus.CANCELLED or (
-        job is not None and job.state == HostedHarnessJob.State.CANCELED
+        job is not None
+        and (
+            job.state == HostedHarnessJob.State.CANCELED
+            or job.cancel_requested_at is not None
+        )
     ):
         ended = _safe_ended_reason(
             code="user_canceled",

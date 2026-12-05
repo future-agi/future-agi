@@ -797,6 +797,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Optional comma-separated list of organization UUIDs enabled for Simulation Live View (`simulate.liveView`) while `SIMULATE_LIVE_VIEW_ENABLED` is `false`."
 
     [[part.section.row]]
+    keys = ["LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` publishes multi-event Simulation Live View commits as a single internal `live_run.event_batch` Channels group message (unpacked to identical per-event WebSocket wire frames). `false` publishes individual `live_run.event` messages so older ASGI workers without `live_run_event_batch` stay compatible during rolling deploys and rollbacks. Turn it on only after every ASGI pod carries `LiveRunConsumer.live_run_event_batch`."
+
+    [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]

@@ -193,6 +193,7 @@ class RunLiveSnapshotView(APIView):
             test_execution_id=test_execution_id,
             organization=_request_organization(request),
             workspace=request_workspace(request),
+            preload_relations=False,
         )
         if execution is None:
             return _execution_not_found_response()

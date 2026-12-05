@@ -1382,6 +1382,12 @@ SIMULATE_LIVE_VIEW_ORG_IDS = frozenset(
     for org_id in os.getenv("SIMULATE_LIVE_VIEW_ORG_IDS", "").split(",")
     if org_id.strip()
 )
+# Publish multi-event Live View commits as a single live_run.event_batch channel
+# message instead of one live_run.event per frame. Keep False during rolling
+# deploys/rollbacks until every ASGI consumer carries live_run_event_batch.
+LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED = os.getenv(
+    "LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # Charging a customer for each reading of an agent and each scan for agents. Off, nothing
 # is charged for any reading, background ones included, and one log line per reading says
 # what it would have cost. Not to be turned on until the rule for which outcomes are
