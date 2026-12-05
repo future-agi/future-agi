@@ -287,6 +287,7 @@ def dispatch_managed_request(
     json_body: dict,
     timeout: float,
     on_unauthorized: Callable[[], None],
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """POST to the managed gateway and map failures to typed errors.
 
@@ -299,16 +300,18 @@ def dispatch_managed_request(
     """
     import httpx
 
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    if deadline_monotonic is not None:
+        # Resolve the remaining budget after any service-token refresh.
+        timeout = min(timeout, deadline_monotonic - time.monotonic())
+        if timeout <= 0:
+            raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
+        headers["x-agentcc-request-timeout"] = str(max(1, int(timeout * 1000)))
     try:
-        response = httpx.post(
-            url,
-            json=json_body,
-            timeout=timeout,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-        )
+        response = httpx.post(url, json=json_body, timeout=timeout, headers=headers)
     except httpx.TimeoutException as exc:
         raise ManagedServiceError(
             "GATEWAY_TIMEOUT", "Managed AI gateway timed out"
@@ -318,6 +321,8 @@ def dispatch_managed_request(
             "GATEWAY_UNREACHABLE", "Cannot reach managed AI gateway"
         ) from exc
 
+    if deadline_monotonic is not None and response.status_code in (408, 504):
+        raise ManagedServiceError("GATEWAY_TIMEOUT", "Managed AI gateway timed out")
     _raise_for_managed_status(
         response.status_code,
         on_unauthorized,
@@ -393,6 +398,7 @@ def call_managed_service(
     *,
     json_body: dict,
     timeout: float = 30.0,
+    deadline_monotonic: float | None = None,
 ) -> dict:
     """Make an authenticated request to the FutureAGI managed gateway.
 
@@ -414,6 +420,7 @@ def call_managed_service(
         json_body=json_body,
         timeout=timeout,
         on_unauthorized=_on_unauthorized,
+        deadline_monotonic=deadline_monotonic,
     )
 
 

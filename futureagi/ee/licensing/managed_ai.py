@@ -52,6 +52,7 @@ def _cloud_chat_completion(
     *,
     path: str,
     timeout: float,
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any]:
     """Managed completion on cloud.
 
@@ -80,11 +81,15 @@ def _cloud_chat_completion(
         json_body=payload,
         timeout=timeout,
         on_unauthorized=_on_unauthorized,
+        deadline_monotonic=deadline_monotonic,
     )
 
 
 def chat_completion(
-    payload: dict[str, Any], *, timeout: float | None = None
+    payload: dict[str, Any],
+    *,
+    timeout: float | None = None,
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any]:
     """``timeout`` overrides the transport's own default for callers that
     know how long their completions run."""
@@ -103,10 +108,12 @@ def chat_completion(
             # 30s default, so use the same generous ceiling rather than let a
             # slow-but-valid completion trip a transport timeout.
             timeout=300.0 if timeout is None else timeout,
+            deadline_monotonic=deadline_monotonic,
         )
     return call_managed_service(
         path="/v1/chat/completions",
         json_body=payload,
+        deadline_monotonic=deadline_monotonic,
         **({} if timeout is None else {"timeout": timeout}),
     )
 

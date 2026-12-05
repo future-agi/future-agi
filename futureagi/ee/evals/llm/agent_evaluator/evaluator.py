@@ -45,6 +45,28 @@ from evaluations.engine.refusals import INPUT_TOO_LARGE_NOT_SENT
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
 
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    try:
+        from django.conf import settings
+
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except Exception:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
+
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     """Pull gateway request_id / resolved model / status / body off any
@@ -1564,23 +1586,33 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import LLM, GatewayDeadlineExceeded
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                deadline_monotonic=deadline_monotonic,
+            )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
 
         if response is None:
             raise ValueError(
