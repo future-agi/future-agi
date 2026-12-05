@@ -62,6 +62,9 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      # Route unlicensed agent evaluator calls straight to mock-llm (bypassing the in-app gateway).
+      FALCON_AI_LLM_URL: http://mock-llm:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     networks: [default, link-public]
     volumes:
       - google-fixture-tls:/run/google-fixture-tls:ro
