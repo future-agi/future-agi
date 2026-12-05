@@ -40,6 +40,15 @@ export const LIVE_TRIAL_VERDICT = Object.freeze({
   UNMEASURED: "unmeasured",
 });
 
+export const LIVE_EVAL_STATUS = Object.freeze({
+  SUCCEEDED: "succeeded",
+  PENDING: "pending",
+  FAILED: "failed",
+  ERROR: "error",
+  TIMED_OUT: "timed_out",
+  SKIPPED: "skipped",
+});
+
 export const LIVE_LISTEN_UNAVAILABLE_REASON = Object.freeze({
   PROVIDER_UNSUPPORTED: "provider_unsupported",
   NOT_CONNECTED: "not_connected",
