@@ -30,8 +30,9 @@ running it) for the rest of a turn, depending on what outside content it has:
   files, imported transcripts, alert rules): when the turn has an attached
   file or a fetched page, offers a connector's tools or calls one it had not
   offered, or once a tool whose result comes from outside the workspace
-  (``BaseTool.external_output``: connector tools, web search) has returned. They stay available after reads of the workspace's own data
-  (traces, datasets, templates, knowledge bases).
+  (``BaseTool.external_output``: connector tools, web search) has returned.
+  They stay available after reads of the workspace's own data (traces,
+  datasets, templates, knowledge bases).
 """
 
 import json
