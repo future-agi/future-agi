@@ -5996,8 +5996,7 @@ class HostedHarnessGateway:
             # The error type only, no message or traceback: a provider or ingestion
             # error can carry a URL, a token or the guest's data.
             logger.warning(
-                "hosted stop spool recovery failed attempt=%s provider_ref=%s "
-                "error=%s",
+                "hosted stop spool recovery failed attempt=%s provider_ref=%s error=%s",
                 attempt.id,
                 attempt.provider_ref,
                 type(error).__name__,

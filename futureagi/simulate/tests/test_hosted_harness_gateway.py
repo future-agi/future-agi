@@ -2484,9 +2484,7 @@ def test_stop_while_the_sandbox_is_created_keeps_the_stop(
         return client.sandbox
 
     client.create = create_then_stop
-    monkeypatch.setattr(
-        HostedSourceAcquirer, "acquire", lambda *args: (b"source", "")
-    )
+    monkeypatch.setattr(HostedSourceAcquirer, "acquire", lambda *args: (b"source", ""))
     attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
     attempt.refresh_from_db()
