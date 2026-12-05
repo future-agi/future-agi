@@ -195,6 +195,19 @@ to the version it actually ran; a Distributed install whose fi-collector was
 built from the checkout gets that build back (`FI_COLLECTOR_VERSION` unset
 again).
 
+To upgrade again after rollback, restore the **target** release's deployment files first.
+For an install managed by `bin/install`, run `./bin/install --no-up -y` to merge missing
+keys into `.env` without starting containers, then run `./bin/update apply`. For production,
+reconcile the selected production env file instead, run `./bin/update --production apply --stage`
+(with the same `--env-file` if non-default), and follow the initialization and finish instructions.
+
+| Re-upgrading after a rollback | What to do |
+| --- | --- |
+| After a rollback, a stale staged update with changed configuration blocks every `apply` until you roll it back. | Plain `apply` resumes the pending stage; `--acknowledge-stale-stage` cannot waive this mismatch. Both exit 3. Run `./bin/update rollback --yes` (use the printed production flags where applicable) to abandon that stage, then follow the re-upgrade steps above. |
+
+An `immutable_release_changed` refusal about the release bytes is different: do not try
+to fix it by changing `.env` or bypassing verification.
+
 `rollback` without `--yes` changes nothing, except that it first recovers a
 run that was killed (see below) and then stops with exit 0.
 

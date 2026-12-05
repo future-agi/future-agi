@@ -1635,16 +1635,20 @@ class Updater:
         refreshes backup freshness/proof: it cannot restart or authorize rollout.
         """
         from datetime import datetime, timezone
-        from .orchestrator import GuardRefused
+        from .orchestrator import GuardRefused, StageConfigurationChanged
         saved = self.state.read_private('stage', staged['run_id']) if staged.get('run_id') else None
         if saved is None:
             if stage_only or not acknowledge:
                 raise GuardRefused(ReasonCode.STALE_STAGE)
             return
-        keys = ('manifest_hash', 'manifest_sha256', 'bundle_sha256', 'installation_fingerprint',
-                'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint')
-        if any(not saved.get(key) or saved[key] != binding.get(key) for key in keys):
-            raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        # Check release bytes first: configuration recovery does not explain a
+        # mismatched manifest or bundle, even if host settings changed too.
+        for key in ('manifest_hash', 'manifest_sha256', 'bundle_sha256'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise GuardRefused(ReasonCode.IMMUTABLE_RELEASE_CHANGED)
+        for key in ('installation_fingerprint', 'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint'):
+            if not saved.get(key) or saved[key] != binding.get(key):
+                raise StageConfigurationChanged()
         if stage_only:
             return
         try:

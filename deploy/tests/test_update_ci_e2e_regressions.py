@@ -420,6 +420,37 @@ class StageBindingTests(unittest.TestCase):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(GuardRefused, 'immutable_release_changed'):
                     self.updater._check_stage_binding(self.staged, self.binding, True)
 
+    def test_configuration_change_names_rollback_and_reupgrade_recovery(self):
+        from deploy.update.orchestrator import StageConfigurationChanged
+        for key in ('installation_fingerprint', 'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint'):
+            self.save(dict(self.binding, **{key: 'c' * 64}))
+            with self.subTest(key=key), self.assertRaisesRegex(StageConfigurationChanged, '^immutable_release_changed$'):
+                self.updater._check_stage_binding(self.staged, self.binding, True)
+        # Only the manual CLI renders host-specific commands.
+        hint = installs.cli._stage_configuration_hint(installs.FakeInstallation(self.root), [])
+        self.assertIn('configuration changed since this update was staged', hint)
+        self.assertIn('`./bin/update rollback --yes`', hint)
+        self.assertIn('`./bin/install --no-up -y`', hint)
+        self.assertIn('`./bin/update apply`', hint)
+
+    def test_recovery_commands_preserve_caller_cwd_custom_env_and_release_options(self):
+        root = self.root / 'project dir'
+        install = installs.FakeInstallation(root, production=True, env_file=root / 'env files/prod',
+                                            caller_cwd=self.root)
+        hint = installs.cli._stage_configuration_hint(install, ['--manifest', 'local manifest.json'])
+        prefix = f"cd '{root}' && ./bin/update --production --env-file 'env files/prod'"
+        self.assertIn(f'`{prefix} rollback --yes`', hint)
+        self.assertIn(f"`{prefix} apply --stage --manifest 'local manifest.json'`", hint)
+        self.assertNotIn('bin/install', hint)
+
+    def test_untrusted_release_bytes_keep_immutable_wording(self):
+        for key in ('manifest_hash', 'manifest_sha256', 'bundle_sha256'):
+            self.save(dict(self.binding, **{key: 'c' * 64}, config_fingerprint='d' * 64))
+            for ack in (False, True):
+                with self.subTest(key=key, ack=ack), self.assertRaisesRegex(GuardRefused, '^immutable_release_changed$') as caught:
+                    self.updater._check_stage_binding(self.staged, self.binding, ack)
+                self.assertIs(type(caught.exception), GuardRefused)  # CLI must not print the config-only hint.
+
     def test_corrupt_private_stage_cannot_be_acknowledged(self):
         self.save(self.binding)
         path = self.state.path/('stage-' + self.staged['run_id'] + '.json')
