@@ -791,8 +791,7 @@ class TestUserRoleUpdateSetsLevel:
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert _org_level(target, organization) == Level.MEMBER
         assert (
-            User.objects.get(id=target.id).organization_role
-            == OrganizationRoles.MEMBER
+            User.objects.get(id=target.id).organization_role == OrganizationRoles.MEMBER
         )
 
     def test_admin_cannot_change_another_admin(
@@ -1305,8 +1304,7 @@ class TestUserRoleUpdateSetsLevel:
         assert ws_row.is_active is False
         assert ws_row.deleted is False
         assert (
-            User.objects.get(id=target.id).organization_role
-            == OrganizationRoles.MEMBER
+            User.objects.get(id=target.id).organization_role == OrganizationRoles.MEMBER
         )
 
     def test_legacy_account_promotion_records_org_level(
