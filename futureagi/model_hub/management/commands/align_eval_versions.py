@@ -49,8 +49,8 @@ class Command(BaseCommand):
         else:
             self.stdout.write(format_alignment_report(result))
 
-        if result["errors"]:
+        if result["errors"]["count"]:
             raise CommandError(
-                f"Alignment pass failed on {len(result['errors'])} template(s); "
+                f"Alignment pass failed on {result['errors']['count']} template(s); "
                 "see errors in output."
             )

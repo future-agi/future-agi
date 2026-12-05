@@ -17,13 +17,17 @@ from model_hub.services.eval_template_as_of import (
     differing_graded_fields,
 )
 from model_hub.services.eval_version_drift_report import (
+    classify_kept_from_row_holes,
     count_kept_from_row_holes,
     format_kept_from_row_holes,
+    get_pinned_version_ids,
 )
 
 logger = structlog.get_logger(__name__)
 
+ALIGNMENT_PASS_SOURCE = "alignment_pass"
 _CHUNK_SIZE = 500
+_SNAPSHOT_FIELD_BY_NAME = {snap.name: snap for snap in VERSION_SNAPSHOT_FIELDS}
 
 
 def _iter_chunks(qs, *, pk_field: str = "id", chunk_size: int = _CHUNK_SIZE):
@@ -72,41 +76,50 @@ def _prospective_snapshot(template: EvalTemplate) -> EvalTemplateVersion:
     )
 
 
-def _remaining_diff_after_snapshot(template: EvalTemplate) -> list[str]:
-    return differing_graded_fields(template, _prospective_snapshot(template))
+def _real_diffs(diffs: list[str]) -> list[str]:
+    return [field for field in diffs if field != SAVE_ADDED_MODEL_KEY]
+
+
+def _remaining_real_diffs_after_snapshot(template: EvalTemplate) -> list[str]:
+    return _real_diffs(
+        differing_graded_fields(template, _prospective_snapshot(template))
+    )
 
 
 def _plan_version_fills(
     template: EvalTemplate,
     version: EvalTemplateVersion,
+    *,
+    is_pinned: bool,
 ) -> dict[str, Any]:
     """Compute in-place hole fills for one live version without overwriting values.
 
-    Fills empty ``config_snapshot``, empty ``criteria``, empty ``model``, and
-    any NULL ``VERSION_SNAPSHOT_FIELDS`` column from the template's current row
-    when the row holds a value. Fields empty on both row and version stay empty.
+    Empty ``config_snapshot`` and empty ``criteria`` are filled only on pinned
+    versions so unpinned historical versions keep their stored text intact.
+    Kept-from-row holes (empty ``model`` and NULL ``VERSION_SNAPSHOT_FIELDS``)
+    are delegated to ``classify_kept_from_row_holes`` so fill logic and the
+    report's ``row_has_value`` count share one classifier.
     """
     updates: dict[str, Any] = {}
 
-    if (
-        not version.config_snapshot
-        and isinstance(template.config, dict)
-        and template.config
-    ):
-        updates["config_snapshot"] = copy.deepcopy(template.config)
+    if is_pinned:
+        if (
+            not version.config_snapshot
+            and isinstance(template.config, dict)
+            and template.config
+        ):
+            updates["config_snapshot"] = copy.deepcopy(template.config)
 
-    if not version.criteria and template.criteria:
-        updates["criteria"] = template.criteria
+        if not version.criteria and template.criteria:
+            updates["criteria"] = template.criteria
 
-    if not version.model and template.model:
-        updates["model"] = template.model
-
-    for snap in VERSION_SNAPSHOT_FIELDS:
-        if getattr(version, snap.name) is not None:
+    fillable_kept_from_row, _empty_too = classify_kept_from_row_holes(template, version)
+    for field_name in fillable_kept_from_row:
+        if field_name == "model":
+            updates["model"] = template.model
             continue
+        snap = _SNAPSHOT_FIELD_BY_NAME[field_name]
         row_val = getattr(template, snap.name)
-        if row_val is None:
-            continue
         if snap.transform is not None:
             updates[snap.name] = snap.transform(row_val)
         else:
@@ -130,6 +143,7 @@ def _create_aligned_version(template: EvalTemplate) -> EvalTemplateVersion:
         user=None,
         organization=template.organization,
         workspace=getattr(template, "workspace", None),
+        created_source=ALIGNMENT_PASS_SOURCE,
     )
     return version
 
@@ -165,12 +179,12 @@ def _count_skipped(target_uuid: uuid.UUID | None) -> dict[str, int]:
 def _evaluate_template_readonly(
     template: EvalTemplate,
     *,
-    aligned_items: list[dict[str, Any]],
+    pinned_version_ids: set[uuid.UUID],
     aligned_count_per_field: Counter[str],
     filled_count_per_field: Counter[str],
-    save_only_ids: list[str],
-    unalignable_items: list[dict[str, Any]],
-) -> int:
+    unalignable_count_per_field: Counter[str],
+) -> tuple[int, int, int, int]:
+    """Return ``(aligned, filled_versions, save_only, unalignable)`` counts."""
     live_versions: list[EvalTemplateVersion] | None = getattr(
         template, "_live_versions", None
     )
@@ -181,61 +195,55 @@ def _evaluate_template_readonly(
             ).order_by("version_number")
         )
     if not live_versions:
-        return 0
+        return (0, 0, 0, 0)
+
+    aligned = 0
+    save_only = 0
+    unalignable = 0
 
     default_version = _select_default(live_versions)
     diffs = differing_graded_fields(template, default_version)
     if counts_as_differing(diffs):
-        remaining = _remaining_diff_after_snapshot(template)
-        if counts_as_differing(remaining) and remaining == diffs:
-            unalignable_items.append(
-                {
-                    "template_id": str(template.id),
-                    "fields": diffs,
-                    "reason": "saving row as a new version does not resolve diff",
-                }
-            )
+        real_before = _real_diffs(diffs)
+        real_after = _remaining_real_diffs_after_snapshot(template)
+        if not (set(real_before) - set(real_after)):
+            unalignable = 1
+            for field_name in real_before:
+                unalignable_count_per_field[field_name] += 1
         else:
-            aligned_items.append(
-                {
-                    "template_id": str(template.id),
-                    "fields": diffs,
-                    "previous_default_version_number": default_version.version_number,
-                    "new_version_id": None,
-                    "new_version_number": None,
-                }
-            )
-            for field_name in diffs:
+            aligned = 1
+            for field_name in real_before:
                 aligned_count_per_field[field_name] += 1
-            if counts_as_differing(remaining):
-                unalignable_items.append(
-                    {
-                        "template_id": str(template.id),
-                        "fields": remaining,
-                        "reason": "residual diff remains after saving row as a new version",
-                    }
-                )
+            if real_after:
+                unalignable = 1
+                for field_name in real_after:
+                    unalignable_count_per_field[field_name] += 1
     elif diffs == [SAVE_ADDED_MODEL_KEY]:
-        save_only_ids.append(str(template.id))
+        save_only = 1
 
     versions_filled = 0
     for version in live_versions:
-        updates = _plan_version_fills(template, version)
+        updates = _plan_version_fills(
+            template, version, is_pinned=(version.id in pinned_version_ids)
+        )
         if not updates:
             continue
         versions_filled += 1
         for field_name in updates:
             filled_count_per_field[field_name] += 1
-    return versions_filled
+
+    return (aligned, versions_filled, save_only, unalignable)
 
 
 def _align_single_template_write(
     template_pk: uuid.UUID,
 ) -> dict[str, Any]:
     """Align one single user template and fill holes across its live versions atomically."""
-    aligned_item: dict[str, Any] | None = None
-    save_only_id: str | None = None
-    unalignable_item: dict[str, Any] | None = None
+    aligned = False
+    aligned_fields: list[str] = []
+    save_only = False
+    unalignable = False
+    unalignable_fields: list[str] = []
     filled_count = 0
     filled_field_counts: Counter[str] = Counter()
 
@@ -252,9 +260,11 @@ def _align_single_template_write(
         )
         if locked_template is None:
             return {
-                "aligned": None,
-                "save_only_id": None,
-                "unalignable": None,
+                "aligned": False,
+                "aligned_fields": aligned_fields,
+                "save_only": False,
+                "unalignable": False,
+                "unalignable_fields": unalignable_fields,
                 "filled_count": 0,
                 "filled_field_counts": filled_field_counts,
             }
@@ -266,43 +276,39 @@ def _align_single_template_write(
         )
         if not live_versions:
             return {
-                "aligned": None,
-                "save_only_id": None,
-                "unalignable": None,
+                "aligned": False,
+                "aligned_fields": aligned_fields,
+                "save_only": False,
+                "unalignable": False,
+                "unalignable_fields": unalignable_fields,
                 "filled_count": 0,
                 "filled_field_counts": filled_field_counts,
             }
 
+        pinned_ids = get_pinned_version_ids(template_id=locked_template.id)
+
         default_version = _select_default(live_versions)
         diffs = differing_graded_fields(locked_template, default_version)
         if counts_as_differing(diffs):
-            remaining = _remaining_diff_after_snapshot(locked_template)
-            if counts_as_differing(remaining) and remaining == diffs:
-                unalignable_item = {
-                    "template_id": str(locked_template.id),
-                    "fields": diffs,
-                    "reason": "saving row as a new version does not resolve diff",
-                }
+            real_before = _real_diffs(diffs)
+            real_after = _remaining_real_diffs_after_snapshot(locked_template)
+            if not (set(real_before) - set(real_after)):
+                unalignable = True
+                unalignable_fields = real_before
             else:
-                new_version = _create_aligned_version(locked_template)
-                aligned_item = {
-                    "template_id": str(locked_template.id),
-                    "fields": diffs,
-                    "previous_default_version_number": default_version.version_number,
-                    "new_version_id": str(new_version.id),
-                    "new_version_number": new_version.version_number,
-                }
-                if counts_as_differing(remaining):
-                    unalignable_item = {
-                        "template_id": str(locked_template.id),
-                        "fields": remaining,
-                        "reason": "residual diff remains after saving row as a new version",
-                    }
+                _create_aligned_version(locked_template)
+                aligned = True
+                aligned_fields = real_before
+                if real_after:
+                    unalignable = True
+                    unalignable_fields = real_after
         elif diffs == [SAVE_ADDED_MODEL_KEY]:
-            save_only_id = str(locked_template.id)
+            save_only = True
 
         for version in live_versions:
-            updates = _plan_version_fills(locked_template, version)
+            updates = _plan_version_fills(
+                locked_template, version, is_pinned=(version.id in pinned_ids)
+            )
             if not updates:
                 continue
             for field_name, val in updates.items():
@@ -313,9 +319,11 @@ def _align_single_template_write(
                 filled_field_counts[field_name] += 1
 
     return {
-        "aligned": aligned_item,
-        "save_only_id": save_only_id,
-        "unalignable": unalignable_item,
+        "aligned": aligned,
+        "aligned_fields": aligned_fields,
+        "save_only": save_only,
+        "unalignable": unalignable,
+        "unalignable_fields": unalignable_fields,
         "filled_count": filled_count,
         "filled_field_counts": filled_field_counts,
     }
@@ -330,7 +338,8 @@ def run_alignment_pass(
 
     Dry-run by default (``write=False`` executes SELECT queries only and writes
     nothing). With ``write=True``, processes each eligible template inside its
-    own transaction locked with ``SELECT ... FOR UPDATE``.
+    own transaction locked with ``SELECT ... FOR UPDATE``. Returns counts only
+    (no template or version IDs).
     """
     target_uuid: uuid.UUID | None = None
     if template_id is not None:
@@ -341,7 +350,11 @@ def run_alignment_pass(
         if not EvalTemplate.all_objects.filter(pk=target_uuid).exists():
             raise ValueError(f"EvalTemplate {target_uuid} not found")
 
-    holes_before = count_kept_from_row_holes(template_id=target_uuid)
+    pinned_before = get_pinned_version_ids(template_id=target_uuid)
+    holes_before = count_kept_from_row_holes(
+        pinned_version_ids=pinned_before,
+        template_id=target_uuid,
+    )
     skipped_counts = _count_skipped(target_uuid)
 
     has_live_version = EvalTemplateVersion.objects.filter(
@@ -357,13 +370,15 @@ def run_alignment_pass(
         eligible_qs = eligible_qs.filter(pk=target_uuid)
 
     templates_scanned = 0
-    aligned_items: list[dict[str, Any]] = []
+    aligned_count = 0
     aligned_count_per_field: Counter[str] = Counter()
     filled_count = 0
     filled_count_per_field: Counter[str] = Counter()
-    save_only_ids: list[str] = []
-    unalignable_items: list[dict[str, Any]] = []
-    errors: list[dict[str, str]] = []
+    save_only_count = 0
+    unalignable_count = 0
+    unalignable_count_per_field: Counter[str] = Counter()
+    error_count = 0
+    error_count_per_type: Counter[str] = Counter()
 
     if not write:
         dry_qs = eligible_qs.prefetch_related(
@@ -377,14 +392,17 @@ def run_alignment_pass(
         )
         for template in _iter_chunks(dry_qs):
             templates_scanned += 1
-            filled_count += _evaluate_template_readonly(
+            al, fl, so, un = _evaluate_template_readonly(
                 template,
-                aligned_items=aligned_items,
+                pinned_version_ids=pinned_before,
                 aligned_count_per_field=aligned_count_per_field,
                 filled_count_per_field=filled_count_per_field,
-                save_only_ids=save_only_ids,
-                unalignable_items=unalignable_items,
+                unalignable_count_per_field=unalignable_count_per_field,
             )
+            aligned_count += al
+            filled_count += fl
+            save_only_count += so
+            unalignable_count += un
         holes_after = None
     else:
         for row in _iter_chunks(eligible_qs.values("id")):
@@ -393,28 +411,27 @@ def run_alignment_pass(
             try:
                 outcome = _align_single_template_write(template_pk)
             except Exception as exc:
+                error_type = type(exc).__name__
                 logger.warning(
                     "eval_version_alignment_failed",
                     template_id=str(template_pk),
-                    error_type=type(exc).__name__,
+                    error_type=error_type,
                     exc_info=True,
                 )
-                errors.append(
-                    {
-                        "template_id": str(template_pk),
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
-                )
+                error_count += 1
+                error_count_per_type[error_type] += 1
                 continue
 
-            if outcome["aligned"] is not None:
-                aligned_items.append(outcome["aligned"])
-                for field_name in outcome["aligned"]["fields"]:
+            if outcome["aligned"]:
+                aligned_count += 1
+                for field_name in outcome["aligned_fields"]:
                     aligned_count_per_field[field_name] += 1
-            if outcome["save_only_id"] is not None:
-                save_only_ids.append(outcome["save_only_id"])
-            if outcome["unalignable"] is not None:
-                unalignable_items.append(outcome["unalignable"])
+            if outcome["save_only"]:
+                save_only_count += 1
+            if outcome["unalignable"]:
+                unalignable_count += 1
+                for field_name in outcome["unalignable_fields"]:
+                    unalignable_count_per_field[field_name] += 1
             filled_count += outcome["filled_count"]
             filled_count_per_field.update(outcome["filled_field_counts"])
 
@@ -424,9 +441,8 @@ def run_alignment_pass(
         "mode": "write" if write else "dry_run",
         "templates_scanned": templates_scanned,
         "templates_aligned": {
-            "count": len(aligned_items),
+            "count": aligned_count,
             "count_per_field": dict(sorted(aligned_count_per_field.items())),
-            "items": aligned_items,
         },
         "versions_filled": {
             "count": filled_count,
@@ -435,20 +451,22 @@ def run_alignment_pass(
         "holes_before": holes_before,
         "holes_after": holes_after,
         "skipped_save_model_key_only": {
-            "count": len(save_only_ids),
-            "template_ids": save_only_ids,
+            "count": save_only_count,
         },
         "skipped_counts": skipped_counts,
         "unalignable_templates": {
-            "count": len(unalignable_items),
-            "items": unalignable_items,
+            "count": unalignable_count,
+            "count_per_field": dict(sorted(unalignable_count_per_field.items())),
         },
-        "errors": errors,
+        "errors": {
+            "count": error_count,
+            "count_per_type": dict(sorted(error_count_per_type.items())),
+        },
     }
 
 
 def format_alignment_report(result: dict[str, Any]) -> str:
-    """Format the alignment pass summary into plain text (no per-template lines)."""
+    """Format the alignment pass summary into plain text (counts only, no IDs)."""
     mode_label = "WRITE" if result["mode"] == "write" else "DRY RUN (no writes)"
     lines: list[str] = [
         f"Eval version alignment pass — mode={mode_label}",
@@ -494,15 +512,17 @@ def format_alignment_report(result: dict[str, Any]) -> str:
     unalignable = result["unalignable_templates"]
     if unalignable["count"]:
         lines.append(f"unalignable_templates: count={unalignable['count']}")
-        for item in unalignable["items"]:
-            lines.append(
-                f"   template_id={item['template_id']} "
-                f"fields={','.join(item['fields'])} reason={item['reason']}"
+        if unalignable["count_per_field"]:
+            per_field = ", ".join(
+                f"{k}={v}" for k, v in unalignable["count_per_field"].items()
             )
+            lines.append(f"   count_per_field: {per_field}")
 
-    if result["errors"]:
-        lines.append(f"errors: count={len(result['errors'])}")
-        for err in result["errors"]:
-            lines.append(f"   template_id={err['template_id']} error={err['error']}")
+    errs = result["errors"]
+    if errs["count"]:
+        lines.append(f"errors: count={errs['count']}")
+        if errs["count_per_type"]:
+            per_type = ", ".join(f"{k}={v}" for k, v in errs["count_per_type"].items())
+            lines.append(f"   count_per_type: {per_type}")
 
     return "\n".join(lines)

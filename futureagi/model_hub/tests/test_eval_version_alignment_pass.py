@@ -266,15 +266,17 @@ def test_dry_run_is_default_writes_nothing_and_reports_planned_work(
         assert "FOR UPDATE" not in sql, f"dry-run took row lock: {query['sql']}"
     assert _snapshot_table_state() == before
 
-    rep = json.loads(json_out.getvalue())
+    raw_json = json_out.getvalue()
+    rep = json.loads(raw_json)
     assert rep["mode"] == "dry_run"
-    assert rep["errors"] == []
+    assert rep["errors"] == {"count": 0, "count_per_type": {}}
 
-    aligned_ids = {item["template_id"] for item in rep["templates_aligned"]["items"]}
-    assert aligned_ids == {str(seeded["diff_t"].id)}
-    assert rep["templates_aligned"]["items"][0]["new_version_id"] is None
-    assert rep["templates_aligned"]["items"][0]["new_version_number"] is None
-
+    # Counts only, no IDs in JSON or plain text.
+    assert rep["templates_aligned"] == {
+        "count": 1,
+        "count_per_field": {"choices": 1, "criteria": 1},
+    }
+    assert "items" not in rep["templates_aligned"]
     assert rep["versions_filled"] == {
         "count": 4,
         "count_per_field": {
@@ -286,10 +288,14 @@ def test_dry_run_is_default_writes_nothing_and_reports_planned_work(
         },
     }
     assert "items" not in rep["versions_filled"]
+    assert rep["skipped_save_model_key_only"] == {"count": 1}
+    assert "template_ids" not in rep["skipped_save_model_key_only"]
+    assert rep["unalignable_templates"] == {"count": 0, "count_per_field": {}}
+    assert "items" not in rep["unalignable_templates"]
+    for key in ("diff_t", "aligned_t", "save_only_t", "holes_t"):
+        assert str(seeded[key].id) not in raw_json
+        assert str(seeded[key].id) not in txt
 
-    assert rep["skipped_save_model_key_only"]["template_ids"] == [
-        str(seeded["save_only_t"].id)
-    ]
     assert rep["skipped_counts"]["composites"] >= 1
     assert rep["skipped_counts"]["system_templates"] >= 1
     assert rep["skipped_counts"]["versionless_templates"] >= 1
@@ -312,31 +318,35 @@ def test_write_aligns_only_differing_single_user_templates_and_gives_row_back(
 
     out = io.StringIO()
     call_command("align_eval_versions", "--write", "--json", stdout=out)
-    rep = json.loads(out.getvalue())
+    raw_json = out.getvalue()
+    rep = json.loads(raw_json)
 
     assert rep["mode"] == "write"
-    assert rep["errors"] == []
+    assert rep["errors"] == {"count": 0, "count_per_type": {}}
     assert "items" not in rep["versions_filled"]
-    assert rep["templates_aligned"]["count"] == 1
-    aligned_item = rep["templates_aligned"]["items"][0]
-    assert aligned_item["template_id"] == str(diff_t.id)
-    assert aligned_item["previous_default_version_number"] == 1
-    assert aligned_item["new_version_number"] == 2
-    assert aligned_item["new_version_id"] is not None
+    assert "items" not in rep["templates_aligned"]
+    assert str(diff_t.id) not in raw_json
+    assert str(save_only_t.id) not in raw_json
+    assert rep["templates_aligned"] == {
+        "count": 1,
+        "count_per_field": {"choices": 1, "criteria": 1},
+    }
 
-    # New default version gives the row back and leaves EvalTemplate row untouched.
+    # New default version gives the row back, is marked as made by this pass,
+    # and leaves the EvalTemplate row untouched.
     fresh_diff_t = EvalTemplate.all_objects.get(pk=diff_t.pk)
     assert fresh_diff_t.updated_at == diff_t_updated_before
     new_v = EvalTemplateVersion.objects.get_default(fresh_diff_t)
     assert new_v is not None
-    assert str(new_v.id) == aligned_item["new_version_id"]
     assert new_v.version_number == 2
     assert new_v.is_default is True
     assert new_v.created_by is None
+    assert new_v.created_source == "alignment_pass"
     assert differing_graded_fields(fresh_diff_t, new_v) == []
 
     old_v1 = EvalTemplateVersion.objects.get(pk=seeded["diff_v1"].pk)
     assert old_v1.is_default is False
+    assert old_v1.created_source is None
 
     # Untouched categories: aligned, save-only (no new version), composite, system, draft, deleted.
     assert (
@@ -384,14 +394,16 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         model="turing_large",
         criteria="Rich criteria {{response}}",
     )
-    # Older "other" version: all holes empty, plus non-empty model & criteria that must NOT be overwritten.
+    # Older unpinned "other" version: blank config_snapshot & criteria must stay blank
+    # (only pinned versions get blank config/criteria filled), while all kept-from-row
+    # holes are filled without overwriting non-empty model.
     v_other = _create_version(
         rich_t,
         user,
         organization,
         workspace,
         config_snapshot={},
-        criteria="Keep v_other criteria",
+        criteria="",
         model="turing_small",
         output_type_normalized=None,
         pass_threshold=None,
@@ -401,12 +413,13 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         choices=None,
         multi_choice=None,
     )
-    # Pinned by binding: blank criteria, empty model, non-empty choices=["KeepPin"], other cols NULL.
+    # Pinned by binding: blank criteria & config_snapshot, empty model, non-empty choices & threshold.
     v_binding_pin = _create_version(
         rich_t,
         user,
         organization,
         workspace,
+        config_snapshot={},
         criteria="",
         model="",
         output_type_normalized=None,
@@ -417,12 +430,14 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         choices=["KeepPin"],
         multi_choice=None,
     )
-    # Pinned by composite child: all snapshot columns NULL, model empty.
+    # Pinned by composite child: blank config_snapshot & criteria, all snapshot columns NULL, model empty.
     v_child_pin = _create_version(
         rich_t,
         user,
         organization,
         workspace,
+        config_snapshot={},
+        criteria="",
         model="",
         output_type_normalized=None,
         pass_threshold=None,
@@ -513,7 +528,7 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
 
     # Neither template differed from its default -> zero new versions created, no version numbers moved.
     assert rep["templates_aligned"]["count"] == 0
-    assert rep["errors"] == []
+    assert rep["errors"] == {"count": 0, "count_per_type": {}}
     assert (
         EvalTemplateVersion.objects.filter(eval_template=rich_t, deleted=False).count()
         == 4
@@ -527,10 +542,11 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
         EvalTemplate.all_objects.get(pk=falsy_t.pk).updated_at == falsy_updated_before
     )
 
-    # Check v_other: filled empty fields, preserved non-empty criteria and model.
+    # Check v_other (unpinned): kept-from-row holes filled and non-empty model preserved,
+    # while blank config_snapshot and criteria stay blank (not filled on unpinned versions).
     v_other.refresh_from_db()
-    assert v_other.config_snapshot == rich_t.config
-    assert v_other.criteria == "Keep v_other criteria"
+    assert v_other.config_snapshot == {}
+    assert v_other.criteria == ""
     assert v_other.model == "turing_small"
     assert v_other.output_type_normalized == "deterministic"
     assert v_other.pass_threshold == 0.75
@@ -540,16 +556,19 @@ def test_write_fills_all_kept_from_row_and_blank_holes_on_every_live_version_wit
     assert v_other.choices == ["Alpha", "Beta"]
     assert v_other.multi_choice is True
 
-    # Check v_binding_pin: filled blank criteria & empty model, preserved choices & pass_threshold.
+    # Check v_binding_pin: filled blank config_snapshot, blank criteria, & empty model; preserved choices & threshold.
     v_binding_pin.refresh_from_db()
+    assert v_binding_pin.config_snapshot == rich_t.config
     assert v_binding_pin.criteria == "Rich criteria {{response}}"
     assert v_binding_pin.model == "turing_large"
     assert v_binding_pin.choices == ["KeepPin"]
     assert v_binding_pin.pass_threshold == 0.9
     assert v_binding_pin.multi_choice is True
 
-    # Check v_child_pin & v_default: filled in place, default flag & version_number unchanged.
+    # Check v_child_pin (pinned by composite child): blank config_snapshot, criteria, and kept-from-row holes filled.
     v_child_pin.refresh_from_db()
+    assert v_child_pin.config_snapshot == rich_t.config
+    assert v_child_pin.criteria == "Rich criteria {{response}}"
     assert v_child_pin.model == "turing_large"
     assert v_child_pin.choices == ["Alpha", "Beta"]
     assert v_child_pin.multi_choice is True
@@ -604,26 +623,57 @@ def test_default_version_with_blank_criteria_or_config_creates_new_default_first
         pinned_version=v1,
     )
 
+    # Also verify an UNPINNED blank default gets a new aligned v2 while old v1 keeps
+    # its blank config_snapshot and criteria untouched (filling only its kept-from-row hole).
+    unpinned_t = _make_template(
+        organization, workspace, name="align-blank-default-unpinned"
+    )
+    unpinned_v1 = _create_version(
+        unpinned_t,
+        user,
+        organization,
+        workspace,
+        config_snapshot={},
+        criteria="",
+        choices=None,
+    )
+
     dry = run_alignment_pass(write=False)
     live = run_alignment_pass(write=True)
 
-    assert dry["templates_aligned"]["count"] == live["templates_aligned"]["count"] == 1
-    assert dry["versions_filled"]["count"] == live["versions_filled"]["count"] == 1
+    assert dry["templates_aligned"]["count"] == live["templates_aligned"]["count"] == 2
+    assert dry["versions_filled"]["count"] == live["versions_filled"]["count"] == 2
     assert (
         dry["versions_filled"]["count_per_field"]
         == live["versions_filled"]["count_per_field"]
+        == {"choices": 1, "config_snapshot": 1, "criteria": 1}
     )
 
-    # Step A created v2 as the new aligned default; Step B filled v1 in place.
+    # Pinned template: Step A created v2; Step B filled pinned v1's blank config & criteria.
     v1.refresh_from_db()
     v2 = EvalTemplateVersion.objects.get_default(blank_t)
     assert v2 is not None
     assert v2.version_number == 2
     assert v2.is_default is True
+    assert v2.created_source == "alignment_pass"
     assert differing_graded_fields(blank_t, v2) == []
     assert v1.is_default is False
     assert v1.config_snapshot == blank_t.config
     assert v1.criteria == blank_t.criteria
+
+    # Unpinned template: Step A created v2; Step B filled kept-from-row choices on v1
+    # while leaving v1's blank config_snapshot and criteria untouched.
+    unpinned_v1.refresh_from_db()
+    unpinned_v2 = EvalTemplateVersion.objects.get_default(unpinned_t)
+    assert unpinned_v2 is not None
+    assert unpinned_v2.version_number == 2
+    assert unpinned_v2.is_default is True
+    assert unpinned_v2.created_source == "alignment_pass"
+    assert differing_graded_fields(unpinned_t, unpinned_v2) == []
+    assert unpinned_v1.is_default is False
+    assert unpinned_v1.choices == unpinned_t.choices
+    assert unpinned_v1.config_snapshot == {}
+    assert unpinned_v1.criteria == ""
 
 
 def test_write_takes_drift_report_differing_and_hole_counts_to_zero(
@@ -723,14 +773,14 @@ def test_idempotency_second_write_is_a_noop(organization, workspace, user):
     first = run_alignment_pass(write=True)
     assert first["templates_aligned"]["count"] == 1
     assert first["versions_filled"]["count"] == 4
-    assert first["errors"] == []
+    assert first["errors"] == {"count": 0, "count_per_type": {}}
 
     state_after_first = _snapshot_table_state()
 
     second = run_alignment_pass(write=True)
     assert second["templates_aligned"]["count"] == 0
     assert second["versions_filled"]["count"] == 0
-    assert second["errors"] == []
+    assert second["errors"] == {"count": 0, "count_per_type": {}}
     assert _snapshot_table_state() == state_after_first
 
 
@@ -751,9 +801,11 @@ def test_template_id_filter_and_invalid_template_id_refused(
         "--json",
         stdout=out,
     )
-    rep = json.loads(out.getvalue())
+    raw_json = out.getvalue()
+    rep = json.loads(raw_json)
     assert rep["templates_aligned"]["count"] == 1
-    assert rep["templates_aligned"]["items"][0]["template_id"] == str(t1.id)
+    assert str(t1.id) not in raw_json
+    assert str(t2.id) not in raw_json
     assert EvalTemplateVersion.objects.filter(eval_template=t1).count() == 2
     assert EvalTemplateVersion.objects.filter(eval_template=t2).count() == 1
 
@@ -803,17 +855,55 @@ def test_unalignable_self_contradictory_eval_type_row_is_not_duplicated_and_repo
     )
     _create_version(contradictory_t, user, organization, workspace)
 
-    first = run_alignment_pass(write=True)
+    txt_out = io.StringIO()
+    call_command("align_eval_versions", "--write", stdout=txt_out)
     second = run_alignment_pass(write=True)
 
     assert (
         EvalTemplateVersion.objects.filter(eval_template=contradictory_t).count() == 1
     )
-    assert first["templates_aligned"]["count"] == 0
+    assert str(contradictory_t.id) not in txt_out.getvalue()
+    assert "unalignable_templates: count=1" in txt_out.getvalue()
     assert second["templates_aligned"]["count"] == 0
-    assert first["unalignable_templates"]["count"] == 1
-    assert first["unalignable_templates"]["items"][0]["template_id"] == str(
-        contradictory_t.id
+    assert second["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
+
+
+def test_contradictory_eval_type_plus_save_model_key_creates_no_version(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    # Contradictory eval_type ("llm" vs AgentEvaluator) PLUS Save's added config["model"] key.
+    # Neither dry-run nor write should create a version because saving resolves zero real diffs.
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-contradictory-plus-save-key",
+        eval_type="llm",
+        config={"output": "choices", "eval_type_id": "AgentEvaluator"},
+    )
+    save_cfg = dict(t.config)
+    save_cfg["model"] = t.model
+    _create_version(t, user, organization, workspace, config_snapshot=save_cfg)
+
+    dry = run_alignment_pass(write=False, template_id=str(t.id))
+    assert dry["templates_aligned"]["count"] == 0
+    assert dry["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
+
+    live = run_alignment_pass(write=True, template_id=str(t.id))
+    assert live["templates_aligned"]["count"] == 0
+    assert live["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 1
     )
 
 
@@ -841,25 +931,31 @@ def test_partially_unalignable_row_aligns_real_drift_and_flags_residual_on_first
 
     dry = run_alignment_pass(write=False, template_id=str(t.id))
     assert dry["templates_aligned"]["count"] == 1
-    assert dry["unalignable_templates"]["count"] == 1
-    assert dry["unalignable_templates"]["items"][0]["template_id"] == str(t.id)
-    assert dry["unalignable_templates"]["items"][0]["fields"] == ["eval_type"]
+    assert dry["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
 
     first = run_alignment_pass(write=True, template_id=str(t.id))
     assert first["templates_aligned"]["count"] == 1
-    assert first["unalignable_templates"]["count"] == 1
-    assert first["unalignable_templates"]["items"][0]["template_id"] == str(t.id)
-    assert first["unalignable_templates"]["items"][0]["fields"] == ["eval_type"]
+    assert first["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
     assert (
         EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 2
     )
     v2 = EvalTemplateVersion.objects.get_default(t)
     assert v2 is not None
     assert v2.criteria == "Updated criteria {{response}}"
+    assert v2.created_source == "alignment_pass"
 
     second = run_alignment_pass(write=True, template_id=str(t.id))
     assert second["templates_aligned"]["count"] == 0
-    assert second["unalignable_templates"]["count"] == 1
+    assert second["unalignable_templates"] == {
+        "count": 1,
+        "count_per_field": {"eval_type": 1},
+    }
     assert (
         EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 2
     )
@@ -908,34 +1004,108 @@ def test_partial_failure_rolls_back_failing_template_and_command_exits_nonzero(
     t2 = _make_template(organization, workspace, name="align-fail-t2")
     _create_version(t2, user, organization, workspace, criteria="Old 2")
 
-    real_create_version = EvalTemplateVersion.objects.create_version
+    # Fail during Step B AFTER Step A has already inserted v2 and cleared v1.is_default,
+    # so this test genuinely fails unless Step A + Step B share a per-template transaction.
+    real_save = EvalTemplateVersion.save
 
-    def _fail_only_t1(*args, **kwargs):
-        if kwargs.get("eval_template").pk == t1.pk:
-            raise RuntimeError("simulated version write failure")
-        return real_create_version(*args, **kwargs)
+    def _fail_fill_on_t1_v1(self, *args, **kwargs):
+        if self.pk == v1.pk and kwargs.get("update_fields"):
+            raise RuntimeError("simulated fill write failure")
+        return real_save(self, *args, **kwargs)
 
     out = io.StringIO()
     with mock.patch.object(
-        EvalTemplateVersion.objects, "create_version", side_effect=_fail_only_t1
+        EvalTemplateVersion, "save", autospec=True, side_effect=_fail_fill_on_t1_v1
     ):
         with pytest.raises(CommandError, match="1 template"):
             call_command("align_eval_versions", "--write", "--json", stdout=out)
 
-    rep = json.loads(out.getvalue())
-    assert len(rep["errors"]) == 1
-    assert rep["errors"][0]["template_id"] == str(t1.id)
-    assert "simulated version write failure" in rep["errors"][0]["error"]
+    raw_json = out.getvalue()
+    rep = json.loads(raw_json)
+    assert rep["errors"] == {"count": 1, "count_per_type": {"RuntimeError": 1}}
+    assert str(t1.id) not in raw_json
+    assert str(t2.id) not in raw_json
 
-    # t1 rolled back cleanly (no new version AND no partial hole fill on v1).
+    # t1 rolled back cleanly: newly inserted v2 is gone, v1 is still default, choices still None.
     assert EvalTemplateVersion.objects.filter(eval_template=t1).count() == 1
     v1.refresh_from_db()
+    assert v1.is_default is True
     assert v1.choices is None
 
     # t2 still succeeded cleanly.
     assert rep["templates_aligned"]["count"] == 1
-    assert rep["templates_aligned"]["items"][0]["template_id"] == str(t2.id)
     assert EvalTemplateVersion.objects.filter(eval_template=t2).count() == 2
+
+
+def test_interrupted_run_rerun_aligns_remaining_templates_and_third_run_is_noop(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    t1 = _make_template(organization, workspace, name="align-interrupt-t1")
+    v1 = _create_version(
+        t1, user, organization, workspace, criteria="Old 1", choices=None
+    )
+    t2 = _make_template(organization, workspace, name="align-interrupt-t2")
+    v2 = _create_version(
+        t2, user, organization, workspace, criteria="Old 2", choices=None
+    )
+    # Determine deterministic processing order (keyset order by id).
+    ordered = sorted((t1, t2), key=lambda row: row.id)
+    first_t, second_t = ordered[0], ordered[1]
+    second_v = v1 if second_t.pk == t1.pk else v2
+
+    real_save = EvalTemplateVersion.save
+
+    def _interrupt_on_second(self, *args, **kwargs):
+        if self.pk == second_v.pk and kwargs.get("update_fields"):
+            raise RuntimeError("simulated interruption on second template")
+        return real_save(self, *args, **kwargs)
+
+    # Run 1: first_t completes; second_t fails mid-template and rolls back.
+    with mock.patch.object(
+        EvalTemplateVersion, "save", autospec=True, side_effect=_interrupt_on_second
+    ):
+        run1 = run_alignment_pass(write=True)
+    assert run1["templates_aligned"]["count"] == 1
+    assert run1["errors"] == {"count": 1, "count_per_type": {"RuntimeError": 1}}
+    assert EvalTemplateVersion.objects.filter(eval_template=first_t).count() == 2
+    assert EvalTemplateVersion.objects.filter(eval_template=second_t).count() == 1
+
+    # Run 2: completes second_t cleanly without creating another version for first_t.
+    run2 = run_alignment_pass(write=True)
+    assert run2["templates_aligned"]["count"] == 1
+    assert run2["errors"] == {"count": 0, "count_per_type": {}}
+    assert run2["holes_after"]["row_has_value"]["total"] == 0
+    assert EvalTemplateVersion.objects.filter(eval_template=first_t).count() == 2
+    assert EvalTemplateVersion.objects.filter(eval_template=second_t).count() == 2
+
+    # Run 3: complete no-op.
+    state_after_run2 = _snapshot_table_state()
+    run3 = run_alignment_pass(write=True)
+    assert run3["templates_aligned"]["count"] == 0
+    assert run3["versions_filled"]["count"] == 0
+    assert run3["errors"] == {"count": 0, "count_per_type": {}}
+    assert _snapshot_table_state() == state_after_run2
+
+
+def test_alignment_pass_delegates_kept_from_row_holes_to_shared_classifier(
+    organization, workspace, user
+):
+    from model_hub.services import eval_version_alignment_pass as pass_mod
+
+    t = _make_template(organization, workspace, name="align-shared-classifier")
+    v = _create_version(t, user, organization, workspace, choices=None, model="")
+
+    with mock.patch.object(
+        pass_mod,
+        "classify_kept_from_row_holes",
+        wraps=pass_mod.classify_kept_from_row_holes,
+    ) as spy:
+        updates = pass_mod._plan_version_fills(t, v, is_pinned=False)
+
+    spy.assert_called_once_with(t, v)
+    assert set(updates.keys()) == {"choices", "model"}
 
 
 def test_write_locks_template_row_before_reading_versions(
@@ -1056,7 +1226,7 @@ def test_empty_on_row_and_version_all_six_fields_stays_empty_no_new_version_idem
     # No new version, no field written, row and versions unchanged.
     assert first["templates_aligned"]["count"] == 0
     assert first["versions_filled"]["count"] == 0
-    assert first["errors"] == []
+    assert first["errors"] == {"count": 0, "count_per_type": {}}
     assert _snapshot_table_state() == state_before
     assert (
         EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 3
@@ -1124,7 +1294,7 @@ def test_differing_template_with_empty_field_creates_one_version_preserving_empt
 
     first = run_alignment_pass(write=True, template_id=str(t.id))
     assert first["templates_aligned"]["count"] == 1
-    assert first["errors"] == []
+    assert first["errors"] == {"count": 0, "count_per_type": {}}
 
     # One new default version: keeps the three empty fields empty AND captures row's model.
     assert (

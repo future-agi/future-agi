@@ -585,6 +585,7 @@ class EvalTemplateVersionManager(models.Manager):
         eval_tags=_UNSET,
         choices=_UNSET,
         multi_choice=_UNSET,
+        created_source=None,
     ):
         """
         Create a new version for an eval template.
@@ -662,6 +663,7 @@ class EvalTemplateVersionManager(models.Manager):
                 eval_tags=eval_tags,
                 choices=choices,
                 multi_choice=multi_choice,
+                created_source=created_source,
             )
 
             return version
@@ -820,6 +822,16 @@ class EvalTemplateVersion(ModelBaseModel):
         null=True,
         blank=True,
         help_text="Whether several choices may be picked at this version. NULL on pre-snapshot versions.",
+    )
+    created_source = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Origin marker for automated passes (such as 'alignment_pass'); "
+            "NULL for normal user-created versions."
+        ),
     )
 
     objects = EvalTemplateVersionManager()

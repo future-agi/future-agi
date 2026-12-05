@@ -144,6 +144,39 @@ def _finalize_hole_bucket(bucket: dict) -> dict:
     }
 
 
+def get_pinned_version_ids(*, template_id: uuid.UUID | None = None) -> set[uuid.UUID]:
+    """Return live pinned version IDs on single user templates (bindings and composite children)."""
+    pinned_version_ids: set[uuid.UUID] = set()
+    bindings_qs = UserEvalMetric.no_workspace_objects.filter(
+        deleted=False,
+        column_deleted=False,
+        dataset__deleted=False,
+        pinned_version__isnull=False,
+        pinned_version__deleted=False,
+        template__deleted=False,
+        template__owner=OwnerChoices.USER.value,
+    ).exclude(template__template_type=COMPOSITE)
+    if template_id is not None:
+        bindings_qs = bindings_qs.filter(template_id=template_id)
+    for row in _iter_chunks(bindings_qs.values("id", "pinned_version_id")):
+        pinned_version_ids.add(row["pinned_version_id"])
+
+    children_qs = CompositeEvalChild.no_workspace_objects.filter(
+        deleted=False,
+        parent__deleted=False,
+        pinned_version__isnull=False,
+        pinned_version__deleted=False,
+        child__deleted=False,
+        child__owner=OwnerChoices.USER.value,
+    ).exclude(child__template_type=COMPOSITE)
+    if template_id is not None:
+        children_qs = children_qs.filter(child_id=template_id)
+    for row in _iter_chunks(children_qs.values("id", "pinned_version_id")):
+        pinned_version_ids.add(row["pinned_version_id"])
+
+    return pinned_version_ids
+
+
 def count_kept_from_row_holes(
     *,
     default_version_ids: set | None = None,
@@ -181,33 +214,7 @@ def count_kept_from_row_holes(
         default_version_ids = {entry[2] for entry in best_by_template.values()}
 
     if pinned_version_ids is None:
-        pinned_version_ids = set()
-        bindings_qs = UserEvalMetric.no_workspace_objects.filter(
-            deleted=False,
-            column_deleted=False,
-            dataset__deleted=False,
-            pinned_version__isnull=False,
-            pinned_version__deleted=False,
-            template__deleted=False,
-            template__owner=OwnerChoices.USER.value,
-        ).exclude(template__template_type=COMPOSITE)
-        if template_id is not None:
-            bindings_qs = bindings_qs.filter(template_id=template_id)
-        for row in _iter_chunks(bindings_qs.values("id", "pinned_version_id")):
-            pinned_version_ids.add(row["pinned_version_id"])
-
-        children_qs = CompositeEvalChild.no_workspace_objects.filter(
-            deleted=False,
-            parent__deleted=False,
-            pinned_version__isnull=False,
-            pinned_version__deleted=False,
-            child__deleted=False,
-            child__owner=OwnerChoices.USER.value,
-        ).exclude(child__template_type=COMPOSITE)
-        if template_id is not None:
-            children_qs = children_qs.filter(child_id=template_id)
-        for row in _iter_chunks(children_qs.values("id", "pinned_version_id")):
-            pinned_version_ids.add(row["pinned_version_id"])
+        pinned_version_ids = get_pinned_version_ids(template_id=template_id)
 
     overall = _empty_hole_bucket()
     row_has_value = _empty_hole_bucket()
