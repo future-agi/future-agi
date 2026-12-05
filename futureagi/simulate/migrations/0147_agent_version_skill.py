@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("model_hub", "0123_skills_hub"),
-        ("simulate", "0144_hosted_harness_scenario_batch_index"),
+        ("simulate", "0146_harness_benchmark_import_e2b_jobs"),
     ]
 
     operations = [

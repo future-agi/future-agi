@@ -22,6 +22,13 @@ from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
 from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .harness_benchmark import (
+    BenchmarkAccessStatus,
+    BenchmarkImportStatus,
+    BenchmarkTaskSelectionMode,
+    HarnessBenchmarkImport,
+    HarnessPrivateBenchmarkListing,
+)
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -111,7 +118,12 @@ __all__ = [
     "AgentBehaviourUnit",
     "AgentTool",
     "AgentTelephony",
+    "BenchmarkAccessStatus",
+    "BenchmarkImportStatus",
+    "BenchmarkTaskSelectionMode",
     "ComponentEvaluation",
+    "HarnessBenchmarkImport",
+    "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
     "HarnessAgentBinding",
