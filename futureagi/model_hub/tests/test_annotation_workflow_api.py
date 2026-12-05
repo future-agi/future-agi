@@ -49,6 +49,10 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.models.score import Score
+from model_hub.tests.annotation_queue_auth import (
+    create_workspace_viewer,
+    jwt_workspace_client,
+)
 from model_hub.utils.annotation_queue_helpers import calculate_agreement
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -174,43 +178,6 @@ def _create_score_for_item(item, label, annotator, organization, value="positive
     )
 
 
-def _create_workspace_viewer_user(organization, workspace, *, email_prefix):
-    """Create a read-only workspace user with real org/workspace memberships."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.user import User
-    from accounts.models.workspace import WorkspaceMembership
-    from tfc.constants.levels import Level
-    from tfc.constants.roles import OrganizationRoles
-
-    viewer = User.objects.create_user(
-        email=f"{email_prefix}-{uuid.uuid4().hex[:8]}@futureagi.com",
-        password="testpassword123",
-        name="Workspace Viewer",
-        organization=organization,
-        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
-    )
-    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
-        user=viewer,
-        organization=organization,
-        defaults={
-            "role": OrganizationRoles.MEMBER_VIEW_ONLY,
-            "level": Level.VIEWER,
-            "is_active": True,
-        },
-    )
-    WorkspaceMembership.no_workspace_objects.update_or_create(
-        user=viewer,
-        workspace=workspace,
-        defaults={
-            "role": OrganizationRoles.WORKSPACE_VIEWER,
-            "level": Level.WORKSPACE_VIEWER,
-            "organization_membership": org_membership,
-            "is_active": True,
-        },
-    )
-    return viewer
-
-
 def _create_workspace_admin_user(organization, workspace, *, email_prefix):
     """Create a workspace admin who is NOT an org admin (org role = Member).
 
@@ -250,25 +217,6 @@ def _create_workspace_admin_user(organization, workspace, *, email_prefix):
         },
     )
     return admin
-
-
-def _jwt_workspace_client(user, organization, workspace):
-    """Authenticate through the real auth class so workspace write checks run."""
-    from rest_framework.test import APIClient
-
-    client = APIClient()
-    login_resp = client.post(
-        "/accounts/token/",
-        {"email": user.email, "password": "testpassword123"},
-        format="json",
-    )
-    assert login_resp.status_code == status.HTTP_200_OK, login_resp.data
-    client.credentials(
-        HTTP_AUTHORIZATION=f"Bearer {login_resp.data['access']}",
-        HTTP_X_ORGANIZATION_ID=str(organization.id),
-        HTTP_X_WORKSPACE_ID=str(workspace.id),
-    )
-    return client
 
 
 # ---------------------------------------------------------------------------
@@ -560,7 +508,7 @@ class TestSubmitAnnotations:
     ):
         """Queue role permissions own annotation writes for workspace viewers."""
         queue_id, item_ids, label = queue_with_items
-        viewer = _create_workspace_viewer_user(
+        viewer = create_workspace_viewer(
             organization,
             workspace,
             email_prefix="viewer-queue-annotator",
@@ -575,7 +523,7 @@ class TestSubmitAnnotations:
             queue_item_id=item_ids[0],
             user=viewer,
         )
-        viewer_client = _jwt_workspace_client(viewer, organization, workspace)
+        viewer_client = jwt_workspace_client(viewer, organization, workspace)
 
         submit_resp = viewer_client.post(
             submit_annotations_url(queue_id, item_ids[0]),
@@ -601,7 +549,7 @@ class TestSubmitAnnotations:
     ):
         """Queue-manager writes reach the view; broad workspace writes still fail."""
         queue_id, item_ids, _ = queue_with_items
-        viewer = _create_workspace_viewer_user(
+        viewer = create_workspace_viewer(
             organization,
             workspace,
             email_prefix="viewer-queue-manager",
@@ -612,7 +560,7 @@ class TestSubmitAnnotations:
             role=AnnotatorRole.MANAGER.value,
             roles=[AnnotatorRole.MANAGER.value],
         )
-        viewer_client = _jwt_workspace_client(viewer, organization, workspace)
+        viewer_client = jwt_workspace_client(viewer, organization, workspace)
 
         assign_resp = viewer_client.post(
             assign_url(queue_id),
@@ -3487,10 +3435,32 @@ class TestQueueItemDiscussion:
                 format="json",
             )
 
-        assert reply_resp.status_code == status.HTTP_200_OK
-        email_helper.assert_called_once()
-        *_, recipients = email_helper.call_args.args
-        assert recipients == [second_user.email]
+            assert reply_resp.status_code == status.HTTP_200_OK
+            email_helper.assert_called_once()
+            *_, recipients = email_helper.call_args.args
+            assert recipients == [second_user.email]
+            email_helper.reset_mock()
+
+            membership = AnnotationQueueAnnotator.objects.get(
+                queue_id=queue_id, user=second_user
+            )
+            removed = auth_client.post(
+                f"{QUEUE_URL}{queue_id}/remove-member/",
+                {"member_id": str(membership.pk)},
+                format="json",
+            )
+            assert removed.status_code == status.HTTP_200_OK, removed.data
+            later_reply = auth_client.post(
+                discussion_url(queue_id, item_ids[0]),
+                {"thread_id": thread_id, "comment": "One more update."},
+                format="json",
+            )
+
+        assert later_reply.status_code == status.HTTP_200_OK, later_reply.data
+        assert QueueItemReviewComment.objects.filter(
+            thread_id=thread_id, reviewer=second_user
+        ).exists()
+        email_helper.assert_not_called()
         annotator_client.stop_workspace_injection()
 
     def test_review_label_feedback_emails_target_annotator_only(

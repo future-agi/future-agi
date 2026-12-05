@@ -840,6 +840,12 @@ class QueueLabelRequestSerializer(StrictInputSerializer):
     required = serializers.BooleanField(required=False, default=False)
 
 
+class QueueRemoveMemberRequestSerializer(StrictInputSerializer):
+    # The membership row id (``annotators[].id`` on the queue payload), not
+    # the user id.
+    member_id = serializers.UUIDField()
+
+
 class QueueExportColumnMappingSerializer(StrictInputSerializer):
     field = serializers.CharField(required=False, allow_blank=True)
     id = serializers.CharField(required=False, allow_blank=True)
@@ -1284,6 +1290,16 @@ class QueueRemoveLabelResultSerializer(serializers.Serializer):
 class QueueRemoveLabelResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = QueueRemoveLabelResultSerializer()
+
+
+class QueueRemoveMemberResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+    member_id = serializers.UUIDField()
+
+
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
 
 
 class QueueAddItemsResultSerializer(serializers.Serializer):

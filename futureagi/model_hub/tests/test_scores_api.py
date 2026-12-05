@@ -18,6 +18,7 @@ from rest_framework import status
 
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
+    AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     ItemAnnotation,
     QueueItem,
@@ -382,6 +383,54 @@ class TestCreateScore:
             project=hidden_project,
             is_default=True,
             deleted=False,
+        ).exists()
+
+
+@pytest.mark.django_db
+class TestScoreWriteDefaultQueueMembership:
+    def test_score_write_then_archive_then_remove_member_leaves_no_active_membership(
+        self, auth_client, user, observation_span, star_label
+    ):
+        queues_url = "/model-hub/annotation-queues/"
+        payload = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "label_id": str(star_label.id),
+            "value": {"rating": 4},
+        }
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        # The score write auto-creates the default queue and adds the writer.
+        queue = AnnotationQueue.objects.get(
+            project=observation_span.project, is_default=True, deleted=False
+        )
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=user, deleted=False
+        )
+
+        resp = auth_client.delete(f"{queues_url}{queue.pk}/")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        resp = auth_client.post(
+            f"{queues_url}{queue.pk}/remove-member/",
+            {"member_id": str(membership.pk)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue=queue, deleted=False
+        ).exists()
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
+
+        # Existing behaviour: a later score write on the same scope restores
+        # the archived default queue and adds the writer back as manager.
+        payload["value"] = {"rating": 5}
+        resp = auth_client.post(SCORE_URL, payload, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        assert AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user=user, deleted=False
         ).exists()
 
 

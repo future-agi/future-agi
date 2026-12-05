@@ -518,6 +518,12 @@ class APIKeyAuthentication(BaseAuthentication):
         if _is_workspace_write(request):
             if workspace is None:
                 can_write = org_level >= Level.ADMIN
+            elif request.method == "POST" and re.fullmatch(
+                r"/model-hub/annotation-queues/[^/]+/remove-member/?", request.path
+            ):
+                # Workspace access was verified above. The action enforces
+                # manager-or-self; a queue membership alone cannot get here.
+                can_write = True
             else:
                 can_write = self._can_write_to_workspace(user, workspace)
             if not can_write:
