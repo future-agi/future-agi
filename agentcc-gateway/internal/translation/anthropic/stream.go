@@ -35,6 +35,10 @@ type streamState struct {
 	currentToolCallID string
 	pendingStopReason string
 	pendingUsage      *models.Usage
+	// startStatedCache is set when message_start stated a cached count, so
+	// message_delta states one too and a client that overwrites the start's
+	// usage with the delta's cannot keep a stale cached count.
+	startStatedCache bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -143,6 +147,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		}
 
 		startUsage := responseUsage(chunk.Usage)
+		state.startStatedCache = startUsage.CacheReadInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -300,6 +305,9 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	// message_start has gone out with zero usage, so this is the only event
 	// that can tell the client what the input cost.
 	usage := responseUsage(state.pendingUsage)
+	if state.startStatedCache && usage.CacheReadInputTokens == nil {
+		usage.CacheReadInputTokens = new(int)
+	}
 
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
 		Type: "message_delta",
@@ -314,6 +322,7 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	state.pendingStopReason = ""
 	state.pendingUsage = nil
 	state.messageStarted = false // so we don't double-emit on stream close
+	state.startStatedCache = false
 }
 
 // emitStreamError sends a format-native error event onto the events channel.

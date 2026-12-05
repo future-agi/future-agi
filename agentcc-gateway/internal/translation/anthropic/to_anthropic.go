@@ -395,12 +395,12 @@ func responseUsage(u *models.Usage) ResponseUsage {
 	if u == nil {
 		return ResponseUsage{}
 	}
-	cached := cachedPromptTokens(u)
-	return ResponseUsage{
-		InputTokens:          u.PromptTokens - cached,
-		OutputTokens:         u.CompletionTokens,
-		CacheReadInputTokens: cached,
+	usage := ResponseUsage{InputTokens: u.PromptTokens, OutputTokens: u.CompletionTokens}
+	if cached := cachedPromptTokens(u); cached > 0 {
+		usage.InputTokens -= cached
+		usage.CacheReadInputTokens = &cached
 	}
+	return usage
 }
 
 func cachedPromptTokens(u *models.Usage) int {
