@@ -1686,6 +1686,9 @@ MEDIA_DATA_URIS = [
     "data:audio/flac;base64," + _b64(48, b"fLaC"),
     "data:audio/x-m4a;base64," + _b64(48, b"\x00\x00\x00\x1cftypM4A "),
     "data:video/mp4;base64," + _b64(48, b"\x00\x00\x00\x18ftypmp42"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x14ftypqt  "),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08wide"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x02\x00moov"),
     "data:video/webm;base64," + _b64(48, b"\x1a\x45\xdf\xa3"),
     "data:video/x-msvideo;base64," + _b64(48, b"RIFF\x28\x00\x00\x00AVI "),
     "data:application/octet-stream;base64," + _b64(192),
@@ -1833,6 +1836,7 @@ class TestMediaDataUris:
             "data:audio/mpeg;base64," + _b64(48, b"\xff\x1f"),
             "data:video/mp4;base64," + _b64(48, b"ftyp"),
             "data:video/webm;base64," + _b64(48, b"OggS"),
+            "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08zzzz"),
         ],
         ids=[
             "gif-declared-png",
@@ -1843,6 +1847,7 @@ class TestMediaDataUris:
             "mpeg-without-frame-sync",
             "ftyp-at-the-start",
             "ogg-declared-webm",
+            "unknown-first-atom-declared-quicktime",
         ],
     )
     def test_a_payload_that_is_not_its_declared_type_is_scanned(self, value):

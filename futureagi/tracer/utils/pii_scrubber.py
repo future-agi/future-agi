@@ -490,8 +490,16 @@ _MEDIA_SIGNATURES: dict[str, Callable[[bytes], bool]] = {
         (("audio/ogg", "video/ogg"), _starts_with(b"OggS")),
         (("audio/flac", "audio/x-flac"), _starts_with(b"fLaC")),
         (
-            ("audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4", "video/quicktime"),
+            ("audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4"),
             _starts_with(b"ftyp", offset=4),
+        ),
+        # A QuickTime movie need not start with ftyp: older files open with
+        # one of these atoms instead.
+        (
+            ("video/quicktime",),
+            _starts_with(
+                b"ftyp", b"wide", b"mdat", b"moov", b"free", b"skip", b"pnot", offset=4
+            ),
         ),
         (
             ("audio/webm", "video/webm", "video/x-matroska"),
