@@ -969,18 +969,7 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
-	}
+	result.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return result
 }
@@ -1245,4 +1234,25 @@ func audioMimeToFormat(mimeType string) string {
 	default:
 		return "pcm16" // Gemini default
 	}
+}
+
+// usageFromMetadata builds the gateway's usage from Gemini's usage metadata,
+// for the streamed and the non-streamed reply alike. The prompt count stays
+// whole; a cached count Gemini sent, zero included, is kept as
+// prompt_tokens_details.cached_tokens.
+func usageFromMetadata(m *geminiUsageMetadata) *models.Usage {
+	if m == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     m.PromptTokenCount,
+		CompletionTokens: m.CandidatesTokenCount + m.ThoughtsTokenCount,
+		TotalTokens:      m.TotalTokenCount,
+	}
+	if cached := m.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }
