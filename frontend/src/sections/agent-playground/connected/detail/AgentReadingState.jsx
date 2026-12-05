@@ -19,6 +19,11 @@ import {
   useRetryVersion,
 } from "src/api/agents/agentDetail";
 import { useFoundCheck } from "src/api/agents/agentConnect";
+import { useAgentVersionPreflightLogs } from "src/api/simulate-environments/sandboxLogs";
+import {
+  LogsDrawer,
+  firstErrorOf,
+} from "src/sections/simulate/components/logs";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -129,9 +134,17 @@ export default function AgentReadingState({ agent }) {
     const first = (list.data?.pages?.[0]?.results ?? []).map(toVersion);
     return first.find((v) => v.check !== "discarded") ?? null;
   }, [list.data]);
+  const [logsOpen, setLogsOpen] = useState(false);
   const queryClient = useQueryClient();
   const wasPending = useRef(false);
   const check = newest?.check ?? null;
+  const versionId = newest?.id ?? null;
+  const isReading = check === "pending";
+  const logsQuery = useAgentVersionPreflightLogs(agent?.id, versionId, {
+    enabled: Boolean(logsOpen && agent?.id && versionId),
+    live: Boolean(isReading && logsOpen),
+  });
+  const readingLog = logsQuery.data ?? null;
   useEffect(() => {
     if (wasPending.current && check && check !== "pending") {
       queryClient.invalidateQueries({
@@ -148,6 +161,40 @@ export default function AgentReadingState({ agent }) {
   }, [check, agent.id, queryClient]);
 
   if (!newest) return null;
+
+  const logsButton = versionId ? (
+    <Button
+      size="small"
+      color="inherit"
+      onClick={() => setLogsOpen(true)}
+      sx={{ flexShrink: 0 }}
+    >
+      Logs
+    </Button>
+  ) : null;
+
+  const logsDrawer = versionId ? (
+    <LogsDrawer
+      open={logsOpen}
+      onClose={() => setLogsOpen(false)}
+      log={readingLog}
+      loading={logsQuery.isLoading}
+      error={logsQuery.error}
+      title={readingLog?.title || `Reading ${newest.label}`}
+      subtitle={
+        isReading ? "Live while reading the agent" : `Version ${newest.label}`
+      }
+      focusLineId={
+        newest.check === "failed"
+          ? firstErrorOf(readingLog)?.line?.id
+          : undefined
+      }
+      emptyText="No sandbox log recorded for this check yet."
+      onDownload={readingLog ? logsQuery.download : undefined}
+      onLoadMore={logsQuery.hasMore ? logsQuery.loadMore : undefined}
+      loadingMore={Boolean(logsQuery.loadingMore)}
+    />
+  ) : null;
 
   const retryButton = (
     <Button
@@ -174,30 +221,42 @@ export default function AgentReadingState({ agent }) {
 
   if (newest.check === "pending" && isStalled(newest)) {
     return (
-      <Alert
-        severity="warning"
-        data-testid="agent-reading-state"
-        sx={{ mb: 1.5 }}
-        action={canEdit ? retryButton : null}
-      >
-        {`Checking ${newest.label} is taking longer than it should and may have stopped.`}
-      </Alert>
+      <>
+        <Alert
+          severity="warning"
+          data-testid="agent-reading-state"
+          sx={{ mb: 1.5 }}
+          action={
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              {logsButton}
+              {canEdit ? retryButton : null}
+            </Stack>
+          }
+        >
+          {`Checking ${newest.label} is taking longer than it should and may have stopped.`}
+        </Alert>
+        {logsDrawer}
+      </>
     );
   }
 
   if (newest.check === "pending") {
     return (
-      <Alert
-        severity="info"
-        icon={<CircularProgress size={14} />}
-        data-testid="agent-reading-state"
-        sx={{ mb: 1.5 }}
-      >
-        {`${STEP_LABEL[newest.checkStep] || "Checking"} ${newest.label}`}
-        {newest.checkStep === "reading"
-          ? ": its tools, prompt and model are read from the code."
-          : "."}
-      </Alert>
+      <>
+        <Alert
+          severity="info"
+          icon={<CircularProgress size={14} />}
+          data-testid="agent-reading-state"
+          sx={{ mb: 1.5 }}
+          action={logsButton}
+        >
+          {`${STEP_LABEL[newest.checkStep] || "Checking"} ${newest.label}`}
+          {newest.checkStep === "reading"
+            ? ": its tools, prompt and model are read from the code."
+            : "."}
+        </Alert>
+        {logsDrawer}
+      </>
     );
   }
 
@@ -205,55 +264,72 @@ export default function AgentReadingState({ agent }) {
     const canRetry = canEdit && newest.checkFailure.retryable;
     const missing = canEdit ? missingCredentials(newest.checkFailure) : [];
     return (
-      <Alert
-        severity="warning"
-        data-testid="agent-reading-state"
-        sx={{ mb: 1.5, "& .MuiAlert-message": { flexGrow: 1 } }}
-        action={canRetry ? retryButton : null}
-      >
-        {`${
-          isReadingFailure(newest.checkFailure)
-            ? `Couldn't read ${newest.label}`
-            : `Check failed for ${newest.label}`
-        }: ${failureText(newest.checkFailure)}`}
-        {missing.length > 0 && (
-          <CredentialsForm agentId={agent.id} names={missing} />
-        )}
-      </Alert>
+      <>
+        <Alert
+          severity="warning"
+          data-testid="agent-reading-state"
+          sx={{ mb: 1.5, "& .MuiAlert-message": { flexGrow: 1 } }}
+          action={
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              {logsButton}
+              {canRetry ? retryButton : null}
+            </Stack>
+          }
+        >
+          {`${
+            isReadingFailure(newest.checkFailure)
+              ? `Couldn't read ${newest.label}`
+              : `Check failed for ${newest.label}`
+          }: ${failureText(newest.checkFailure)}`}
+          {missing.length > 0 && (
+            <CredentialsForm agentId={agent.id} names={missing} />
+          )}
+        </Alert>
+        {logsDrawer}
+      </>
     );
   }
 
   if (agent.foundCheck?.required && newest.check !== "failed") {
     return (
-      <Alert
-        severity="info"
-        icon={false}
-        data-testid="agent-found-check"
-        sx={{ mb: 1.5 }}
-        action={
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!canEdit || foundCheck.isPending}
-            onClick={() =>
-              foundCheck.mutate(undefined, {
-                onSuccess: () =>
-                  enqueueSnackbar("Thanks, the agent can be built from now", {
-                    variant: "success",
-                  }),
-                onError: (e) =>
-                  enqueueSnackbar(errorMessage(e), { variant: "error" }),
-              })
-            }
-          >
-            Looks right
-          </Button>
-        }
-      >
-        Check the entry, prompt, tools and model on the Definition tab, then
-        confirm them to build an environment from this agent.
-      </Alert>
+      <>
+        <Alert
+          severity="info"
+          icon={false}
+          data-testid="agent-found-check"
+          sx={{ mb: 1.5 }}
+          action={
+            <Stack direction="row" spacing={0.5} alignItems="center">
+              {logsButton}
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                disabled={!canEdit || foundCheck.isPending}
+                onClick={() =>
+                  foundCheck.mutate(undefined, {
+                    onSuccess: () =>
+                      enqueueSnackbar(
+                        "Thanks, the agent can be built from now",
+                        {
+                          variant: "success",
+                        },
+                      ),
+                    onError: (e) =>
+                      enqueueSnackbar(errorMessage(e), { variant: "error" }),
+                  })
+                }
+              >
+                Looks right
+              </Button>
+            </Stack>
+          }
+        >
+          Check the entry, prompt, tools and model on the Definition tab, then
+          confirm them to build an environment from this agent.
+        </Alert>
+        {logsDrawer}
+      </>
     );
   }
   return null;

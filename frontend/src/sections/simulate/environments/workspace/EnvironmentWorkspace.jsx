@@ -15,6 +15,11 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEnvironmentBuildLogs } from "src/api/simulate-environments/sandboxLogs";
+import {
+  LogsDrawer,
+  firstErrorOf,
+} from "src/sections/simulate/components/logs";
 import {
   useEnvironment,
   canRunHeader,
@@ -186,6 +191,17 @@ export default function EnvironmentWorkspace() {
   // once the env is ready; the build view below never reads envState.
   const building = !!env && env.buildStatus === BUILD_STATUS.BUILDING;
   const buildFailed = !!env && env.buildStatus === BUILD_STATUS.FAILED;
+  const [buildLogsOpen, setBuildLogsOpen] = useState(false);
+  const [buildLogsFocusLineId, setBuildLogsFocusLineId] = useState(null);
+  const buildLogsQuery = useEnvironmentBuildLogs(envId, {
+    enabled: Boolean(backed && envId && (buildLogsOpen || buildFailed)),
+    live: Boolean(building && buildLogsOpen),
+  });
+  const buildLog = buildLogsQuery.data ?? null;
+  const openBuildLogs = (focusLineId = null) => {
+    setBuildLogsFocusLineId(focusLineId || null);
+    setBuildLogsOpen(true);
+  };
   const { envState, patch, canRun } = useEnvState(
     envId,
     building || buildFailed ? undefined : bootstrapState,
@@ -1065,6 +1081,12 @@ export default function EnvironmentWorkspace() {
         backed={source === "harness"}
         onFork={onFork}
         onStartRun={startRun}
+        onOpenBuildLog={backed ? () => openBuildLogs(null) : undefined}
+        buildLogMeta={
+          displayEnv?.defaultVersion?.label ||
+          backedDetail?.default_version?.label ||
+          undefined
+        }
         selectionActive={selectionActive}
         scenarioCount={
           backedScenarioCount != null
@@ -1081,6 +1103,7 @@ export default function EnvironmentWorkspace() {
           stopping={stopping}
           startedAt={buildStartedAt}
           readsAgent={readsAgent}
+          onOpenLogs={backed ? () => openBuildLogs(null) : undefined}
         />
       )}
       {building && sourcedReview && (
@@ -1109,6 +1132,12 @@ export default function EnvironmentWorkspace() {
           readsAgent={readsAgent}
           designApproved={Boolean(env.designApproved)}
           agentId={displayEnv.testSubject?.id}
+          buildLog={buildLog}
+          onOpenLogs={
+            backed
+              ? () => openBuildLogs(firstErrorOf(buildLog)?.line?.id || null)
+              : undefined
+          }
         />
       )}
       {designPanel}
@@ -1226,6 +1255,28 @@ export default function EnvironmentWorkspace() {
         </ChatSplitPane>
       </Box>
       {runDialogEl}
+      {backed && (
+        <LogsDrawer
+          open={buildLogsOpen}
+          onClose={() => setBuildLogsOpen(false)}
+          log={buildLog}
+          loading={buildLogsQuery.isLoading}
+          error={buildLogsQuery.error}
+          title={buildLog?.title || "Build log"}
+          subtitle={
+            buildLog?.live || building
+              ? "Live while it builds"
+              : "The last build of this environment"
+          }
+          focusLineId={buildLogsFocusLineId}
+          emptyText="No build log recorded for this environment yet."
+          onDownload={buildLog ? buildLogsQuery.download : undefined}
+          onLoadMore={
+            buildLogsQuery.hasMore ? buildLogsQuery.loadMore : undefined
+          }
+          loadingMore={Boolean(buildLogsQuery.loadingMore)}
+        />
+      )}
     </Box>
   );
 }
