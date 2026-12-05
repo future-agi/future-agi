@@ -1,4 +1,8 @@
 import React, { useCallback, useEffect } from "react";
+import {
+  passkeyCredentialBody,
+  passkeyOptionsBody,
+} from "src/auth/passkey-requests";
 import * as Yup from "yup";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -401,6 +405,7 @@ export default function JwtLoginView() {
       // Get authentication options from server
       const optionsRes = await axiosInstance.post(
         endpoints.passkey.authenticateOptions,
+        passkeyOptionsBody(),
       );
       const options = optionsRes.data;
       // A newer attempt started while the options were loading.
@@ -417,10 +422,9 @@ export default function JwtLoginView() {
       // Verify with server
       const verifyRes = await axiosInstance.post(
         endpoints.passkey.authenticateVerify,
-        {
-          credential: JSON.stringify(assertionResponse),
+        passkeyCredentialBody(assertionResponse, {
           session_id: options.session_id,
-        },
+        }),
       );
 
       if (verifyRes.status === 200) {

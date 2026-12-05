@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { passkeyCredentialBody } from "src/auth/passkey-requests";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
@@ -217,11 +218,10 @@ export default function TwoFactorVerifyView() {
       // Step 3: Send the credential back for verification
       const verifyResponse = await axiosInstance.post(
         endpoints.twoFactor.verify.passkey,
-        {
+        passkeyCredentialBody(assertionResponse, {
           challenge_token: challengeToken,
-          credential: JSON.stringify(assertionResponse),
           session_id: options.session_id,
-        },
+        }),
       );
 
       await handleLoginSuccess(verifyResponse.data);
