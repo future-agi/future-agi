@@ -497,7 +497,8 @@ class TestPureHelpers:
             == "futureagi/enable-tracing-project-abcdef12"
         )
 
-    def test_dotenv_formatting_escapes_special_characters_and_newlines(self):
+    def test_dotenv_formatting_escapes_special_characters_and_newlines(self, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
         assert _format_dotenv_value("invoice-copies") == "invoice-copies"
         assert _format_dotenv_value("Customer Support #1") == '"Customer Support #1"'
         formatted = _format_dotenv_value('bot\nEVIL="1"$HOME`id`')
@@ -515,10 +516,30 @@ class TestPureHelpers:
             'FI_PROJECT_NAME="bot EVIL=1"',
         ]
 
+    def test_self_hosted_env_example_points_traceai_at_the_install(self, settings):
+        """traceAI defaults to Future AGI Cloud: off it, the env file names this
+        install's API and collector instead of a commented cloud default."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "http://localhost:8001/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4319"
+
+        env_file = _env_example_content("bot")
+
+        assignments = [
+            line
+            for line in env_file.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        assert assignments[-2:] == [
+            "FI_BASE_URL=http://localhost:8001",
+            "FI_TRACES_URL=http://localhost:4319",
+        ]
+        assert "api.futureagi.com" not in env_file
+
     def test_add_python_requirement_skips_hashed_continuation_or_duplicate_files(self):
         assert (
             _add_python_requirement("openai==1.50.0\n")
-            == "openai==1.50.0\nfi-instrumentation-otel\n"
+            == "openai==1.50.0\nfi-instrumentation-otel>=1.5.0\n"
         )
         assert _add_python_requirement("fi-instrumentation-otel>=1.5\n") is None
         assert _add_python_requirement("fi_instrumentation_otel\n") is None
@@ -594,7 +615,9 @@ class TestAgentTracingPullRequestHappyPaths:
         assert "ghs_test_secret_token_do_not_leak" not in pr["body"]
 
         req_text = committed["requirements.txt"].decode("utf-8")
-        assert req_text == "openai==1.50.0\nfastapi==0.115.0\nfi-instrumentation-otel\n"
+        assert req_text == (
+            "openai==1.50.0\nfastapi==0.115.0\nfi-instrumentation-otel>=1.5.0\n"
+        )
 
     def test_python_pyproject_only_repo_never_mutates_toml_and_adds_setup_guide(
         self, auth_client, organization, workspace, user
@@ -618,8 +641,39 @@ class TestAgentTracingPullRequestHappyPaths:
         committed = repo.committed_files_for_branch(data["branch"])
         assert "pyproject.toml" not in committed
         guide = committed["TRACING_SETUP.md"].decode("utf-8")
-        assert "uv add fi-instrumentation-otel" in guide
+        assert 'uv add "fi-instrumentation-otel>=1.5.0"' in guide
         assert "fi-instrument python app.py" in guide
+
+    def test_python_pyproject_listing_an_old_sdk_gets_the_minimum_version(
+        self, auth_client, organization, workspace, user
+    ):
+        """An SDK older than 1.5.0 ignores FI_TRACES_URL and sends spans to the
+        API, where they are dropped: the pull request names the minimum and its
+        install command raises an existing pin to it."""
+        project = _create_project(organization, workspace, user, name="ledger-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={
+                "pyproject.toml": (
+                    b'[project]\nname = "ledger"\n'
+                    b'dependencies = ["openai", "fi-instrumentation-otel==1.2.0"]\n'
+                ),
+                "uv.lock": b"version = 1\n",
+            }
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        assert "pyproject.toml" not in committed
+        body = repo.pulls[0]["body"]
+        assert "already listed in `pyproject.toml`" in body
+        assert "version 1.5.0 or later" in body
+        assert 'uv add "fi-instrumentation-otel>=1.5.0"' in body
 
     def test_node_package_json_without_lockfile_adds_traceai_auto_dependency(
         self, auth_client, organization, workspace, user

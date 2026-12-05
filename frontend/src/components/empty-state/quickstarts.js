@@ -2,16 +2,29 @@
   Code quickstarts for first-run screens, taken from the docs
   (docs.futureagi.com) and the product's own tracing setup — keep them in step
   with the SDK. Each is { title, snippets: [{ label, code }], waiting? }.
+
+  `sdkUrls` is useSdkUrls(): { apiUrl, tracesUrl } on a self-hosted install,
+  else null. The SDKs default to Future AGI Cloud, so off it the keys block
+  also names this install's API and, for tracing, its collector.
 */
 const KEYS = 'export FI_API_KEY="your-api-key"\nexport FI_SECRET_KEY="your-secret-key"';
 
-export const QUICKSTART_DATASET = {
+const keysFor = (sdkUrls, { traces = false } = {}) => {
+  const lines = [KEYS];
+  if (sdkUrls) {
+    lines.push(`export FI_BASE_URL="${sdkUrls.apiUrl}"`);
+    if (traces) lines.push(`export FI_TRACES_URL="${sdkUrls.tracesUrl}"`);
+  }
+  return lines.join("\n");
+};
+
+export const quickstartDataset = (sdkUrls = null) => ({
   title: "Or create it from code",
   snippets: [
     {
       label: "Python",
       code: `pip install futureagi
-${KEYS}
+${keysFor(sdkUrls)}
 
 from fi.datasets import Dataset
 from fi.datasets.types import Cell, Column, DataTypeChoices, Row, SourceChoices
@@ -25,7 +38,7 @@ dataset = dataset.add_rows(rows=[
 ])`,
     },
   ],
-};
+});
 
 export const QUICKSTART_EVAL = {
   title: "Or run one from code",
@@ -42,13 +55,13 @@ print(result.score, result.passed, result.reason)`,
   ],
 };
 
-export const QUICKSTART_PROMPT = {
+export const quickstartPrompt = (sdkUrls = null) => ({
   title: "Then use it from code",
   snippets: [
     {
       label: "Python",
       code: `pip install futureagi
-${KEYS}
+${keysFor(sdkUrls)}
 
 from fi.prompt import Prompt
 
@@ -56,15 +69,16 @@ prompt = Prompt.get_template_by_name("support-agent", label="Staging")
 messages = prompt.compile(company_name="Acme", customer_question="Where is my order?")`,
     },
   ],
-};
+});
 
-export const quickstartTracing = (project = "my-project") => ({
+// fi-instrumentation-otel 1.5.0 is the first to read FI_TRACES_URL.
+export const quickstartTracing = (project = "my-project", sdkUrls = null) => ({
   title: "Send your first trace",
   snippets: [
     {
       label: "Python",
       code: `pip install -U "fi-instrumentation-otel>=1.5.0"
-${KEYS}
+${keysFor(sdkUrls, { traces: true })}
 
 from fi_instrumentation import register
 from fi_instrumentation.fi_types import ProjectType

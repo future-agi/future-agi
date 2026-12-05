@@ -230,9 +230,19 @@ class HealthCheckResponseSerializer(serializers.Serializer):
     result = serializers.CharField()
 
 
+class SdkUrlsSerializer(serializers.Serializer):
+    """Where an SDK outside the stack sends API calls (its FI_BASE_URL) and
+    spans (its FI_TRACES_URL) on a self-hosted install."""
+
+    api_url = serializers.CharField()
+    traces_url = serializers.CharField()
+
+
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
     host_update_status = serializers.BooleanField()
+    # Null on Future AGI Cloud, where the SDK defaults are right.
+    sdk_urls = SdkUrlsSerializer(allow_null=True)
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):

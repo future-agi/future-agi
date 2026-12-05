@@ -212,6 +212,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.sdk_urls import sdk_url_lines
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -7942,12 +7943,17 @@ class GetUserCodeExampleView(APIView):
             .encode("ascii", "backslashreplace")
             .decode("ascii")
         )
-        code_example = f"""import openai
+        # Off Future AGI Cloud, point the SDK at this install's API and
+        # collector before register() runs.
+        url_lines = sdk_url_lines("Python")
+        os_import = "import os\n" if url_lines else ""
+        url_block = f"{url_lines}\n" if url_lines else ""
+        code_example = f"""{os_import}import openai
 from fi_instrumentation import FITracer, register, using_attributes
 from fi_instrumentation.fi_types import ProjectType
 from traceai_openai import OpenAIInstrumentor
 
-trace_provider = register(
+{url_block}trace_provider = register(
     project_type=ProjectType.OBSERVE,
     project_name={project_name_literal},
 )

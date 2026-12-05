@@ -5,7 +5,7 @@ pip install agent-simulate
 CHAT_SDK_CODE = """
 # export FI_API_KEY="<YOUR_FI_API_KEY>"
 # export FI_SECRET_KEY="<YOUR_FI_SECRET_KEY>"
-
+{base_url_export}
 import asyncio
 import os
 from fi.simulate import TestRunner, AgentInput

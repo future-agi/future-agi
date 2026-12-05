@@ -17,6 +17,13 @@ import SendTracesSetup from "../SendTracesSetup";
 
 const mockDraftPrAvailable = vi.hoisted(() => ({ value: false }));
 const mockDraftPrMutate = vi.fn();
+const mockSdkUrls = vi.hoisted(() => ({
+  value: null as { apiUrl: string; tracesUrl: string } | null,
+}));
+
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: () => mockSdkUrls.value,
+}));
 
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => {
   const actual = await importOriginal();
@@ -83,6 +90,7 @@ const renderSetup = (props = {}) => {
 
 beforeEach(() => {
   mockDraftPrAvailable.value = false;
+  mockSdkUrls.value = null;
   mockDraftPrMutate.mockReset();
   enqueueSnackbar.mockReset();
   axios.get.mockReset();
@@ -163,7 +171,7 @@ describe("autoTracerCatalog helpers", () => {
     );
     expect(snippets.keys).not.toContain("\ninjected");
     expect(snippets.install).toBe(
-      "pip install fi-instrumentation-otel 'pkg;evil'",
+      `pip install -U "fi-instrumentation-otel>=1.5.0" 'pkg;evil'`,
     );
     expect(snippets.start).toBe("fi-instrument python 'run$(id).py'");
 
@@ -172,6 +180,30 @@ describe("autoTracerCatalog helpers", () => {
       JSON.stringify("bot\"$(whoami)`id`;rm -rf /'xinjected"),
     );
     expect(prompt).not.toContain("\ninjected");
+  });
+
+  it("names a self-hosted install's API and collector in every language's keys and in the prompt", () => {
+    const sdkUrls = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    for (const { value } of AUTO_TRACER_LANGUAGES) {
+      const { keys } = autoTracerSnippets({ language: value, sdkUrls });
+      expect(keys).toContain("export FI_BASE_URL='https://fi.acme.test'");
+      expect(keys).toContain("export FI_TRACES_URL='https://otlp.acme.test'");
+    }
+    const snippets = autoTracerSnippets({ sdkUrls });
+    expect(codingAgentPrompt({ project: "bot", snippets, sdkUrls })).toContain(
+      'Set FI_BASE_URL to "https://fi.acme.test" and FI_TRACES_URL to "https://otlp.acme.test"',
+    );
+  });
+
+  it("leaves the URLs out on Cloud, where traceAI's default is right", () => {
+    const snippets = autoTracerSnippets({ language: "node" });
+    expect(snippets.keys).not.toMatch(/FI_BASE_URL|FI_TRACES_URL/);
+    expect(codingAgentPrompt({ project: "bot", snippets })).not.toMatch(
+      /FI_BASE_URL|FI_TRACES_URL/,
+    );
   });
 });
 
@@ -192,9 +224,12 @@ describe("SendTracesSetup", () => {
 
     const setup = screen.getByTestId("send-traces-setup");
     // Python (default)
-    expect(setup).toHaveTextContent("pip install fi-instrumentation-otel");
+    expect(setup).toHaveTextContent(
+      'pip install -U "fi-instrumentation-otel>=1.5.0"',
+    );
     expect(setup).toHaveTextContent("export FI_PROJECT_NAME='refund-bot'");
     expect(setup).toHaveTextContent("fi-instrument python app.py");
+    expect(setup).not.toHaveTextContent("FI_BASE_URL");
 
     // Node.js
     fireEvent.click(screen.getByRole("button", { name: "Node.js" }));
@@ -224,6 +259,20 @@ describe("SendTracesSetup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ruby" }));
     expect(setup).toHaveTextContent("gem 'traceai-auto'");
     expect(setup).toHaveTextContent("-rtraceai/auto");
+  });
+
+  it("shows a self-hosted install's API and collector in the keys step", () => {
+    mockSdkUrls.value = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    renderSetup();
+
+    const setup = screen.getByTestId("send-traces-setup");
+    expect(setup).toHaveTextContent("export FI_BASE_URL='https://fi.acme.test'");
+    expect(setup).toHaveTextContent(
+      "export FI_TRACES_URL='https://otlp.acme.test'",
+    );
   });
 
   it("copies a coding-agent prompt and toggles its preview", async () => {

@@ -142,7 +142,6 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
@@ -163,6 +162,7 @@ from tfc.utils.storage import (
     upload_image_to_s3,
     upload_key_prefix,
 )
+from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
 
@@ -3738,7 +3738,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             template = self.get_object()
             api_url = (
-                f"{BASE_URL}/model-hub/prompt-templates/{template.id}/run_template/"
+                f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             )
             latest_version = (
                 PromptVersion.objects.filter(
