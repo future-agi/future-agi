@@ -1,8 +1,11 @@
+from uuid import UUID
+
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.column_config import ColumnConfig
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
@@ -59,6 +62,75 @@ def workspace_filter(workspace, field_name="workspace"):
         return scope
 
     return Q(**{field_name: workspace})
+
+
+def no_workspace_filter(organization_id, field_name="workspace"):
+    """The visibility filter for a caller that names no workspace.
+
+    Such a caller sees what a default workspace of ``organization_id`` sees:
+    rows with no workspace and rows in the organization's default workspaces.
+    Never rows of a non-default workspace. Unlike ``workspace_filter(None)``,
+    this is never an empty filter.
+    """
+    unassigned = Q(**{f"{field_name}__isnull": True})
+    default = Q(
+        **{
+            f"{field_name}__is_default": True,
+            f"{field_name}__organization_id": organization_id,
+        }
+    )
+    return unassigned | default
+
+
+def knowledge_base_visible(kb_id, organization_id, workspace=None) -> bool:
+    """Whether the organization, in ``workspace``, can see knowledge base ``kb_id``.
+
+    The workspace visibility rule of the knowledge base views. With no
+    workspace, what the organization's default workspace sees: knowledge bases
+    with no workspace or in a default workspace, never those of another
+    workspace. False for an id that is not a UUID, or with no organization.
+    """
+    try:
+        kb_uuid = UUID(str(kb_id))
+    except (TypeError, ValueError):
+        return False
+    if not organization_id:
+        return False
+    scope = (
+        workspace_filter(workspace)
+        if workspace is not None
+        else no_workspace_filter(organization_id)
+    )
+    try:
+        return KnowledgeBaseFile.no_workspace_objects.filter(
+            scope,
+            id=kb_uuid,
+            organization_id=organization_id,
+        ).exists()
+    except (ValidationError, ValueError):
+        # An organization id that is not one sees no knowledge base.
+        return False
+
+
+def knowledge_base_visible_to_run(kb_id, organization_id, workspace_id=None) -> bool:
+    """``knowledge_base_visible`` for a run that names its workspace by id.
+
+    A workspace id that is not one of the organization's workspaces sees no
+    knowledge base.
+    """
+    workspace = None
+    if workspace_id:
+        from accounts.models.workspace import Workspace
+
+        try:
+            workspace = Workspace.objects.filter(
+                id=workspace_id, organization_id=organization_id
+            ).first()
+        except (ValidationError, ValueError):
+            workspace = None
+        if workspace is None:
+            return False
+    return knowledge_base_visible(kb_id, organization_id, workspace)
 
 
 def scoped_dataset_queryset(request=None):

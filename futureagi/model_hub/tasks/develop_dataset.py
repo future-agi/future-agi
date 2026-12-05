@@ -13,6 +13,7 @@ from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
 )
+from model_hub.utils.workspace_scope import knowledge_base_visible
 
 # Activity-aware stub: invocations raise a Temporal non-retryable
 # ApplicationError (these tasks run inside Temporal evaluation activities).
@@ -418,10 +419,20 @@ def create_synthetic_dataset(
             "batch_size": validated_data["num_rows"],
         }
         kb_id = validated_data.get("kb_id", None)
+        if kb_id and not knowledge_base_visible(
+            kb_id, dataset.organization_id, dataset.workspace
+        ):
+            logger.warning(
+                "synthetic_dataset_kb_skipped", reason="knowledge_base_not_visible"
+            )
+            kb_id = None
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+                validated_data["dataset"]["description"],
+                kb_id,
+                organization_id=dataset.organization_id,
+                workspace=dataset.workspace,
             )
             doc_ids = [str(u) for u in doc_ids]
             if doc_ids:

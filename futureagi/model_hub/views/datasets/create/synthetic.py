@@ -25,6 +25,7 @@ from model_hub.tasks.develop_dataset import (
     generate_new_rows,
 )
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
+from model_hub.utils.workspace_scope import knowledge_base_visible, request_workspace
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
 from rest_framework.permissions import IsAuthenticated
@@ -77,6 +78,12 @@ def _request_dataset_queryset(request):
         _request_workspace_filter(request),
         organization=_request_organization(request),
         deleted=False,
+    )
+
+
+def _request_kb_visible(request, kb_id):
+    return knowledge_base_visible(
+        kb_id, _request_organization(request).id, request_workspace(request)
     )
 
 
@@ -139,6 +146,12 @@ class CreateSyntheticDataset(APIView):
 
             if validated_data["num_rows"] < 10:
                 return self._gm.bad_request(get_error_message("10_ROWS_REQUIRED"))
+
+            kb_id = validated_data.get("kb_id")
+            if kb_id and not _request_kb_visible(request, kb_id):
+                return self._gm.bad_request(
+                    get_error_message("KNOWLEDGE_BASE_NOT_FOUND")
+                )
 
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row_entry = log_and_deduct_cost_for_resource_request(
@@ -344,6 +357,10 @@ class UpdateSyntheticDatasetConfigView(APIView):
                 return self._gm.bad_request(
                     get_error_message("NOT_A_SYNTHETIC_DATASET")
                 )
+
+            kb_id = validated_data.get("kb_id")
+            if kb_id and not _request_kb_visible(request, kb_id):
+                return self._gm.not_found(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
 
             task_manager = SyntheticTaskManager()
 

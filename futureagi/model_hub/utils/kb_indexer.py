@@ -290,16 +290,31 @@ class KBIndexer:
         # Update the chunks list with all processed chunks
         self.chunks.extend(all_chunks)
 
-    def get_subset_kb_id(self, query: str, kb_id: str) -> str:
-        """Get a new kb_id for the relevant chunks
+    def get_subset_kb_id(
+        self, query: str, kb_id: str, *, organization_id, workspace=None
+    ) -> list[str]:
+        """Get the ids of the relevant chunks
 
         Args:
             query: Query to find relevant chunks
             kb_id: Original document ID
+            organization_id: Organization that must own the knowledge base.
+                Nothing is returned when it is missing or None.
+            workspace: When known, the knowledge base must be visible to it.
 
         Returns:
-            str: New document ID for the subset of chunks
+            list[str]: Ids of the relevant chunks, empty when the knowledge
+            base is not visible to the organization
         """
+        from model_hub.utils.workspace_scope import knowledge_base_visible
+
+        if not organization_id:
+            logger.warning("kb_subset_skipped", reason="organization_missing")
+            return []
+        if not knowledge_base_visible(kb_id, organization_id, workspace):
+            logger.warning("kb_subset_skipped", reason="knowledge_base_not_visible")
+            return []
+
         # Call get_relevant_chunks, which returns only the new doc_id.
         new_kb_id = self.embedding_manager.get_relevant_chunks(
             query=query,
@@ -307,6 +322,7 @@ class KBIndexer:
             eval_id=kb_id,
             index_col_type=[KB_INDEX_COL_TYPE],
             input_cols=KB_INDEX_COL_NAME,
+            filter_by={"organization_id": str(organization_id)},
         )
 
         return new_kb_id

@@ -16,6 +16,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
 )
 from model_hub.tasks.develop_dataset import generate_new_columns, generate_new_rows
+from model_hub.utils.workspace_scope import knowledge_base_visible, request_workspace
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -77,6 +78,12 @@ class AddSyntheticData(APIView):
 
             if validated_data["num_rows"] < 10:
                 return self._gm.bad_request(get_error_message("10_ROWS_REQUIRED"))
+
+            kb_id = validated_data.get("kb_id")
+            if kb_id and not knowledge_base_visible(
+                kb_id, _request_organization(request).id, request_workspace(request)
+            ):
+                return self._gm.not_found(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
 
             columns = validated_data["columns"]
             gen_columns = [col for col in columns if not col.get("skip", False)]
