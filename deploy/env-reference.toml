@@ -450,6 +450,30 @@ which Standalone's app image leaves out; see
     text = "Makes Google GenAI clients inside hosted agent sandboxes use Vertex AI."
 
     [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"]
+    default = "the `GOOGLE_APPLICATION_CREDENTIALS` file (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Google credential for the simulated caller of hosted simulation runs. The simulation runner never copies its own `GOOGLE_*` values into the SDK process it starts; it sets that process's `GOOGLE_APPLICATION_CREDENTIALS` from this name only. Needed when the simulator uses Vertex AI (`SIMULATOR_LLM_PROVIDER=vertex`), Gemini voices without `GEMINI_API_KEY` or `GOOGLE_API_KEY`, or Google speech. Distributed: absolute host path of a service-account JSON, mounted read-only into `worker-simulation-runner` at `/app/backend/Hosted_Simulator_Creds.json`. By default the Compose file falls back to the runner's own Google settings: unset, the `GOOGLE_APPLICATION_CREDENTIALS` file is mounted there, so the simulated caller and the runner share one credential. To separate them, set this name, and `HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT`, to a different credential. Until then the runner logs the warning `hosted_simulator_google_credentials_shared` once per process, at its first hosted run after it starts, naming the shared settings only. Helm has no fallback: set a path inside the runner pod in the `extraEnv` of the `simulation_runner` entry of `worker.queues`, with the Secret mounted through `worker.extraVolumes` and `worker.extraVolumeMounts`. A relative path is made absolute."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"]
+    default = "`GOOGLE_CLOUD_PROJECT` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "GCP project the simulated caller of hosted simulation runs uses for Vertex AI, passed to the runner's SDK process as `GOOGLE_CLOUD_PROJECT`. Vertex needs both this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS`. By default the Compose file falls back to the runner's own `GOOGLE_CLOUD_PROJECT`. To separate the simulated caller from the runner, set this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS` to a different credential; until then the `hosted_simulator_google_credentials_shared` warning names the shared settings."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"]
+    default = "`global` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Vertex AI region for the simulated caller of hosted simulation runs, passed to the runner's SDK process as `GOOGLE_CLOUD_LOCATION`. Unset, the SDK uses `global` for Gemini 3 models and `us-central1` otherwise."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Passed to the hosted simulation runner's SDK process as `GOOGLE_GENAI_USE_VERTEXAI`, for Google GenAI clients there that read it."
+
+    [[part.section.row]]
     keys = ["CLOUD_ML_REGION"]
     default = "`us-east5` (dev overlay: `global`)"
     setups = ["S", "D", "H", "dev"]
@@ -801,6 +825,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+
+    [[part.section.row]]
+    keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page or the API, and rerunning or resuming a run are refused with `platform_telephony_paused` (HTTP 503) before the run's rows are reset or created. Every launch of such a job is refused with that code before a sandbox is created, so runs started another way (chat, fixes, verification, releases, build retries) are made and then end failed with that code, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -1998,6 +2028,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
+    keys = ["INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets integration connections (a self-hosted Langfuse or PostHog) use host URLs on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose Langfuse or PostHog runs beside it. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add an integration can then reach every service on that network, so turn it on only when they are all trusted."
+
+    [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
     default = "`true`; Helm: `agentccGateway.tls.httpEnabled`"
     setups = ["D", "H"]
@@ -2502,7 +2538,7 @@ in a compose override; the Helm chart sets them from `global.proxy`,
     keys = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"]
     default = "the image's trust store"
     setups = ["S", "D", "H"]
-    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`."
+    text = "A PEM bundle to trust instead of the image's (so it must include the public roots). Set `SSL_CERT_FILE` (or `SSL_CERT_DIR`) whenever you set the others: connections that check the address they connect to (integration host URLs, file and model URL fetches, the pinned HTTP clients) read only those two. Helm: `global.caBundle`, mounted at `/etc/futureagi/ca/ca.crt`, sets all of them."
 
     [[part.section.row]]
     keys = ["LITELLM_LOCAL_MODEL_COST_MAP"]
