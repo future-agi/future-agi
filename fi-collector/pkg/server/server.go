@@ -1062,8 +1062,7 @@ func (s *Server) appendLocked(p parcel) {
 		simTraces := traceavailable.SimulatedTraceIDs(rows)
 		skippedSimulated := 0
 		for i := range rows {
-			traceID, _ := rows[i]["trace_id"].(string)
-			_, simTrace := simTraces[traceID]
+			_, simTrace := simTraces[traceavailable.RowTraceKey(rows[i])]
 			if simTrace || traceavailable.IsSimulatedRow(rows[i]) {
 				if parent, ok := rows[i]["parent_span_id"].(string); ok && parent == "" {
 					skippedSimulated++
