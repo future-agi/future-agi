@@ -994,7 +994,7 @@ def conversation_turns(call: CallExecution) -> list[dict[str, Any]]:
         turns = _chat_turns(messages, with_time=True)
     else:
         turns = _voice_turns(call, with_time=True)
-    masked, _ = _masked(turns)
+    masked: list[dict[str, Any]] = _masked(turns)[0]
     return masked
 
 

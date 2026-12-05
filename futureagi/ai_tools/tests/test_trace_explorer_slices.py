@@ -250,24 +250,29 @@ def test_following_only_the_hints_reads_every_value_whole(name):
     _read_whole(data, root)
 
 
-@pytest.mark.parametrize("size", [200, 600])
 @pytest.mark.parametrize(
-    "query, asked",
+    "size, query, asked",
     [
-        ("transcript", slice(None)),
-        ("transcript[20:60]", slice(20, 60)),
-        ("transcript[20:30]", slice(20, 30)),
-        ("transcript[:50]", slice(None, 50)),
-        ("transcript[-40:]", slice(-40, None)),
-    ],
+        (size, query, asked)
+        for size in (200, 600)
+        for query, asked in (
+            ("transcript", slice(None)),
+            ("transcript[20:60]", slice(20, 60)),
+            ("transcript[:50]", slice(None, 50)),
+            ("transcript[-40:]", slice(-40, None)),
+        )
+    ]
+    # Ten turns are cut only when each is long.
+    + [(600, "transcript[20:30]", slice(20, 30))],
 )
 def test_a_cut_list_is_read_in_order_from_the_start_of_what_was_asked(
     size, query, asked
 ):
     turns = _turns(size)
     data = {"transcript": turns}
-    if len(json.dumps(turns[asked], indent=2)) <= GET_MAX_CHARS:
-        pytest.skip("this read is not cut")
+    assert len(json.dumps(turns[asked], indent=2)) > GET_MAX_CHARS, (
+        "every case is a cut read"
+    )
 
     items = []
     for _, value, _, cut in _walk(data, query):
