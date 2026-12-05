@@ -107,6 +107,33 @@ def _parse_output_str_list(raw) -> list[str]:
     return []
 
 
+def _cycle_cut_span_ids(parents: dict[str, str | None]) -> set[str]:
+    """Return one span id from each loop of stored parent links.
+
+    ``parents`` maps each span id to its stored parent id. A span whose parent
+    chain returns to itself (a self-parent or a longer ring) is reachable from
+    no root. Placing each returned span at the top level instead of under its
+    parent breaks every loop once, so each stored span appears exactly once.
+    """
+    cuts: set[str] = set()
+    done: set[str] = set()
+    for start in parents:
+        path: set[str] = set()
+        span_id: str | None = start
+        while (
+            span_id is not None
+            and span_id in parents
+            and span_id not in done
+            and span_id not in path
+        ):
+            path.add(span_id)
+            span_id = parents[span_id]
+        if span_id is not None and span_id in path:
+            cuts.add(span_id)
+        done |= path
+    return cuts
+
+
 class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
     """V2 / ClickHouse trace-detail handler."""
 
@@ -552,12 +579,22 @@ def retrieve_trace_detail_ch(
         if detail_read.annotation_unavailable:
             entry["annotation_unavailable"] = True
 
-    # Build tree: link children to parents
-    for entry in span_map.values():
+    # Build tree: link children to parents. A span in a loop of parent links
+    # (its own parent, or a ring of spans) would hang under no root and drop
+    # out of the response; one span per loop is listed with the orphans.
+    cycle_cuts = _cycle_cut_span_ids(
+        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
+    )
+    if cycle_cuts:
+        logger.warning(
+            "trace_detail: parent-link loop listed as orphan",
+            cut_spans=len(cycle_cuts),
+        )
+    for sid, entry in span_map.items():
         parent_id = entry["_parent_id"]
         if parent_id is None:
             root_spans.append(entry)
-        elif parent_id in span_map:
+        elif parent_id in span_map and sid not in cycle_cuts:
             span_map[parent_id]["children"].append(entry)
         else:
             orphan_spans.append(entry)
