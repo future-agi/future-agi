@@ -1928,6 +1928,201 @@ class TestAcceptInvitationEdgeCases:
         )
         assert not active.exists()
 
+    def _invite_with_waiting_rows(
+        self, db, email, *, org_level, org_deleted, ws_deleted, expired
+    ):
+        """An inactive invitee with an inactive org row and workspace row in
+        the invite's organization, and a pending invite to that workspace."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.models.organization import Organization
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+        from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
+
+        org = Organization.objects.create(name=f"Org {email}")
+        target_user = self._create_inactive_user(db, email, org)
+        workspace = Workspace.objects.create(
+            name=f"Workspace {email}",
+            organization=org,
+            is_default=False,
+            is_active=True,
+            created_by=target_user.invited_by,
+        )
+        now = timezone.now()
+        org_row, _ = OrganizationMembership._base_manager.update_or_create(
+            user=target_user,
+            organization=org,
+            defaults={
+                "role": Level.to_org_string(org_level),
+                "level": org_level,
+                "is_active": False,
+                "deleted": org_deleted,
+                "deleted_at": now if org_deleted else None,
+            },
+        )
+        WorkspaceMembership._base_manager.update_or_create(
+            user=target_user,
+            workspace=workspace,
+            defaults={
+                "role": Level.to_ws_role(Level.WORKSPACE_MEMBER),
+                "level": Level.WORKSPACE_MEMBER,
+                "organization_membership": org_row,
+                "is_active": False,
+                "deleted": ws_deleted,
+                "deleted_at": now if ws_deleted else None,
+            },
+        )
+        invite = OrganizationInvite.objects.create(
+            target_email=target_user.email,
+            organization=org,
+            level=org_level,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+            invited_by=target_user.invited_by,
+            status=InviteStatus.PENDING,
+        )
+        if expired:
+            stale = now - timedelta(days=INVITE_VALIDITY_DAYS + 1)
+            invite_row = OrganizationInvite._base_manager.filter(pk=invite.pk)
+            invite_row.update(created_at=stale)
+        return target_user, invite, org, workspace
+
+    def _assert_link_refused_and_nothing_changed(
+        self, response, target_user, invite, org, rows_before
+    ):
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cancelled or expired" in response.json()["message"].lower()
+
+        target_user.refresh_from_db()
+        assert target_user.is_active is False
+        assert target_user.check_password("testpassword123")
+        assert not target_user.check_password("SecurePass123!")
+
+        rows_after = self._rows_of(target_user, org)
+        assert rows_after
+        assert not any(is_active for _, is_active, _ in rows_after)
+        assert rows_after == rows_before
+        assert (
+            OrganizationInvite._base_manager.get(pk=invite.pk).status
+            == InviteStatus.EXPIRED
+        )
+
+    @staticmethod
+    def _rows_of(target_user, org):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+
+        org_rows = OrganizationMembership._base_manager.filter(
+            user=target_user, organization=org
+        )
+        ws_rows = WorkspaceMembership._base_manager.filter(
+            user=target_user, workspace__organization=org
+        )
+        return sorted(
+            (str(row.pk), row.is_active, row.deleted) for row in [*org_rows, *ws_rows]
+        )
+
+    def test_expired_invitation_with_valid_link_rejected(self, api_client, db):
+        """POST rejected when the invite is past its validity window, even
+        though the link itself is still valid: no password is set, the
+        account stays inactive and no membership turns on."""
+        from tfc.constants.levels import Level
+
+        target_user, invite, org, _ = self._invite_with_waiting_rows(
+            db,
+            "invite-expired-valid-link@test.com",
+            org_level=Level.MEMBER,
+            org_deleted=True,
+            ws_deleted=False,
+            expired=True,
+        )
+        rows_before = self._rows_of(target_user, org)
+        uid, token = self._make_invite_token(target_user)
+
+        response = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+            format="json",
+        )
+
+        self._assert_link_refused_and_nothing_changed(
+            response, target_user, invite, org, rows_before
+        )
+
+    def test_expired_invitation_does_not_restore_a_removed_member(self, api_client, db):
+        """A removed admin holding an expired invite's still-valid link is
+        refused; neither the admin org row nor the deleted workspace row comes
+        back."""
+        from tfc.constants.levels import Level
+
+        target_user, invite, org, _ = self._invite_with_waiting_rows(
+            db,
+            "invite-expired-removed-admin@test.com",
+            org_level=Level.ADMIN,
+            org_deleted=False,
+            ws_deleted=True,
+            expired=True,
+        )
+        rows_before = self._rows_of(target_user, org)
+        uid, token = self._make_invite_token(target_user)
+
+        response = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+            format="json",
+        )
+
+        self._assert_link_refused_and_nothing_changed(
+            response, target_user, invite, org, rows_before
+        )
+
+    def test_unexpired_invitation_is_accepted(self, api_client, db):
+        """A pending invite within its validity window is still accepted:
+        password set, account active, org and workspace rows on."""
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+
+        target_user, invite, org, workspace = self._invite_with_waiting_rows(
+            db,
+            "invite-unexpired@test.com",
+            org_level=Level.MEMBER,
+            org_deleted=False,
+            ws_deleted=False,
+            expired=False,
+        )
+        uid, token = self._make_invite_token(target_user)
+
+        response = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": "SecurePass123!", "repeat_password": "SecurePass123!"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        target_user.refresh_from_db()
+        assert target_user.is_active is True
+        assert target_user.check_password("SecurePass123!")
+        org_row = OrganizationMembership._base_manager.get(
+            user=target_user, organization=org, deleted=False
+        )
+        ws_row = WorkspaceMembership._base_manager.get(
+            user=target_user, workspace=workspace, deleted=False
+        )
+        assert org_row.is_active is True
+        assert ws_row.is_active is True
+        invite = OrganizationInvite._base_manager.get(pk=invite.pk)
+        assert invite.status == InviteStatus.ACCEPTED
+        assert invite.accepted_by_id == target_user.id
+
     def test_no_pending_invitation_rejected(self, api_client, db):
         """POST rejected when no OrganizationInvite record exists at all."""
         from accounts.models.organization import Organization

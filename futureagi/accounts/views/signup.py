@@ -1024,25 +1024,6 @@ def reset_password_confirm(request, uidb64, token):
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
-
-    OrganizationMembership.all_objects.filter(
-        user=user,
-        organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-
 @swagger_auto_schema(
     method="get",
     responses={
@@ -1157,8 +1138,8 @@ def accept_invitation_mail(request, uidb64, token):
 
         with transaction.atomic():
             # Re-read the account under a lock so a deactivation, or another
-            # accept of this link, since the checks above is seen here. Every
-            # refusal comes before anything is written.
+            # accept of this link, since the checks above is seen here. No
+            # refusal leaves the account or its memberships changed.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
             link_still_valid = default_token_generator.check_token(user, token)
             if user.is_deactivated or not link_still_valid:
@@ -1174,6 +1155,12 @@ def accept_invitation_mail(request, uidb64, token):
             ).first()
             if invite is None or not invite.lock_for_accept(user):
                 return _gm.bad_request("This invitation has been cancelled or expired.")
+            if invite.is_expired:
+                # Past its validity window: the invite is closed, the account
+                # stays as it is and no membership is turned on.
+                invite.status = InviteStatus.EXPIRED
+                invite.save(update_fields=["status"])
+                return _gm.bad_request("This invitation has been cancelled or expired.")
 
             user.password = make_password(new_password)
             user.is_active = True
@@ -1184,11 +1171,10 @@ def accept_invitation_mail(request, uidb64, token):
             try:
                 invite.accept(user)
             except ValueError:
-                # Still pending under the lock above, so only the validity
-                # window can refuse it here.
-                invite.status = InviteStatus.EXPIRED
-                invite.save(update_fields=["status"])
-                _activate_memberships(user)
+                # Refused after all (the validity window ran out since the
+                # check above): undo the password and activation written here.
+                transaction.set_rollback(True)
+                return _gm.bad_request("This invitation has been cancelled or expired.")
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(
