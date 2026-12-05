@@ -55,6 +55,10 @@ MAX_DAYS_PER_PAGE = 31
 # ClickHouse stops a read-in-order LIMIT only at a block boundary. With the
 # default 65,409-row block a 1,000-key page reads 65k rows per part (probe).
 MAX_BLOCK_ROWS = 65_409
+# Wall budget of the legacy undated-eval probe, taken from (never added to) the
+# proposal's deadline: a slow probe costs the paged arrival read at most this,
+# and running out of it requests paged repair instead of failing the read.
+LEGACY_PROBE_SECONDS = 5.0
 SOURCE_ORDER = (
     "observation_type",
     "service_name",
@@ -133,6 +137,8 @@ class MetricReadBudget(arrivals._ReadBudget):
         self.max_queries = min(max_queries, 128)
         self.max_rows = max_rows
         self.max_result_bytes = max_result_bytes
+        self.max_memory_bytes = max_memory_bytes
+        self.max_read_bytes = max_read_bytes
         self.rows = 0
         self.settings = {
             "max_threads": 2,
@@ -586,6 +592,27 @@ def _arrival_floor(cursor):
     return max(EPOCH, from_ns(cursor) - OVERLAP)
 
 
+def _probe_budget(budget: MetricReadBudget) -> MetricReadBudget:
+    """A one-statement sub-budget for the legacy probe, inside ``budget``.
+
+    Its wall is the smaller of LEGACY_PROBE_SECONDS and what ``budget`` has
+    left, and it is also the probe's server cap. Every other cap is copied from
+    ``budget``, so the probe can never loosen the caller's limits. The probe's
+    statement and rows are not counted against ``budget``.
+    """
+    remaining = budget.deadline - time.monotonic()
+    if remaining <= 0:
+        raise MetricChangeReadError("metric read deadline exceeded")
+    return MetricReadBudget(
+        deadline_seconds=min(LEGACY_PROBE_SECONDS, remaining),
+        max_queries=1,
+        max_rows=budget.max_rows,
+        max_result_bytes=budget.max_result_bytes,
+        max_memory_bytes=budget.max_memory_bytes,
+        max_read_bytes=budget.max_read_bytes,
+    )
+
+
 def _relation_refs(
     analytics,
     source,
@@ -614,21 +641,24 @@ def _relation_refs(
         # Only an exhaustive window (floor at the epoch) needs to know about
         # undated legacy rows: a dated window already leaves them out by its
         # lower bound, and retained-history repair covers them. Probing only
-        # here keeps the scan off every incremental pass.
+        # here keeps the scan off every incremental pass. The probe runs on its
+        # own small sub-budget, so a slow probe cannot use up the paged read's
+        # time and turn into a hard read error below.
         if not v2 and floor == EPOCH:
             try:
-                undated = arrivals._execute(
-                    source,
+                undated = read(
+                    analytics,
                     f"""SELECT 1 FROM {table} FINAL
                     WHERE {config_filter} AND {live}
                         AND _peerdb_synced_at = toDateTime64(0, 6, 'UTC')
                     LIMIT 1""",
                     {"metric_eval_config_ids": configs},
-                    budget,
+                    _probe_budget(budget),
                 )
             except arrivals.ContinuousCandidateReadError as exc:
-                # An inconclusive probe cannot consume cursors, but must not
-                # prevent the caller from publishing a paged repair either.
+                # An inconclusive probe, including one that ran out of its
+                # sub-budget, cannot consume cursors, but must not prevent the
+                # caller from publishing a paged repair either.
                 logger.warning(
                     "metric_eval_arrival_probe_unavailable",
                     project_id=params["project_id"],

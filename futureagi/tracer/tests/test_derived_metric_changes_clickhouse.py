@@ -371,12 +371,13 @@ def test_eval_rerun_uses_storage_arrival_column_and_only_used_configs(
     assert discover(store, eval_config_ids=(str(uuid4()),)).units == ()
 
 
-def insert_legacy_evals(store, rows):
+def insert_legacy_evals(store, rows, settings=None):
     store.client.execute(
         """INSERT INTO tracer_eval_logger
         (id, custom_eval_config_id, observation_span_id, _peerdb_synced_at,
          _peerdb_version, deleted, _peerdb_is_deleted) VALUES""",
         rows,
+        settings=settings,
     )
 
 
@@ -440,18 +441,34 @@ def test_undated_evals_do_not_hide_dated_siblings(store, settings):
 @pytest.mark.integration
 def test_epoch_warning_uses_only_selected_latest_live_rows(store, settings):
     settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
-    updated = str(uuid4())
+    updated, tombstoned = str(uuid4()), str(uuid4())
     epoch = changes.EPOCH
-    insert_legacy_evals(
-        store,
+    # Each version goes in its own unmerged part, so the probe's FINAL, not an
+    # insert-time or background merge, has to pick the latest one.
+    store.client.execute("SYSTEM STOP MERGES tracer_eval_logger")
+    for rows in (
         [
             (updated, store.config, "updated", epoch, 1, 0, 0),
+            (tombstoned, store.config, "cdc-tombstoned", epoch, 1, 0, 0),
+        ],
+        [
             (updated, store.config, "updated", NOW, 2, 0, 0),
+            # A CDC delete lands as a newer undated version: FINAL keeps it,
+            # so only the CDC tombstone guard leaves it out.
+            (tombstoned, store.config, "cdc-tombstoned", epoch, 2, 0, 1),
             (str(uuid4()), store.config, "soft-deleted", epoch, 1, 1, 0),
             (str(uuid4()), store.config, "tombstone", epoch, 1, 0, 1),
             (str(uuid4()), str(uuid4()), "unselected", epoch, 1, 0, 0),
         ],
-    )
+    ):
+        insert_legacy_evals(store, rows, settings={"optimize_on_insert": 0})
+    # Without FINAL, the older undated live version of each is still visible.
+    for eval_id in (updated, tombstoned):
+        raw = store.client.execute(
+            "SELECT count() FROM tracer_eval_logger WHERE id = toUUID(%(id)s)",
+            {"id": eval_id},
+        )
+        assert raw == [(2,)], eval_id
     # Only an exhaustive window probes for undated rows.
     with capture_logs() as logs:
         discover(store, eval_config_ids=(store.config,), eval_watermark_ns=0)
@@ -732,6 +749,72 @@ def test_undated_eval_probe_timeout_requests_paged_repair(settings):
         for event in logs
         if event["event"] == "metric_eval_arrival_probe_unavailable"
     ] == [("warning", str(store.project))]
+
+
+@pytest.mark.unit
+def test_undated_eval_probe_runs_on_its_own_budget_not_the_paged_reads(
+    settings, monkeypatch
+):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+
+    class SlowProbe(EmptyAnalytics):
+        probe_seconds = 0.0
+
+        def execute_ch_query(self, query, params, **kwargs):
+            result = super().execute_ch_query(query, params, **kwargs)
+            if LEGACY_PROBE in query:
+                time.sleep(self.probe_seconds)
+            return result
+
+    def exhaustive(analytics, budget):
+        return discover_changes(
+            analytics,
+            org_id=str(uuid4()),
+            project_id=str(uuid4()),
+            committed_attempts=(),
+            watermark_ns=ns(NOW),
+            eval_watermark_ns=0,
+            remap_cursor_ns=ns(NOW),
+            ceiling=NOW + timedelta(seconds=1),
+            eval_config_ids=(str(uuid4()),),
+            budget=budget,
+        )
+
+    def probe_caps(analytics):
+        return [
+            options["server_execution_cap_ms"]
+            for query, _, options in analytics.calls
+            if LEGACY_PROBE in query
+        ]
+
+    # A probe that finds nothing: its server cap is its own small wall, not
+    # the proposal's, and its statement is not counted in the proposal.
+    analytics, budget = SlowProbe(), MetricReadBudget()
+    exhaustive(analytics, budget)
+    (cap,) = probe_caps(analytics)
+    assert 0 < cap <= changes.LEGACY_PROBE_SECONDS * 1000
+    assert budget.attempts == sum(
+        LEGACY_PROBE not in query for query, _, _ in analytics.calls
+    )
+    # The paged read still ran after it.
+    assert LEGACY_PROBE not in analytics.calls[-1][0]
+    # A probe that outlasts its sub-budget requests paged repair. It is not a
+    # read error, and the proposal keeps nearly all of its own time.
+    monkeypatch.setattr(changes, "LEGACY_PROBE_SECONDS", 0.05)
+    analytics, budget = SlowProbe(), MetricReadBudget()
+    analytics.probe_seconds = 0.1
+    with capture_logs() as logs:
+        with pytest.raises(arrivals.ContinuousCandidateOverflow):
+            exhaustive(analytics, budget)
+    (cap,) = probe_caps(analytics)
+    assert 0 < cap <= 50
+    assert LEGACY_PROBE in analytics.calls[-1][0]
+    assert [
+        event["log_level"]
+        for event in logs
+        if event["event"] == "metric_eval_arrival_probe_unavailable"
+    ] == ["warning"]
+    assert budget.deadline - time.monotonic() > 25
 
 
 @pytest.mark.unit
