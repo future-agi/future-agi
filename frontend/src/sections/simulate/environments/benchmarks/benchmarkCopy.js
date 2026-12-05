@@ -48,12 +48,14 @@ export function metricLabelForRepeats(repeats) {
 }
 
 export function formatRepeatsMetric(repeats, metricName) {
-  const count = repeats ?? 1;
+  if (repeats == null) {
+    return metricName || "—";
+  }
   const resolved =
     metricName === "pass^k"
-      ? `pass^${count}`
-      : metricName || metricLabelForRepeats(count);
-  return `${count} (${resolved})`;
+      ? `pass^${repeats}`
+      : metricName || metricLabelForRepeats(repeats);
+  return `${repeats} (${resolved})`;
 }
 
 export function subsetNoticeOf({ isSubset, subsetLabel, count, total }) {

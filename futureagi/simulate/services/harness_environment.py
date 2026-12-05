@@ -982,11 +982,6 @@ def environment_detail(
     if contract_section is not None:
         # An open draft's contract: shown here, used by no run until it is saved.
         contract_section["from_draft"] = from_draft
-    from simulate.services.public_benchmarks import (
-        benchmark_release_metadata,
-        benchmark_upstream_update,
-    )
-
     detail = {
         "id": str(job.id),
         "overview": overview,
@@ -1003,8 +998,6 @@ def environment_detail(
         "settings": _settings(job),
         "actors_tab": _actors_tab(contract_section),
         "composition": _composition_section(job),
-        "benchmark_release": benchmark_release_metadata(job),
-        "upstream_update": benchmark_upstream_update(job),
     }
     entrypoints = (contract_section or {}).get("tool_entrypoints")
     if contract_section is not None and entrypoints:

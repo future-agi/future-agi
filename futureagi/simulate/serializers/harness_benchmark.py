@@ -30,16 +30,12 @@ class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
     """
 
     final_db = serializers.DictField(required=False)
-    final_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True
-    )
+    final_db_hash = serializers.CharField(required=False, allow_blank=True)
     final_user_db = serializers.DictField(required=False, allow_null=True)
     user_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
-    db_hash_algorithm = serializers.CharField(
-        max_length=64, required=False, allow_blank=True
-    )
+    db_hash_algorithm = serializers.CharField(required=False, allow_blank=True)
     executed_actions = serializers.ListField(
         child=serializers.CharField(), required=False
     )
@@ -59,30 +55,22 @@ class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
         child=serializers.BooleanField(), required=False
     )
     nl_assertions_ungraded = serializers.BooleanField(required=False)
-    grading_status = serializers.CharField(
-        max_length=32, required=False, allow_blank=True
-    )
-    turns_used = serializers.IntegerField(min_value=0, max_value=10000, required=False)
-    turns = serializers.IntegerField(min_value=0, max_value=10000, required=False)
-    max_turns = serializers.IntegerField(
-        min_value=1, max_value=10000, required=False, allow_null=True
-    )
+    grading_status = serializers.CharField(required=False, allow_blank=True)
+    turns_used = serializers.IntegerField(required=False)
+    turns = serializers.IntegerField(required=False)
+    max_turns = serializers.IntegerField(required=False, allow_null=True)
     terminated = serializers.BooleanField(required=False)
-    task_id = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    domain = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    task_id = serializers.CharField(required=False, allow_blank=True)
+    domain = serializers.CharField(required=False, allow_blank=True)
     world_runtime = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
-    upstream_revision = serializers.CharField(
-        max_length=128, required=False, allow_blank=True
-    )
+    upstream_revision = serializers.CharField(required=False, allow_blank=True)
     pytest_exit_code = serializers.IntegerField(required=False, allow_null=True)
     failed_tests = serializers.ListField(child=serializers.CharField(), required=False)
-    duration_seconds = serializers.FloatField(
-        min_value=0.0, required=False, allow_null=True
-    )
-    errored = serializers.BooleanField(required=False, default=False)
-    error_reason = serializers.CharField(required=False, allow_blank=True, default="")
+    duration_seconds = serializers.FloatField(required=False, allow_null=True)
+    errored = serializers.BooleanField(required=False)
+    error_reason = serializers.CharField(required=False, allow_blank=True)
 
     def to_internal_value(self, data):
         if isinstance(data, Mapping):
@@ -115,55 +103,49 @@ class HarnessBenchmarkVerdictSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
-    grader_kind = serializers.CharField(max_length=128)
+    grader_kind = serializers.CharField()
     benchmark_id = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     release_id = serializers.CharField(
-        max_length=160, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     upstream_revision = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
-    task_id = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True
-    )
+    task_id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     passed = serializers.BooleanField()
-    reward = serializers.FloatField(
-        min_value=0.0, max_value=1.0, required=False, allow_null=True
-    )
-    timed_out = serializers.BooleanField(required=False, default=False)
-    errored = serializers.BooleanField(required=False, default=False)
-    reason = serializers.CharField(
-        max_length=2000, required=False, allow_blank=True, default=""
-    )
+    reward = serializers.FloatField(required=False, allow_null=True)
+    timed_out = serializers.BooleanField(required=False)
+    errored = serializers.BooleanField(required=False)
+    reason = serializers.CharField(required=False, allow_blank=True)
     grading_status = serializers.ChoiceField(
         choices=("graded", "partial", "ungraded"),
         required=False,
         allow_null=True,
     )
-    nl_assertions_ungraded = serializers.BooleanField(required=False, default=False)
+    nl_assertions_ungraded = serializers.BooleanField(required=False)
     world_runtime = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     verification_mode = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     db_hash_match = serializers.BooleanField(required=False, allow_null=True)
     db_hash_algorithm = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     final_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     expected_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     user_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     expected_user_db_hash = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     actions_matched = serializers.BooleanField(required=False, allow_null=True)
     outputs_matched = serializers.BooleanField(required=False, allow_null=True)
@@ -172,23 +154,17 @@ class HarnessBenchmarkVerdictSerializer(serializers.Serializer):
     fail_to_pass_matched = serializers.BooleanField(required=False, allow_null=True)
     pass_to_pass_matched = serializers.BooleanField(required=False, allow_null=True)
     reward_basis = serializers.ListField(
-        child=serializers.CharField(max_length=64), required=False, allow_null=True
+        child=serializers.CharField(), required=False, allow_null=True
     )
-    turns_used = serializers.IntegerField(
-        min_value=0, max_value=10000, required=False, allow_null=True
-    )
-    max_turns = serializers.IntegerField(
-        min_value=1, max_value=10000, required=False, allow_null=True
-    )
+    turns_used = serializers.IntegerField(required=False, allow_null=True)
+    max_turns = serializers.IntegerField(required=False, allow_null=True)
     judge_model_id = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
     judge_prompt_digest = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+        required=False, allow_blank=True, allow_null=True
     )
-    graded_at = serializers.CharField(
-        max_length=64, required=False, allow_blank=True, allow_null=True
-    )
+    graded_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     details = serializers.DictField(required=False, allow_null=True)
 
     def to_internal_value(self, data):
@@ -226,7 +202,7 @@ class HarnessBenchmarkNonDeterministicPinningSerializer(serializers.Serializer):
 
 class HarnessBenchmarkRevisionSerializer(serializers.Serializer):
     revision = serializers.CharField()
-    label = serializers.CharField()  # type: ignore[assignment]
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     release_prefix = serializers.CharField()
     released_at = serializers.CharField(allow_blank=True)
 
@@ -234,14 +210,14 @@ class HarnessBenchmarkRevisionSerializer(serializers.Serializer):
 class HarnessBenchmarkSplitsSerializer(serializers.Serializer):
     """Typed train/validation/test split counts for public benchmarks."""
 
-    train = serializers.IntegerField(min_value=0, required=False)
-    test = serializers.IntegerField(min_value=0, required=False)
-    validation = serializers.IntegerField(min_value=0, required=False)
+    train = serializers.IntegerField(required=False)
+    test = serializers.IntegerField(required=False)
+    validation = serializers.IntegerField(required=False)
 
 
 class HarnessBenchmarkSubsetPresetSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()  # type: ignore[assignment]
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     size = serializers.IntegerField()
     count = serializers.IntegerField()
     splits = HarnessBenchmarkSplitsSerializer()
@@ -276,8 +252,8 @@ class HarnessBenchmarkCatalogEntrySerializer(serializers.Serializer):
     access_status = serializers.ChoiceField(choices=("available", "needs_access"))
     access_label = serializers.CharField()
     access_note = serializers.CharField(allow_null=True)
-    default_runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
-    upstream_runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    default_runtime_config = serializers.DictField()
+    upstream_runtime_config = serializers.DictField()
     known_failure_task = serializers.CharField()
     sample_tasks = serializers.ListField(child=serializers.CharField())
     subset_presets = HarnessBenchmarkSubsetPresetSerializer(many=True)
@@ -455,7 +431,7 @@ class HarnessBenchmarkImportSerializer(serializers.Serializer):
     test_only = serializers.BooleanField()
     rl_allowed = serializers.BooleanField()
     rl_message = serializers.CharField(allow_null=True)
-    runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    runtime_config = serializers.DictField()
     parity = HarnessBenchmarkParityReportSerializer(allow_null=True)
     parity_matched = serializers.BooleanField()
     parity_job_id = serializers.UUIDField(allow_null=True, required=False)
@@ -505,7 +481,7 @@ class HarnessBenchmarkParitySummarySerializer(serializers.Serializer):
 class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
     """Typed public benchmark summary returned on Release Gallery entries."""
 
-    source = serializers.CharField()  # type: ignore[assignment]
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
     is_locked = serializers.BooleanField()
     benchmark_id = serializers.CharField()
     benchmark_name = serializers.CharField()
@@ -546,8 +522,7 @@ class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
 class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
     """Frozen public benchmark metadata attached to a locked environment."""
 
-    source = serializers.CharField(required=False, allow_null=True)  # type: ignore[assignment]
-    import_id = serializers.UUIDField()
+    source = serializers.CharField(required=False, allow_null=True)  # type: ignore[assignment]  # the API field is named source, as Field's own
     benchmark_id = serializers.CharField()
     benchmark_name = serializers.CharField()
     release_id = serializers.CharField()
@@ -559,35 +534,22 @@ class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
     grader_label = serializers.CharField()
     metric_name = serializers.CharField()
     repeats = serializers.IntegerField()
-    task_count = serializers.IntegerField()
     upstream_total_tasks = serializers.IntegerField()
-    task_selection_mode = serializers.CharField()
     is_subset = serializers.BooleanField()
     subset_label = serializers.CharField(allow_null=True)
-    splits = HarnessBenchmarkSplitsSerializer()
+    splits = serializers.DictField()
     test_only = serializers.BooleanField()
     rl_allowed = serializers.BooleanField()
     rl_message = serializers.CharField(allow_null=True)
-    agent_type = serializers.CharField()
     is_locked = serializers.BooleanField()
-    immutable = serializers.BooleanField()
-    runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
     determinism = serializers.ChoiceField(
         choices=("deterministic", "pinned_nondeterministic")
     )
     deterministic_checks = serializers.ListField(child=serializers.CharField())
     llm_judged_checks = serializers.ListField(child=serializers.CharField())
     determinism_note = serializers.CharField(allow_blank=True)
-    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
-        allow_null=True
-    )
-    parity = HarnessBenchmarkParitySummarySerializer()
-    environment_release_id = serializers.UUIDField()
-    environment_release_digest = serializers.CharField()
-    suite_release_id = serializers.UUIDField()
-    suite_release_digest = serializers.CharField()
-    supersedes_environment_id = serializers.UUIDField(allow_null=True)
-    locked_at = serializers.CharField()
+    non_deterministic_pinning = serializers.DictField(allow_null=True)
+    parity = serializers.DictField(allow_null=True)
     frozen_summary = serializers.CharField()
     category = serializers.CharField(required=False, allow_blank=True)
     runner_kind = serializers.CharField(required=False, allow_blank=True)
@@ -604,7 +566,6 @@ class HarnessBenchmarkUpstreamUpdateSerializer(serializers.Serializer):
 
     available = serializers.BooleanField()
     benchmark_id = serializers.CharField()
-    benchmark_name = serializers.CharField()
     current_revision = serializers.CharField()
     upstream_revision = serializers.CharField()
     release_id = serializers.CharField()
@@ -629,6 +590,7 @@ class HarnessOfficialBenchmarkScoreSerializer(serializers.Serializer):
     passed = serializers.IntegerField()
     total = serializers.IntegerField()
     graded_tasks = serializers.IntegerField()
+    excluded_tasks = serializers.IntegerField(required=False)
     ungraded_trials = serializers.IntegerField()
     errored_trials = serializers.IntegerField()
     grading_status = serializers.ChoiceField(choices=("graded", "partial", "ungraded"))

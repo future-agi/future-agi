@@ -1682,9 +1682,7 @@ export default function ScenariosStep({
                           : openBulkPromote
                       }
                       onEditInChat={
-                        rowsLocked || benchmarkLocked
-                          ? undefined
-                          : () => focusBuilderChat()
+                        editLocked ? undefined : () => focusBuilderChat()
                       }
                       onRun={
                         canRun && onStartRun ? handleRunSelected : undefined

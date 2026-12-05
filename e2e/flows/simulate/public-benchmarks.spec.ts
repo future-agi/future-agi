@@ -30,7 +30,7 @@ const RETAIL_REVISION = '59a200c';
 const RETAIL_REPEATS = 4;
 const RETAIL_TOTAL_TASKS = 115;
 const RETAIL_PRESET_SIZE = 40;
-const RETAIL_PRESET_LABEL = '40 retail tasks (30 train, 10 test)';
+const RETAIL_PRESET_LABEL = '40-task quick subset';
 const AIRLINE_NAME = 'τ-bench · Airline';
 const TAU2_NAME = 'τ²-bench';
 

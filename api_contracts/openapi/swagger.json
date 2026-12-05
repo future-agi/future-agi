@@ -194128,8 +194128,7 @@
                 },
                 "final_db_hash": {
                     "title": "Final db hash",
-                    "type": "string",
-                    "maxLength": 128
+                    "type": "string"
                 },
                 "final_user_db": {
                     "title": "Final user db",
@@ -194143,13 +194142,11 @@
                 "user_db_hash": {
                     "title": "User db hash",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "db_hash_algorithm": {
                     "title": "Db hash algorithm",
-                    "type": "string",
-                    "maxLength": 64
+                    "type": "string"
                 },
                 "executed_actions": {
                     "type": "array",
@@ -194202,26 +194199,19 @@
                 },
                 "grading_status": {
                     "title": "Grading status",
-                    "type": "string",
-                    "maxLength": 32
+                    "type": "string"
                 },
                 "turns_used": {
                     "title": "Turns used",
-                    "type": "integer",
-                    "maximum": 10000,
-                    "minimum": 0
+                    "type": "integer"
                 },
                 "turns": {
                     "title": "Turns",
-                    "type": "integer",
-                    "maximum": 10000,
-                    "minimum": 0
+                    "type": "integer"
                 },
                 "max_turns": {
                     "title": "Max turns",
                     "type": "integer",
-                    "maximum": 10000,
-                    "minimum": 1,
                     "x-nullable": true
                 },
                 "terminated": {
@@ -194230,24 +194220,20 @@
                 },
                 "task_id": {
                     "title": "Task id",
-                    "type": "string",
-                    "maxLength": 255
+                    "type": "string"
                 },
                 "domain": {
                     "title": "Domain",
-                    "type": "string",
-                    "maxLength": 64
+                    "type": "string"
                 },
                 "world_runtime": {
                     "title": "World runtime",
                     "type": "string",
-                    "maxLength": 64,
                     "x-nullable": true
                 },
                 "upstream_revision": {
                     "title": "Upstream revision",
-                    "type": "string",
-                    "maxLength": 128
+                    "type": "string"
                 },
                 "pytest_exit_code": {
                     "title": "Pytest exit code",
@@ -194264,18 +194250,15 @@
                 "duration_seconds": {
                     "title": "Duration seconds",
                     "type": "number",
-                    "minimum": 0.0,
                     "x-nullable": true
                 },
                 "errored": {
                     "title": "Errored",
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                 },
                 "error_reason": {
                     "title": "Error reason",
-                    "type": "string",
-                    "default": ""
+                    "type": "string"
                 }
             },
             "x-nullable": true
@@ -194368,9 +194351,6 @@
                     "type": "object"
                 },
                 "benchmark_artifacts": {
-                    "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
-                },
-                "benchmark_trial_artifacts": {
                     "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
                 }
             }
@@ -196273,43 +196253,15 @@
             "properties": {
                 "train": {
                     "title": "Train",
-                    "type": "integer",
-                    "minimum": 0
+                    "type": "integer"
                 },
                 "test": {
                     "title": "Test",
-                    "type": "integer",
-                    "minimum": 0
+                    "type": "integer"
                 },
                 "validation": {
                     "title": "Validation",
-                    "type": "integer",
-                    "minimum": 0
-                }
-            }
-        },
-        "HarnessBenchmarkRuntimeConfig": {
-            "type": "object",
-            "properties": {
-                "max_turns": {
-                    "title": "Max turns",
-                    "type": "integer",
-                    "maximum": 500,
-                    "minimum": 1
-                },
-                "timeout_seconds": {
-                    "title": "Timeout seconds",
-                    "type": "integer",
-                    "maximum": 3600,
-                    "minimum": 1
-                },
-                "sandbox": {
-                    "title": "Sandbox",
-                    "type": "string",
-                    "enum": [
-                        "subprocess",
-                        "docker"
-                    ]
+                    "type": "integer"
                 }
             }
         },
@@ -196452,14 +196404,6 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "category": {
-                    "title": "Category",
-                    "type": "string"
-                },
-                "runner_kind": {
-                    "title": "Runner kind",
-                    "type": "string"
-                },
                 "modality": {
                     "title": "Modality",
                     "type": "string",
@@ -196571,10 +196515,20 @@
                     "x-nullable": true
                 },
                 "default_runtime_config": {
-                    "$ref": "#/definitions/HarnessBenchmarkRuntimeConfig"
+                    "title": "Default runtime config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 },
                 "upstream_runtime_config": {
-                    "$ref": "#/definitions/HarnessBenchmarkRuntimeConfig"
+                    "title": "Upstream runtime config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 },
                 "known_failure_task": {
                     "title": "Known failure task",
@@ -196646,6 +196600,31 @@
                     "items": {
                         "$ref": "#/definitions/HarnessBenchmarkCatalogEntry"
                     }
+                }
+            }
+        },
+        "HarnessBenchmarkRuntimeConfig": {
+            "type": "object",
+            "properties": {
+                "max_turns": {
+                    "title": "Max turns",
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "maximum": 3600,
+                    "minimum": 1
+                },
+                "sandbox": {
+                    "title": "Sandbox",
+                    "type": "string",
+                    "enum": [
+                        "subprocess",
+                        "docker"
+                    ]
                 }
             }
         },
@@ -197226,14 +197205,6 @@
                     "type": "string",
                     "minLength": 1
                 },
-                "category": {
-                    "title": "Category",
-                    "type": "string"
-                },
-                "runner_kind": {
-                    "title": "Runner kind",
-                    "type": "string"
-                },
                 "determinism": {
                     "title": "Determinism",
                     "type": "string",
@@ -197318,7 +197289,12 @@
                     "x-nullable": true
                 },
                 "runtime_config": {
-                    "$ref": "#/definitions/HarnessBenchmarkRuntimeConfig"
+                    "title": "Runtime config",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
                 },
                 "parity": {
                     "$ref": "#/definitions/HarnessBenchmarkParityReport"
@@ -197653,388 +197629,6 @@
                 }
             }
         },
-        "HarnessBenchmarkParitySummary": {
-            "required": [
-                "is_matched",
-                "matched",
-                "total",
-                "known_failures",
-                "known_failure_task",
-                "known_failure_matched",
-                "verification_mode"
-            ],
-            "type": "object",
-            "properties": {
-                "is_matched": {
-                    "title": "Is matched",
-                    "type": "boolean"
-                },
-                "matched": {
-                    "title": "Matched",
-                    "type": "integer"
-                },
-                "total": {
-                    "title": "Total",
-                    "type": "integer"
-                },
-                "known_failures": {
-                    "title": "Known failures",
-                    "type": "integer"
-                },
-                "known_failure_task": {
-                    "title": "Known failure task",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "known_failure_matched": {
-                    "title": "Known failure matched",
-                    "type": "boolean"
-                },
-                "verification_mode": {
-                    "title": "Verification mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "source_mode": {
-                    "title": "Source mode",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "world_runtime": {
-                    "title": "World runtime",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "source_digest": {
-                    "title": "Source digest",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "fixture_digest": {
-                    "title": "Fixture digest",
-                    "type": "string"
-                }
-            }
-        },
-        "HarnessBenchmarkReleaseMetadata": {
-            "required": [
-                "import_id",
-                "benchmark_id",
-                "benchmark_name",
-                "release_id",
-                "upstream",
-                "upstream_url",
-                "upstream_revision",
-                "license",
-                "grader_kind",
-                "grader_label",
-                "metric_name",
-                "repeats",
-                "task_count",
-                "upstream_total_tasks",
-                "task_selection_mode",
-                "is_subset",
-                "subset_label",
-                "splits",
-                "test_only",
-                "rl_allowed",
-                "rl_message",
-                "agent_type",
-                "is_locked",
-                "immutable",
-                "runtime_config",
-                "determinism",
-                "deterministic_checks",
-                "llm_judged_checks",
-                "determinism_note",
-                "non_deterministic_pinning",
-                "parity",
-                "environment_release_id",
-                "environment_release_digest",
-                "suite_release_id",
-                "suite_release_digest",
-                "supersedes_environment_id",
-                "locked_at",
-                "frozen_summary"
-            ],
-            "type": "object",
-            "properties": {
-                "source": {
-                    "title": "Source",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "import_id": {
-                    "title": "Import id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "benchmark_id": {
-                    "title": "Benchmark id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "benchmark_name": {
-                    "title": "Benchmark name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "release_id": {
-                    "title": "Release id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream": {
-                    "title": "Upstream",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_url": {
-                    "title": "Upstream url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_revision": {
-                    "title": "Upstream revision",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "license": {
-                    "title": "License",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "grader_kind": {
-                    "title": "Grader kind",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "grader_label": {
-                    "title": "Grader label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "metric_name": {
-                    "title": "Metric name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "repeats": {
-                    "title": "Repeats",
-                    "type": "integer"
-                },
-                "task_count": {
-                    "title": "Task count",
-                    "type": "integer"
-                },
-                "upstream_total_tasks": {
-                    "title": "Upstream total tasks",
-                    "type": "integer"
-                },
-                "task_selection_mode": {
-                    "title": "Task selection mode",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "is_subset": {
-                    "title": "Is subset",
-                    "type": "boolean"
-                },
-                "subset_label": {
-                    "title": "Subset label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "splits": {
-                    "$ref": "#/definitions/HarnessBenchmarkSplits"
-                },
-                "test_only": {
-                    "title": "Test only",
-                    "type": "boolean"
-                },
-                "rl_allowed": {
-                    "title": "Rl allowed",
-                    "type": "boolean"
-                },
-                "rl_message": {
-                    "title": "Rl message",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "agent_type": {
-                    "title": "Agent type",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "is_locked": {
-                    "title": "Is locked",
-                    "type": "boolean"
-                },
-                "immutable": {
-                    "title": "Immutable",
-                    "type": "boolean"
-                },
-                "runtime_config": {
-                    "$ref": "#/definitions/HarnessBenchmarkRuntimeConfig"
-                },
-                "determinism": {
-                    "title": "Determinism",
-                    "type": "string",
-                    "enum": [
-                        "deterministic",
-                        "pinned_nondeterministic"
-                    ]
-                },
-                "deterministic_checks": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "llm_judged_checks": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
-                "determinism_note": {
-                    "title": "Determinism note",
-                    "type": "string"
-                },
-                "non_deterministic_pinning": {
-                    "$ref": "#/definitions/HarnessBenchmarkNonDeterministicPinning"
-                },
-                "parity": {
-                    "$ref": "#/definitions/HarnessBenchmarkParitySummary"
-                },
-                "environment_release_id": {
-                    "title": "Environment release id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "environment_release_digest": {
-                    "title": "Environment release digest",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "suite_release_id": {
-                    "title": "Suite release id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "suite_release_digest": {
-                    "title": "Suite release digest",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "supersedes_environment_id": {
-                    "title": "Supersedes environment id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "locked_at": {
-                    "title": "Locked at",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "frozen_summary": {
-                    "title": "Frozen summary",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "category": {
-                    "title": "Category",
-                    "type": "string"
-                },
-                "runner_kind": {
-                    "title": "Runner kind",
-                    "type": "string"
-                },
-                "source_mode": {
-                    "title": "Source mode",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "world_runtime": {
-                    "title": "World runtime",
-                    "type": "string",
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
-        },
-        "HarnessBenchmarkUpstreamUpdate": {
-            "required": [
-                "available",
-                "benchmark_id",
-                "benchmark_name",
-                "current_revision",
-                "upstream_revision",
-                "release_id",
-                "not_comparable",
-                "not_comparable_label",
-                "action_label",
-                "summary"
-            ],
-            "type": "object",
-            "properties": {
-                "available": {
-                    "title": "Available",
-                    "type": "boolean"
-                },
-                "benchmark_id": {
-                    "title": "Benchmark id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "benchmark_name": {
-                    "title": "Benchmark name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "current_revision": {
-                    "title": "Current revision",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_revision": {
-                    "title": "Upstream revision",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "release_id": {
-                    "title": "Release id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "not_comparable": {
-                    "title": "Not comparable",
-                    "type": "boolean"
-                },
-                "not_comparable_label": {
-                    "title": "Not comparable label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "action_label": {
-                    "title": "Action label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "summary": {
-                    "title": "Summary",
-                    "type": "string",
-                    "minLength": 1
-                }
-            },
-            "x-nullable": true
-        },
         "HarnessEnvironmentAgentRef": {
             "required": [
                 "id",
@@ -198167,10 +197761,22 @@
                     ]
                 },
                 "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseMetadata"
+                    "title": "Benchmark release",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 },
                 "upstream_update": {
-                    "$ref": "#/definitions/HarnessBenchmarkUpstreamUpdate"
+                    "title": "Upstream update",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 },
                 "last_updated": {
                     "title": "Last updated",
@@ -198892,10 +198498,22 @@
                     ]
                 },
                 "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseMetadata"
+                    "title": "Benchmark release",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 },
                 "upstream_update": {
-                    "$ref": "#/definitions/HarnessBenchmarkUpstreamUpdate"
+                    "title": "Upstream update",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 },
                 "last_updated": {
                     "title": "Last updated",
@@ -201400,12 +201018,6 @@
                         "list"
                     ],
                     "x-nullable": true
-                },
-                "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseMetadata"
-                },
-                "upstream_update": {
-                    "$ref": "#/definitions/HarnessBenchmarkUpstreamUpdate"
                 }
             }
         },
@@ -202112,12 +201724,6 @@
                         "list"
                     ],
                     "x-nullable": true
-                },
-                "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseMetadata"
-                },
-                "upstream_update": {
-                    "$ref": "#/definitions/HarnessBenchmarkUpstreamUpdate"
                 },
                 "contract_version": {
                     "title": "Contract version",
@@ -210639,10 +210245,22 @@
                     }
                 },
                 "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseMetadata"
+                    "title": "Benchmark release",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 },
                 "upstream_update": {
-                    "$ref": "#/definitions/HarnessBenchmarkUpstreamUpdate"
+                    "title": "Upstream update",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -214026,6 +213644,10 @@
                 },
                 "graded_tasks": {
                     "title": "Graded tasks",
+                    "type": "integer"
+                },
+                "excluded_tasks": {
+                    "title": "Excluded tasks",
                     "type": "integer"
                 },
                 "ungraded_trials": {
@@ -218929,169 +218551,6 @@
             },
             "x-nullable": true
         },
-        "HarnessBenchmarkReleaseSummary": {
-            "description": "Public benchmark release metadata when this release is a locked public benchmark.",
-            "required": [
-                "source",
-                "is_locked",
-                "benchmark_id",
-                "benchmark_name",
-                "release_id",
-                "upstream",
-                "upstream_url",
-                "upstream_revision",
-                "license",
-                "grader_kind",
-                "grader_label",
-                "metric_name",
-                "repeats",
-                "is_subset",
-                "subset_label",
-                "splits",
-                "test_only",
-                "rl_allowed",
-                "rl_message",
-                "determinism",
-                "determinism_note",
-                "non_deterministic_pinning",
-                "parity"
-            ],
-            "type": "object",
-            "properties": {
-                "source": {
-                    "title": "Source",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "is_locked": {
-                    "title": "Is locked",
-                    "type": "boolean"
-                },
-                "benchmark_id": {
-                    "title": "Benchmark id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "benchmark_name": {
-                    "title": "Benchmark name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "release_id": {
-                    "title": "Release id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream": {
-                    "title": "Upstream",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_url": {
-                    "title": "Upstream url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_revision": {
-                    "title": "Upstream revision",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "upstream_total_tasks": {
-                    "title": "Upstream total tasks",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "license": {
-                    "title": "License",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "grader_kind": {
-                    "title": "Grader kind",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "grader_label": {
-                    "title": "Grader label",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "metric_name": {
-                    "title": "Metric name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "repeats": {
-                    "title": "Repeats",
-                    "type": "integer"
-                },
-                "is_subset": {
-                    "title": "Is subset",
-                    "type": "boolean"
-                },
-                "subset_label": {
-                    "title": "Subset label",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "splits": {
-                    "$ref": "#/definitions/HarnessBenchmarkSplits"
-                },
-                "test_only": {
-                    "title": "Test only",
-                    "type": "boolean"
-                },
-                "rl_allowed": {
-                    "title": "Rl allowed",
-                    "type": "boolean"
-                },
-                "rl_message": {
-                    "title": "Rl message",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "determinism": {
-                    "title": "Determinism",
-                    "type": "string",
-                    "enum": [
-                        "deterministic",
-                        "pinned_nondeterministic"
-                    ]
-                },
-                "determinism_note": {
-                    "title": "Determinism note",
-                    "type": "string"
-                },
-                "non_deterministic_pinning": {
-                    "$ref": "#/definitions/HarnessBenchmarkNonDeterministicPinning"
-                },
-                "parity": {
-                    "$ref": "#/definitions/HarnessBenchmarkParitySummary"
-                },
-                "source_mode": {
-                    "title": "Source mode",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "world_runtime": {
-                    "title": "World runtime",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "category": {
-                    "title": "Category",
-                    "type": "string"
-                },
-                "runner_kind": {
-                    "title": "Runner kind",
-                    "type": "string"
-                }
-            },
-            "x-nullable": true
-        },
         "HarnessRelease": {
             "required": [
                 "id",
@@ -219158,7 +218617,13 @@
                     "$ref": "#/definitions/HarnessReleaseSource"
                 },
                 "benchmark_release": {
-                    "$ref": "#/definitions/HarnessBenchmarkReleaseSummary"
+                    "title": "Benchmark release",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -220274,31 +219739,26 @@
                 "grader_kind": {
                     "title": "Grader kind",
                     "type": "string",
-                    "maxLength": 128,
                     "minLength": 1
                 },
                 "benchmark_id": {
                     "title": "Benchmark id",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "release_id": {
                     "title": "Release id",
                     "type": "string",
-                    "maxLength": 160,
                     "x-nullable": true
                 },
                 "upstream_revision": {
                     "title": "Upstream revision",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "task_id": {
                     "title": "Task id",
                     "type": "string",
-                    "maxLength": 255,
                     "x-nullable": true
                 },
                 "passed": {
@@ -220308,25 +219768,19 @@
                 "reward": {
                     "title": "Reward",
                     "type": "number",
-                    "maximum": 1.0,
-                    "minimum": 0.0,
                     "x-nullable": true
                 },
                 "timed_out": {
                     "title": "Timed out",
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                 },
                 "errored": {
                     "title": "Errored",
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                 },
                 "reason": {
                     "title": "Reason",
-                    "type": "string",
-                    "default": "",
-                    "maxLength": 2000
+                    "type": "string"
                 },
                 "grading_status": {
                     "title": "Grading status",
@@ -220340,19 +219794,16 @@
                 },
                 "nl_assertions_ungraded": {
                     "title": "Nl assertions ungraded",
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                 },
                 "world_runtime": {
                     "title": "World runtime",
                     "type": "string",
-                    "maxLength": 64,
                     "x-nullable": true
                 },
                 "verification_mode": {
                     "title": "Verification mode",
                     "type": "string",
-                    "maxLength": 64,
                     "x-nullable": true
                 },
                 "db_hash_match": {
@@ -220363,31 +219814,26 @@
                 "db_hash_algorithm": {
                     "title": "Db hash algorithm",
                     "type": "string",
-                    "maxLength": 64,
                     "x-nullable": true
                 },
                 "final_db_hash": {
                     "title": "Final db hash",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "expected_db_hash": {
                     "title": "Expected db hash",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "user_db_hash": {
                     "title": "User db hash",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "expected_user_db_hash": {
                     "title": "Expected user db hash",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "actions_matched": {
@@ -220410,21 +219856,10 @@
                     "type": "boolean",
                     "x-nullable": true
                 },
-                "fail_to_pass_matched": {
-                    "title": "Fail to pass matched",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
-                "pass_to_pass_matched": {
-                    "title": "Pass to pass matched",
-                    "type": "boolean",
-                    "x-nullable": true
-                },
                 "reward_basis": {
                     "type": "array",
                     "items": {
                         "type": "string",
-                        "maxLength": 64,
                         "minLength": 1
                     },
                     "x-nullable": true
@@ -220432,33 +219867,26 @@
                 "turns_used": {
                     "title": "Turns used",
                     "type": "integer",
-                    "maximum": 10000,
-                    "minimum": 0,
                     "x-nullable": true
                 },
                 "max_turns": {
                     "title": "Max turns",
                     "type": "integer",
-                    "maximum": 10000,
-                    "minimum": 1,
                     "x-nullable": true
                 },
                 "judge_model_id": {
                     "title": "Judge model id",
                     "type": "string",
-                    "maxLength": 255,
                     "x-nullable": true
                 },
                 "judge_prompt_digest": {
                     "title": "Judge prompt digest",
                     "type": "string",
-                    "maxLength": 128,
                     "x-nullable": true
                 },
                 "graded_at": {
                     "title": "Graded at",
                     "type": "string",
-                    "maxLength": 64,
                     "x-nullable": true
                 },
                 "details": {
@@ -220574,9 +220002,6 @@
                     "minLength": 1
                 },
                 "benchmark_artifacts": {
-                    "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
-                },
-                "benchmark_trial_artifacts": {
                     "$ref": "#/definitions/HarnessBenchmarkTrialArtifacts"
                 },
                 "benchmark_verdict": {

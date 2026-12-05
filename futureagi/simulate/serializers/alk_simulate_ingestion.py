@@ -83,9 +83,6 @@ class ALKSimulateResultSerializer(serializers.Serializer):
     benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
         required=False, allow_null=True
     )
-    benchmark_trial_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
-        required=False, allow_null=True
-    )
 
     def validate_provider_call_data(self, value):
         if value is None:

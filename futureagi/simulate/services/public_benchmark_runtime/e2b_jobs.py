@@ -894,6 +894,36 @@ def _validate_parity_result(
             "parity_report identity does not match benchmark import.",
             status_code=422,
         )
+    from simulate.services.public_benchmark_runtime.grading import (
+        SOURCE_MODE_BUNDLED_SUITE,
+        SOURCE_MODE_PINNED_ARCHIVE,
+        SOURCE_MODE_UPSTREAM_CHECKOUT,
+        VALID_VERIFICATION_MODES,
+    )
+
+    verification_mode = str(report.get("verification_mode") or "").strip()
+    source_mode = str(report.get("source_mode") or "").strip()
+    if bool(report.get("is_matched")) and (
+        verification_mode not in VALID_VERIFICATION_MODES
+        or (
+            source_mode
+            and source_mode
+            not in {
+                SOURCE_MODE_UPSTREAM_CHECKOUT,
+                SOURCE_MODE_PINNED_ARCHIVE,
+                SOURCE_MODE_BUNDLED_SUITE,
+            }
+        )
+    ):
+        raise HostedHarnessError(
+            "benchmark_parity_verification_mode_invalid",
+            (
+                f"Parity report cannot be accepted as matched with verification_mode "
+                f"{verification_mode!r} / source_mode {source_mode!r}; real upstream "
+                "live world replay or self-contained bundled suite verification is required."
+            ),
+            status_code=422,
+        )
     source_digest = result.get("source_digest") or raw_report.get("source_digest")
     if isinstance(source_digest, str) and source_digest.strip():
         report["source_digest"] = source_digest.strip()

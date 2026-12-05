@@ -299,6 +299,7 @@ def owned_by_organization(organization):
         set_workspace_context(workspace=previous[0], organization=previous[1])
 
 
+# Backwards-compatible alias used by harness_composition_edits and tests.
 _owned_by = owned_by_organization
 
 

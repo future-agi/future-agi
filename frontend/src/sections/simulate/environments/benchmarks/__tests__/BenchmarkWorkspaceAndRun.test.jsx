@@ -716,7 +716,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       await screen.findByText("Repeats locked at 4 by benchmark release"),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByText("Run selected"));
+    await user.click(screen.getByText(/Run selected/i));
     expect(onRun).toHaveBeenCalledWith(4);
   });
 
@@ -789,20 +789,20 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     ).toBeInTheDocument();
   });
 
-  it("BenchmarkReleaseCard surfaces Pinned reference replay when verification_mode is pinned_reference_replay", () => {
-    const pinnedRelease = benchmarkReleaseFromApi({
+  it("BenchmarkReleaseCard surfaces Live upstream world replay when verification_mode is live_upstream_world_replay", () => {
+    const liveRelease = benchmarkReleaseFromApi({
       ...RAW_TERMINAL_BENCH_RELEASE,
       parity: {
         ...RAW_TERMINAL_BENCH_RELEASE.parity,
-        verification_mode: "pinned_reference_replay",
-        source_mode: "bundled_fixtures",
+        verification_mode: "live_upstream_world_replay",
+        source_mode: "pinned_archive",
         world_runtime: null,
       },
     });
 
-    wrap(<BenchmarkReleaseCard release={pinnedRelease} />);
+    wrap(<BenchmarkReleaseCard release={liveRelease} />);
 
-    expect(screen.getByText("Pinned reference replay")).toBeInTheDocument();
+    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
   });
 
   it("BenchmarkReleaseCard renders Test-only exactly once with pure test split count for non-subset test-only releases", () => {

@@ -215,9 +215,6 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
     benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
         required=False, allow_null=True
     )
-    benchmark_trial_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
-        required=False, allow_null=True
-    )
     benchmark_verdict = HarnessBenchmarkVerdictSerializer(
         required=False, allow_null=True
     )

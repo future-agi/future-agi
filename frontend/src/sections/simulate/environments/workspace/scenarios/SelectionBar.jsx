@@ -67,12 +67,7 @@ export default function SelectionBar({
       flexWrap="wrap"
       sx={{ width: "100%", pb: 1.5 }}
     >
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={0.75}
-        sx={{ flexShrink: 0 }}
-      >
+      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ flexShrink: 0 }}>
         <Checkbox
           size="small"
           checked
@@ -149,9 +144,7 @@ export default function SelectionBar({
               aria-haspopup="menu"
               aria-expanded={organiseAnchor ? "true" : undefined}
               onClick={(event) => setOrganiseAnchor(event.currentTarget)}
-              endIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={12} />
-              }
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {SCENARIOS_COPY.organise}
@@ -194,12 +187,7 @@ export default function SelectionBar({
         )}
 
         {onEditInChat && (
-          <CustomTooltip
-            show
-            arrow
-            size="small"
-            title={SCENARIOS_COPY.editInChat}
-          >
+          <CustomTooltip show arrow size="small" title={SCENARIOS_COPY.editInChat}>
             <Button
               size="small"
               variant="outlined"
@@ -216,10 +204,7 @@ export default function SelectionBar({
         {onDelete &&
           (deleteBlockedReason ? (
             <CustomTooltip show arrow size="small" title={deleteBlockedReason}>
-              <Box
-                component="span"
-                sx={{ display: "inline-flex", flexShrink: 0 }}
-              >
+              <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
                 <DeleteButton disabled />
               </Box>
             </CustomTooltip>
@@ -234,6 +219,7 @@ export default function SelectionBar({
             </CustomTooltip>
           ))}
 
+        {/* TRIALS — reliability dial (locked for public benchmarks) */}
         {lockedRepeats != null && lockedRepeats > 0 ? (
           <CustomTooltip
             show

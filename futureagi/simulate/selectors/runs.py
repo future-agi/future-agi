@@ -56,12 +56,26 @@ def user_runs(path: str = "") -> Q:
                 f"{path}verify_of__isnull": True,
                 # An evidence import's drafting job holds a chat turn only, never a run.
                 f"{path}evidence_drafting__isnull": True,
-                # Internal public-benchmark parity/seal worker jobs are never user runs.
-                f"{path}payload__metadata__benchmark_job__isnull": True,
             }
         )
         & ordinary_simulation_jobs(path)
         & ~validation_jobs(path)
+        & ~benchmark_worker_jobs(path)
+    )
+
+
+def benchmark_worker_jobs(path: str = "") -> Q:
+    """Internal public-benchmark parity/seal worker jobs are never user runs."""
+    return Q(
+        **{
+            f"{path}payload__contains": {
+                "metadata": {
+                    "benchmark_job": {
+                        "schema_version": "futureagi.benchmark-job.v1",
+                    }
+                }
+            }
+        }
     )
 
 
