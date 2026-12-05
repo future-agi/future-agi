@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** An SDK evaluation requested to run in the background that cannot be started is now marked failed with "The evaluation could not be started. Please retry." instead of staying pending forever, so polling it, and any CI/CD run that includes it, finishes.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 

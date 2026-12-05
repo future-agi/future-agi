@@ -42,9 +42,21 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
-        # Mark as processing
+        # Mark as processing, unless the row was already failed (start-failure
+        # handling or the PENDING reconciler): a conditional update keeps us
+        # from resurrecting a row that pollers have treated as final.
+        moved = Evaluation.no_workspace_objects.filter(
+            id=evaluation_id,
+            status__in=[StatusChoices.PENDING, StatusChoices.PROCESSING],
+        ).update(status=StatusChoices.PROCESSING)
+        if not moved:
+            evaluation = None  # leave the row untouched (no save in finally)
+            return {
+                "evaluation_id": evaluation_id,
+                "status": "skipped",
+                "error": "evaluation is no longer pending",
+            }
         evaluation.status = StatusChoices.PROCESSING
-        evaluation.save(update_fields=["status"])
 
         # Run the actual evaluation
         eval_result = _run_eval(
@@ -66,6 +78,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         evaluation.output_type = eval_result.get("output")
         evaluation.value = eval_result.get("value")
         evaluation.status = StatusChoices.COMPLETED
+        evaluation.error_message = None
 
         # NB: the engine's `failure` flag is a verdict indicator
         # (e.g. "this eval returned a Fail choice"), not an execution

@@ -8,10 +8,15 @@ Celery approach).
 """
 
 import structlog
+from django.utils import timezone
+
+from model_hub.models.evaluation import Evaluation, StatusChoices
+from sdk.utils.evaluation_workflow_state import ABSENT, workflow_state
+from tfc.middleware.workspace_context import get_current_organization
 
 logger = structlog.get_logger(__name__)
-from model_hub.models.evaluation import Evaluation
-from tfc.middleware.workspace_context import get_current_organization
+
+START_FAILURE_MESSAGE = "The evaluation could not be started. Please retry."
 
 
 def _handle_async_eval(
@@ -140,7 +145,40 @@ def _handle_single_async_eval(
         logger.exception(
             f"Failed to start evaluation workflow for {evaluation.id}: {e}"
         )
-        # Don't fail the API call - evaluation will be picked up by fallback if needed
+        # Don't fail the API call. The start may have raised after Temporal
+        # accepted it (e.g. a timeout), in which case the workflow will still
+        # run: failing the row would let a client retry a paid duplicate. Fail
+        # the row only when the workflow is confirmed absent; otherwise leave
+        # it PENDING.
+        # Only touch the row if it is still PENDING, so we never overwrite
+        # progress from a worker that did start. The exception text stays in
+        # the server log; the stored message is client-visible (returned by
+        # GET new-eval/?eval_id=).
+        try:
+            state = workflow_state(str(evaluation.id))
+            if state != ABSENT:
+                logger.warning(
+                    "evaluation_start_failed_workflow_not_confirmed_absent",
+                    evaluation_id=str(evaluation.id),
+                    workflow_state=state,
+                )
+                return {
+                    "name": eval_template.name,
+                    "output_type": eval_template.config.get("output", "score"),
+                    "eval_id": str(evaluation.id),
+                }
+            # Unscoped manager: this runs outside the row's workspace context.
+            Evaluation.no_workspace_objects.filter(
+                id=evaluation.id, status=StatusChoices.PENDING
+            ).update(
+                status=StatusChoices.FAILED,
+                error_message=START_FAILURE_MESSAGE,
+                updated_at=timezone.now(),
+            )
+        except Exception:
+            logger.exception(
+                f"Failed to mark evaluation {evaluation.id} as failed after start error"
+            )
 
     return {
         "name": eval_template.name,
