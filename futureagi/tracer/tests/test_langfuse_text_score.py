@@ -62,9 +62,11 @@ def test_a_text_score_value_is_stored_with_its_trace(observe_project):
     trace = Trace.objects.using("default").get(
         project=observe_project, external_id="text-score-trace"
     )
-    assert ObservationSpan.objects.using("default").filter(
-        id="text-score-span", trace=trace
-    ).exists()
+    assert (
+        ObservationSpan.objects.using("default")
+        .filter(id="text-score-span", trace=trace)
+        .exists()
+    )
     eval_log = EvalLogger.objects.using("default").get(eval_id="text-score")
     assert eval_log.trace_id == trace.id
     assert eval_log.output_float is None
