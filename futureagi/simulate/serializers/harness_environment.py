@@ -11,6 +11,7 @@ from simulate.constants.harness_environment import (
     ACTORS_TABS,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
+    ARCHIVE_KEYS_MAX,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
     STATUS_AWAITING_APPROVAL,
@@ -21,10 +22,16 @@ from simulate.constants.harness_environment import (
     STATUS_READING,
     STATUS_RUNNING,
     WORKER_REASON_CODES,
+    BulkArchiveSkipCode,
+    HistoryKindChoice,
+    ScenarioRunOutcomeChoice,
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
+from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
+from simulate.models.harness_quality_review import QualityReviewStatus
+from simulate.models.harness_scenario_batches import ScenarioSource
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
@@ -36,6 +43,14 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
+)
+from simulate.serializers.harness_named_suites import (
+    HarnessScenarioNamedSuiteRefSerializer,
+)
+from simulate.serializers.harness_quality_review import (
+    HarnessQualityReviewCountsSerializer,
+    HarnessScenarioActorRefSerializer,
+    HarnessScenarioQualityReviewSerializer,
 )
 from simulate.serializers.harness_source_selection import (
     HarnessSourceSelectionSerializer,
@@ -1495,6 +1510,40 @@ class HarnessScenarioSourceCitationSerializer(serializers.Serializer):
     row = serializers.IntegerField(required=False)
 
 
+class HarnessScenarioRecentRunSerializer(serializers.Serializer):
+    test_execution_id = serializers.UUIDField()
+    run_number = serializers.IntegerField(allow_null=True)
+    outcome = serializers.ChoiceField(
+        choices=tuple(choice.value for choice in ScenarioRunOutcomeChoice)
+    )
+    passed_trials = serializers.IntegerField(min_value=0)
+    failed_trials = serializers.IntegerField(min_value=0)
+    inconclusive_trials = serializers.IntegerField(min_value=0)
+    total_trials = serializers.IntegerField(min_value=0)
+    suite_version_id = serializers.UUIDField(allow_null=True)
+    suite_version_label = serializers.CharField(allow_null=True)
+    agent_version_label = serializers.CharField(allow_null=True)
+    stale = serializers.BooleanField()
+    completed_at = serializers.DateTimeField(allow_null=True)
+
+
+class HarnessMustPassSummarySerializer(serializers.Serializer):
+    total = serializers.IntegerField(min_value=0)
+    not_protected = serializers.IntegerField(min_value=0)
+    failing_now = serializers.IntegerField(min_value=0)
+    not_proved = serializers.IntegerField(min_value=0)
+    unrun = serializers.IntegerField(min_value=0)
+
+
+class HarnessScenarioBatchSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
+    source = serializers.ChoiceField(choices=ScenarioSource.choices)  # type: ignore[assignment]
+    version_label = serializers.CharField(allow_null=True)
+    added_by = HarnessScenarioActorRefSerializer(allow_null=True)
+    added_at = serializers.DateTimeField(allow_null=True)
+
+
 class HarnessScenarioRowSerializer(serializers.Serializer):
     """One authored scenario on the Scenarios list."""
 
@@ -1550,9 +1599,49 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Its lifecycle on the pair in view; null for an environment that is not versioned.",
     )
+    recent_runs = HarnessScenarioRecentRunSerializer(
+        many=True,
+        required=False,
+        help_text="Up to 3 newest completed runs that executed this scenario.",
+    )
+    provenance_source = serializers.ChoiceField(
+        choices=ScenarioSource.choices,
+        required=False,
+        allow_null=True,
+        help_text="How this scenario entered the suite; null when unknown on legacy builds.",
+    )
+    added_by = HarnessScenarioActorRefSerializer(
+        required=False,
+        allow_null=True,
+        help_text="Who added this scenario; null when unknown on legacy builds.",
+    )
+    added_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text="When this scenario first entered the suite; null when unknown.",
+    )
+    batch = HarnessScenarioBatchSerializer(
+        required=False,
+        allow_null=True,
+        help_text="Persisted provenance batch that added this scenario; null for unbatched legacy rows.",
+    )
+    named_suites = HarnessScenarioNamedSuiteRefSerializer(
+        many=True,
+        required=False,
+        help_text="Versioned named suites that include this scenario.",
+    )
+    quality_review = HarnessScenarioQualityReviewSerializer(
+        required=False,
+        allow_null=True,
+        help_text="Human spot-check quality review for this scenario; null if never reviewed.",
+    )
 
 
 class HarnessScenarioGroupSerializer(serializers.Serializer):
+    key = serializers.CharField(
+        required=False,
+        help_text="Stable group key (batch id or __unbatched__ for group_by=batch).",
+    )
     name = serializers.CharField()
     count = serializers.IntegerField(help_text="Its scenarios on this page.")
     total = serializers.IntegerField(
@@ -1668,12 +1757,27 @@ class HarnessScenarioListQuerySerializer(serializers.Serializer):
     group_by = serializers.CharField(
         required=False,
         allow_blank=True,
-        help_text="goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+        help_text="goal (the default), sub_goal, persona, accent, age, attack, task, suite, tag, batch, source or added_by; empty for a flat list.",
     )
     lifecycle = serializers.CharField(
         required=False,
         allow_blank=True,
         help_text="Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+    )
+    must_pass = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        help_text="Filter to must-pass (true) or non-must-pass (false) scenarios on versioned environments.",
+    )
+    named_suite_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Only scenarios belonging to this versioned named suite.",
+    )
+    quality_review = serializers.ListField(
+        child=serializers.ChoiceField(choices=QualityReviewStatus.choices),
+        required=False,
+        help_text="Only scenarios matching one of these quality review statuses.",
     )
     agent_version_id = serializers.CharField(
         required=False,
@@ -1729,6 +1833,14 @@ class HarnessScenarioListResponseSerializer(serializers.Serializer):
     )
     lifecycle_counts = HarnessLifecycleCountsSerializer(
         required=False, help_text="Present for a versioned environment."
+    )
+    must_pass_summary = HarnessMustPassSummarySerializer(
+        required=False,
+        help_text="Rollup of must-pass scenario protection and latest run health on versioned environments.",
+    )
+    quality_review_counts = HarnessQualityReviewCountsSerializer(
+        required=False,
+        help_text="Environment-wide quality review spot-check counts across all filtered scenarios.",
     )
     private_fields = serializers.ListField(
         child=serializers.CharField(),
@@ -3834,6 +3946,106 @@ class HarnessScenarioLifecycleResponseSerializer(serializers.Serializer):
     lifecycle = HarnessScenarioLifecycleSerializer(allow_null=True)
     # Restore only: true when the case was still in the saved suite and runs again at once.
     live = serializers.BooleanField(required=False)
+
+
+class HarnessScenarioBulkArchiveSerializer(StrictInputSerializer):
+    scenario_keys = serializers.ListField(
+        child=serializers.CharField(max_length=MAX_SCENARIO_KEY_LENGTH),
+        min_length=1,
+        max_length=ARCHIVE_KEYS_MAX,
+    )
+    reason = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=255
+    )
+
+
+class HarnessScenarioBulkArchiveSkippedSerializer(serializers.Serializer):
+    scenario_key = serializers.CharField()
+    code = serializers.ChoiceField(
+        choices=tuple(code.value for code in BulkArchiveSkipCode)
+    )
+    message = serializers.CharField()
+
+
+class HarnessScenarioBulkArchiveResponseSerializer(serializers.Serializer):
+    archived = HarnessScenarioLifecycleResponseSerializer(many=True)
+    skipped = HarnessScenarioBulkArchiveSkippedSerializer(many=True)
+
+
+class HarnessScenarioRunsQuerySerializer(StrictInputSerializer):
+    limit = serializers.IntegerField(
+        required=False, default=10, min_value=1, max_value=25
+    )
+    suite_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Optional suite version id to evaluate staleness against; defaults to the environment's active suite.",
+    )
+
+
+class HarnessScenarioTrialOutcomeSerializer(serializers.Serializer):
+    trial_index = serializers.IntegerField(min_value=1)
+    call_execution_id = serializers.UUIDField()
+    outcome = serializers.CharField()
+    comparable = serializers.BooleanField()
+
+
+class HarnessScenarioRunDetailSerializer(HarnessScenarioRecentRunSerializer):
+    trials = HarnessScenarioTrialOutcomeSerializer(many=True)
+
+
+class HarnessScenarioRunsResponseSerializer(serializers.Serializer):
+    scenario_key = serializers.CharField()
+    runs = HarnessScenarioRunDetailSerializer(many=True)
+    truncated = serializers.BooleanField()
+
+
+class HarnessHistoryQuerySerializer(StrictInputSerializer):
+    limit = serializers.IntegerField(
+        required=False, default=25, min_value=1, max_value=100
+    )
+    before = serializers.DateTimeField(required=False)
+    before_id = serializers.UUIDField(required=False, allow_null=True)
+    kind = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=tuple(kind.value for kind in HistoryKindChoice)
+        ),
+        required=False,
+    )
+
+    def validate(self, attrs):
+        if attrs.get("before_id") is not None and attrs.get("before") is None:
+            raise serializers.ValidationError(
+                {"before_id": ["before is required when before_id is provided."]}
+            )
+        return attrs
+
+
+class HarnessHistoryEntrySerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    kind = serializers.ChoiceField(
+        choices=tuple(kind.value for kind in HistoryKindChoice)
+    )
+    occurred_at = serializers.DateTimeField()
+    title = serializers.CharField()
+    summary = serializers.CharField(allow_blank=True)
+    actor = HarnessScenarioActorRefSerializer(allow_null=True)
+    origin = serializers.CharField(allow_null=True)
+    version_label = serializers.CharField(allow_null=True)
+    status = serializers.CharField(allow_null=True)
+    scenario_count = serializers.IntegerField(allow_null=True)
+    run_id = serializers.UUIDField(allow_null=True)
+    test_execution_id = serializers.UUIDField(allow_null=True)
+    run_number = serializers.IntegerField(allow_null=True)
+    pass_rate = serializers.IntegerField(allow_null=True)
+    outcome_status = serializers.CharField(allow_null=True)
+
+
+class HarnessHistoryResponseSerializer(serializers.Serializer):
+    results = HarnessHistoryEntrySerializer(many=True)
+    next_before = serializers.DateTimeField(allow_null=True)
+    next_before_id = serializers.UUIDField(allow_null=True)
+    has_more = serializers.BooleanField()
 
 
 class HarnessScenarioRevisionSerializer(serializers.Serializer):
