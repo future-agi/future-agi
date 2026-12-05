@@ -325,6 +325,8 @@ export default function UploadConnectFlow({
       found = (
         <FoundAgents
           scan={scanId ? scan.data : null}
+          scanId={scanId}
+          sourceLabel={folder?.name || undefined}
           loadError={scanId && scan.isError ? scan.error : null}
           onRetry={() => scan.refetch()}
           picked={picked}
