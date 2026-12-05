@@ -6,10 +6,10 @@ import { exactPath } from '../../lib/url';
 // Browser-side waits: one navigation's first paint, not a stage.
 const UI_READY = 60_000;
 
-test('SIM-E2E-067: agent Constraints save automatically, narrow Epoch launch, and enforce server-side refusals', {
+test('SIM-E2E-071: agent Constraints save automatically, narrow Epoch launch, and enforce server-side refusals', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-067',
+    id: 'SIM-E2E-071',
     area: 'simulate',
     userGoal:
       'An engineer configures per-agent Epoch Constraints (surfaces and protected files), sees Launch narrow strictly to those rules, and relies on server-side refusal if any caller tries to widen them',
