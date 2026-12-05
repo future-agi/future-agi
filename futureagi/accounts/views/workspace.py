@@ -27,7 +27,11 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
-from accounts.services.workspace_membership import create_workspace_membership
+from accounts.services.workspace_membership import (
+    UnknownWorkspaceRole,
+    create_workspace_membership,
+    require_workspace_role,
+)
 from accounts.utils import generate_password, resolve_org, resolve_org_role
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -696,6 +700,15 @@ class WorkspaceMembershipView(APIView):
         users_data = request.validated_data.get("users", [])
         if not isinstance(users_data, list):
             return self._gm.bad_request("Users data must be a list")
+
+        # Every role is checked before any account or membership is written.
+        for user_data in users_data:
+            try:
+                require_workspace_role(
+                    user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+                )
+            except UnknownWorkspaceRole as error:
+                return self._gm.bad_request(str(error))
 
         # Define organization-level and workspace-level roles
         organization_level_roles = [

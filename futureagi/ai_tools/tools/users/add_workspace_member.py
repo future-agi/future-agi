@@ -33,6 +33,10 @@ class AddWorkspaceMemberTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services.organization_access import is_organization_admin
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            require_workspace_role,
+        )
 
         org = context.organization
         actor = context.user
@@ -43,6 +47,11 @@ class AddWorkspaceMemberTool(BaseTool):
                 "Only Owner or Admin roles can add members to workspaces.",
                 error_code="PERMISSION_DENIED",
             )
+
+        try:
+            require_workspace_role(params.role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
 
         # Validate workspace
         try:

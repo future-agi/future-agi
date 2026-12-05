@@ -11,6 +11,7 @@ from rest_framework import status
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.workspace_membership import WORKSPACE_ROLE_VALUES
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -799,6 +800,60 @@ class TestWorkspaceMembersAddAPI:
         # camelCase: addedUsers
         added = response.json()["result"]["added_users"]
         assert any(u["email"] == member_user.email for u in added)
+
+    @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", "", 8])
+    def test_add_member_with_an_unknown_role_is_refused(
+        self, auth_client, second_workspace, member_user, role
+    ):
+        """An unknown role is a 400 and no membership is written."""
+        response = auth_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Unknown workspace role" in str(response.json())
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=member_user
+        ).exists()
+
+    def test_an_unknown_role_leaves_an_existing_member_unchanged(
+        self, auth_client, workspace, member_user
+    ):
+        """The existing member's role is checked before it is overwritten."""
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {
+                "users": [
+                    {"email": member_user.email, "role": OrganizationRoles.MEMBER},
+                    {"email": member_user.email, "role": "superuser"},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=workspace, user=member_user
+        )
+        assert membership.role == OrganizationRoles.WORKSPACE_MEMBER
+
+    @pytest.mark.parametrize("role", sorted(WORKSPACE_ROLE_VALUES))
+    def test_add_member_accepts_each_known_role(
+        self, auth_client, second_workspace, member_user, role
+    ):
+        response = auth_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=second_workspace, user=member_user
+        )
+        assert membership.role == role
 
 
 # =============================================================================

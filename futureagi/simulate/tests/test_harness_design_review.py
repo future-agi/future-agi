@@ -420,6 +420,52 @@ class TestReviewApi:
         assert again.status_code == 409
         assert again.json()["error"] == "design_review_closed"
 
+    @pytest.mark.parametrize(
+        ("configured", "error"),
+        [
+            ("", "public_base_url_missing"),
+            ("http://platform.example", "public_base_url_invalid"),
+        ],
+    )
+    def test_approving_is_refused_without_an_https_public_url(
+        self, client, workspace, waiting, stored_contracts, settings, configured, error
+    ):
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+
+        with patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start:
+            response = _approve(client, workspace, waiting)
+
+        assert response.status_code == 500
+        assert response.json()["error"] == error
+        start.assert_not_called()
+        waiting.refresh_from_db()
+        assert waiting.state == HostedHarnessJob.State.RECEIVED
+        assert stored_review(waiting)["status"] == AWAITING_APPROVAL
+
+    def test_approving_calls_back_on_the_configured_url_not_the_request_host(
+        self, client, workspace, waiting, stored_contracts, settings
+    ):
+        settings.ALLOWED_HOSTS = ["testserver", "other.example"]
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example/"
+        revision = _get(client, workspace, URL.format(waiting.id)).json()["revision"]
+
+        with patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start:
+            response = client.post(
+                URL.format(waiting.id) + "approve/",
+                {"revision": revision},
+                format="json",
+                HTTP_HOST="other.example",
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+
+        assert response.status_code == 200, response.content
+        start.assert_called_once()
+        assert start.call_args.args[1] == "https://platform.example"
+
     def test_approving_with_edits_stores_the_edited_design(
         self, client, workspace, waiting, stored_contracts
     ):
