@@ -2281,6 +2281,13 @@ class Updater:
                                  on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
             if stage:
                 self.say(self._staged_text(target, expected, path))
+                if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':
+                    self.say(f"Notice: no verified backup completion was recorded for this stage. "
+                             f"Plain `{self._command('apply')}` will refuse this stage as stale. "
+                             f"To finish with backup proof, drop this stage and run "
+                             f"`{self._command('apply --stage')}` with a backup hook that attests completion. "
+                             f"To finish this stage without proof, run "
+                             f"`{self._command('apply --acknowledge-stale-stage')}`.")
             else:
                 self.say(f"Updated to {target}. Receipt: {path}")
             return path

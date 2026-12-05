@@ -50,6 +50,26 @@ class StageAttestationTests(applies.UpdaterCase):
         self.assertEqual(record['status'], 'succeeded')
         self.assertEqual(self.state.read_private('stage', record['run_id']), saved)
         self.assertEqual(len(self.attempts), 1)
+        self.assertNotIn('no verified backup completion', self.out.getvalue())
+
+    def assert_stage_notice(self, path):
+        staged = self.state.load_receipt(path)
+        self.assertEqual(staged['status'], 'staged')
+        self.assertEqual(self.state.read_private('stage', staged['run_id'])['backup_proof_state'], 'legacy_absent')
+        text = self.out.getvalue()
+        self.assertIn('will refuse this stage as stale', text)
+        self.assertIn('with a backup hook that attests completion', text)
+        self.assertIn('apply --acknowledge-stale-stage', text)
+        with self.assertRaisesRegex(GuardRefused, 'stale_stage'):
+            self.updater().apply(lambda _: self.finish_plan(), {'version': applies.TARGET}, release_binding=self.binding)
+
+    def test_non_attesting_hook_stages_with_a_notice(self):
+        self.assert_stage_notice(self.stage(release_binding=self.binding))
+
+    def test_allow_no_backup_stages_with_a_notice(self):
+        path = self.updater().apply(lambda _: self.plan(), {'version': applies.TARGET},
+                                    allow_no_backup=True, stage=True, release_binding=self.binding)
+        self.assert_stage_notice(path)
 
     def test_wrong_attempt_fails_before_env_change(self):
         self.install_hook(stale=True)
