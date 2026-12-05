@@ -67,6 +67,18 @@ class PopulationExecutor(_ProbeExecutor):
         )
 
 
+@pytest.fixture(autouse=True)
+def _read_clock_stands_still(monkeypatch):
+    # The read's deadline is wall time on the selector's clock, and these
+    # fakes answer in milliseconds, so only a stalled runner can spend a 5 s
+    # budget. Hold that clock still: every test here proves what the read
+    # does, not how fast the runner is. A test about the deadline itself
+    # takes population_clock, which moves this clock only by its fake delays.
+    import tracer.selectors.trace_filter_reads as selector
+
+    monkeypatch.setattr(selector, "monotonic", lambda: 0.0)
+
+
 def fake(rows=(), **kwargs):
     return PopulationBuilder(
         list(rows), start=WINDOW_START, end=END, recommended_seed_batch_size=4, **kwargs

@@ -32,6 +32,8 @@ def slow_url_server(monkeypatch, tmp_path, request):
     paths = []
     disconnected = threading.Event()
     stop = threading.Event()
+    # Seconds between the bytes of a progressing response. A test may slow it.
+    pace = {"gap": 0.04}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -52,7 +54,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
                     for byte in b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n":
                         self.wfile.write(bytes([byte]))
                         self.wfile.flush()
-                        if stop.wait(0.04):
+                        if stop.wait(pace["gap"]):
                             return
                     return
                 self.send_response(200)
@@ -73,7 +75,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
                 for byte in body:
                     self.wfile.write(bytes([byte]))
                     self.wfile.flush()
-                    if stop.wait(0.04):
+                    if stop.wait(pace["gap"]):
                         return
             except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
                 disconnected.set()
@@ -144,6 +146,7 @@ def slow_url_server(monkeypatch, tmp_path, request):
             url=f"{request.param}://public.example",
             paths=paths,
             disconnected=disconnected,
+            pace=pace,
         )
     finally:
         stop.set()
@@ -273,9 +276,14 @@ def test_silent_tls_handshake_respects_total_budget(monkeypatch):
 @pytest.mark.parametrize("path", ["/drip", "/headers", "/chunked", "/gzip"])
 def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, path):
     read_timeouts = []
+    # When each raw receive began, in seconds from the start of the fetch, so
+    # a slow run shows where its time went: before the first receive
+    # (connect, TLS) or between receives.
+    read_starts = []
     real_readinto = ssrf_guard._DeadlineReader.readinto
 
     def record_read_timeout(reader, buffer):
+        read_starts.append(round(time.monotonic() - started, 3))
         result = real_readinto(reader, buffer)
         # A read can raise before changing the socket timeout when its budget
         # is already gone. Record only the timeouts applied to completed reads.
@@ -283,6 +291,11 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
         return result
 
     monkeypatch.setattr(ssrf_guard._DeadlineReader, "readinto", record_read_timeout)
+    # A byte every 0.3 s, under the 0.35 s inactivity timeout, so only the
+    # deadline can end the fetch early: without it the shortest response
+    # (/gzip, 24 body bytes) takes over 7 s, and the others longer. That gap
+    # lets the bound below allow seconds of a stalled CI runner.
+    slow_url_server.pace["gap"] = 0.3
     started = time.monotonic()
     result = fetch_url_content(f"{slow_url_server.url}{path}", timeout=0.35)
     elapsed = time.monotonic() - started
@@ -297,13 +310,15 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
             assert read_timeouts[-1] < read_timeouts[0]
     else:
         assert elapsed >= 0.35  # Expired before any raw receive.
-    # Without a deadline the progressing response takes at least ~1.5s
-    # (and /gzip must finish successfully rather than report a deadline).
-    assert elapsed < 1.3, elapsed
+    # Without a deadline the progressing response takes over 7 s (and /gzip
+    # would finish successfully rather than report a deadline).
+    assert elapsed < 5, f"{elapsed=} {read_starts=} {read_timeouts=}"
     # Timeout must close the actual transport, not just abandon a future while
     # the socket continues occupying a worker in the background.
     if read_timeouts:
-        assert slow_url_server.disconnected.wait(0.5)
+        # The server notices on its next write, up to one 0.3 s gap later; a
+        # TLS peer may need a second write. Returns as soon as it is noticed.
+        assert slow_url_server.disconnected.wait(5)
 
 
 def test_redirect_chain_shares_one_deadline(slow_url_server):
