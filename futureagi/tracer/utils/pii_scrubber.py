@@ -10,9 +10,11 @@ other reason, the batch is rejected before anything is stored. Trace ingestion
 then retries it a bounded number of times.
 """
 
+import base64
+import binascii
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -467,34 +469,122 @@ def _without_overlaps(text: str, hits) -> list[PiiFinding]:
 # values and subtypes are MIME tokens, which hold no ";", ",", "=", "@" or
 # whitespace, so a bare ";base64" can never be read as a parameter. The payload
 # is the standard base64 alphabet with at most two "=" of padding; its length
-# is checked in ``_media_payload_start``. No run of characters can take the
-# character that ends it, so each run is possessive (giving one back never
-# helps), each parameter ends at a ";" and the match is linear in the length
-# of the text.
+# and first bytes are checked in ``_media_payload_start``. No run of characters
+# can take the character that ends it, so each run is possessive (giving one
+# back never helps), each parameter ends at a ";" and the match is linear in
+# the length of the text.
 _MIME_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]++"
 _MEDIA_DATA_URI = re.compile(
-    rf"data:(?:(?:image|audio|video)/{_MIME_TOKEN}|application/octet-stream)"
+    rf"data:(?P<mime>(?:image|audio|video)/{_MIME_TOKEN}|application/octet-stream)"
     rf"(?:;{_MIME_TOKEN}={_MIME_TOKEN})*"
     r";base64,(?P<payload>[A-Za-z0-9+/]++={0,2})"
 )
 
 
-def _media_payload_start(text: str) -> int | None:
-    """Where the base64 payload starts if the whole of *text* is one base64
-    data URI of media, else None.
+def _starts_with(*signatures: bytes, offset: int = 0) -> Callable[[bytes], bool]:
+    """A check that bytes hold one of *signatures* at *offset*."""
 
-    Only a full match counts: text that merely starts like a data URI can carry
-    anything after its prefix, so it is scanned like any other text."""
+    def check(head: bytes) -> bool:
+        return head.startswith(signatures, offset)
+
+    return check
+
+
+def _riff(form: bytes) -> Callable[[bytes], bool]:
+    """A check for a RIFF file of *form*: "RIFF" at 0 and *form* at 8."""
+
+    def check(head: bytes) -> bool:
+        return head.startswith(b"RIFF") and head.startswith(form, 8)
+
+    return check
+
+
+def _mpeg_audio(head: bytes) -> bool:
+    """An ID3 tag, or an MPEG audio frame: 0xFF, then a byte whose top three
+    bits are set."""
+    if head.startswith(b"ID3"):
+        return True
+    return len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+
+
+# The first bytes of media of each declared type (compared in lower case).
+_MEDIA_SIGNATURES: dict[str, Callable[[bytes], bool]] = {
+    mime: check
+    for mimes, check in (
+        (("image/png",), _starts_with(b"\x89PNG\r\n\x1a\n")),
+        (("image/jpeg", "image/jpg"), _starts_with(b"\xff\xd8\xff")),
+        (("image/gif",), _starts_with(b"GIF87a", b"GIF89a")),
+        (("image/webp",), _riff(b"WEBP")),
+        (("image/bmp",), _starts_with(b"BM")),
+        (("audio/wav", "audio/x-wav", "audio/wave"), _riff(b"WAVE")),
+        (("audio/mpeg", "audio/mp3"), _mpeg_audio),
+        (("audio/ogg", "video/ogg"), _starts_with(b"OggS")),
+        (("audio/flac", "audio/x-flac"), _starts_with(b"fLaC")),
+        (
+            ("audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4"),
+            _starts_with(b"ftyp", offset=4),
+        ),
+        # A QuickTime movie need not start with ftyp: older files open with
+        # one of these atoms instead.
+        (
+            ("video/quicktime",),
+            _starts_with(
+                b"ftyp", b"wide", b"mdat", b"moov", b"free", b"skip", b"pnot", offset=4
+            ),
+        ),
+        (
+            ("audio/webm", "video/webm", "video/x-matroska"),
+            _starts_with(b"\x1a\x45\xdf\xa3"),
+        ),
+        (("video/x-msvideo", "video/avi"), _riff(b"AVI ")),
+    )
+    for mime in mimes
+}
+# Text sent in base64 (an SVG image is XML): never kept as media.
+_TEXT_MEDIA_TYPES = frozenset({"image/svg+xml"})
+# A declared type with no signature above is kept as media only when its
+# payload has at least this many characters.
+_UNSIGNED_MEDIA_MIN_PAYLOAD = 256
+# Payload characters decoded to check a signature: a multiple of 4, so the
+# prefix decodes on its own, and more than the longest check needs (12 bytes).
+_SIGNATURE_PREFIX_CHARS = 64
+
+
+def _media_payload_start(text: str) -> int | None:
+    """Where the base64 payload starts if *text* is kept as media, else None.
+
+    *text* is kept as media only when the whole of it is one base64 data URI
+    of media and its payload looks like media of the declared type: its first
+    bytes carry that type's signature or, for a type with no signature listed,
+    it has at least ``_UNSIGNED_MEDIA_MIN_PAYLOAD`` characters. An SVG image is
+    text and is never kept as media. Text that merely starts like a data URI
+    can carry anything after its prefix, and a short payload can be text that
+    is also valid base64 (a card or phone number), so both are scanned like any
+    other text. Only the first ``_SIGNATURE_PREFIX_CHARS`` characters of the
+    payload are decoded."""
     match = _MEDIA_DATA_URI.fullmatch(text)
     if match is None:
         return None
-    if (match.end("payload") - match.start("payload")) % 4:
+    start, end = match.span("payload")
+    if (end - start) % 4:
         return None
-    return match.start("payload")
+    mime = match.group("mime").lower()
+    if mime in _TEXT_MEDIA_TYPES:
+        return None
+    check = _MEDIA_SIGNATURES.get(mime)
+    if check is None:
+        return start if end - start >= _UNSIGNED_MEDIA_MIN_PAYLOAD else None
+    # The payload runs to the end of the text.
+    prefix = text[start : start + _SIGNATURE_PREFIX_CHARS]
+    try:
+        head = base64.b64decode(prefix, validate=True)
+    except binascii.Error:
+        return None
+    return start if check(head) else None
 
 
 def _is_media_data_uri(text: str) -> bool:
-    """True if the whole of *text* is one base64 data URI of media."""
+    """True if *text* is kept as media (see ``_media_payload_start``)."""
     return _media_payload_start(text) is not None
 
 
@@ -598,9 +688,10 @@ def _dumps_json(value: Any) -> str:
 
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
-        # Inline media: only a string that is wholly one base64 data URI. Its
-        # payload is kept as sent; the part before it (its type and parameters)
-        # is scanned like any other text.
+        # Inline media: only a string that is wholly one base64 data URI whose
+        # payload looks like media of its declared type. Its payload is kept
+        # as sent; the part before it (its type and parameters) is scanned like
+        # any other text. Any other string takes the path below.
         payload_start = _media_payload_start(value)
         if payload_start is not None:
             header = value[:payload_start]
@@ -666,8 +757,9 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     Handles str (including JSON-encoded strings), dict, list, and integers
     that could be a phone or card number (see ``_may_be_pii_number``).
     A string that is wholly one base64 data URI of image, audio, video or
-    octet-stream media keeps its payload as sent; only the part before the
-    payload is scanned (see ``_media_payload_start``). A JSON-encoded
+    octet-stream media, with a payload that looks like media of its declared
+    type, keeps its payload as sent; only the part before the payload is
+    scanned (see ``_media_payload_start``). A JSON-encoded
     string with nothing to redact is returned as the same object; one with
     something redacted is encoded again, keeping non-ASCII characters.
     *strict* is passed to ``scrub_pii_in_string``.
