@@ -53,6 +53,23 @@ STORED_CREDENTIAL_FIELDS = frozenset(_CONTRACT_CREDENTIAL_FIELDS) | frozenset(
     LEGACY_CREDENTIAL_NAMES
 )
 
+# Settings, not secrets, that stored credentials can hold: the region saved
+# with Bedrock keys and the Google project and location. A read shows them,
+# and a config push leaves out the ones that are not credential fields while
+# still sending the provider.
+NON_SECRET_CREDENTIAL_SETTINGS = frozenset(
+    {
+        "region",
+        "aws_region",
+        "awsRegion",
+        "gcp_project",
+        "gcp_location",
+        "project",
+        "project_id",
+        "location",
+    }
+)
+
 
 def _contract_spellings(field_name):
     alias = ProviderConfig.model_fields[field_name].validation_alias

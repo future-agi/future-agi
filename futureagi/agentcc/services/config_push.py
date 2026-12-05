@@ -40,6 +40,7 @@ from agentcc.org_config_defaults import normalize_cache_config
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     LEGACY_CREDENTIAL_NAMES,
+    NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_FIELD_SPELLINGS,
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
@@ -510,7 +511,8 @@ def _normalize_provider_credentials(provider_name, decrypted):
 
     ``credentials`` holds the credential fields, under the contract's names.
     A row saved before names were checked can hold provider settings there
-    (base_url, models, timeout, api_path_prefix, ...): each is left out, with
+    (base_url, models, timeout, api_path_prefix, ...) or a non-secret setting
+    such as the Google project and location: each is left out, with
     a log line that names the provider and the field names, never their
     values, and the push takes it from the row's own column or extra_config
     instead, so the provider is still sent and its own settings, its path
@@ -528,7 +530,11 @@ def _normalize_provider_credentials(provider_name, decrypted):
         if key in STORED_CREDENTIAL_FIELDS:
             if value not in (None, ""):
                 normalized[_PROVIDER_CREDENTIAL_ALIASES.get(key, key)] = value
-        elif key in _PROVIDER_SETTING_FIELDS or value in (None, ""):
+        elif (
+            key in _PROVIDER_SETTING_FIELDS
+            or key in NON_SECRET_CREDENTIAL_SETTINGS
+            or value in (None, "")
+        ):
             ignored.append(str(key))
         else:
             unsupported.append(str(key))

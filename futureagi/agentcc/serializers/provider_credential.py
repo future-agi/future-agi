@@ -15,6 +15,7 @@ from rest_framework import serializers
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.credential_manager import (
+    NON_SECRET_CREDENTIAL_SETTINGS,
     SECRET_CREDENTIAL_FIELDS,
     SECRET_FIELD_SPELLINGS,
     STORED_CREDENTIAL_FIELDS,
@@ -37,18 +38,7 @@ MASKED_PLACEHOLDER = ENCRYPTED_SENTINEL
 # this one: it reads the region and location from the saved base URL.) Every
 # other credential value with something in it, whatever it is named, is shown
 # as the placeholder.
-SHOWN_CREDENTIAL_SETTINGS = frozenset(
-    {
-        "region",
-        "aws_region",
-        "awsRegion",
-        "gcp_project",
-        "gcp_location",
-        "project",
-        "project_id",
-        "location",
-    }
-)
+SHOWN_CREDENTIAL_SETTINGS = NON_SECRET_CREDENTIAL_SETTINGS
 
 
 class AgentccProviderCredentialSerializer(serializers.ModelSerializer):

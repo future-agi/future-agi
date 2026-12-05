@@ -476,6 +476,49 @@ def test_assemble_providers_skips_unsupported_credential_provider(
     assert providers["openai"]["api_key"] == "sk-test"
 
 
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_still_sends_a_row_holding_google_project_and_location(
+    mock_manager,
+    mock_decrypt,
+):
+    # Older Vertex rows hold the project and location beside the key: those are
+    # settings, not secrets, so the row is still sent without them.
+    mock_decrypt.side_effect = [
+        {
+            "service_account_json": '{"type":"service_account"}',
+            "gcp_project": "synthetic-project",
+            "gcp_location": "us-central1",
+            "project_id": "synthetic-project",
+            "location": "us-central1",
+        },
+    ]
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="vertex",
+            encrypted_credentials=b"encrypted",
+            extra_config={},
+            base_url=(
+                "https://us-central1-aiplatform.googleapis.com/v1beta1/"
+                "projects/demo-project/locations/us-central1"
+            ),
+            api_format="gemini",
+            models_list=["gemini-3.7-flash"],
+            default_timeout_seconds=60,
+            max_concurrent=10,
+            conn_pool_size=20,
+        ),
+    ]
+
+    providers = _assemble_providers("org-123")
+
+    assert providers["vertex"]["service_account_json"] == '{"type":"service_account"}'
+    for name in ("gcp_project", "gcp_location", "project_id", "location"):
+        assert name not in providers["vertex"]
+
+
 def _provider_row(name, extra_config=None):
     return SimpleNamespace(
         provider_name=name,
