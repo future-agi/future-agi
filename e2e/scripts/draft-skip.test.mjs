@@ -99,7 +99,8 @@ const WORKFLOWS = {
     notice: true,
     gate: ["backend-tests", "Backend Tests Pass"],
     heavy: ["plan", "test", "saml-multiworker", "migrated-database", "agentic-eval", "extended-overlay"],
-    light: ["policy-self-test", "changes", "update-safety", "slim-smoke", "code-executor-base-pin"],
+    // shard-runner runs for opted-in merge groups only, never on a pull request.
+    light: ["policy-self-test", "changes", "update-safety", "slim-smoke", "code-executor-base-pin", "shard-runner"],
     derived: {
       collection: ["test", "needs.test.result != 'skipped'"],
       "terminal-parity": ["test", "needs.test.result != 'skipped'"],
@@ -229,7 +230,8 @@ const WORKFLOWS = {
     notice: false,
     gate: null,
     heavy: ["collector", "integration", "otlp-benchmark-smoke", "replicated"],
-    light: ["compose"],
+    // changes (the landed-base selection) runs for merge groups only.
+    light: ["changes", "compose"],
     derived: {},
     elsewhere: {},
   },

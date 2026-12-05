@@ -16,8 +16,9 @@ import tempfile
 import textwrap
 import unittest
 
-import e2e_db
-import test_db_dump as samples
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import e2e_db  # noqa: E402
+import test_db_dump as samples  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTROL = ROOT / "futureagi/.ci/e2e-db-control.sh"

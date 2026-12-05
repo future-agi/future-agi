@@ -6,14 +6,16 @@ import io
 import itertools
 import json
 import os
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-import e2e_db
-import fetch_migrated_db as fetcher
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import e2e_db  # noqa: E402
+import fetch_migrated_db as fetcher  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "migrated-db-v3-" + "1" * 40
