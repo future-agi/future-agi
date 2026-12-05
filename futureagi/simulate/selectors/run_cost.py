@@ -592,14 +592,13 @@ def _load_execution_key_to_call_id(
         if attempt.receipt_history:
             has_history = True
         for receipt in attempt.result_receipts.all():
-            if receipt.execution_id and receipt.execution.call_execution_id:
-                mapping[receipt.execution.execution_key] = (
-                    receipt.execution.call_execution_id
-                )
-            elif getattr(receipt.scenario, "call_execution_id", None):
-                mapping[receipt.scenario.scenario_key] = (
-                    receipt.scenario.call_execution_id
-                )
+            execution = receipt.execution if receipt.execution_id else None
+            if execution is not None and execution.call_execution_id is not None:
+                mapping[execution.execution_key] = execution.call_execution_id
+            else:
+                scenario_call_id = getattr(receipt.scenario, "call_execution_id", None)
+                if scenario_call_id is not None:
+                    mapping[receipt.scenario.scenario_key] = scenario_call_id
     if not has_history:
         return mapping
 
@@ -655,15 +654,16 @@ def _collect_hosted_usage(
 
         current_keys_for_attempt: set[str] = set()
         for receipt in attempt.result_receipts.all():
+            execution = receipt.execution if receipt.execution_id else None
             key = (
-                receipt.execution.execution_key
-                if receipt.execution_id
+                execution.execution_key
+                if execution is not None
                 else receipt.scenario.scenario_key
             )
             current_keys_for_attempt.add(key)
             linked_call_id = (
-                receipt.execution.call_execution_id
-                if receipt.execution_id
+                execution.call_execution_id
+                if execution is not None
                 else getattr(receipt.scenario, "call_execution_id", None)
             )
             _record_receipt_fact(
@@ -996,56 +996,69 @@ def _collect_builder_turn_usage(
     turn_rows = list(
         HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(job_id=job.id)
         .order_by("created_at")
-        .values("id", "credits", "created_at")
+        .values("id", "command_message_id", "report", "created_at")
     )
     if not turn_rows:
         return
     for row in turn_rows:
-        event_id = str(row["id"])
-        ledger_entry = ledger_by_id.get(event_id)
-        sort_counter[0] += 1
-        if ledger_entry is not None:
-            consumed_ledger_ids.add(event_id)
-            turn_at = _ensure_aware(ledger_entry.timestamp, fallback_timestamp)
-            metered_items.append(
-                _MeteredItem(
-                    occurred_at=turn_at,
-                    sort_order=sort_counter[0],
-                    action=_AUTHORING_ACTION,
-                    unit="stages",
-                    dimension=ledger_entry.dimension,
-                    period=ledger_entry.period,
-                    quantity_native=max(_ZERO, ledger_entry.amount_raw),
-                    quantity_display=max(_ZERO, ledger_entry.amount_display),
-                    bucket_quantity=Decimal("1"),
-                    persisted_cost_usd=ledger_entry.cost_estimate_usd,
-                    ledger_row_id=ledger_entry.row_id,
-                    event_id=event_id,
-                    history_group=("builder_authoring", str(job.id), 0),
-                )
-            )
-        else:
-            raw_credits = max(_ZERO, Decimal(str(row["credits"] or 0)))
-            if raw_credits <= _ZERO:
+        report = row["report"]
+        if not isinstance(report, Mapping):
+            continue
+        command_key = UUID(str(row["command_message_id"]))
+        for record in report.get("records") or []:
+            if not isinstance(record, Mapping):
                 continue
-            turn_at = _ensure_aware(row["created_at"], fallback_timestamp)
-            metered_items.append(
-                _MeteredItem(
-                    occurred_at=turn_at,
-                    sort_order=sort_counter[0],
-                    action=_AUTHORING_ACTION,
-                    unit="stages",
-                    dimension="ai_credits",
-                    period=_period_for_timestamp(turn_at),
-                    quantity_native=raw_credits,
-                    quantity_display=raw_credits,
-                    bucket_quantity=Decimal("1"),
-                    persisted_cost_usd=None,
-                    ledger_row_id=None,
-                    event_id=event_id,
-                    history_group=("builder_authoring", str(job.id), 0),
+            stage_name = str(record.get("stage") or "")
+            event_id = str(uuid5(command_key, f"authoring:{stage_name}"))
+            ledger_entry = ledger_by_id.get(event_id)
+            sort_counter[0] += 1
+            if ledger_entry is not None:
+                consumed_ledger_ids.add(event_id)
+                if ledger_entry.amount_display <= _ZERO and (
+                    ledger_entry.cost_estimate_usd is None
+                    or ledger_entry.cost_estimate_usd <= _ZERO
+                ):
+                    continue
+                turn_at = _ensure_aware(ledger_entry.timestamp, fallback_timestamp)
+                metered_items.append(
+                    _MeteredItem(
+                        occurred_at=turn_at,
+                        sort_order=sort_counter[0],
+                        action=_AUTHORING_ACTION,
+                        unit="stages",
+                        dimension=ledger_entry.dimension,
+                        period=ledger_entry.period,
+                        quantity_native=max(_ZERO, ledger_entry.amount_raw),
+                        quantity_display=max(_ZERO, ledger_entry.amount_display),
+                        bucket_quantity=Decimal("1"),
+                        persisted_cost_usd=ledger_entry.cost_estimate_usd,
+                        ledger_row_id=ledger_entry.row_id,
+                        event_id=event_id,
+                        history_group=("builder_authoring", str(job.id), 0),
+                    )
                 )
-            )
+            else:
+                raw_credits = max(_ZERO, Decimal(str(record.get("credits") or 0)))
+                if raw_credits <= _ZERO:
+                    continue
+                turn_at = _ensure_aware(row["created_at"], fallback_timestamp)
+                metered_items.append(
+                    _MeteredItem(
+                        occurred_at=turn_at,
+                        sort_order=sort_counter[0],
+                        action=_AUTHORING_ACTION,
+                        unit="stages",
+                        dimension="ai_credits",
+                        period=_period_for_timestamp(turn_at),
+                        quantity_native=raw_credits,
+                        quantity_display=raw_credits,
+                        bucket_quantity=Decimal("1"),
+                        persisted_cost_usd=None,
+                        ledger_row_id=None,
+                        event_id=event_id,
+                        history_group=("builder_authoring", str(job.id), 0),
+                    )
+                )
 
 
 def _collect_remaining_ledger_usage(

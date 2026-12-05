@@ -95,7 +95,7 @@ async def _heartbeat_launch(stop_watcher: threading.Event) -> None:
         if activity.in_activity():
             try:
                 activity.heartbeat("launching")
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort activity heartbeat loop
                 activity.logger.warning(
                     "hosted harness launch heartbeat failed; retrying",
                     exc_info=True,
@@ -122,7 +122,7 @@ async def _watch_launch_cancel(
             elif not poll_future.cancelled():
                 poll_future.exception()
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - best-effort cancel watcher poll loop
             activity.logger.warning(
                 "hosted harness launch cancel watcher query failed; retrying job_id=%s",
                 job_id,
@@ -225,7 +225,7 @@ async def launch_hosted_harness_job(
             if heartbeat_task is not None and heartbeat_task in done:
                 try:
                     heartbeat_task.result()
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort heartbeat task supervisor
                     activity.logger.warning(
                         "hosted harness launch heartbeat loop failed; restarting job_id=%s",
                         input.job_id,
@@ -243,7 +243,7 @@ async def launch_hosted_harness_job(
                 watcher_canceled = False
                 try:
                     watcher_canceled = bool(watcher_task.result())
-                except Exception:
+                except Exception:  # noqa: BLE001 - best-effort cancel watcher supervisor
                     activity.logger.warning(
                         "hosted harness launch cancel watcher failed; restarting job_id=%s",
                         input.job_id,
@@ -271,7 +271,7 @@ async def launch_hosted_harness_job(
         except TimeoutError:
             launch_task.add_done_callback(_consume_background_launch_exception)
             return HostedHarnessLaunchOutput(attempt_id="", canceled=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 - activity cancellation unwind boundary
             activity.logger.warning(
                 "hosted harness launch errored while unwinding cancellation; job_id=%s",
                 input.job_id,
