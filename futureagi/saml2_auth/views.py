@@ -30,6 +30,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
+from accounts.permissions import RequiresUserSignIn
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
 from analytics.utils import (
     MixpanelEvents,
@@ -442,6 +443,13 @@ class IDPUploadViews(viewsets.ModelViewSet):
     lookup_url_kwarg = "id"
     http_method_names = ["get", "post", "head", "delete", "options", "put"]
     parser_classes = (FormParser, MultiPartParser)
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.request.method not in ("GET", "HEAD", "OPTIONS"):
+            # Changing how the organization signs in needs an admin's own sign-in.
+            permission_classes.append(RequiresUserSignIn)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         organization = get_request_organization(self.request)

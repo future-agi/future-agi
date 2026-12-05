@@ -330,10 +330,10 @@ def _seed_approval(redirect_uri, request_id="synthetic-request"):
 @pytest.mark.django_db
 class TestApproveView:
     @pytest.mark.parametrize("approved", [True, False])
-    def test_stored_javascript_uri_is_refused(self, auth_client, approved):
+    def test_stored_javascript_uri_is_refused(self, signed_in_client, approved):
         request_id = _seed_approval(SCRIPT_REDIRECT)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/mcp/oauth/approve/",
             {"request_id": request_id, "approved": approved},
             format="json",
@@ -353,7 +353,7 @@ class TestApproveView:
         assert response.status_code == 400
 
     @pytest.mark.parametrize("redirect_uri", [HTTPS_REDIRECT, LOOPBACK_REDIRECT])
-    def test_allowed_uri_works_end_to_end(self, auth_client, redirect_uri):
+    def test_allowed_uri_works_end_to_end(self, signed_in_client, redirect_uri):
         provider = FutureAGIOAuthProvider(frontend_url="https://ui.example.com")
         async_to_sync(provider.register_client)(
             OAuthClientInformationFull(
@@ -364,9 +364,11 @@ class TestApproveView:
         consent_url = async_to_sync(provider.authorize)(client, _params(redirect_uri))
         [request_id] = parse_qs(urlsplit(consent_url).query)["request_id"]
 
-        info = auth_client.get("/mcp/oauth/approve-info/", {"request_id": request_id})
+        info = signed_in_client.get(
+            "/mcp/oauth/approve-info/", {"request_id": request_id}
+        )
         assert info.status_code == 200
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/mcp/oauth/approve/",
             {"request_id": request_id, "approved": True},
             format="json",
@@ -412,12 +414,12 @@ class TestLegacyAuthorizeAndConsent:
         assert response.json() == {"status": False, "error": "Invalid redirect_uri"}
 
     @pytest.mark.parametrize("approved", [True, False])
-    def test_consent_refuses_a_stored_javascript_uri(self, auth_client, approved):
+    def test_consent_refuses_a_stored_javascript_uri(self, signed_in_client, approved):
         from mcp_server.models.oauth_code import MCPOAuthCode
 
         _legacy_client([SCRIPT_REDIRECT])
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/mcp/oauth/consent/",
             {
                 "client_id": "legacy-client",
@@ -435,10 +437,10 @@ class TestLegacyAuthorizeAndConsent:
         ).exists()
 
     @pytest.mark.parametrize("redirect_uri", [HTTPS_REDIRECT, LOOPBACK_REDIRECT])
-    def test_allowed_uri_works_end_to_end(self, auth_client, redirect_uri):
+    def test_allowed_uri_works_end_to_end(self, signed_in_client, redirect_uri):
         _legacy_client([redirect_uri])
 
-        info = auth_client.get(
+        info = signed_in_client.get(
             "/mcp/oauth/authorize/",
             {
                 "client_id": "legacy-client",
@@ -447,7 +449,7 @@ class TestLegacyAuthorizeAndConsent:
             },
         )
         assert info.status_code == 200
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/mcp/oauth/consent/",
             {
                 "client_id": "legacy-client",

@@ -4,14 +4,14 @@ import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -124,7 +124,11 @@ class TwoFactorStatusView(APIView):
 class TOTPSetupView(APIView):
     """POST /accounts/2fa/totp/setup/ - Begin TOTP setup."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -152,7 +156,11 @@ class TOTPSetupView(APIView):
 class TOTPConfirmView(APIView):
     """POST /accounts/2fa/totp/confirm/ - Confirm TOTP with code."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -180,7 +188,11 @@ class TOTPConfirmView(APIView):
 class TOTPDisableView(APIView):
     """DELETE /accounts/2fa/totp/ - Disable TOTP."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -407,7 +419,11 @@ class RecoveryCodesView(APIView):
 class RecoveryCodesRegenerateView(APIView):
     """POST /accounts/2fa/recovery-codes/regenerate/ - Generate new codes."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -465,6 +481,13 @@ class OrgTwoFactorPolicyView(APIView):
 
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
+        if self.request.method == "PUT":
+            # Changing the policy needs the admin's own sign-in.
+            permission_classes.append(RequiresUserSignIn)
+        return [permission() for permission in permission_classes]
 
     @validated_request(
         responses={

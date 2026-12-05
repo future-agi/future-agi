@@ -114,3 +114,15 @@ def _signup_caps_off(settings):
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)
