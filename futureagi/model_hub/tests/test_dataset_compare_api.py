@@ -2292,6 +2292,37 @@ def test_compare_preview_eval_on_own_datasets_evaluates_their_rows(
     }
 
 
+@pytest.mark.django_db
+def test_compare_preview_eval_runs_each_dataset_in_its_own_scope(
+    auth_client, compare_datasets, compare_eval_template, monkeypatch
+):
+    """Each dataset's rows are evaluated by a runner built for that dataset's
+    organization and workspace, not the template's."""
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.EvaluationRunner",
+        lambda *args, **kwargs: SimpleNamespace(**kwargs),
+    )
+    scopes = {}
+
+    def evaluate(runner, user, row, *args):
+        scopes[row.dataset_id] = (runner.organization_id, runner.workspace_id)
+        return {"row_id": str(row.id)}
+
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.process_eval_for_single_row", evaluate
+    )
+    datasets = [compare_datasets["base_dataset"], compare_datasets["other_dataset"]]
+
+    response = _preview_compare_eval(auth_client, compare_eval_template, datasets)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert scopes == {
+        dataset.id: (dataset.organization_id, dataset.workspace_id)
+        for dataset in datasets
+    }
+    assert all(organization_id is not None for organization_id, _ in scopes.values())
+
+
 @pytest.fixture
 def compare_stats_reads(monkeypatch):
     """The datasets the compare stats view reads eval or prompt stats for. No

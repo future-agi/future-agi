@@ -15,6 +15,8 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from evaluations.engine.instance import RUN_SCOPE_KEYS
+
 logger = structlog.get_logger(__name__)
 
 # Every key the evaluator set-up writes; `code` is a real fallback input, so it stays out.
@@ -109,6 +111,25 @@ def removable_keys(nested: dict, template_config) -> list[str]:
     return sorted(
         key for key in nested if key in EVALUATOR_WRITTEN_KEYS and key not in kept
     )
+
+
+def refused_attachment_keys(config, template_config) -> list[str]:
+    """Sorted keys a new attachment's ``config`` may not set.
+
+    A run-scope key (``RUN_SCOPE_KEYS``, the engine's: the organization,
+    workspace and user an evaluator acts for, which the run that grades sets)
+    is refused at the top level and in the nested ``config`` dict. In the
+    nested dict, so is every key the evaluator set-up writes that is not one
+    of the template's own parameters (``removable_keys``).
+    """
+    if not isinstance(config, dict):
+        return []
+    refused = {key for key in config if key in RUN_SCOPE_KEYS}
+    nested = config.get("config")
+    if isinstance(nested, dict):
+        refused.update(key for key in nested if key in RUN_SCOPE_KEYS)
+        refused.update(removable_keys(nested, template_config))
+    return sorted(refused)
 
 
 def keys_to_remove(

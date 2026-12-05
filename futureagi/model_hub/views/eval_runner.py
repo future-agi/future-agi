@@ -3551,16 +3551,25 @@ class CustomEvalTemplateCreateView(CreateAPIView):
 
             validated_data = prepare_user_eval_config(validated_data, bypass=False)
             logger.debug(f"Prepared eval config: {validated_data}")
+            new_config = (
+                validated_data.get("configuration")
+                if validated_data.get("configuration", None)
+                else validated_data.get("config")
+            )
+            from evaluations.engine.instance import (
+                refused_template_config_keys,
+                template_config_scope_message,
+            )
+
+            refused_keys = refused_template_config_keys(new_config)
+            if refused_keys:
+                return self._gm.bad_request(template_config_scope_message(refused_keys))
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
                 owner=OwnerChoices.USER.value,
                 eval_tags=validated_data.get("eval_tags"),
-                config=(
-                    validated_data.get("configuration")
-                    if validated_data.get("configuration", None)
-                    else validated_data.get("config")
-                ),
+                config=new_config,
                 choices=validated_data.get("choices"),
                 description=validated_data.get("description"),
                 criteria=validated_data.get("criteria"),
@@ -3630,6 +3639,14 @@ class EvalTemplateCreateView(CreateAPIView):
                 return self._gm.bad_request(
                     "Only user-owned eval templates can be created through this endpoint."
                 )
+            from evaluations.engine.instance import (
+                refused_template_config_keys,
+                template_config_scope_message,
+            )
+
+            refused_keys = refused_template_config_keys(validated_data.get("config"))
+            if refused_keys:
+                return self._gm.bad_request(template_config_scope_message(refused_keys))
 
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),

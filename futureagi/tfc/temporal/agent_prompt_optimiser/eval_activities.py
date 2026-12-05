@@ -36,12 +36,18 @@ def serialize_eval_config(eval_config: Any) -> Dict[str, Any]:
         if not type_id:
             type_id = eval_template.name
 
+        # The owner travels with the template, so the activity checks it as
+        # the caller would.
+        organization_id = getattr(eval_template, "organization_id", None)
+        workspace_id = getattr(eval_template, "workspace_id", None)
         serialized_template = {
             "id": str(eval_template.id),
             "name": eval_template.name,
             "type_id": type_id,
             "config": eval_template.config or {},
             "model": eval_template.model,
+            "organization_id": str(organization_id) if organization_id else None,
+            "workspace_id": str(workspace_id) if workspace_id else None,
         }
 
     return {
@@ -141,6 +147,11 @@ class EvalTemplateProxy:
         self.type_id = serialized.get("type_id", "")
         self.config = serialized["config"]
         self.model = serialized["model"]
+        # The saved template's owner. None for a built-in template, and for
+        # data serialized before the owner was carried; the evaluator then
+        # reads the owner from the saved row.
+        self.organization_id = serialized.get("organization_id")
+        self.workspace_id = serialized.get("workspace_id")
 
 
 def _reconstruct_evaluator(config: Dict[str, Any]):

@@ -326,6 +326,169 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _template_organization_id(eval_template):
+    organization_id = getattr(eval_template, "organization_id", None)
+    return str(organization_id) if organization_id else None
+
+
+# The organization, workspace and user an evaluator acts for. The run that
+# builds the evaluator sets them; a stored template or binding config never does.
+RUN_SCOPE_KEYS: frozenset[str] = frozenset(
+    {"organization_id", "workspace_id", "user_id"}
+)
+
+# Evaluators whose tools read in an organization and workspace.
+_RUN_SCOPED_EVALUATORS: frozenset[str] = frozenset({"AgentEvaluator"})
+
+
+def apply_run_scope(config, eval_type_id, organization_id, workspace_id):
+    """The evaluator config with the run's scope instead of any stored one.
+
+    Every run-scope key the config carries is dropped. An evaluator whose
+    tools read in an organization and workspace (the agent evaluator) is then
+    given ``organization_id`` and ``workspace_id``; no evaluator is given a
+    user. Returns a new dict and leaves ``config`` unchanged. A value that is
+    not a dict is returned as it is.
+    """
+    if not isinstance(config, dict):
+        return config
+    scoped = {key: value for key, value in config.items() if key not in RUN_SCOPE_KEYS}
+    if eval_type_id in _RUN_SCOPED_EVALUATORS:
+        scoped["organization_id"] = str(organization_id) if organization_id else None
+        scoped["workspace_id"] = str(workspace_id) if workspace_id else None
+    return scoped
+
+
+def evaluator_scope(eval_template, organization_id=None, workspace_id=None):
+    """The organization and workspace ids an evaluator acts in.
+
+    The run's when it names either. The template's own (never a stored
+    config's) only when the run names neither.
+    """
+    if organization_id is not None or workspace_id is not None:
+        run_organization_id = (
+            str(organization_id)
+            if organization_id is not None
+            else _template_organization_id(eval_template)
+        )
+        run_workspace_id = str(workspace_id) if workspace_id is not None else None
+        return run_organization_id, run_workspace_id
+    template_workspace_id = getattr(eval_template, "workspace_id", None)
+    run_workspace_id = str(template_workspace_id) if template_workspace_id else None
+    return _template_organization_id(eval_template), run_workspace_id
+
+
+def refused_template_config_keys(config) -> list[str]:
+    """Sorted run-scope keys a template config sets.
+
+    Checked at the top level and in the nested ``config`` dict, which the
+    engine hands to the evaluator for function evals.
+    """
+    if not isinstance(config, dict):
+        return []
+    refused = {key for key in config if key in RUN_SCOPE_KEYS}
+    nested = config.get("config")
+    if isinstance(nested, dict):
+        refused.update(key for key in nested if key in RUN_SCOPE_KEYS)
+    return sorted(refused)
+
+
+def template_config_scope_message(keys) -> str:
+    """The 400 message for a template config that sets run-scope keys."""
+    return (
+        f"An eval template config can't set {', '.join(keys)}. "
+        "The run that uses the template sets them."
+    )
+
+
+class ForeignTemplateRefused(ValueError):
+    """The template belongs to another organization than the run's.
+
+    Callers that fall back to building an evaluator themselves when the
+    engine fails re-raise this one, so a refused template is never run.
+    """
+
+
+def refuse_foreign_template(eval_template, organization_id):
+    """Refuse to run another organization's template for this organization.
+
+    Built-in templates have no organization and run anywhere. A run that
+    names no organization is not checked here.
+    """
+    template_org_id = _template_organization_id(eval_template)
+    if (
+        organization_id is not None
+        and template_org_id is not None
+        and str(organization_id) != template_org_id
+    ):
+        raise ForeignTemplateRefused(
+            "Eval template is not available to this organization."
+        )
+
+
+def saved_template_scope(template_id):
+    """The organization and workspace ids of the saved template ``template_id``.
+
+    Deleted rows count, as they do when a binding reads its template. A
+    built-in template gives ``(None, None)``. ``None`` when there is no id or
+    no such row: the owner is then unknown, and callers must not run the
+    template.
+    """
+    if not template_id:
+        return None
+    from model_hub.models.evals_metric import EvalTemplate
+
+    row = (
+        EvalTemplate._base_manager.filter(id=template_id)
+        .values_list("organization_id", "workspace_id")
+        .first()
+    )
+    return row if row else None
+
+
+def refuse_fallback_template(
+    eval_template, organization_id, resolved=None, saved_scope=None
+):
+    """Refuse, before a direct fallback path, a template the run may not use.
+
+    For callers that build an evaluator themselves when the engine fails. The
+    owner comes from ``resolved`` (the saved row the engine would use), else
+    from the template itself. When neither names one (a built-in template,
+    or one serialized without its owner), it is read from the saved row by
+    id with ``saved_scope`` (``saved_template_scope`` by default). A template
+    runs only when its owner is the run's organization or it is positively a
+    built-in (a saved row with no organization). A run with no organization
+    runs only built-in templates. A failed read or a missing row refuses.
+    """
+    refusal = "Eval template is not available to this organization."
+    for candidate in (resolved, eval_template):
+        if candidate is not None and getattr(candidate, "organization_id", None):
+            if organization_id is None:
+                raise ForeignTemplateRefused(refusal)
+            refuse_foreign_template(candidate, organization_id)
+            return
+
+    lookup = saved_scope or saved_template_scope
+    template_id = getattr(eval_template, "id", None)
+    try:
+        scope = lookup(template_id)
+    except Exception as e:  # noqa: BLE001 - any failed read refuses the template
+        logger.warning(
+            "eval_template_owner_unreadable",
+            template_id=str(template_id),
+            error=str(e),
+        )
+        raise ForeignTemplateRefused(refusal) from e
+    if scope is None:
+        logger.warning("eval_template_not_saved", template_id=str(template_id))
+        raise ForeignTemplateRefused(refusal)
+    owner_id, _ = scope
+    if owner_id is None:
+        return  # a built-in template
+    if organization_id is None or str(owner_id) != str(organization_id):
+        raise ForeignTemplateRefused(refusal)
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -345,6 +508,7 @@ def prepare_eval_config(
     """
     from model_hub.models.choices import ModelChoices
 
+    refuse_foreign_template(eval_template, organization_id)
     eval_type_id = eval_template.config.get("eval_type_id", "")
 
     # CustomCodeEval — only needs the code string
@@ -390,15 +554,19 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
+        # The agent's tools (traces, knowledge bases, connectors) read in the
+        # organization and workspace of the run, as the judge evaluator's
+        # credentials and examples do. The template's own ids are used only
+        # when the caller gives none. The agent never acts as a user a stored
+        # config names; this function is given no user by the run. The
+        # caller's dict is updated in place, as for the keys above.
+        scoped = apply_run_scope(
+            config,
+            eval_type_id,
+            *evaluator_scope(eval_template, organization_id, workspace_id),
         )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
-        )
+        config.clear()
+        config.update(scoped)
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
@@ -580,8 +748,9 @@ def prepare_jev_config(
         config=effective,
     )
     effective["jev_mapping"] = mapping.to_dict()
-    for key in ("organization_id", "workspace_id", "user_id"):
-        effective.pop(key, None)
+    # A decision evaluator acts in no organization or workspace of a stored
+    # config: the run's are used only for its key lookup, by the caller.
+    effective = apply_run_scope(effective, "JevEvaluator", None, None)
     if api_key is not None:
         effective["api_key"] = api_key
     return effective
@@ -669,6 +838,8 @@ def create_eval_instance(
 
     if config is None:
         config = {}
+
+    refuse_foreign_template(eval_template, organization_id)
 
     # Resolve version
     org = None
@@ -835,12 +1006,17 @@ def create_eval_instance(
     if kb_id and config:
         config["knowledge_base_id"] = str(kb_id) if kb_id else None
 
-    # Remove org/workspace for evaluators that don't accept them
+    # The run, not a stored config, names the scope an evaluator acts in. The
+    # function-eval branches above hand the evaluator a dict taken from the
+    # template config, so this is applied to the finished config. Only the
+    # agent evaluator is given an organization and workspace; none a user.
     eval_type_id = eval_template.config.get("eval_type_id", "")
-    if config and eval_type_id != "AgentEvaluator":
-        config.pop("organization_id", None)
-        config.pop("workspace_id", None)
-        config.pop("user_id", None)
+    if config:
+        config = apply_run_scope(
+            config,
+            eval_type_id,
+            *evaluator_scope(eval_template, organization_id, workspace_id),
+        )
 
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):

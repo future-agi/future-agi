@@ -61,6 +61,24 @@ def workspace_filter(workspace, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
+def no_workspace_filter(organization_id, field_name="workspace"):
+    """The visibility filter for a caller that names no workspace.
+
+    Such a caller sees what a default workspace of ``organization_id`` sees:
+    rows with no workspace and rows in the organization's default workspaces.
+    Never rows of a non-default workspace. Unlike ``workspace_filter(None)``,
+    this is never an empty filter.
+    """
+    unassigned = Q(**{f"{field_name}__isnull": True})
+    default = Q(
+        **{
+            f"{field_name}__is_default": True,
+            f"{field_name}__organization_id": organization_id,
+        }
+    )
+    return unassigned | default
+
+
 def scoped_dataset_queryset(request=None):
     queryset = Dataset.no_workspace_objects.filter(
         request_workspace_filter(request),

@@ -7827,6 +7827,15 @@ class UpdateEvalTemplateView(APIView):
             eval_type_id = validated_data.get("eval_type_id")
             error_localizer_enabled = validated_data.get("error_localizer_enabled")
 
+            from evaluations.engine.instance import (
+                refused_template_config_keys,
+                template_config_scope_message,
+            )
+
+            refused_keys = refused_template_config_keys(validated_data.get("config"))
+            if refused_keys:
+                return self._gm.bad_request(template_config_scope_message(refused_keys))
+
             try:
                 eval_template = EvalTemplate.objects.get(
                     id=eval_template_id,

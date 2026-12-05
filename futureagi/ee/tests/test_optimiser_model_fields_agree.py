@@ -67,6 +67,11 @@ def test_simulation_optimiser_fallback_with_disagreeing_model_fields_builds_no_e
             "ee.agenthub.fix_your_agent.fix_your_agent.run_eval_func",
             side_effect=engine_refuses,
         ),
+        # A built-in template: the fallback's owner check finds no owner.
+        patch(
+            "ee.agenthub.fix_your_agent.fix_your_agent._saved_template_scope",
+            return_value=(None, None),
+        ),
         patch("agentic_eval.core_evals.fi_evals.LlmEvaluator") as fallback,
     ):
         fallback.__name__ = "LlmEvaluator"

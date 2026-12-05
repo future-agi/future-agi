@@ -184,12 +184,18 @@ class MCPToolWrapper(BaseTool):
 def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
     """Load enabled MCP connector tools for the given org/workspace.
 
+    With a workspace: that workspace's connectors and org-wide ones. With no
+    workspace: what the organization's default workspace sees, org-wide
+    connectors and those in a default workspace, never another workspace's.
+
     Returns a list of MCPToolWrapper instances ready to be used by the agent.
     """
     from ee.falcon_ai.models import MCPConnector
 
     try:
         from django.db.models import Q
+
+        from model_hub.utils.workspace_scope import no_workspace_filter
 
         connectors = MCPConnector.objects.filter(
             organization=organization,
@@ -200,6 +206,10 @@ def load_mcp_tools(organization, workspace=None) -> list[MCPToolWrapper]:
             # Filter to workspace-scoped or org-wide connectors
             connectors = connectors.filter(
                 Q(workspace=workspace) | Q(workspace__isnull=True),
+            )
+        else:
+            connectors = connectors.filter(
+                no_workspace_filter(getattr(organization, "id", organization))
             )
 
         tools = []

@@ -2251,7 +2251,14 @@ class AgentEvaluator:
                         ws = Workspace.objects.filter(
                             id=self.workspace_id, organization=org
                         ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    # A named workspace outside the organization loads no
+                    # connectors. With no workspace named, load_mcp_tools
+                    # gives what the organization's default workspace sees.
+                    mcp_tools = (
+                        []
+                        if self.workspace_id and ws is None
+                        else load_mcp_tools(organization=org, workspace=ws)
+                    )
                     requested_ids = set(str(cid) for cid in connector_ids)
                     for mcp_tool in mcp_tools:
                         connector_id = str(mcp_tool._connector.id)
@@ -2674,14 +2681,14 @@ class AgentEvaluator:
             except Exception:
                 pass
 
+        # No user is borrowed from the organization when the run names none:
+        # the tools read by organization and workspace, and a borrowed user
+        # would lend the run that person's access.
         if self.user_id:
             try:
                 user = User.objects.get(id=self.user_id)
             except User.DoesNotExist:
                 pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

@@ -980,3 +980,666 @@ class TestStandaloneEvalAnalyticsOffRequestPath:
         )
         for _, props in expected:
             assert props["count"] == (2 if batched else 1)
+
+
+def _organization_template(organization, workspace):
+    """A custom template saved in ``organization``'s ``workspace``."""
+    import uuid
+
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    return EvalTemplate.no_workspace_objects.create(
+        name=f"request-organization-eval-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "rule_prompt": "Judge {{output}}",
+            "output": "Pass/Fail",
+            "required_keys": ["output"],
+            "custom_eval": True,
+        },
+    )
+
+
+def _engine_checking_the_owner(seen, result):
+    """Stands in for run_eval: records the request, applies the engine's owner check."""
+    from evaluations.engine.instance import refuse_foreign_template
+
+    def engine(request):
+        seen.append(request)
+        refuse_foreign_template(request.eval_template, request.organization_id)
+        return result
+
+    return engine
+
+
+def _billing_log(monkeypatch):
+    """Stands in for the usage log: records each call, returns a fresh
+    processing row for it."""
+    from sdk.utils import evaluations
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    def log_row(**kwargs):
+        return Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"source": "standalone_v2"}),
+        )
+
+    bill = Mock(side_effect=log_row)
+    monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", bill)
+    return bill
+
+
+@pytest.mark.integration
+class TestStandaloneEvalRunsInTheRequestOrganization:
+    """The eval runs, bills and is checked in the request's organization (an
+    API key's own), the one its template was found in, not the user's home
+    organization."""
+
+    def test_the_api_keys_own_template_runs_when_the_users_home_is_elsewhere(
+        self,
+        sdk_client,
+        user,
+        organization,
+        workspace,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from accounts.models import Organization, User
+        from model_hub.models.evaluation import Evaluation
+
+        home = Organization.objects.create(name="Home Organization")
+        User.objects.filter(pk=user.pk).update(organization=home)
+        template = _organization_template(organization, workspace)
+        seen = []
+
+        with (
+            patch(
+                "evaluations.engine.run_eval",
+                side_effect=_engine_checking_the_owner(seen, standalone_eval_result),
+            ),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+            patch("sdk.utils.evaluations.trigger_inline_eval"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": template.name,
+                    "inputs": {"output": "test output"},
+                    "is_async": False,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        (request,) = seen
+        assert request.organization_id == str(organization.id)
+        evaluation = Evaluation.objects.get(eval_template=template)
+        assert evaluation.organization_id == organization.id
+
+    def test_the_request_organization_wins_over_the_users_home(
+        self,
+        user,
+        organization,
+        workspace,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from accounts.models import Organization, User
+        from sdk.utils import evaluations
+
+        home = Organization.objects.create(name="Home Organization")
+        User.objects.filter(pk=user.pk).update(organization=home)
+        user.refresh_from_db()
+        template = _organization_template(organization, workspace)
+        inputs = {"output": "test output"}
+
+        seen = []
+        with patch(
+            "evaluations.engine.run_eval",
+            side_effect=_engine_checking_the_owner(seen, standalone_eval_result),
+        ):
+            evaluations._run_eval(
+                template, inputs, None, user, workspace, organization=organization
+            )
+        assert seen[0].organization_id == str(organization.id)
+
+        # Without the request's organization the home one is used, and the
+        # template of another organization is refused there.
+        with (
+            patch(
+                "evaluations.engine.run_eval",
+                side_effect=_engine_checking_the_owner([], standalone_eval_result),
+            ),
+            pytest.raises(
+                evaluations.StandaloneEvaluationError,
+                match="not available to this organization",
+            ),
+        ):
+            evaluations._run_eval(template, inputs, None, user, workspace)
+
+    def test_a_batched_eval_runs_and_bills_in_the_request_organization(
+        self,
+        sdk_client,
+        user,
+        organization,
+        workspace,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from accounts.models import Organization, User
+        from model_hub.models.evaluation import Evaluation
+
+        home = Organization.objects.create(name="Home Organization")
+        User.objects.filter(pk=user.pk).update(organization=home)
+        template = _organization_template(organization, workspace)
+        bill = _billing_log(monkeypatch)
+        seen = []
+
+        with (
+            patch(
+                "evaluations.engine.run_eval",
+                side_effect=_engine_checking_the_owner(seen, standalone_eval_result),
+            ),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+            patch("sdk.utils.evaluations.trigger_inline_eval"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": template.name,
+                    "inputs": {"output": ["first output", "second output"]},
+                    "is_async": False,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert len(seen) == 2
+        assert all(r.organization_id == str(organization.id) for r in seen)
+        assert bill.call_count == 2
+        assert all(
+            call.kwargs["organization"] == organization for call in bill.call_args_list
+        )
+        rows = Evaluation.objects.filter(eval_template=template)
+        assert rows.count() == 2
+        assert {row.organization_id for row in rows} == {organization.id}
+
+    def test_a_v1_protect_eval_runs_and_bills_in_the_request_organization(
+        self,
+        sdk_client,
+        user,
+        organization,
+        workspace,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from accounts.models import Organization, User
+
+        home = Organization.objects.create(name="Home Organization")
+        User.objects.filter(pk=user.pk).update(organization=home)
+        template = _organization_template(organization, workspace)
+        template.eval_id = 999104
+        template.save(update_fields=["eval_id"])
+        bill = _billing_log(monkeypatch)
+        seen = []
+
+        with (
+            patch(
+                "evaluations.engine.run_eval",
+                side_effect=_engine_checking_the_owner(seen, standalone_eval_result),
+            ),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {
+                    "inputs": [{"input": "hello"}],
+                    "config": {str(template.eval_id): {}},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        (request,) = seen
+        assert request.eval_template.id == template.id
+        assert request.organization_id == str(organization.id)
+        bill.assert_called_once()
+        assert bill.call_args.kwargs["organization"] == organization
+
+    def test_an_async_eval_runs_in_the_evaluations_organization(
+        self,
+        user,
+        organization,
+        workspace,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from accounts.models import Organization, User
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+        home = Organization.objects.create(name="Home Organization")
+        User.objects.filter(pk=user.pk).update(organization=home)
+        user.refresh_from_db()
+        template = _organization_template(organization, workspace)
+        evaluation = Evaluation.objects.create(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            eval_template=template,
+            input_data={"output": "test output"},
+            eval_config={},
+        )
+        assert evaluation.organization_id != user.organization_id
+        bill = _billing_log(monkeypatch)
+        seen = []
+
+        with (
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+            patch(
+                "evaluations.engine.run_eval",
+                side_effect=_engine_checking_the_owner(seen, standalone_eval_result),
+            ),
+            patch("tracer.utils.inline_evals.trigger_inline_eval"),
+        ):
+            result = _run_single_evaluation_sync(str(evaluation.id))
+
+        assert result["status"] == StatusChoices.COMPLETED, result
+        (request,) = seen
+        assert request.organization_id == str(organization.id)
+        bill.assert_called_once()
+        assert bill.call_args.kwargs["organization"] == organization
+        evaluation.refresh_from_db()
+        assert evaluation.status == StatusChoices.COMPLETED
+        assert evaluation.organization_id == organization.id
+
+
+@pytest.mark.integration
+class TestStandaloneEvalKnowledgeBase:
+    """A knowledge base named by a standalone eval must be one of the request's
+    organization and workspace; any other is refused before anything runs."""
+
+    INPUTS = {"input": "test input", "output": "test output"}
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            pytest.param("top", id="kb_id"),
+            pytest.param("params", id="params.knowledge_base_id"),
+        ],
+    )
+    def test_another_organizations_knowledge_base_is_refused(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        where,
+    ):
+        from accounts.models import Organization
+        from model_hub.models.develop_dataset import KnowledgeBaseFile
+        from sdk.utils import evaluations
+
+        other = Organization.objects.create(name="Other Knowledge Base Organization")
+        foreign_kb = KnowledgeBaseFile.no_workspace_objects.create(
+            name="Other organization's knowledge base",
+            organization=other,
+            workspace=None,
+            created_by="Other User",
+        )
+        if where == "top":
+            eval_config = {"kb_id": str(foreign_kb.id)}
+        else:
+            eval_config = {"params": {"knowledge_base_id": str(foreign_kb.id)}}
+
+        with (
+            patch("evaluations.engine.run_eval") as run,
+            pytest.raises(
+                evaluations.StandaloneEvaluationError,
+                match="Knowledge base not found",
+            ),
+        ):
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config=eval_config,
+                organization=organization,
+            )
+        run.assert_not_called()
+
+    def test_a_malformed_knowledge_base_id_is_refused(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+    ):
+        from sdk.utils import evaluations
+
+        with (
+            patch("evaluations.engine.run_eval") as run,
+            pytest.raises(
+                evaluations.StandaloneEvaluationError,
+                match="Knowledge base not found",
+            ),
+        ):
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config={"kb_id": "not-a-knowledge-base"},
+                organization=organization,
+            )
+        run.assert_not_called()
+
+    def test_the_request_organizations_knowledge_base_is_used(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from model_hub.models.develop_dataset import KnowledgeBaseFile
+        from sdk.utils import evaluations
+
+        own_kb = KnowledgeBaseFile.no_workspace_objects.create(
+            name="Own knowledge base",
+            organization=organization,
+            workspace=workspace,
+            created_by="Test User",
+        )
+
+        with patch(
+            "evaluations.engine.run_eval", return_value=standalone_eval_result
+        ) as run:
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config={"kb_id": str(own_kb.id)},
+                organization=organization,
+            )
+
+        run.assert_called_once()
+        assert str(run.call_args.args[0].kb_id) == str(own_kb.id)
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            pytest.param("top", id="kb_id"),
+            pytest.param("params", id="params.knowledge_base_id"),
+        ],
+    )
+    def test_another_workspaces_knowledge_base_is_refused(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        where,
+    ):
+        from sdk.utils import evaluations
+
+        other_workspace = _non_default_workspace(organization, user)
+        other_kb = _workspace_knowledge_base(organization, other_workspace)
+        if where == "top":
+            eval_config = {"kb_id": str(other_kb.id)}
+        else:
+            eval_config = {"params": {"knowledge_base_id": str(other_kb.id)}}
+
+        with (
+            patch("evaluations.engine.run_eval") as run,
+            pytest.raises(
+                evaluations.StandaloneEvaluationError,
+                match="Knowledge base not found",
+            ),
+        ):
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config=eval_config,
+                organization=organization,
+            )
+        run.assert_not_called()
+
+    def test_a_knowledge_base_in_the_callers_own_workspace_is_used(
+        self,
+        user,
+        organization,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from sdk.utils import evaluations
+
+        own_workspace = _non_default_workspace(organization, user)
+        own_kb = _workspace_knowledge_base(organization, own_workspace)
+
+        with patch(
+            "evaluations.engine.run_eval", return_value=standalone_eval_result
+        ) as run:
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                own_workspace,
+                eval_config={"kb_id": str(own_kb.id)},
+                organization=organization,
+            )
+
+        run.assert_called_once()
+        assert str(run.call_args.args[0].kb_id) == str(own_kb.id)
+
+    def test_without_a_workspace_any_of_the_organizations_knowledge_bases_is_used(
+        self,
+        user,
+        organization,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from sdk.utils import evaluations
+
+        other_workspace = _non_default_workspace(organization, user)
+        kb = _workspace_knowledge_base(organization, other_workspace)
+
+        with patch(
+            "evaluations.engine.run_eval", return_value=standalone_eval_result
+        ) as run:
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                None,
+                eval_config={"kb_id": str(kb.id)},
+                organization=organization,
+            )
+
+        run.assert_called_once()
+        assert str(run.call_args.args[0].kb_id) == str(kb.id)
+
+    @pytest.mark.parametrize(
+        "named_in",
+        [
+            pytest.param(
+                lambda kb: {"knowledge_bases": [kb]},
+                id="knowledge_bases",
+            ),
+            pytest.param(
+                lambda kb: {"params": {"knowledge_bases": [kb]}},
+                id="params.knowledge_bases",
+            ),
+            pytest.param(
+                lambda kb: {"run_config": {"knowledge_base_id": kb}},
+                id="run_config.knowledge_base_id",
+            ),
+            pytest.param(
+                lambda kb: {"run_config": {"knowledge_bases": [kb]}},
+                id="run_config.knowledge_bases",
+            ),
+            pytest.param(
+                lambda kb: {"params": {"run_config": {"knowledge_base_id": kb}}},
+                id="params.run_config.knowledge_base_id",
+            ),
+            pytest.param(
+                lambda kb: {"params": {"run_config": {"knowledge_bases": [kb]}}},
+                id="params.run_config.knowledge_bases",
+            ),
+            pytest.param(
+                lambda kb: {"params": {"knowledge_bases": {kb: True}}},
+                id="params.knowledge_bases-dict",
+            ),
+            pytest.param(
+                lambda kb: {"run_config": {"knowledge_bases": kb}},
+                id="run_config.knowledge_bases-str",
+            ),
+        ],
+    )
+    def test_another_organizations_knowledge_base_is_refused_in_every_spelling(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        named_in,
+    ):
+        from accounts.models import Organization
+        from model_hub.models.develop_dataset import KnowledgeBaseFile
+        from sdk.utils import evaluations
+
+        other = Organization.objects.create(name="Other Knowledge Base Organization")
+        foreign_kb = KnowledgeBaseFile.no_workspace_objects.create(
+            name="Other organization's knowledge base",
+            organization=other,
+            workspace=None,
+            created_by="Other User",
+        )
+        # Only this one spelling names a knowledge base: no kb_id and no
+        # knowledge_base_id, so the refusal comes from this spelling alone.
+        eval_config = named_in(str(foreign_kb.id))
+
+        with (
+            patch("evaluations.engine.run_eval") as run,
+            pytest.raises(
+                evaluations.StandaloneEvaluationError,
+                match="Knowledge base not found",
+            ),
+        ):
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config=eval_config,
+                organization=organization,
+            )
+        run.assert_not_called()
+
+    def test_the_request_organizations_knowledge_bases_lists_are_used(
+        self,
+        user,
+        organization,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+    ):
+        from model_hub.models.develop_dataset import KnowledgeBaseFile
+        from sdk.utils import evaluations
+
+        own_kb = KnowledgeBaseFile.no_workspace_objects.create(
+            name="Own knowledge base",
+            organization=organization,
+            workspace=workspace,
+            created_by="Test User",
+        )
+        own_id = str(own_kb.id)
+        eval_config = {
+            "run_config": {"knowledge_bases": [own_id]},
+            "params": {"knowledge_bases": [own_id]},
+        }
+
+        with (
+            patch(
+                "sdk.utils.evaluations._resolve_knowledge_base_id",
+                wraps=evaluations._resolve_knowledge_base_id,
+            ) as resolve,
+            patch(
+                "evaluations.engine.run_eval", return_value=standalone_eval_result
+            ) as run,
+        ):
+            evaluations._run_eval(
+                eval_template,
+                self.INPUTS,
+                None,
+                user,
+                workspace,
+                eval_config=eval_config,
+                organization=organization,
+            )
+
+        # Both spellings were checked against the request's organization and
+        # workspace, and the engine still ran with them.
+        assert [call.args for call in resolve.call_args_list] == [
+            (own_id, organization, workspace),
+            (own_id, organization, workspace),
+        ]
+        run.assert_called_once()
+        runtime_config = run.call_args.args[0].runtime_config
+        assert runtime_config["knowledge_bases"] == [own_id]
+        assert runtime_config["run_config"]["knowledge_bases"] == [own_id]
+
+
+def _non_default_workspace(organization, user):
+    """A second, non-default workspace of ``organization``."""
+    import uuid
+
+    from accounts.models import Workspace
+
+    return Workspace.objects.create(
+        name=f"Other Workspace {uuid.uuid4().hex[:6]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _workspace_knowledge_base(organization, workspace):
+    """A knowledge base saved in ``organization``'s ``workspace``."""
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Workspace knowledge base",
+        organization=organization,
+        workspace=workspace,
+        created_by="Test User",
+    )
+    assert kb.workspace_id == workspace.id
+    return kb

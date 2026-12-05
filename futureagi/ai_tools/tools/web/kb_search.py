@@ -23,20 +23,28 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     """Return whether the caller's organization and workspace can see the KB.
 
     Uses the same workspace visibility rule as the knowledge base views. A
-    context without a workspace is limited to the caller's organization.
+    context without a workspace sees what the organization's default
+    workspace sees: knowledge bases with no workspace or in a default
+    workspace, never those of another workspace.
     """
     from model_hub.models.develop_dataset import KnowledgeBaseFile
-    from model_hub.utils.workspace_scope import workspace_filter
+    from model_hub.utils.workspace_scope import no_workspace_filter, workspace_filter
 
     try:
         kb_uuid = UUID(str(kb_id))
     except (TypeError, ValueError):
         return False
 
+    organization_id = context.organization_id
+    scope = (
+        workspace_filter(context.workspace)
+        if context.workspace is not None
+        else no_workspace_filter(organization_id)
+    )
     return KnowledgeBaseFile.no_workspace_objects.filter(
-        workspace_filter(context.workspace),
+        scope,
         id=kb_uuid,
-        organization_id=context.organization_id,
+        organization_id=organization_id,
     ).exists()
 
 

@@ -165,6 +165,8 @@ class EvaluateTrialWorkflow:
                                 "type_id": ec.eval_template.type_id,
                                 "config": ec.eval_template.config,
                                 "model": ec.eval_template.model,
+                                "organization_id": ec.eval_template.organization_id,
+                                "workspace_id": ec.eval_template.workspace_id,
                             }
                             if ec.eval_template
                             else None
