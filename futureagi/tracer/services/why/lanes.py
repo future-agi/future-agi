@@ -71,7 +71,8 @@ def event(kind, key, at, label, origin, ref="", ramp=None) -> dict:
 
 def hourly_shares(rows, key_of):
     """The hours seen, and each key's share of every hour's rows."""
-    totals, counts = {}, {}
+    totals: dict = {}
+    counts: dict = {}
     for row in rows:
         hour, n = utc(row["hour"]), int(row["n"])
         totals[hour] = totals.get(hour, 0) + n

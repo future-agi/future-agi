@@ -85,7 +85,7 @@ class WhyEventsQuerySerializer(serializers.Serializer):
 
 
 class WhySourceSerializer(serializers.Serializer):
-    source = serializers.ChoiceField(choices=LANES)
+    source = serializers.ChoiceField(choices=LANES)  # type: ignore[assignment]  # the API field is named source, as Field's own
     state = serializers.ChoiceField(choices=STATES)
     origin = serializers.CharField(allow_blank=True)
 
@@ -99,8 +99,8 @@ class WhyEventSerializer(serializers.Serializer):
     id = serializers.CharField()
     kind = serializers.ChoiceField(choices=LANES)
     at = serializers.DateTimeField()
-    label = serializers.CharField()
-    ramp = WhyRampPointSerializer(many=True, allow_null=True)
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    ramp =WhyRampPointSerializer(many=True, allow_null=True)
     origin = serializers.CharField()
     ref = serializers.CharField(allow_blank=True)
     diff = serializers.JSONField(allow_null=True)

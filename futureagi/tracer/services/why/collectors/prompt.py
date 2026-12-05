@@ -91,7 +91,10 @@ def _known_versions(project, linked, pairs) -> dict:
         str(version.id): version
         for version in known
         if str(version.id) in linked
-        or (version.original_template.name, version.template_version) in pairs
+        or (
+            version.original_template is not None
+            and (version.original_template.name, version.template_version) in pairs
+        )
     }
 
 
