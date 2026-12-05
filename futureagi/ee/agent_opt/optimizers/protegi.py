@@ -12,7 +12,7 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, scored_average
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import ProTeGiStepper
 
@@ -377,9 +377,10 @@ class ProTeGi(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            avg_score = scored_average(results) if results else 0.0
+            if avg_score is None:
+                logging.warning("    No result could be scored; candidate skipped.")
+                continue
             logging.info(f"    Average score: {avg_score:.4f}")
             histories.append(
                 IterationHistory(

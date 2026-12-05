@@ -1,9 +1,14 @@
 """Unit tests for GEPAOptimizer reflection LM key plumbing."""
 
+from functools import partial
+
 import litellm
 import pytest
 
+from ee.agent_opt.datamappers import BasicDataMapper
+from ee.agent_opt.optimizers import gepa as gepa_optimizer
 from ee.agent_opt.optimizers.gepa import GEPAOptimizer
+from ee.agent_opt.types import SCORING_FAILED, EvaluationResult
 
 
 class FakeResponse:
@@ -103,3 +108,38 @@ def test_transient_preflight_error_does_not_block(optimizer, monkeypatch):
 
     lm = optimizer._build_reflection_lm()
     assert lm("prompt") == "ok"
+
+
+class UnscoredEvaluator:
+    def evaluate(self, inputs):
+        return [
+            EvaluationResult(
+                score=0.0, reason="judge unavailable", metadata={SCORING_FAILED: True}
+            )
+            for _ in inputs
+        ]
+
+
+def test_unscored_input_ends_the_run_instead_of_ranking_it(optimizer, monkeypatch):
+    monkeypatch.setattr(litellm, "completion", lambda **_: FakeResponse("Improved."))
+    monkeypatch.setattr(
+        gepa_optimizer,
+        "EngineConfig",
+        partial(gepa_optimizer.EngineConfig, parallel=False),
+    )
+    trials = []
+
+    with pytest.raises(RuntimeError, match="unscored input"):
+        optimizer.optimize(
+            evaluator=UnscoredEvaluator(),
+            data_mapper=BasicDataMapper(
+                {"agent_prompt": "generated_output", "question": "question"}
+            ),
+            dataset=[{"call_execution_id": "row-1", "question": "Question?"}],
+            initial_prompts=["You are a support agent."],
+            max_metric_calls=4,
+            on_trial_callback=lambda **trial: trials.append(trial),
+            api_key="synthetic-not-a-real-key",
+        )
+
+    assert trials == []

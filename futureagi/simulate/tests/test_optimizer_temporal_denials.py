@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock, call
 
 import pytest
 
@@ -305,6 +305,142 @@ def test_control_allowed_temporal_scores_remain_numeric(monkeypatch, temporal_ca
         workspace=case.workspace,
     )
     assert [r.score for r in evaluator.evaluate(inputs)] == [1.0, 1.0]
+
+
+def install_failing_judge(monkeypatch, case):
+    """Judge that errors (not a denial) on transcripts starting with BROKEN."""
+
+    def judge(**kwargs):
+        transcript = kwargs["mappings"]["conversation"]
+        case.observations["runner_calls"].append(transcript)
+        if transcript.startswith("BROKEN"):
+            raise RuntimeError("Synthetic provider timeout")
+        return {"output": 1.0, "reason": "Synthetic allowed grading"}
+
+    monkeypatch.setattr(case.optimizer, "run_eval_func", judge)
+
+
+def broken_first_scenarios():
+    inputs = scenarios(True)
+    inputs[0]["existing_transcript"] = "BROKEN synthetic transcript"
+    return inputs
+
+
+def temporal_evaluator(case):
+    return case.optimizer.SimulationEvaluator(
+        user_eval_configs=[case.config],
+        use_synthetic=False,
+        initial_agent_prompt="base",
+        use_temporal_evaluation=True,
+        organization=case.organization,
+        workspace=case.workspace,
+    )
+
+
+def test_temporal_unscored_scenario_stays_flagged(monkeypatch, temporal_case):
+    """A scenario whose only eval call failed returns flagged, not as a 0.0."""
+    from ee.agent_opt.types import SCORING_FAILED, scored_average
+
+    case = temporal_case
+    install_failing_judge(monkeypatch, case)
+    results = temporal_evaluator(case).evaluate(broken_first_scenarios())
+
+    assert len(case.observations["runner_calls"]) == 2
+    broken_raw, ok_raw = case.observations["raw"]
+    assert broken_raw.get(SCORING_FAILED) is True
+    assert SCORING_FAILED not in ok_raw
+    assert results[0].metadata.get(SCORING_FAILED) is True
+    assert SCORING_FAILED not in results[1].metadata
+    assert scored_average(results) == pytest.approx(1.0)
+
+
+def test_temporal_lost_scenario_result_stays_flagged(monkeypatch, temporal_case):
+    """A scenario result that could not be collected returns flagged."""
+    from ee.agent_opt.types import SCORING_FAILED, scored_average
+    from tfc.temporal.agent_prompt_optimiser import eval_activities as tasks
+
+    case = temporal_case
+    install_judge(monkeypatch, case, "rate_limited")
+    collect = tasks.get_workflow_result_sync
+
+    def lose_first(key, **kwargs):
+        if key == "0":
+            raise TimeoutError("Synthetic result timeout")
+        return collect(key, **kwargs)
+
+    monkeypatch.setattr(tasks, "get_workflow_result_sync", lose_first)
+    inputs = scenarios(True)
+    inputs[0]["existing_transcript"] = "OK synthetic transcript"
+    results = temporal_evaluator(case).evaluate(inputs)
+
+    assert results[0].metadata.get(SCORING_FAILED) is True
+    assert results[0].reason.startswith("Failed to get result")
+    assert SCORING_FAILED not in results[1].metadata
+    assert scored_average(results) == pytest.approx(1.0)
+
+
+def optimize_random_search(monkeypatch, case, inputs, on_trial):
+    from ee.agent_opt.optimizers import random_search
+
+    monkeypatch.setattr(
+        random_search, "_generate_variations", lambda *a, **kw: ["synthetic candidate"]
+    )
+    monkeypatch.setattr(random_search, "update_agent_optimiser_run_step", Mock())
+    return case.optimizer.FixYourAgent().optimize(
+        initial_agent_prompt="base",
+        scenarios=inputs,
+        eval_configs=[case.config],
+        optimizer_type="random_search",
+        optimizer_config={"num_variations": 1},
+        use_synthetic=False,
+        optimization_model="gpt-4o-mini",
+        api_key="synthetic-not-a-real-key",
+        use_temporal_evaluation=True,
+        organization=case.organization,
+        workspace=case.workspace,
+        on_trial_callback=on_trial,
+    )
+
+
+def test_baseline_and_trial_averages_leave_out_unscored_scenario(
+    monkeypatch, temporal_case
+):
+    case = temporal_case
+    install_failing_judge(monkeypatch, case)
+    trials = []
+
+    optimize_random_search(
+        monkeypatch,
+        case,
+        broken_first_scenarios(),
+        lambda **trial: trials.append(trial),
+    )
+
+    assert [t["is_baseline"] for t in trials] == [True, False]
+    # The flagged scenario's 0.0 placeholder would halve both averages.
+    assert [t["trial_data"]["average_score"] for t in trials] == [1.0, 1.0]
+
+
+def test_baseline_with_no_scored_scenario_fails_the_baseline_step(
+    monkeypatch, temporal_case
+):
+    case = temporal_case
+    install_failing_judge(monkeypatch, case)
+    inputs = scenarios(True)
+    for item in inputs:
+        item["existing_transcript"] = "BROKEN synthetic transcript"
+    trials = []
+
+    optimize_random_search(
+        monkeypatch, case, inputs, lambda **trial: trials.append(trial)
+    )
+
+    # Neither the baseline nor the candidate is stored without a score.
+    assert trials == []
+    assert (
+        call(ANY, 2, status="failed", error="No baseline scenario could be scored")
+        in case.optimizer.update_agent_optimiser_run_step.call_args_list
+    )
 
 
 @pytest.mark.parametrize("code", ["rate_limited", "BUDGET_PAUSED"])

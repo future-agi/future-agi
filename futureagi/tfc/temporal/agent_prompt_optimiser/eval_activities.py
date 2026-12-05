@@ -17,6 +17,11 @@ from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
 
+try:
+    from ee.agent_opt.types import SCORING_FAILED
+except ImportError:  # without ee nothing reads the flag
+    SCORING_FAILED = "scoring_failed"
+
 logger = structlog.get_logger(__name__)
 
 
@@ -240,10 +245,13 @@ def evaluate_scenario_task(
                 "reason": "No evaluation results",
                 "transcript": "",
                 "component_evals": {},
+                SCORING_FAILED: True,
             }
 
+        from ee.agent_opt.types import is_unscored
+
         result = results[0]
-        return {
+        payload = {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": agent_prompt,
             "score": result.score,
@@ -251,6 +259,9 @@ def evaluate_scenario_task(
             "transcript": result.metadata.get("output", ""),
             "component_evals": result.metadata.get("component_evals", {}),
         }
+        if is_unscored(result):
+            payload[SCORING_FAILED] = True
+        return payload
 
     except EvaluationDenied as denial:
         # Return a serializable refusal, never a numeric failed grading. The
@@ -269,6 +280,7 @@ def evaluate_scenario_task(
             "reason": f"Evaluation failed: {str(e)}",
             "transcript": "",
             "component_evals": {},
+            SCORING_FAILED: True,
         }
 
 
@@ -404,6 +416,7 @@ def evaluate_scenarios_parallel(
                         "reason": f"Failed to get result: {str(e)}",
                         "transcript": "",
                         "component_evals": {},
+                        SCORING_FAILED: True,
                     }
                 )
     finally:

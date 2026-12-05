@@ -14,7 +14,7 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, scored_average  # noqa: E402
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import PromptWizardStepper
 
@@ -178,6 +178,9 @@ class PromptWizardOptimizer(BaseOptimizer):
                 list(candidate_pool), evaluator, data_mapper, eval_subset
             )
             history.extend(iteration_history)
+            if not iteration_history:
+                logger.warning("promptwizard_round_unscored", iteration=i + 1)
+                break
 
             sorted_by_score = sorted(
                 iteration_history, key=lambda x: x.average_score, reverse=True
@@ -233,9 +236,12 @@ class PromptWizardOptimizer(BaseOptimizer):
                     eval_subset,
                 )
                 history.extend(final_history)
-                best_instruction = sorted(
-                    final_history, key=lambda x: x.average_score, reverse=True
-                )[0].prompt
+                if final_history:
+                    best_instruction = sorted(
+                        final_history, key=lambda x: x.average_score, reverse=True
+                    )[0].prompt
+                else:
+                    best_instruction = top_prompts_this_round[0]
             else:
                 logger.info("No prompts were refined, carrying over previous best.")
                 best_instruction = top_prompts_this_round[0]
@@ -437,9 +443,10 @@ class PromptWizardOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            avg_score = scored_average(results) if results else 0.0
+            if avg_score is None:
+                logger.warning("promptwizard_candidate_unscored", candidate_index=i)
+                continue
             logger.debug(
                 f"  - Scored prompt {i + 1}/{len(prompts)} (Avg Score: {avg_score:.4f}): '{prompt[:100]}...'"
             )

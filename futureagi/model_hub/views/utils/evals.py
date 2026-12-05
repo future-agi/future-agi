@@ -120,6 +120,8 @@ def run_eval_func(
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -210,6 +212,8 @@ def run_eval_func(
             kb_id=kb_id,
             runtime_config=config,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
 
         if not mappings:
             for key, value in config.items():
