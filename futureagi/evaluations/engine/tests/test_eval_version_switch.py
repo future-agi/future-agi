@@ -333,22 +333,40 @@ class TestVersionSwitchSettingAndHelper:
                 tree = ast.parse(text, filename=str(path))
             except SyntaxError:
                 continue
+            vs_aliases: set[str] = set()
+            direct_ref = False
             for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and (
-                    node.module == "evaluations.engine.version_switch"
-                ):
-                    imported = {alias.name for alias in node.names}
-                    if "SETTING_NAME" in imported or "*" in imported:
-                        stray_readers.append(str(path.relative_to(futureagi_root)))
-                        break
-                if (
-                    isinstance(node, ast.Attribute)
-                    and node.attr == "SETTING_NAME"
-                    and isinstance(node.value, ast.Name)
-                    and "version_switch" in node.value.id
-                ):
-                    stray_readers.append(str(path.relative_to(futureagi_root)))
-                    break
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name == "evaluations.engine.version_switch":
+                            vs_aliases.add(alias.asname or alias.name)
+                elif isinstance(node, ast.ImportFrom):
+                    if node.module == "evaluations.engine.version_switch":
+                        imported = {alias.name for alias in node.names}
+                        if "SETTING_NAME" in imported or "*" in imported:
+                            direct_ref = True
+                            break
+                    elif node.module == "evaluations.engine":
+                        for alias in node.names:
+                            if alias.name == "version_switch":
+                                vs_aliases.add(alias.asname or alias.name)
+            if not direct_ref and vs_aliases:
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Attribute) and node.attr == "SETTING_NAME":
+                        if isinstance(node.value, ast.Name) and (
+                            node.value.id in vs_aliases
+                        ):
+                            direct_ref = True
+                            break
+                        if (
+                            isinstance(node.value, ast.Attribute)
+                            and node.value.attr == "version_switch"
+                            and "evaluations.engine.version_switch" in vs_aliases
+                        ):
+                            direct_ref = True
+                            break
+            if direct_ref:
+                stray_readers.append(str(path.relative_to(futureagi_root)))
 
         assert stray_readers == [], (
             f"Callers must ask build_from_version_enabled(), not read {SETTING_NAME} "

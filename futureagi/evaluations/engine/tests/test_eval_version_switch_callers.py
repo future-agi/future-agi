@@ -1477,3 +1477,214 @@ def test_compare_preview_run_eval_view_respects_switch_state(
         assert call["run_prompt_column"] is True
         assert call["runner"].user_eval_metric_id == "DeterministicEvaluator"
         assert getattr(call["runner"], "_resolved_version", None) is None
+
+
+# =============================================================================
+# 9. SDK _run_eval and external_eval single-template path respect switch state
+# =============================================================================
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_sdk_run_eval_respects_switch_state(monkeypatch, enabled):
+    org, workspace, user = _make_org_ws_user("sdk-run-eval")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"sdk-run-eval-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["draft_key"],
+            "rule_prompt": "ROW {{draft_key}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW {{draft_key}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["v1_key"],
+            "rule_prompt": "V1 {{v1_key}}",
+            "model": "turing_flash",
+        },
+        criteria="V1 {{v1_key}}",
+        model="turing_flash",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    validated_templates = []
+    seen_requests = []
+
+    def spy_validate(tpl, run_params, **kwargs):
+        validated_templates.append(tpl)
+        return None, dict(run_params)
+
+    def fake_run_eval(request):
+        seen_requests.append(request)
+        return EvalResult(
+            value="Passed",
+            data="Passed",
+            reason="ok",
+            failure=False,
+            runtime=0.01,
+            model_used="turing_flash" if enabled else "gpt-4o-mini",
+            metrics=[],
+            metadata={},
+            output_type="Pass/Fail",
+        )
+
+    monkeypatch.setattr(
+        "model_hub.utils.eval_input_validation.validate_eval_inputs", spy_validate
+    )
+    monkeypatch.setattr(
+        "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        sdk_evaluations_module,
+        "_log_and_deduct_cost_for_standalone_eval",
+        lambda *_a, **_kw: None,
+    )
+
+    with (
+        override_settings(**{SETTING_NAME: enabled}),
+        patch("evaluations.engine.run_eval", side_effect=fake_run_eval),
+    ):
+        sdk_evaluations_module._run_eval(
+            eval_template=template,
+            inputs={"draft_key": "d", "v1_key": "v"},
+            model=None,
+            user=user,
+            workspace=workspace,
+        )
+
+    assert len(validated_templates) == 1
+    assert len(seen_requests) == 1
+    if enabled:
+        assert is_template_version_copy(validated_templates[0])
+        assert validated_templates[0].config["required_keys"] == ["v1_key"]
+        assert is_template_version_copy(seen_requests[0].eval_template)
+        assert seen_requests[0].eval_template.model == "turing_flash"
+    else:
+        assert not is_template_version_copy(validated_templates[0])
+        assert validated_templates[0].config["required_keys"] == ["draft_key"]
+        assert not is_template_version_copy(seen_requests[0].eval_template)
+        assert seen_requests[0].eval_template.model == "gpt-4o-mini"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_external_eval_single_template_respects_switch_state(monkeypatch, enabled):
+    from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
+    from tracer.utils import external_eval as external_eval_module
+
+    org, workspace, user = _make_org_ws_user("ext-single-sw")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"ext-single-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "DeterministicEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "turing_flash",
+        },
+        criteria="V1 {{input}}",
+        model="turing_flash",
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=True,
+    )
+    ext_cfg = ExternalEvalConfig.objects.create(
+        organization=org,
+        workspace=workspace,
+        eval_template=template,
+        name="ext-single-cfg",
+        config={},
+        mapping={"input": "hello"},
+        model=None,
+        platform="langfuse",
+        credentials={
+            "langfuse_secret_key": "sk-lf-test",
+            "langfuse_public_key": "pk-lf-test",
+            "langfuse_host": "http://langfuse.test",
+        },
+        status=StatusChoices.PENDING,
+    )
+
+    logged = []
+    created = []
+
+    class _SpyEvaluator(_RecordingEvaluator):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            created.append(self)
+
+    def spy_log(cfg, is_futureagi_eval=False, emit_usage=False, eval_template=None):
+        logged.append(
+            {"is_futureagi_eval": is_futureagi_eval, "eval_template": eval_template}
+        )
+        return None
+
+    monkeypatch.setattr(
+        external_eval_module, "_log_and_deduct_cost_for_external_eval", spy_log
+    )
+    monkeypatch.setattr(
+        external_eval_module, "_send_eval_result", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
+    )
+    monkeypatch.setattr(
+        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+    )
+    monkeypatch.setattr(
+        "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",
+        lambda *_a, **_kw: [],
+    )
+    monkeypatch.setattr(
+        "model_hub.services.ground_truth_service.GroundTruthService.inject_context",
+        lambda *_a, **_kw: None,
+    )
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        external_eval_module._execute_evaluation_on_external_platform(ext_cfg)
+
+    assert len(logged) == 1
+    assert len(created) == 1
+    if enabled:
+        assert logged[0]["is_futureagi_eval"] is False
+        assert is_template_version_copy(logged[0]["eval_template"])
+        assert created[0].kwargs["model"] == "turing_flash"
+        assert created[0].kwargs["rule_prompt"] == "V1 {{input}}"
+    else:
+        assert logged[0]["is_futureagi_eval"] is True
+        assert not is_template_version_copy(logged[0]["eval_template"])
+        assert created[0].kwargs["rule_prompt"] == "ROW {{input}}"
