@@ -524,7 +524,7 @@ export function HostedObservabilityRow({
                   {isExisting ? "." : " — created when you connect."}
                 </>
               ) : (
-                "Pull its production calls into a new tracing project named after this agent — created when you connect."
+                "Pull its production calls into a new tracing project named after this agent, created when you connect."
               )
             ) : isExisting || hasTypedName ? (
               <>
@@ -544,7 +544,7 @@ export function HostedObservabilityRow({
                   : " is still created when you connect. Turn observability on later to pull calls in."}
               </>
             ) : (
-              "Off — a new tracing project named after this agent is still created when you connect. Turn observability on later to pull calls in."
+              "Off. A new tracing project named after this agent is still created when you connect. Turn observability on later to pull calls in."
             )}
           </Typography>
         </Box>

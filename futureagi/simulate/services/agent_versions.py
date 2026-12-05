@@ -1418,7 +1418,7 @@ def build_preflight(
         if ready:
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
-            version_message = f"{label} is still checking — wait for the check to pass before building"
+            version_message = f"{label} is still checking. Wait for the check to pass before building."
         elif runtime.preflight_status == Status.FAILED:
             from simulate.services.agent_version_steps import check_failure
 
@@ -1427,7 +1427,7 @@ def build_preflight(
             version_message = (
                 f"{label} check failed: {detail}"
                 if detail
-                else f"{label} check failed — fix the issue and retry the check"
+                else f"{label} check failed. Fix the issue and retry the check."
             )
         else:
             version_message = f"{label} was {runtime.preflight_status}"

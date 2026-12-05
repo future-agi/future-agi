@@ -21,6 +21,7 @@ import { PLATFORM_LOGOS } from "../components/platformLogos";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import ContactInformation from "./ContactInformation";
 import { isValidPhoneNumber, phoneNumberError } from "../components/phoneNumber";
+import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
@@ -93,28 +94,6 @@ const withoutSecrets = (form) =>
   Object.fromEntries(
     Object.entries(form).filter(([field]) => !UNSAVED_FIELDS.includes(field)),
   );
-
-const LIVEKIT_URL_ERROR =
-  "LiveKit URL must start with wss:// (for example, wss://your-project.livekit.cloud).";
-
-const livekitUrlErrorOf = (raw) => {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    if (
-      parsed.protocol !== "wss:" ||
-      !parsed.hostname ||
-      parsed.username ||
-      parsed.password
-    ) {
-      return LIVEKIT_URL_ERROR;
-    }
-    return null;
-  } catch {
-    return LIVEKIT_URL_ERROR;
-  }
-};
 
 export default function PanelHostedPlatform({ platformByType, onBusyChange, draftKey }) {
   const lockedTypes = platformByType ? Object.keys(platformByType) : null;

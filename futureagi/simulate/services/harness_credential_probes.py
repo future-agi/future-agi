@@ -561,6 +561,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
                 else f"Couldn't reach {spec.label} ({type(exc).__name__}); try again"
             ),
             retryable=True,
+            reason_code="unreachable",
         )
     # A malformed URL/secret must not 500 preflight.
     except Exception as exc:  # noqa: BLE001
@@ -575,6 +576,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             spec.aliases,
             False,
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
+            reason_code="provider_error",
         )
     compatible_checked = False
     fallback_failed: str | None = None
@@ -606,6 +608,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} redirected the check (HTTP {response.status_code});"
             f" check {base_name or named}",
+            reason_code="provider_error",
         )
     if response.status_code in spec.rejected_statuses:
         logger.warning(
@@ -619,6 +622,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             spec.aliases,
             False,
             f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
+            reason_code="auth_rejected",
         )
     if _is_transient_status(response.status_code):
         logger.warning(
@@ -633,6 +637,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
             retryable=True,
+            reason_code="provider_error",
         )
     if compatible_checked and response.status_code < 400:
         return ProbeResult(
@@ -658,6 +663,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label}{at} returned HTTP {first_status} for its model list, and the chat-call check of"
             f" {named} could not run ({fallback_failed}); check {base_name}",
             retryable=True,
+            reason_code="unreachable",
         )
     if response.status_code >= 400:
         logger.warning(
@@ -671,6 +677,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             base_fault,
             False,
             f"{spec.label}{at} returned HTTP {response.status_code} for {named}",
+            reason_code="provider_error",
         )
     return ProbeResult(
         provider, spec.label, spec.aliases, True, f"{spec.label}{at} accepted {named}"

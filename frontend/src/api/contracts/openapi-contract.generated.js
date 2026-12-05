@@ -89858,7 +89858,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runnable: {
           title: "Runnable",
           description:
-            "False when every selected scenario needs a blocked tool: the run would be refused.",
+            "False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused.",
           type: "boolean",
         },
         blocked_code: {
@@ -89872,7 +89872,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         held_back: {
           title: "Held back",
           description:
-            "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+            "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
           type: "integer",
           minimum: 0,
         },

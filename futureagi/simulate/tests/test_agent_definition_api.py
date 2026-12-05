@@ -722,7 +722,7 @@ class TestConnectMakesACheckedVersion:
 
         assert _check_of(auth_client, version) == (
             False,
-            "v1 is still checking — wait for the check to pass before building",
+            "v1 is still checking. Wait for the check to pass before building.",
         )
 
         _pass_check(version)
@@ -834,7 +834,7 @@ class TestConnectMakesACheckedVersion:
 
         assert _check_of(auth_client, version) == (
             False,
-            "v1 is still checking — wait for the check to pass before building",
+            "v1 is still checking. Wait for the check to pass before building.",
         )
         _pass_check(version)
         assert version.status == AgentVersion.StatusChoices.ACTIVE
@@ -1169,7 +1169,7 @@ class TestConnectMakesACheckedVersion:
 
         assert _check_of(auth_client, version) == (
             False,
-            "v1 is still checking — wait for the check to pass before building",
+            "v1 is still checking. Wait for the check to pass before building.",
         )
         _pass_check(version)
         assert _check_of(auth_client, version) == (True, "v1 is ready")

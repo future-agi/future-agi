@@ -85616,7 +85616,7 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
   runnable: zod
     .boolean()
     .describe(
-      "False when every selected scenario needs a blocked tool: the run would be refused.",
+      "False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused.",
     ),
   blocked_code: zod
     .enum(["production_only", "all_cases_blocked"])
@@ -85626,7 +85626,7 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseHeldBackMin)
     .describe(
-      "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+      "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
     ),
   scenario_keys: zod
     .array(zod.string().min(1))

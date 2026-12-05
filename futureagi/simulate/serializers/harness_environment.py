@@ -3475,7 +3475,10 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         "scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused.",
     )
     runnable = serializers.BooleanField(
-        help_text="False when every selected scenario needs a blocked tool: the run would be refused."
+        help_text=(
+            "False when every selected scenario is blocked by a production-only tool"
+            " or readiness gate: the run would be refused."
+        )
     )
     blocked_code = serializers.ChoiceField(
         choices=("production_only", "all_cases_blocked"),
@@ -3484,7 +3487,10 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     )
     held_back = serializers.IntegerField(
         min_value=0,
-        help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+        help_text=(
+            "Selected scenarios held back by blocked tools or readiness when the"
+            " run would be refused; 0 when it runs."
+        ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),

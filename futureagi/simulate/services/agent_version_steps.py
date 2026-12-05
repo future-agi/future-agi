@@ -395,8 +395,81 @@ _PROVIDER_TARGET_REASON_MESSAGES: dict[str, str] = {
     ),
 }
 
+_SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "github_repository_invalid": (
+        "Invalid GitHub repository format. Use owner/repository, for example"
+        " acme/support-agent."
+    ),
+    "github_ref_invalid": ("Invalid GitHub ref. Use a branch, tag, or commit SHA."),
+    "github_ref_not_found": (
+        "GitHub ref was not found. Use a branch, tag, or commit SHA that exists"
+        " in the repository."
+    ),
+    "github_repository_not_found": (
+        "GitHub repository was not found, or it is private and the GitHub App"
+        " is not installed on it. Check the owner/repository spelling and"
+        " GitHub App access."
+    ),
+    "github_clone_failed": (
+        "Couldn't clone the GitHub repository. Check that the repository exists"
+        " and, for a private repository, that the GitHub App is installed on it."
+    ),
+    "github_installation_token_failed": (
+        "Couldn't authenticate with GitHub for this repository. Reinstall the"
+        " GitHub App on this repository."
+    ),
+    "github_installation_token_missing": (
+        "GitHub App installation access is missing for this repository."
+        " Reinstall the GitHub App on this repository."
+    ),
+    "github_commit_mismatch": (
+        "The commit SHA does not exist on the selected ref. Use a commit SHA"
+        " that exists on that ref."
+    ),
+    "archive_artifact_missing": (
+        "The uploaded project archive is missing. Upload the project folder again."
+    ),
+    "archive_source_not_found": (
+        "The uploaded project archive could not be found. Upload the project"
+        " folder again."
+    ),
+    "source_archive_too_large": (
+        "The uploaded project archive is too large. Remove dependencies, build"
+        " output, and recordings from the upload."
+    ),
+    "archive_too_large": (
+        "The uploaded project archive is too large. Remove dependencies, build"
+        " output, and recordings from the upload."
+    ),
+    "archive_missing": (
+        "The uploaded project archive is missing. Upload the project folder again."
+    ),
+    "archive_unreadable": (
+        "The uploaded project archive could not be read. Upload a valid archive again."
+    ),
+}
+
+_NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
+    {
+        "github_repository_invalid",
+        "github_ref_invalid",
+        "github_ref_not_found",
+        "github_repository_not_found",
+        "github_installation_token_failed",
+        "github_installation_token_missing",
+        "github_commit_mismatch",
+        "archive_artifact_missing",
+        "archive_source_not_found",
+        "source_archive_too_large",
+        "archive_too_large",
+        "archive_missing",
+        "archive_unreadable",
+    }
+)
+
 _REPORT_ERROR_MESSAGES: dict[str, str] = {
     "preflight_error": "The agent check couldn't complete. Retry the check.",
+    **_SOURCE_REPORT_ERROR_MESSAGES,
 }
 
 
@@ -436,6 +509,18 @@ def preflight_failure_message(
     reason_code = str(failed.get("reason_code") or "")
 
     if check_id == "credentials_valid":
+        affected = unverified or invalid
+        suffix = f" ({', '.join(affected)})" if affected else ""
+        if reason_code == "unreachable":
+            return (
+                f"Couldn't reach the provider to verify credentials{suffix}."
+                " Retry the check."
+            )
+        if reason_code == "provider_error":
+            return (
+                f"Provider returned an error while checking credentials{suffix}."
+                " Retry the check."
+            )
         if invalid:
             return (
                 f"Provider rejected credentials ({', '.join(invalid)})."
@@ -443,8 +528,8 @@ def preflight_failure_message(
             )
         if unverified:
             return (
-                f"Couldn't verify credentials with the provider"
-                f" ({', '.join(unverified)}). Retry the check."
+                f"Couldn't verify credentials with the provider ({', '.join(unverified)})."
+                " Retry the check."
             )
         return "Provider didn't accept these credentials. Check your API key and retry."
     if check_id == "provider_target":
@@ -502,10 +587,11 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "retryable": bool(reading.get("retryable")),
         }
     if report.get("error"):
+        error_code = str(report["error"])
         return {
-            "code": str(report["error"]),
+            "code": error_code,
             "message": preflight_failure_message(report),
-            "retryable": True,
+            "retryable": error_code not in _NON_RETRYABLE_REPORT_ERRORS,
         }
     missing = sorted(str(name) for name in report.get("missing") or [])
     if missing:

@@ -398,7 +398,7 @@ describe("PlatformConnectFlow", () => {
     });
     renderFlow("retell");
 
-    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
     type("Agent name", "Parcel Chat");
     type("Chat agent ID", "agent_chat_1");
     typeSecret("Retell API key", "key_chat");
@@ -410,20 +410,24 @@ describe("PlatformConnectFlow", () => {
     expect(body.agent_type).toBe("text");
   });
 
-  it("rejects a non-wss LiveKit URL inline before submit", () => {
+  it("rejects insecure or malformed LiveKit URLs inline and accepts wss:// or https://", () => {
     renderFlow("livekit");
 
     type("Agent name", "LiveKit voice");
     type("LiveKit agent name", "my-agent");
-    type("LiveKit URL", "https://not-wss.example.invalid");
+    type("LiveKit URL", "http://insecure.example.invalid");
     typeSecret("LiveKit API key", "key");
     typeSecret("LiveKit API secret", "secret");
     type("System prompt", "Help callers.");
 
     expect(connect()).toBeDisabled();
     expect(
-      screen.getAllByText(/LiveKit URL must start with wss:\/\//).length,
+      screen.getAllByText(/LiveKit URL must start with wss:\/\/ or https:\/\//)
+        .length,
     ).toBeGreaterThan(0);
+
+    type("LiveKit URL", "https://acme.livekit.cloud");
+    expect(connect()).toBeEnabled();
   });
 
   it("won't let a viewer connect", () => {

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
+
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -33,11 +35,14 @@ from simulate.services.harness_versioning.read import (
 from simulate.services.harness_versioning.review_items import saved_changes
 from simulate.services.harness_versioning.versions import versioning_enabled
 from simulate.services.hosted_harness import (
+    HostedHarnessError,
     ResolvedPins,
     VersionPicks,
     job_pins,
     resolve_run_pins,
 )
+
+logger = structlog.get_logger(__name__)
 
 _NO_VERSIONS = {
     "agent": None,
@@ -391,7 +396,12 @@ def _readiness_blocked(
     )
     try:
         plan = select_for_run(pairing, keys=selected, trials=1)
-    except Exception:  # noqa: BLE001 - preview never fails when evidence cannot be read
+    except HostedHarnessError:
+        logger.warning(
+            "run_plan_readiness_preview_failed",
+            environment_id=str(environment.id),
+            exc_info=True,
+        )
         return 0
     if (
         plan.held

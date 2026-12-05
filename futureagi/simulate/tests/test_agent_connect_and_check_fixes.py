@@ -21,11 +21,15 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.selectors.held_back import CAUSE_WORDS, person_failure_message
+from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.requests.agent_definition import (
     AgentDefinitionCreateRequestSerializer,
     AgentDefinitionEditRequestSerializer,
 )
-from simulate.services.agent_version_steps import preflight_failure_message
+from simulate.services.agent_version_steps import (
+    check_failure,
+    preflight_failure_message,
+)
 from simulate.services.harness_agent_versions import (
     _report,
     apply_agent_version,
@@ -35,6 +39,8 @@ from simulate.services.harness_agent_versions import (
 from simulate.services.harness_versioning.candidate_sets import (
     _kept_as_written_scenarios,
 )
+from simulate.services.harness_versioning.run_warnings import _readiness_blocked
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     FAILURE_CAUSES,
     RUNTIME_VALIDATION_FAILED,
@@ -62,14 +68,15 @@ class TestSerializerValidationFixes:
     @pytest.mark.parametrize(
         "bad_url",
         [
-            "https://not-wss.example.invalid",
             "http://lk.example.com",
+            "ws://lk.example.com",
             "not-a-url",
             "wss://user:pass@lk.example.com",
             "wss://",
+            "https://",
         ],
     )
-    def test_create_serializer_rejects_non_wss_livekit_url(self, bad_url):
+    def test_create_serializer_rejects_invalid_livekit_url(self, bad_url):
         serializer = AgentDefinitionCreateRequestSerializer(
             data=_voice_payload(
                 provider="livekit_bridge",
@@ -82,43 +89,88 @@ class TestSerializerValidationFixes:
         assert "livekit_url" in serializer.errors
         assert "wss://" in str(serializer.errors["livekit_url"][0])
 
-    def test_edit_serializer_rejects_non_wss_livekit_url(self):
-        serializer = AgentDefinitionEditRequestSerializer(
-            data={"livekit_url": "https://not-wss.example.invalid"}
-        )
-        assert not serializer.is_valid()
-        assert "livekit_url" in serializer.errors
-
-    def test_create_serializer_accepts_wss_livekit_url(self):
-        serializer = AgentDefinitionCreateRequestSerializer(
+    @pytest.mark.parametrize(
+        "good_url", ["wss://project.livekit.cloud", "https://project.livekit.cloud"]
+    )
+    def test_create_edit_and_model_serializers_agree_on_livekit_urls(self, good_url):
+        create_s = AgentDefinitionCreateRequestSerializer(
             data=_voice_payload(
                 provider="livekit_bridge",
                 contact_number="",
-                livekit_url="wss://project.livekit.cloud",
+                livekit_url=good_url,
                 livekit_agent_name="my-agent",
             )
         )
-        assert serializer.is_valid(), serializer.errors
+        assert create_s.is_valid(), create_s.errors
 
-    def test_phone_validation_unified_e164_range_and_message(self):
+        edit_s = AgentDefinitionEditRequestSerializer(data={"livekit_url": good_url})
+        assert edit_s.is_valid(), edit_s.errors
+
+        bad_edit = AgentDefinitionEditRequestSerializer(
+            data={"livekit_url": "http://insecure.example.invalid"}
+        )
+        assert not bad_edit.is_valid()
+        assert "livekit_url" in bad_edit.errors
+
+        bad_model = AgentDefinitionSerializer(
+            data={
+                "agent_name": "LK",
+                "agent_type": "voice",
+                "provider": "livekit_bridge",
+                "livekit_url": "http://insecure.example.invalid",
+            }
+        )
+        assert not bad_model.is_valid()
+        assert "livekit_url" in bad_model.errors
+
+    @pytest.mark.parametrize(
+        "bad_number",
+        [
+            "14155550199",
+            "0412345678",
+            "++14155550199",
+            "+0123456789",
+            "+1415abc0199",
+            "+123456",
+            "+1234567890123456",
+        ],
+    )
+    def test_phone_validation_enforces_strict_e164_across_create_edit_and_model(
+        self, bad_number
+    ):
+        create_s = AgentDefinitionCreateRequestSerializer(
+            data=_voice_payload(contact_number=bad_number)
+        )
+        assert not create_s.is_valid()
+        assert "E.164" in str(create_s.errors["contact_number"][0])
+
+        edit_s = AgentDefinitionEditRequestSerializer(
+            data={"contact_number": bad_number}
+        )
+        assert not edit_s.is_valid()
+        assert "E.164" in str(edit_s.errors["contact_number"][0])
+
+        model_s = AgentDefinitionSerializer(
+            data={
+                "agent_name": "Phone",
+                "agent_type": "voice",
+                "provider": "others",
+                "contact_number": bad_number,
+            }
+        )
+        assert not model_s.is_valid()
+        assert "E.164" in str(model_s.errors["contact_number"][0])
+
+    def test_phone_validation_accepts_valid_e164_across_create_and_edit(self):
         ok_long = AgentDefinitionCreateRequestSerializer(
             data=_voice_payload(contact_number="+44791112345678")
         )
         assert ok_long.is_valid(), ok_long.errors
 
-        bad_chars = AgentDefinitionCreateRequestSerializer(
-            data=_voice_payload(contact_number="+1415abc0199")
+        ok_edit = AgentDefinitionEditRequestSerializer(
+            data={"contact_number": "+14155550199"}
         )
-        assert not bad_chars.is_valid()
-        msg = str(bad_chars.errors["contact_number"][0])
-        assert "E.164" in msg
-        assert "+14155550199" in msg
-
-        too_short = AgentDefinitionCreateRequestSerializer(
-            data=_voice_payload(contact_number="+123456")
-        )
-        assert not too_short.is_valid()
-        assert "E.164" in str(too_short.errors["contact_number"][0])
+        assert ok_edit.is_valid(), ok_edit.errors
 
 
 class TestCheckFailureAndSecretSafety:
@@ -204,6 +256,83 @@ class TestCheckFailureAndSecretSafety:
         failed_msg = version_not_ready_message(failed).lower()
         assert "failed its check" in failed_msg
         assert "livekit" in failed_msg
+
+    def test_retryable_unreachable_credential_probe_never_reads_as_rejected(self):
+        checks = [
+            {
+                "id": "credentials_valid",
+                "label": "Credentials accepted by provider",
+                "status": "failed",
+                "missing": ["VAPI_API_KEY"],
+            }
+        ]
+        probe = [
+            {
+                "provider": "vapi",
+                "aliases": ["VAPI_API_KEY"],
+                "ok": False,
+                "retryable": True,
+                "message": "Couldn't reach Vapi (Timeout); try again",
+            }
+        ]
+        report = _report(checks, [], probe, None)
+        assert report["checks"][0]["reason_code"] == "unreachable"
+
+        msg = preflight_failure_message(report)
+        assert "rejected" not in msg.lower()
+        assert "VAPI_API_KEY" in msg
+
+        runtime = HarnessAgentVersionRuntime(
+            preflight_status=Status.FAILED, preflight_report=report
+        )
+        failure = check_failure(runtime)
+        assert failure is not None
+        assert "rejected" not in failure["message"].lower()
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "github_repository_not_found",
+            "github_ref_not_found",
+            "archive_source_not_found",
+            "source_archive_too_large",
+        ],
+    )
+    def test_source_error_codes_surface_fix_hint_and_are_non_retryable(self, code):
+        runtime = HarnessAgentVersionRuntime(
+            preflight_status=Status.FAILED,
+            preflight_report={"error": code, "checks": []},
+        )
+        failure = check_failure(runtime)
+        assert failure is not None
+        assert failure["code"] == code
+        assert failure["retryable"] is False
+        assert "retry the check" not in failure["message"].lower()
+
+    def test_readiness_blocked_catches_hosted_harness_error_and_propagates_bugs(self):
+        env = SimpleNamespace(id=uuid.uuid4())
+        pins = SimpleNamespace(
+            agent_version=None,
+            environment_version=None,
+            suite_version=None,
+            runtime=None,
+        )
+        with patch(
+            "simulate.services.harness_readiness.select_for_run",
+            side_effect=HostedHarnessError(
+                "readiness_unavailable", "unavailable", status_code=503
+            ),
+        ):
+            assert _readiness_blocked(env, pins, scenario_keys=["s1"], hidden=()) == 0
+
+        with (
+            patch(
+                "simulate.services.harness_readiness.select_for_run",
+                side_effect=RuntimeError("unexpected bug"),
+            ),
+            pytest.raises(RuntimeError, match="unexpected bug"),
+        ):
+            _readiness_blocked(env, pins, scenario_keys=["s1"], hidden=())
 
 
 class TestChatTargetFailedCauseAndWording:

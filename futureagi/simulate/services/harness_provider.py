@@ -1216,14 +1216,18 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
             for alias in item.get("aliases") or []
         }
     )
+    non_retryable = [item for item in failed if not item.get("retryable")]
+    ordered_failed = non_retryable or failed
     reason_code = next(
         (
             str(item.get("reason_code") or "")
-            for item in failed
+            for item in ordered_failed
             if item.get("reason_code")
         ),
         "",
     )
+    if not reason_code and not non_retryable:
+        reason_code = "unreachable"
     return _check(
         check_id,
         label,

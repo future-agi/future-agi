@@ -1,14 +1,17 @@
-import re
 from contextlib import contextmanager
 
 from django.conf import settings
-from django.core.validators import URLValidator
 from django.db import transaction
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import AgentTypeChoices
+from simulate.serializers.requests.agent_definition import (
+    validate_contact_number_field,
+    validate_contact_number_value,
+    validate_livekit_url_value,
+)
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
@@ -29,13 +32,7 @@ from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
 
-# LiveKit URLs are valid in either WebSocket form (wss://, ws://) or HTTP
-# form (https://, http://). The frontend stores whatever the user typed
-# and the backend converts the scheme at use-time in three places:
-# ValidateLiveKitCredentialsView, simulate.services.livekit.config, and
-# LiveKitBridgeConnector._http_url. So the validator just needs to accept
-# all four schemes.
-_LIVEKIT_URL_VALIDATOR = URLValidator(schemes=["http", "https", "ws", "wss"])
+_LIVEKIT_URL_VALIDATOR = validate_livekit_url_value
 
 
 def _extract_credentials_input(
@@ -196,6 +193,9 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "workspace",
             "observability_provider",
         ]
+
+    def validate_contact_number(self, value):
+        return validate_contact_number_field(value)
 
     def to_internal_value(self, data):
         if isinstance(data, dict):
@@ -394,22 +394,8 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     )
 
             if not is_livekit:
-                # If contact_number is provided, enforce E.164 format/length.
                 if contact_number and contact_number.strip():
-                    cleaned = contact_number.strip().lstrip("+")
-                    if (
-                        not re.match(r"^\d+$", cleaned)
-                        or len(cleaned) < 7
-                        or len(cleaned) > 15
-                    ):
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": (
-                                    "Enter a valid phone number in E.164 format with"
-                                    " country code (e.g. +14155550199)."
-                                )
-                            }
-                        )
+                    validate_contact_number_value(contact_number)
 
                 # When provider is not "others", UI requires authentication_method in two cases:
                 # - observability_enabled=true (inbound voice)
@@ -656,6 +642,9 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             self.fields["knowledge_base"].queryset = KnowledgeBaseFile.objects.filter(
                 organization=organization
             )
+
+    def validate_contact_number(self, value):
+        return validate_contact_number_field(value)
 
     def to_internal_value(self, data):
         if MARKER in data or "configuration_snapshot" in data:

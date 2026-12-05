@@ -1967,6 +1967,23 @@ def _report(
     scan: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Names, statuses and closed-set reason codes only: check details and probe messages are not stored."""
+    probe_items = list(probe)
+    failed_probes = [item for item in probe_items if not item.get("ok")]
+    all_probes_retryable = bool(failed_probes) and all(
+        item.get("retryable") for item in failed_probes
+    )
+
+    def _safe_reason(check: Mapping[str, Any]) -> dict[str, str]:
+        code = check.get("reason_code")
+        if (
+            not code
+            and check.get("id") == "credentials_valid"
+            and check.get("status") == "failed"
+            and all_probes_retryable
+        ):
+            code = "unreachable"
+        return {"reason_code": str(code)} if code in _SAFE_REASON_CODES else {}
+
     return {
         # What the source scan found, by name, so a credentials-only child reuses it.
         **({"source_scan": dict(scan)} if scan is not None else {}),
@@ -1976,11 +1993,7 @@ def _report(
                 "label": check["label"],
                 "status": check["status"],
                 "missing": [str(name) for name in check.get("missing") or []],
-                **(
-                    {"reason_code": check["reason_code"]}
-                    if check.get("reason_code") in _SAFE_REASON_CODES
-                    else {}
-                ),
+                **_safe_reason(check),
             }
             for check in checks
         ],
@@ -1988,7 +2001,7 @@ def _report(
         "invalid": sorted(
             {
                 str(alias)
-                for item in probe
+                for item in probe_items
                 if not item.get("ok") and not item.get("unverified")
                 for alias in item.get("aliases") or []
             }
@@ -1997,7 +2010,7 @@ def _report(
         "unverified": sorted(
             {
                 str(alias)
-                for item in probe
+                for item in probe_items
                 if not item.get("ok") and item.get("unverified")
                 for alias in item.get("aliases") or []
             }
@@ -4152,10 +4165,10 @@ def _bind_connected_agent(
     """Pin a new environment to a connected agent's version: the one the creation
     names, else production. The environment takes the version's source and
     credential names and writes nothing to the agent; it stays pinned unless the
-    creation asks to follow production. An agent ``reused`` because the creation's
-    source or assistant is its own is bound whatever its check: the build checks
-    it. Either way, a version whose legacy row lists credential names but holds no
-    values of its own is refused."""
+    creation asks to follow production. A reused agent whose check passed, is
+    legacy, or is still pending is bound; failed or discarded versions are
+    refused. Either way, a version whose legacy row lists credential names but
+    holds no values of its own is refused."""
     payload = job.payload
     agent = dict(payload.get("agent") or {})
     version = _named_version(definition, metadata) or (

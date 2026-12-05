@@ -3,16 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Alert,
-  Box,
-  Button,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Stack, Tab, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -24,6 +17,7 @@ import {
   nationalDigits,
   phoneNumberError,
 } from "src/sections/simulate/environments/components/phoneNumber";
+import { livekitUrlErrorOf } from "src/sections/simulate/environments/components/livekitUrl";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
@@ -66,27 +60,6 @@ const PLATFORMS = {
 
 const DEFAULT_CONCURRENCY = 5;
 const COMMIT_MESSAGE = "Connected from Agents";
-const LIVEKIT_URL_ERROR =
-  "LiveKit URL must start with wss:// (for example, wss://your-project.livekit.cloud).";
-
-const livekitUrlErrorOf = (raw) => {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  try {
-    const parsed = new URL(value);
-    if (
-      parsed.protocol !== "wss:" ||
-      !parsed.hostname ||
-      parsed.username ||
-      parsed.password
-    ) {
-      return LIVEKIT_URL_ERROR;
-    }
-    return null;
-  } catch {
-    return LIVEKIT_URL_ERROR;
-  }
-};
 
 // "+14155551234" from the country picker and the typed number.
 const fullNumber = (dial, number) => {
@@ -338,19 +311,16 @@ export default function PlatformConnectFlow({
             <Typography sx={{ typography: "s2", color: "text.secondary" }}>
               Channel
             </Typography>
-            <ToggleButtonGroup
-              size="small"
-              exclusive
+            <SegmentedTabs
               value={selectedModality}
               onChange={(_, next) => {
                 if (next) setSelectedModality(next);
               }}
               aria-label="Retell agent channel"
-              sx={{ alignSelf: "flex-start" }}
             >
-              <ToggleButton value="voice">Voice</ToggleButton>
-              <ToggleButton value="text">Chat</ToggleButton>
-            </ToggleButtonGroup>
+              <Tab value="voice" label="Voice" />
+              <Tab value="text" label="Chat" />
+            </SegmentedTabs>
           </Stack>
         )}
         <Field

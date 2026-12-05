@@ -36945,12 +36945,12 @@ export interface HarnessRunPlanApi {
   bundle_cached: boolean | null;
   /** Tools blocked in this controlled test because they reach production, each with the selected scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused. */
   blocked_tools: HarnessBlockedToolApi[];
-  /** False when every selected scenario needs a blocked tool: the run would be refused. */
+  /** False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused. */
   runnable: boolean;
   /** Why the run would be refused; null when it is runnable. */
   blocked_code: HarnessRunPlanApiBlockedCode;
   /**
-   * Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.
+   * Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.
    * @minimum 0
    */
   held_back: number;

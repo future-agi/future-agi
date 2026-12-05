@@ -514,7 +514,7 @@ def test_build_preflight_names_the_version_its_check_and_its_code(
     assert blocked["checks"][0] == {
         "name": "version",
         "status": "blocked",
-        "message": "v2 is still checking — wait for the check to pass before building",
+        "message": "v2 is still checking. Wait for the check to pass before building.",
     }
 
 
