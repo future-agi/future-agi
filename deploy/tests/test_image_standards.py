@@ -1703,8 +1703,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1739,6 +1741,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (

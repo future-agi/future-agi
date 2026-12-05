@@ -93,6 +93,8 @@ jobs:
         run: python3 -I .github/scripts/test_checkout_ee_action.py
       - name: setup-buildx driver image checker on fixtures
         run: python3 -I .github/scripts/test_check_buildx_driver_image.py
+      - name: code-executor base pin check on a fake registry and Git
+        run: python3 -I .github/scripts/test_code_executor_base_pin_check.py
       - name: Every setup-buildx driver image comes from the pinned pull
         run: python3 -I .github/scripts/check_buildx_driver_image.py
 
@@ -1174,30 +1176,69 @@ jobs:
     # futureagi/code-executor/Dockerfile builds FROM the base image tag it
     # pins (ARG CODE_EXECUTOR_BASE), and base tags are immutable: a release
     # publishes the pinned tag only when it does not exist yet. So a change to
-    # what goes into the base must come with a new, unpublished pin, or it
-    # would never ship.
+    # what goes into the base must ship under a pin that is either
+    #   - not published yet and pinned without a digest: Docker Hub's tag API
+    #     and the registry (an anonymous HEAD of manifests/<tag>) both answer
+    #     exactly 404, and the next release publishes it from the release
+    #     commit; or
+    #   - published first from this change and pinned by its index digest
+    #     (vX.Y.Z@sha256:...): the digest is the multi-arch index the tag
+    #     resolves to, read anonymously from registry-1.docker.io by digest;
+    #     its linux platforms are exactly linux/amd64 and linux/arm64 (an
+    #     OCI index of OCI manifests or a Docker list of Docker v2 manifests,
+    #     never mixed), and it is an index whose revision label is R (every
+    #     platform's org.opencontainers.image.revision label); R is an
+    #     ancestor of the head under test; and every file of the build
+    #     recipe (Dockerfile.base,
+    #     requirements.sandbox.txt, the context's .dockerignore and
+    #     .github/workflows/base-image-publish.yml) has the same mode and blob
+    #     at R as at that head and at the checkout (the test merge commit on
+    #     pull_request). A published tag pinned without a digest fails, and
+    #     the message names the index digest to pin.
+    # GATE RULE: a publish-first pass is advisory until a maintainer verifies
+    # the base-image-publish run that produced the digest (run id, workflow
+    # path, checkout sha == R, output digest == pin). See TESTING.md,
+    # "Code-executor base pin".
+    # Anything else fails closed (any other HTTP status, a redirect included,
+    # network, JSON, digest, label or Git error); only a blob GET follows a
+    # redirect, to https only, without the token, and its body is still
+    # checked against the digest. Only the Docker Hub tag lookup is retried,
+    # twice, on HTTP 429, 5xx or a network error. A publish-first pass prints
+    # the gate rule as a ::warning:: and in the job summary. The logic
+    # and its fixtures: scripts/code-executor-base-pin-check.py and
+    # .github/scripts/test_code_executor_base_pin_check.py.
     name: code-executor base pin is new
     needs: changes
     if: needs.changes.outputs.executor_base == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: The pinned base tag is not published yet
+        with:
+          # Full history, so R and the head are both in this clone: R must be
+          # an ancestor of the head, and the check fails when it is not here.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: "The pinned base tag is not published yet, or was published first from this change"
         shell: bash
+        env:
+          # The executor_base flag is set only for pull_request and merge_group
+          # runs (the queue calls this workflow through workflow_call, where the
+          # event is still merge_group). On pull_request (and Retarget proof's
+          # edited pull_request) the checkout is GitHub's test merge commit,
+          # so the head is the PR head, its second parent. In a merge group the
+          # head is the group commit itself, github.sha; the queue merges with
+          # merge commits, so the branch's commits stay its ancestors. The
+          # checkout itself (tested) is compared too, so on pull_request the
+          # merged tree's build recipe must also match R.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           tag=$(scripts/code-executor-base-pin.sh)
-          code=$(curl -sS --max-time 20 --retry 3 --retry-all-errors -o /dev/null -w '%{http_code}' \
-            "https://hub.docker.com/v2/repositories/futureagi/code-executor-base/tags/${tag}")
-          case "$code" in
-            404) echo "futureagi/code-executor-base:${tag} is not published yet; the next release publishes it." ;;
-            200)
-              echo "::error file=futureagi/code-executor/Dockerfile::Dockerfile.base or requirements.sandbox.txt changed, but CODE_EXECUTOR_BASE still pins the published ${tag}. Bump it to a new version."
-              exit 1
-              ;;
-            *) echo "::error::Docker Hub answered HTTP ${code}; re-run the job"; exit 1 ;;
-          esac
+          digest=$(scripts/code-executor-base-pin.sh --digest)
+          tested=$(git rev-parse --verify HEAD)
+          python3 -I scripts/code-executor-base-pin-check.py --tag "$tag" --digest "$digest" \
+            --head "$HEAD_SHA" --tested "$tested"
 
   shard-runner:
     # Off by default. It runs only for a merge group in this repository whose
