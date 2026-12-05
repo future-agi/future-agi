@@ -1123,6 +1123,7 @@ import type {
   ModelHubSkillsContextsConsumersListParams,
   ModelHubSkillsContextsCredentialsListParams,
   ModelHubSkillsContextsDraftCheckpointsListParams,
+  ModelHubSkillsContextsDraftDeleteParams,
   ModelHubSkillsContextsDraftFilesListParams,
   ModelHubSkillsContextsListParams,
   ModelHubSkillsContextsResolveListParams,
@@ -59986,22 +59987,42 @@ export type modelHubSkillsContextsDraftDeleteResponse =
   | modelHubSkillsContextsDraftDeleteResponseSuccess
   | modelHubSkillsContextsDraftDeleteResponseError;
 
-export const getModelHubSkillsContextsDraftDeleteUrl = (contextId: string) => {
-  return `/model-hub/skills/contexts/${contextId}/draft/`;
+export const getModelHubSkillsContextsDraftDeleteUrl = (
+  contextId: string,
+  params: ModelHubSkillsContextsDraftDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/contexts/${contextId}/draft/?${stringifiedParams}`
+    : `/model-hub/skills/contexts/${contextId}/draft/`;
 };
 
 export const modelHubSkillsContextsDraftDelete = async (
   contextId: string,
-  skillsContextRevisionApi: SkillsContextRevisionApi,
+  skillsHubEmptyRequestApi: SkillsHubEmptyRequestApi,
+  params: ModelHubSkillsContextsDraftDeleteParams,
   options?: RequestInit,
 ): Promise<modelHubSkillsContextsDraftDeleteResponse> => {
   return apiMutator<modelHubSkillsContextsDraftDeleteResponse>(
-    getModelHubSkillsContextsDraftDeleteUrl(contextId),
+    getModelHubSkillsContextsDraftDeleteUrl(contextId, params),
     {
       ...options,
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(skillsContextRevisionApi),
+      body: JSON.stringify(skillsHubEmptyRequestApi),
     },
   );
 };

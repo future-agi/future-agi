@@ -52049,8 +52049,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/SkillsContextRevision"
+                            "$ref": "#/definitions/SkillsHubEmptyRequest"
                         }
+                    },
+                    {
+                        "name": "revision",
+                        "in": "query",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "context_id",
@@ -167346,6 +167353,10 @@
                 }
             }
         },
+        "SkillsHubEmptyRequest": {
+            "type": "object",
+            "properties": {}
+        },
         "SkillsContextHeadAcknowledgment": {
             "required": [
                 "revision",
@@ -179171,10 +179182,6 @@
                     "minimum": 0
                 }
             }
-        },
-        "SkillsHubEmptyRequest": {
-            "type": "object",
-            "properties": {}
         },
         "SkillsHubPublishOptions": {
             "type": "object",
