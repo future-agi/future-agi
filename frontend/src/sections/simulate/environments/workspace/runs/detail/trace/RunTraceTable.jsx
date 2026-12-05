@@ -79,6 +79,7 @@ export default function RunTraceTable({
   onRerunScenarios = null,
   onRerunInRun = null,
   runTrials = 1,
+  trialsInPlan = false,
   rerunDisabledReason = null,
   onTickableChange,
 }) {
@@ -601,6 +602,7 @@ export default function RunTraceTable({
           scenarioCount={tickedKeys ? tickedKeys.length : null}
           allMatching={allMatching}
           runTrials={runTrials}
+          trialsInPlan={trialsInPlan}
           disabledReason={rerunDisabledReason}
           resolveSelection={resolveSelection}
           // A new simulation keeps the selection until the new run opens (the
@@ -829,6 +831,8 @@ RunTraceTable.propTypes = {
   // call ids and `{ onSuccess }`.
   onRerunInRun: PropTypes.func,
   runTrials: PropTypes.number,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   rerunDisabledReason: PropTypes.string,
   // Told whether the run has any call that can be ticked for a re-run.
   onTickableChange: PropTypes.func,

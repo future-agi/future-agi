@@ -53,6 +53,7 @@ export default function WorkspaceHeader({
   onStartRun,
   selectionActive = false,
   scenarioCount: serverScenarioCount,
+  trialsInPlan = false,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -62,7 +63,7 @@ export default function WorkspaceHeader({
   // Run configuration: the header's Repeats pill sets k, and Run starts a
   // run-all over every scenario × k straight away. A scenario selection on the
   // Scenarios tab takes over the primary Run, so the header yields while one is
-  // active.
+  // active. Where runs open the run plan, k is set there instead.
   const [headerTrials, setHeaderTrials] = useState(1);
   const scenarioCount = serverScenarioCount ?? envState?.scenarios?.length ?? 0;
   // Cancel is offered only while the build is actually running (not once it has
@@ -213,12 +214,14 @@ export default function WorkspaceHeader({
                 </span>
               </CustomTooltip>
             ) : (
-              <TrialsPicker
-                trials={headerTrials}
-                onChange={setHeaderTrials}
-                scenarioCount={scenarioCount}
-                composition={env.composition}
-              />
+              !trialsInPlan && (
+                <TrialsPicker
+                  trials={headerTrials}
+                  onChange={setHeaderTrials}
+                  scenarioCount={scenarioCount}
+                  composition={env.composition}
+                />
+              )
             ))}
           <RunSimulationMenu
             env={env}
@@ -328,5 +331,7 @@ WorkspaceHeader.propTypes = {
   onStartRun: PropTypes.func,
   // True while a scenario selection owns the primary Run; hides the header's.
   selectionActive: PropTypes.bool,
+  // Runs open the run plan, whose Trials per scenario sets this, so the header has no picker of its own.
+  trialsInPlan: PropTypes.bool,
   scenarioCount: PropTypes.number,
 };

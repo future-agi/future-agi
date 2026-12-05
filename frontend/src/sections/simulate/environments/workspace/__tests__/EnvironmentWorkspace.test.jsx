@@ -793,7 +793,8 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/verify_identity/)).toBeNull();
   });
 
-  it("keeps checked scenarios available after cancelling the run plan", async () => {
+  // A versioned environment with three scenarios, whose runs go through the run plan.
+  const mockPlannedRows = () => {
     const rows = SAMPLE_ROWS.slice(0, 3);
     getHarnessJob.mockResolvedValue({
       ...COMPLETED_JOB,
@@ -823,6 +824,35 @@ describe("EnvironmentWorkspace route shell", () => {
       }
       return base(url, config);
     });
+  };
+
+  it("brings a folded run plan back as it was from the header's Run", async () => {
+    mockPlannedRows();
+    const user = userEvent.setup();
+    renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
+    const table = await screen.findByRole("table");
+    const [, first, second] = within(table).getAllByRole("checkbox");
+    await user.click(first);
+    await user.click(second);
+    await user.click(screen.getByText("Run selected", { selector: "button" }));
+    const plan = await screen.findByRole("complementary", { name: "Run plan" });
+    expect(
+      await within(plan).findByText("Runs 2 selected scenarios."),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Collapse run plan" }));
+    await user.click(screen.getByRole("tab", { name: /Overview/ }));
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^Run here/ }));
+    expect(
+      within(screen.getByRole("complementary", { name: "Run plan" })).getByText(
+        "Runs 2 selected scenarios.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("keeps checked scenarios available after cancelling the run plan", async () => {
+    mockPlannedRows();
     const user = userEvent.setup();
     renderWorkspace("/dashboard/simulate/environments/job-done?tab=scenarios");
 
@@ -840,7 +870,7 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByRole("complementary", { name: "Run plan" }),
     );
     expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "Edit" }));
+    await user.click(dialog.getByTestId("run-seed"));
     // Browsers can commit Cancel's update at the portal (body) before the
     // same click reaches the document. jsdom otherwise batches past that point.
     document.body.addEventListener("click", () => flushSync(() => {}), {
@@ -1590,6 +1620,35 @@ describe("EnvironmentWorkspace unsaved changes", () => {
     expect(
       await screen.findByRole("dialog", { name: "Review changes" }),
     ).toBeInTheDocument();
+  });
+
+  it("brings the run plan back when a review opened over it closes", async () => {
+    const user = userEvent.setup();
+    getHarnessJob.mockResolvedValue(VERSIONED);
+    renderWorkspace("/dashboard/simulate/environments/job-done");
+    await saveButton();
+    await user.click(screen.getByRole("button", { name: /Run simulation/ }));
+    await user.click(screen.getByRole("menuitem", { name: /^Run here/ }));
+    await screen.findByRole("complementary", { name: "Run plan" });
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    const review = await screen.findByRole("dialog", {
+      name: "Review changes",
+    });
+    expect(
+      screen.getByRole("button", { name: "Expand run plan" }),
+    ).toBeInTheDocument();
+    expect(review).toBeInTheDocument();
+    // The review's own Close, not the folded plan's.
+    await user.click(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .find((one) => !one.closest('[aria-label="Run plan"]')),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Expand run plan" }),
+      ).toBeNull(),
+    );
   });
 
   it("shows no bar without drafts", async () => {
