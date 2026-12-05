@@ -25440,6 +25440,18 @@ export const AgentVersionChangeRequestApiKind = {
   upload: "upload",
   credentials: "credentials",
   manual: "manual",
+  move: "move",
+} as const;
+
+export type AgentVersionChangeRequestApiProvider =
+  (typeof AgentVersionChangeRequestApiProvider)[keyof typeof AgentVersionChangeRequestApiProvider];
+
+export const AgentVersionChangeRequestApiProvider = {
+  vapi: "vapi",
+  retell: "retell",
+  retell_chat: "retell_chat",
+  livekit: "livekit",
+  livekit_bridge: "livekit_bridge",
 } as const;
 
 export type AgentVersionChangeRequestApiSecretValues = {
@@ -25469,6 +25481,12 @@ export interface AgentVersionChangeRequestApi {
    */
   prompt?: string;
   settings?: HarnessAgentConfigChangeApi;
+  provider?: AgentVersionChangeRequestApiProvider;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  assistant_id?: string;
   secret_values?: AgentVersionChangeRequestApiSecretValues;
   /** @maxItems 200 */
   remove_names?: string[];
@@ -37069,6 +37087,12 @@ export type HarnessRunSubmitResponseApi =
        * @maxLength 255
        */
       idempotency_key: string;
+      /** Environment ID of the committed child run when known. */
+      environment_id?: string | null;
+      /** RunTest ID of the committed child run when known. */
+      run_test_id?: string | null;
+      /** TestExecution ID of the committed child run when known. */
+      test_execution_id?: string | null;
     };
 
 /**
@@ -45620,6 +45644,11 @@ export interface LiveTrialRowApi {
   started_at: string | null;
   /** Timestamp when the trial ended, or null while still running. */
   ended_at: string | null;
+  /**
+   * Authoritative trial duration in milliseconds, or null before completion.
+   * @minimum 0
+   */
+  duration_ms?: number | null;
   /**
    * Number of turns observed for this trial so far.
    * @minimum 0

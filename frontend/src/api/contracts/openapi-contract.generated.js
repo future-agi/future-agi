@@ -68061,7 +68061,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["sync", "upload", "credentials", "manual"],
+          enum: ["sync", "upload", "credentials", "manual", "move"],
         },
         archive_artifact_id: {
           title: "Archive artifact id",
@@ -68076,6 +68076,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         settings: {
           $ref: "#/definitions/HarnessAgentConfigChange",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["vapi", "retell", "retell_chat", "livekit", "livekit_bridge"],
+        },
+        assistant_id: {
+          title: "Assistant id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
         secret_values: {
           title: "Secret values",
@@ -89961,6 +89972,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
               maxLength: 255,
               description:
                 "Idempotency key to pass to GET .../runs/by-idempotency-key/?key=.",
+            },
+            environment_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+              description:
+                "Environment ID of the committed child run when known.",
+            },
+            run_test_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+              description: "RunTest ID of the committed child run when known.",
+            },
+            test_execution_id: {
+              type: "string",
+              format: "uuid",
+              "x-nullable": true,
+              description:
+                "TestExecution ID of the committed child run when known.",
             },
           },
         },
@@ -147873,6 +147904,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Timestamp when the trial ended, or null while still running.",
           type: "string",
           format: "date-time",
+          "x-nullable": true,
+        },
+        duration_ms: {
+          title: "Duration ms",
+          description:
+            "Authoritative trial duration in milliseconds, or null before completion.",
+          type: "integer",
+          minimum: 0,
           "x-nullable": true,
         },
         turn_count: {
