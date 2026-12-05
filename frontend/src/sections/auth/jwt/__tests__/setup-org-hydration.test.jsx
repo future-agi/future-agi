@@ -97,10 +97,10 @@ function renderSetup(client = createClient(), getStarted = false) {
 }
 
 function checkbox(label) {
-  // The shared custom goal card labels its checkbox "controlled", not the goal.
-  return within(
-    screen.getByText(label).closest(".MuiFormControl-root"),
-  ).getByRole("checkbox");
+  // Each goal card is a <label> holding its checkbox, title and description.
+  return within(screen.getByText(label).closest("label")).getByRole(
+    "checkbox",
+  );
 }
 
 async function continueStep(user) {

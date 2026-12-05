@@ -4,28 +4,16 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
-import Link from "@mui/material/Link";
-import Alert from "@mui/material/Alert";
-import Stack from "@mui/material/Stack";
-import IconButton from "@mui/material/IconButton";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import InputAdornment from "@mui/material/InputAdornment";
-import Divider from "@mui/material/Divider";
-
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 import { useRouter } from "src/routes/hooks";
 
-import { useBoolean } from "src/hooks/use-boolean";
 import { useAuthContext } from "src/auth/hooks";
 import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
 
-import Iconify from "src/components/iconify";
-import FormProvider, { RHFTextField } from "src/components/hook-form";
+import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { useRef } from "react";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
-import { Box, Button, CircularProgress } from "@mui/material";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { LOGIN_ERROR_CODES } from "src/utils/constants";
 import { useSnackbar } from "src/components/snackbar";
@@ -33,14 +21,25 @@ import { useMutation } from "@tanstack/react-query";
 import { useParams } from "src/routes/hooks";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
 import logger from "src/utils/logger";
-import { FormCheckboxField } from "src/components/FormCheckboxField";
-import SvgColor from "src/components/svg-color";
 import RegionSelect from "src/components/RegionSelect";
 import {
   browserSupportsWebAuthn,
   startAuthentication,
+  WebAuthnAbortService,
 } from "@simplewebauthn/browser";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  Button,
+  Ic,
+  LinkBtn,
+  Or,
+  Provider,
+  RHFCheck,
+  RHFField,
+  Tile,
+  Wait,
+} from "src/sections/auth/signal/parts";
 import { isValidUtm } from "src/utils/utmUtils";
 import {
   useDeploymentMode,
@@ -63,9 +62,32 @@ export default function JwtLoginView() {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
-  const password = useBoolean();
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, state: locationState } = useLocation();
+  // Messages the card shows above the form: a new password set on the reset
+  // page, or a cancelled passkey prompt.
+  const [notice, setNotice] = useState(() =>
+    locationState?.passwordReset
+      ? { kind: "ok", text: "New password set. Log in with it." }
+      : null,
+  );
+  // Google / GitHub picked: the card waits while we hand over to the provider.
+  const [providerWait, setProviderWait] = useState(null);
+  const passkeyAbandoned = useRef(false);
+  const lastUsed = (() => {
+    try {
+      return localStorage.getItem("fagi.lastAuthMethod");
+    } catch {
+      return null;
+    }
+  })();
+  const rememberMethod = (m) => {
+    try {
+      localStorage.setItem("fagi.lastAuthMethod", m);
+    } catch {
+      /* storage off: no tag next time */
+    }
+  };
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
 
@@ -84,6 +106,7 @@ export default function JwtLoginView() {
         state: {
           email: response.data?.email,
           orgName: response.data?.org_name,
+          invitedBy: response.data?.invited_by,
         },
       });
     },
@@ -198,6 +221,7 @@ export default function JwtLoginView() {
 
   const onSubmit = handleSubmit(async (data) => {
     persistReturnTo();
+    setNotice(null);
     let token;
     try {
       token = await getRecaptchaToken("login");
@@ -352,6 +376,10 @@ export default function JwtLoginView() {
   const handlePasskeyLogin = async () => {
     try {
       persistReturnTo();
+      setNotice(null);
+      setErrorMsg("");
+      passkeyAbandoned.current = false;
+      rememberMethod("passkey");
       setPasskeyLoading(true);
       // Get authentication options from server
       const optionsRes = await axiosInstance.post(
@@ -380,10 +408,10 @@ export default function JwtLoginView() {
         localStorage.removeItem("redirectUrl");
       }
     } catch (error) {
-      if (error?.name === "NotAllowedError") {
-        enqueueSnackbar("Passkey sign-in was cancelled.", {
-          variant: "info",
-        });
+      if (passkeyAbandoned.current) {
+        // Left on purpose with "All log-in options": nothing to report.
+      } else if (error?.name === "NotAllowedError") {
+        setNotice({ kind: "warn", text: "Passkey sign-in was cancelled." });
       } else {
         enqueueSnackbar(
           error?.detail || error?.error || "Passkey sign-in failed.",
@@ -405,12 +433,15 @@ export default function JwtLoginView() {
 
   const handleSsoLogin = () => {
     persistReturnTo();
+    rememberMethod("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
 
   const handleServiceProvider = async (provider) => {
     persistReturnTo();
+    rememberMethod(provider);
+    setProviderWait(provider);
     trackEvent(Events.ssoLoginClicked, {
       [PropertyName.mode]: provider,
     });
@@ -435,12 +466,14 @@ export default function JwtLoginView() {
         logger.debug(response.data?.result?.url);
         window.location.href = response.data.result.url;
       } else {
+        setProviderWait(null);
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
           variant: "error",
         });
       }
     } catch (error) {
+      setProviderWait(null);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
         error?.name === "NotAllowedError"
@@ -459,379 +492,177 @@ export default function JwtLoginView() {
     }
   };
 
-  const renderHead = (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Welcome to FutureAGI
-      </Typography>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.secondary",
-          maxWidth: "440px",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Your AI Agent Engineering and Optimization Platform
-      </Typography>
-    </Stack>
+  const NO_ACCOUNT =
+    "No account found with this email. Please sign up to create one";
+  const INVALID = "Enter a valid Email and password combination";
+  const noAccount = errorMsg === NO_ACCOUNT;
+  const showPasskey = showSocial && browserSupportsWebAuthn();
+  const PROVIDER_NAME = { google: "Google", github: "GitHub" };
+
+  const renderProviders = showSocial && (
+    <>
+      <div className={showPasskey ? "sg-grid2" : "sg-grid3"}>
+        <Provider
+          icon={Ic.google(16)}
+          label="Google"
+          ariaLabel="Continue with Google"
+          last={lastUsed === "google"}
+          onClick={() => handleServiceProvider("google")}
+        />
+        <Provider
+          icon={Ic.github(16)}
+          label="GitHub"
+          ariaLabel="Continue with GitHub"
+          last={lastUsed === "github"}
+          onClick={() => handleServiceProvider("github")}
+        />
+        <Provider
+          icon={Ic.sso(16)}
+          label="SSO"
+          ariaLabel="Continue with SSO/SAML"
+          last={lastUsed === "sso"}
+          onClick={handleSsoLogin}
+        />
+        {showPasskey && (
+          <Provider
+            icon={Ic.key(16)}
+            label="Passkey"
+            ariaLabel="Sign in with Passkey"
+            last={lastUsed === "passkey"}
+            busy={passkeyLoading}
+            onClick={handlePasskeyLogin}
+          />
+        )}
+      </div>
+      <Or />
+    </>
   );
 
   const renderForm = (
-    <Stack spacing={2} sx={{ maxWidth: "440px" }}>
+    <>
+      <div>
+        <h1 className="sg-title">Log in to Future AGI</h1>
+        <div className="sg-sub">Use your work account to continue.</div>
+      </div>
       <RegionSelect />
-      <RHFTextField
-        name="email"
-        label="Email address"
-        placeholder="Enter email ID"
-        autoComplete="email"
-        sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-        size="medium"
-      />
-
-      <RHFTextField
-        name="password"
-        label="Password"
-        placeholder="Enter password"
-        type={password.value ? "text" : "password"}
-        autoComplete="current-password"
-        sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-        InputProps={{
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton onClick={password.onToggle} edge="end">
-                <Iconify
-                  icon={
-                    password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
-                  }
-                />
-              </IconButton>
-            </InputAdornment>
-          ),
-        }}
-        size="medium"
-      />
-      {!!errorMsg && (
-        <Alert
-          icon={
-            <Iconify
-              icon="solar:danger-triangle-linear"
-              color="status.danger.fg"
-            />
-          }
-          severity="error"
-        >
+      {renderProviders}
+      {notice && <Alert kind={notice.kind}>{notice.text}</Alert>}
+      {!!errorMsg && !noAccount && (
+        <Alert kind={/different tab/i.test(errorMsg) ? "warn" : "bad"}>
           {errorMsg}
         </Alert>
       )}
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        sx={{ marginTop: -1 }}
-      >
-        <FormCheckboxField
-          control={methods.control}
-          label={"Remember me"}
-          fieldName={"rememberMe"}
-          helperText={undefined}
-          defaultValue={true}
-          labelProps={{
-            gap: 1,
-          }}
-          checkboxSx={{
-            padding: 0,
-            "&.Mui-checked": {
-              color: "primary.light",
-            },
-          }}
-          labelPlacement="end"
-          size={"medium"}
-        />
-        {/* <Stack direction="row" alignItems="center" spacing={1}>
-          <Checkbox defaultChecked size="small" sx={{ mr: "-11px" }} />
-          <Typography variant="body2">Remember me</Typography>
-        </Stack> */}
-
-        <Link
-          variant="body2"
-          color="primary"
-          underline="always"
-          href={paths.auth.jwt["forget-password"]}
-          onClick={() => {
-            trackEvent(Events.forgotPasswordClicked, {
-              [PropertyName.click]: true,
-            });
-          }}
-        >
-          Forgot Password
-        </Link>
-      </Stack>
-
-      <LoadingButton
-        size="large"
-        fullWidth
-        color="primary"
-        type="submit"
-        variant="contained"
-        loading={isSubmitting}
-      >
-        Continue
-      </LoadingButton>
-      <Typography
-        fontWeight={"fontWeightRegular"}
-        sx={{
-          fontSize: "12px",
-          paddingX: "10px",
-          lineHeight: "24px",
-          textAlign: "center",
-          marginTop: -2,
-          color: "text.secondary",
-        }}
-      >
-        By clicking continue, you agree to our
-        <Link
-          href="https://futureagi.com/terms"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Terms of Service
-        </Link>{" "}
-        and
-        <Link
-          href="https://futureagi.com/privacy"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Privacy Policy
-        </Link>
-        .
-      </Typography>
-      {showSocial && (
-        <Divider>
-          <Typography variant="body2" sx={{ color: "text.disabled" }}>
-            or
-          </Typography>
-        </Divider>
-      )}
-      <Stack spacing={1.5}>
-        {showSocial && browserSupportsWebAuthn() && (
-          <LoadingButton
-            size="large"
-            variant="outlined"
-            color="inherit"
-            loading={passkeyLoading}
-            onClick={handlePasskeyLogin}
-            startIcon={<Iconify icon="solar:key-bold" width={20} />}
+      <RHFField
+        name="email"
+        label="Email address"
+        placeholder="you@company.com"
+        autoComplete="email"
+        error={
+          noAccount ? (
+            <>
+              No account found with this email. Please{" "}
+              <LinkBtn
+                onClick={() => navigate(paths.auth.jwt.register + search)}
+              >
+                sign up
+              </LinkBtn>{" "}
+              to create one
+            </>
+          ) : undefined
+        }
+      />
+      <RHFField
+        name="password"
+        label="Password"
+        placeholder="Enter your password"
+        autoComplete="current-password"
+        eye
+        invalid={errorMsg === INVALID}
+        aside={
+          <a
+            className="sg-link"
+            href={paths.auth.jwt["forget-password"]}
+            onClick={() => {
+              trackEvent(Events.forgotPasswordClicked, {
+                [PropertyName.click]: true,
+              });
+            }}
           >
-            <Typography
-              fontWeight={"fontWeightMedium"}
-              sx={{ fontSize: "12px" }}
-            >
-              Sign in with Passkey
-            </Typography>
-          </LoadingButton>
-        )}
-        {showSocial && (
-          <>
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              onClick={() => handleServiceProvider("google")}
-              startIcon={<Iconify icon="logos:google-icon" width={20} />}
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px" }}
-              >
-                Continue with Google
-              </Typography>
-            </Button>
-
-            {/* <Button
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius:"4px",
-          display: "flex",
-          height: 44,
-          color: "text.primary",
-          "& .MuiButton-startIcon": {
-            marginRight: 0,
-            width: 24,
-            paddingLeft: 1,
-          },
-        }}
-        startIcon={<Iconify icon="logos:microsoft-icon" width={20} />}
-        // onClick={() => handleServiceProvider("github")}
-      >
-        <Typography
-          sx={{
-            fontWeight: 500,
-            paddingLeft: "10px",
-            fontSize: "12px",
-            marginRight: -1.5,
-          }}
-        >
-          Continue with Microsoft
-        </Typography>
-      </Button> */}
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              onClick={() => handleServiceProvider("github")}
-              startIcon={
-                <Iconify
-                  icon="bi:github"
-                  width={24}
-                  sx={{ color: "text.primary" }}
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", color: "text.primary" }}
-              >
-                Continue with Github
-              </Typography>
-            </Button>
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              onClick={handleSsoLogin}
-              startIcon={
-                <SvgColor
-                  sx={{ marginLeft: 2 }}
-                  src="/assets/icons/ic_sso_saml.svg"
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", marginRight: -1.5 }}
-              >
-                Continue with SSO/SAML
-              </Typography>
-            </Button>
-          </>
-        )}
-
-        {/* ✅ Added Create Account Link */}
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Don’t have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.register + search}
-            sx={{ color: "primary.main" }}
-          >
-            {" "}
-            Sign up
-          </Link>
-        </Typography>
-      </Stack>
-    </Stack>
+            Forgot password?
+          </a>
+        }
+      />
+      <RHFCheck name="rememberMe" label="Remember me" />
+      <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
+        Log in
+      </Button>
+      <p className="sg-foot">
+        New to Future AGI?{" "}
+        <LinkBtn onClick={() => navigate(paths.auth.jwt.register + search)}>
+          Create an account
+        </LinkBtn>
+      </p>
+    </>
   );
 
-  // Show loading screen while accepting an invitation (token present but not yet failed)
+  // Accepting an invitation (token present but not yet failed)
   if (token && !inviteFailed) {
     return (
-      <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-        <Box
-          sx={{
-            width: "50%",
-            height: "100vh",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            bgcolor: "background.paper",
-            overflowY: "auto",
-          }}
-        >
-          <Stack spacing={2} alignItems="center">
-            <CircularProgress size={32} />
-            <Typography
-              fontWeight="fontWeightMedium"
-              sx={{ fontSize: "16px", color: "text.secondary" }}
-            >
-              Accepting your invitation...
-            </Typography>
-          </Stack>
-        </Box>
+      <AuthSignalLayout mode="signup" stepKey="invite-wait">
+        <Wait
+          title="Accepting your invitation"
+          sub="Validating the invite link…"
+        />
+      </AuthSignalLayout>
+    );
+  }
 
-        <Box
-          sx={{
-            width: "50%",
-            height: "100%",
-            backgroundColor: "background.neutral",
-          }}
-        >
-          <RightSectionAuth />
-        </Box>
-      </Box>
+  if (providerWait) {
+    return (
+      <AuthSignalLayout mode="login" stepKey="provider-wait">
+        <Wait
+          title={`Signing in with ${PROVIDER_NAME[providerWait]}`}
+          sub="Taking you back to Future AGI."
+        />
+      </AuthSignalLayout>
+    );
+  }
+
+  if (passkeyLoading) {
+    return (
+      <AuthSignalLayout mode="login" stepKey="passkey-wait">
+        <div className="sg-wait" style={{ padding: "20px 0 4px" }}>
+          <Tile>{Ic.key(20)}</Tile>
+          <h1 className="sg-title" style={{ marginTop: 8, fontSize: 20 }}>
+            Sign in with passkey
+          </h1>
+          <div className="sg-sub">
+            Follow the prompt from your browser or device.
+          </div>
+        </div>
+        <Button variant="secondary" busy busyLabel="Waiting for your passkey" />
+        <div className="sg-row">
+          <LinkBtn
+            onClick={() => {
+              passkeyAbandoned.current = true;
+              WebAuthnAbortService.cancelCeremony();
+              setPasskeyLoading(false);
+            }}
+          >
+            All log-in options
+          </LinkBtn>
+        </div>
+      </AuthSignalLayout>
     );
   }
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      {/* Left Side - Form */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            paddingY: "100px",
-            width: "100%",
-            px: 10,
-            height: "fit-content",
-          }}
-        >
-          <FormProvider methods={methods} onSubmit={onSubmit}>
-            {renderHead}
-            {renderForm}
-          </FormProvider>
-        </Box>
-      </Box>
-
-      {/* Right Side - Image with Text Overlay */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="login" legal stepKey="login">
+      <FormProvider methods={methods} onSubmit={onSubmit}>
+        <div className="sg-body" style={{ animation: "none" }}>
+          {renderForm}
+        </div>
+      </FormProvider>
+    </AuthSignalLayout>
   );
 }

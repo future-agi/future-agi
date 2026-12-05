@@ -1,13 +1,18 @@
 import React, { useState } from "react";
-import { Box, Stack, Typography, TextField, Alert } from "@mui/material";
-import { LoadingButton } from "@mui/lab";
 import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { paths } from "src/routes/paths";
-import Iconify from "src/components/iconify";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  Button,
+  Field,
+  Head,
+  Ic,
+  Tile,
+} from "src/sections/auth/signal/parts";
 import logger from "src/utils/logger";
 
 export default function OrgRemovedPage() {
@@ -53,104 +58,25 @@ export default function OrgRemovedPage() {
   };
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      {/* Left Side - Content */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            paddingY: "100px",
-            width: "100%",
-            px: 10,
-            height: "fit-content",
-          }}
-        >
-          <Stack spacing={3}>
-            <Stack sx={{ mb: 1 }}>
-              <Typography
-                fontWeight="fontWeightSemiBold"
-                sx={{
-                  fontSize: "24px",
-                  color: "text.primary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                }}
-              >
-                You&apos;re not part of
-              </Typography>
-              <Typography
-                fontWeight="fontWeightSemiBold"
-                sx={{
-                  fontSize: "24px",
-                  color: "text.secondary",
-                  fontFamily: "Inter",
-                  lineHeight: "36px",
-                  maxWidth: "440px",
-                }}
-              >
-                any organization
-              </Typography>
-            </Stack>
-
-            <Alert
-              icon={<Iconify icon="solar:info-circle-linear" width={20} />}
-              severity="info"
-              sx={{ maxWidth: "440px" }}
-            >
-              Your account is still active. Create a new organization to get
-              started, or contact your previous admin to be re-invited.
-            </Alert>
-
-            <form onSubmit={handleSubmit}>
-              <Stack spacing={2} sx={{ maxWidth: "440px" }}>
-                <TextField
-                  label="Organization Name"
-                  placeholder="Enter your new organization name"
-                  value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
-                  size="medium"
-                  fullWidth
-                  helperText="Leave blank to auto-generate from your email domain"
-                  sx={{
-                    "& .MuiOutlinedInput-root": { borderRadius: "4px" },
-                  }}
-                />
-
-                <LoadingButton
-                  size="large"
-                  fullWidth
-                  type="submit"
-                  variant="contained"
-                  color="primary"
-                  loading={isPending}
-                >
-                  Create New Organization
-                </LoadingButton>
-              </Stack>
-            </form>
-          </Stack>
-        </Box>
-      </Box>
-
-      {/* Right Side */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="login" stepKey="removed">
+      <form onSubmit={handleSubmit} className="sg-body" style={{ animation: "none" }}>
+        <Tile>{Ic.userOff(20)}</Tile>
+        <Head title="You’re not part of any organization" />
+        <Alert kind="info">
+          Your account is still active. Create a new organization to get
+          started, or contact your previous admin to be re-invited.
+        </Alert>
+        <Field
+          label="Organization name"
+          placeholder="Enter your new organization name"
+          value={orgName}
+          onChange={(e) => setOrgName(e.target.value)}
+          help="Leave blank to auto-generate from your email domain."
+        />
+        <Button type="submit" busy={isPending} busyLabel="Creating organization">
+          Create new organization
+        </Button>
+      </form>
+    </AuthSignalLayout>
   );
 }

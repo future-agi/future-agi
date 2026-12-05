@@ -1,24 +1,26 @@
-import React from "react";
+import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { useNavigate } from "react-router-dom";
 
-import Link from "@mui/material/Link";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
-import { Box, Divider } from "@mui/material";
-import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Button,
+  Head,
+  Ic,
+  LinkBtn,
+  RHFField,
+  Tile,
+  Wait,
+} from "src/sections/auth/signal/parts";
 import { getSsoRedirectUrl } from "./sso-redirect";
 
 // ----------------------------------------------------------------------
@@ -32,7 +34,10 @@ export default function SSOLogin() {
   const { enqueueSnackbar } = useSnackbar();
   const defaultValues = { email: "" };
 
-  const { handleSubmit, control } = useForm({
+  // Off to the identity provider: the card waits while the browser leaves.
+  const [redirecting, setRedirecting] = useState(false);
+
+  const { handleSubmit, control, setError } = useForm({
     resolver: zodResolver(SSOSchema),
     defaultValues,
   });
@@ -47,6 +52,7 @@ export default function SSOLogin() {
     onSuccess: (data) => {
       const redirectUrl = getSsoRedirectUrl(data);
       if (redirectUrl) {
+        setRedirecting(true);
         window.location.assign(redirectUrl);
         return;
       }
@@ -61,145 +67,61 @@ export default function SSOLogin() {
         [PropertyName.mode]: "email",
       });
     },
+    // The reason SSO couldn't start shows under the email field.
+    meta: { errorHandled: true },
+    onError: (error) => {
+      const reason =
+        (typeof error?.result === "string" && error.result) ||
+        error?.result?.error ||
+        error?.error ||
+        error?.message ||
+        error?.detail ||
+        "SSO login initiation failed";
+      setError("email", { type: "server", message: reason });
+    },
   });
 
   const onSubmit = handleSubmit((data) => {
     initiateSSO(data);
   });
 
-  const renderHead = (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Sign in
-      </Typography>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          lineHeight: "36px",
-          color: "text.secondary",
-          maxWidth: "480px",
-          fontFamily: "Inter",
-        }}
-      >
-        Enter your domain registered business email
-      </Typography>
-    </Stack>
-  );
-
-  const renderForm = (
-    <Box display={"flex"} flexDirection={"column"} gap={2.5} maxWidth={"440px"}>
-      <FormTextFieldV2
-        label="Business Email"
-        control={control}
-        fieldName="email"
-        fullWidth
-        placeholder="joedoe@futureagi.com"
-        size="small"
-      />
-
-      <LoadingButton
-        size="large"
-        fullWidth
-        type="submit"
-        variant="contained"
-        loading={isLoading}
-        color="primary"
-      >
-        Sign in
-      </LoadingButton>
-      <Divider>
-        <Typography variant="body2" sx={{ color: "text.disabled" }}>
-          or
-        </Typography>
-      </Divider>
-
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="center"
-        spacing={0.5}
-      >
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          Don{"’"}t have an account?
-        </Typography>
-        <Link
-          component={RouterLink}
-          to={paths.auth.jwt.register}
-          variant="subtitle2"
-        >
-          Sign up
-        </Link>
-      </Stack>
-    </Box>
-  );
+  if (redirecting) {
+    return (
+      <AuthSignalLayout mode="login" stepKey="idp">
+        <Wait
+          title="Taking you to your identity provider"
+          sub="Sign in there and you’ll come straight back."
+        />
+      </AuthSignalLayout>
+    );
+  }
 
   return (
-    <Box
-      sx={{
-        width: "100%",
-        height: "100vh",
-        display: "flex",
-        position: "relative",
-      }}
-    >
-      {/* Back Button */}
-      {/* <IconButton
-        onClick={handleBack}
-        sx={{
-          position: "absolute",
-          top: 16,
-          left: 16,
-          zIndex: 1,
-          color: "text.primary",
-          bgcolor: "common.white",
-          boxShadow: "0 2px 4px rgba(0,0,0,0.1)",
-          "&:hover": {
-            bgcolor: "common.white",
-          },
-        }}
-      >
-        <Iconify icon="solar:alt-arrow-left-linear" />
-      </IconButton> */}
-
-      {/* Left Side - Form */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          paddingY: "100px",
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box sx={{ width: "640px", px: 10, height: "fit-content" }}>
-          <form onSubmit={onSubmit}>
-            {renderHead}
-            {renderForm}
-          </form>
-        </Box>
-      </Box>
-
-      {/* Right Side - Image with Text Overlay */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="login" stepKey="sso">
+      <form onSubmit={onSubmit} className="sg-body" style={{ animation: "none" }}>
+        <Tile>{Ic.sso(20)}</Tile>
+        <Head
+          title="Log in with SSO"
+          sub="Enter your domain-registered business email. We’ll send you to your company’s identity provider."
+        />
+        <RHFField
+          control={control}
+          name="email"
+          label="Business email"
+          placeholder="jane@acme.com"
+          autoComplete="email"
+          autoFocus
+        />
+        <Button type="submit" busy={isLoading} busyLabel="Checking your domain">
+          Continue with SSO
+        </Button>
+        <p className="sg-foot">
+          Don&apos;t have an account?{" "}
+          <LinkBtn onClick={() => navigate(paths.auth.jwt.register)}>
+            Sign up
+          </LinkBtn>
+        </p>
+      </form>
+    </AuthSignalLayout>
   );
 }

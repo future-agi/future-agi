@@ -1,18 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
-  Box,
-  Typography,
-  Checkbox,
-  FormControlLabel,
-  Button,
   Alert,
-  CircularProgress,
-  Stack,
-  Divider,
-} from "@mui/material";
-import Section from "src/components/section";
-import { useTheme } from "@mui/material/styles";
+  Button,
+  Head,
+  Ic,
+  Wait,
+} from "src/sections/auth/signal/parts";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import { safeOAuthRedirectUrl } from "src/utils/oauth-redirect";
@@ -31,7 +26,6 @@ const apiErrorMessage = (payload, fallback) => {
 };
 
 export default function OAuthConsent() {
-  const theme = useTheme();
   const [searchParams] = useSearchParams();
 
   // New MCP SDK OAuth flow uses request_id; legacy flow uses client_id + redirect_uri
@@ -208,180 +202,78 @@ export default function OAuthConsent() {
   const selectedCount = Object.values(selectedGroups).filter(Boolean).length;
   const totalCount = consentData?.available_groups?.length || 0;
 
+  const stepKey = loading ? "loading" : error ? "error" : "consent";
+
   return (
-    <Box
-      sx={{
-        height: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        bgcolor: theme.palette.background.default,
-        p: 2,
-      }}
-    >
-      <Section
-        variant="panel"
-        sx={{
-          maxWidth: 480,
-          width: "100%",
-          maxHeight: "90vh",
-          display: "flex",
-          flexDirection: "column",
-          boxShadow: theme.customShadows?.card || theme.shadows[8],
-          borderRadius: 2,
-          overflow: "hidden",
-        }}
-      >
-        {/* Fixed header */}
-        <Box sx={{ px: 4, pt: 4, pb: 2, flexShrink: 0 }}>
-          <Box sx={{ textAlign: "center", mb: 2 }}>
-            <Box
-              component="img"
-              src="/logo/future_agi_text.svg"
-              alt="Future AGI"
-              sx={{ height: 28, mx: "auto" }}
-              onError={(e) => {
-                e.target.style.display = "none";
-              }}
-            />
-          </Box>
+    <AuthSignalLayout mode="login" stepKey={stepKey}>
+      {loading && <Wait title="Loading authorization details..." />}
 
-          {/* Loading state */}
-          {loading && (
-            <Box sx={{ textAlign: "center", py: 6 }}>
-              <CircularProgress size={36} />
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-                Loading authorization details...
-              </Typography>
-            </Box>
-          )}
+      {!loading && error && (
+        <>
+          <Alert>{error}</Alert>
+          <p className="sg-sub sg-center">Please close this window and try again.</p>
+        </>
+      )}
 
-          {/* Error state */}
-          {!loading && error && (
-            <Stack spacing={2} alignItems="center">
-              <Alert severity="error" sx={{ width: "100%" }}>
-                {error}
-              </Alert>
-              <Typography variant="body2" color="text.secondary">
-                Please close this window and try again.
-              </Typography>
-            </Stack>
-          )}
-
-          {!loading && !error && consentData && (
-            <>
-              <Typography variant="h6" align="center" gutterBottom>
-                Authorize MCP Connection
-              </Typography>
-              <Typography variant="body2" color="text.secondary" align="center">
-                <strong>{consentData.client_name}</strong> wants to access your
-                Future AGI account
-              </Typography>
-            </>
-          )}
-        </Box>
-
-        {/* Scrollable permissions */}
-        {!loading && !error && consentData && (
-          <>
-            <Divider />
-            <Box
-              sx={{
-                flex: 1,
-                overflow: "auto",
-                px: 4,
-                py: 2,
-              }}
-            >
-              <Typography
-                variant="caption"
-                color="text.secondary"
-                fontWeight={600}
-                sx={{
-                  mb: 1,
-                  display: "block",
-                  textTransform: "none",
-                  letterSpacing: 0.5,
-                }}
-              >
+      {!loading && !error && consentData && (
+        <>
+          <Head
+            center
+            title="Authorize MCP Connection"
+            sub={
+              <>
+                <b className="sg-em">{consentData.client_name}</b> wants to
+                access your Future AGI account
+              </>
+            }
+          />
+          <div className="sg-field">
+            <div className="sg-label">
+              <span>
                 Permissions ({selectedCount} of {totalCount})
-              </Typography>
-              <Stack spacing={0}>
-                {(consentData.available_groups || []).map((group) => (
-                  <FormControlLabel
-                    key={group.slug}
-                    control={
-                      <Checkbox
-                        checked={!!selectedGroups[group.slug]}
-                        onChange={() => handleToggleGroup(group.slug)}
-                        size="small"
-                      />
-                    }
-                    label={
-                      <Box>
-                        <Typography
-                          variant="body2"
-                          fontWeight={600}
-                          lineHeight={1.3}
-                        >
-                          {group.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {group.description}
-                        </Typography>
-                      </Box>
-                    }
-                    sx={{
-                      alignItems: "flex-start",
-                      mx: 0,
-                      py: 0.75,
-                      borderBottom: `1px solid ${theme.palette.divider}`,
-                      "&:last-of-type": { borderBottom: "none" },
-                      "& .MuiCheckbox-root": { pt: 0.25 },
-                    }}
+              </span>
+            </div>
+            <div className="sg-opts sg-scroll">
+              {(consentData.available_groups || []).map((group) => (
+                <label
+                  key={group.slug}
+                  className={`sg-opt goal ${selectedGroups[group.slug] ? "on" : ""}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={!!selectedGroups[group.slug]}
+                    onChange={() => handleToggleGroup(group.slug)}
                   />
-                ))}
-              </Stack>
-            </Box>
-
-            {/* Fixed footer */}
-            <Divider />
-            <Box sx={{ px: 4, py: 2.5, flexShrink: 0 }}>
-              <Alert
-                severity="info"
-                variant="outlined"
-                sx={{ mb: 2, py: 0, "& .MuiAlert-message": { py: 0.75 } }}
-              >
-                <Typography variant="caption">
-                  You can revoke access anytime in Settings.
-                </Typography>
-              </Alert>
-              <Stack direction="row" spacing={2} justifyContent="flex-end">
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  onClick={() => handleConsent(false)}
-                  disabled={submitting}
-                >
-                  Deny
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={() => handleConsent(true)}
-                  disabled={submitting || selectedCount === 0}
-                  sx={{ px: 3 }}
-                >
-                  {submitting ? (
-                    <CircularProgress size={20} color="inherit" />
-                  ) : (
-                    "Authorize"
-                  )}
-                </Button>
-              </Stack>
-            </Box>
-          </>
-        )}
-      </Section>
-    </Box>
+                  <span className="sg-box">{Ic.tick(9)}</span>
+                  <div>
+                    <b>{group.name}</b>
+                    <span className="d">{group.description}</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+          <p className="sg-help sg-center">
+            You can revoke access anytime in Settings.
+          </p>
+          <div className="sg-grid2">
+            <Button
+              variant="secondary"
+              onClick={() => handleConsent(false)}
+              disabled={submitting}
+            >
+              Deny
+            </Button>
+            <Button
+              onClick={() => handleConsent(true)}
+              busy={submitting}
+              disabled={selectedCount === 0}
+            >
+              Authorize
+            </Button>
+          </div>
+        </>
+      )}
+    </AuthSignalLayout>
   );
 }

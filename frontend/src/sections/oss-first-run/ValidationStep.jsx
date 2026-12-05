@@ -6,22 +6,7 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Stack,
-  Typography,
-  Link,
-  Divider,
-  IconButton,
-  ButtonBase,
-  useTheme,
-} from "@mui/material";
-import LoadingButton from "@mui/lab/LoadingButton";
-import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
-import { ROW_HEIGHT } from "src/theme/sizes";
-import StatusBadge from "src/components/status-badge/StatusBadge";
-import { statusColors } from "src/utils/runStatus";
+import { Button, Head, Ic, InlineCode, Or } from "src/sections/auth/signal/parts";
 import { useSetupChecks } from "src/api/ossSetup/oss-setup";
 import { HOST_API } from "src/config-global";
 import {
@@ -51,68 +36,14 @@ const REVALIDATE_MIN_SPIN_MS = 900;
 // to the re-run controls.
 const STALL_TIMEOUT_MS = 60000;
 
-const PANEL_MAX_WIDTH = 460;
-
-// The list scrolls inside the card past this many rows, so the page doesn't.
-// The half row peeking out says there is more below.
-const VISIBLE_ROWS = 4.5;
-
 const SUPPORT_EMAIL = "support@futureagi.com";
 
-// A `fix` string (and a next step) carries inline code spans and nothing else,
-// so a markdown dependency would be overkill.
-function renderInlineCode(text) {
-  return String(text)
-    .split("`")
-    .map((part, i) =>
-      i % 2 === 1 ? (
-        <Box
-          key={`${i}:${part}`}
-          component="code"
-          sx={{
-            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-            fontSize: "0.92em",
-            color: "text.primary",
-            bgcolor: "background.neutral",
-            px: 0.6,
-            py: 0.15,
-            borderRadius: "4px",
-          }}
-        >
-          {part}
-        </Box>
-      ) : (
-        part
-      ),
-    );
-}
-
 const STATUS_META = {
-  [PASSED]: {
-    icon: "solar:check-circle-bold",
-    role: "success",
-    label: "Ready",
-  },
-  [WARNING]: {
-    icon: "solar:danger-triangle-bold",
-    role: "warning",
-    label: "Caution",
-  },
-  [FAILED]: {
-    icon: "solar:close-circle-bold",
-    role: "danger",
-    label: "Failed",
-  },
-  [SKIPPED]: {
-    icon: "solar:minus-circle-linear",
-    role: "neutral",
-    label: "Optional",
-  },
-  [PENDING]: {
-    icon: "svg-spinners:90-ring",
-    role: "info",
-    label: "Checking…",
-  },
+  [PASSED]: { badge: "ok", label: "Ready" },
+  [WARNING]: { badge: "warn", label: "Caution" },
+  [FAILED]: { badge: "bad", label: "Failed" },
+  [SKIPPED]: { badge: "neu", label: "Optional" },
+  [PENDING]: { badge: "neu", label: "Checking…" },
 };
 
 export default function ValidationStep({
@@ -122,7 +53,6 @@ export default function ValidationStep({
   onProgress,
   authenticated = false,
 }) {
-  const theme = useTheme();
   const [expanded, setExpanded] = useState(false);
   const [revealCount, setRevealCount] = useState(0);
   const [pollInterval, setPollInterval] = useState(FAST_POLL_MS);
@@ -342,33 +272,12 @@ export default function ValidationStep({
     );
   }, [checks, mode]);
 
-  const roleColors = (role) => statusColors(theme, role);
-
   // An unreachable server shows a spinner, never a wall of failed checks.
-  let summaryIcon = {
-    icon: "svg-spinners:90-ring-with-bg",
-    color: "text.secondary",
-    bg: theme.palette.action.selected,
-  };
-  if (reachable && counts.failed) {
-    summaryIcon = {
-      icon: "solar:close-circle-bold",
-      color: roleColors("danger").fg,
-      bg: roleColors("danger").bg,
-    };
-  } else if (reachable && counts.warning) {
-    summaryIcon = {
-      icon: "solar:danger-triangle-bold",
-      color: roleColors("warning").fg,
-      bg: roleColors("warning").bg,
-    };
-  } else if (reachable) {
-    summaryIcon = {
-      icon: "solar:check-circle-bold",
-      color: roleColors("success").fg,
-      bg: roleColors("success").bg,
-    };
-  }
+  let summaryIcon = { tone: "", icon: <span className="sg-mini" /> };
+  if (reachable && counts.failed) summaryIcon = { tone: "bad", icon: Ic.bad(16) };
+  else if (reachable && counts.warning)
+    summaryIcon = { tone: "warn", icon: Ic.warn(16) };
+  else if (reachable) summaryIcon = { tone: "ok", icon: Ic.ok(16) };
 
   // Only live mode blocks on results, and only on FAILED: in that mode the
   // server downgrades every non-required check to a warning, so this is exactly
@@ -384,62 +293,35 @@ export default function ValidationStep({
 
   const rerunDisabled = stillRevealing || revalidating;
 
-  const spinSx = {
-    "@keyframes revalidateSpin": { to: { transform: "rotate(360deg)" } },
-    animation: revalidating ? "revalidateSpin 0.8s linear infinite" : "none",
-  };
-
   const renderHead = (
-    <Stack sx={{ mb: 2 }}>
-      <Typography
-        variant="l2"
-        component="h1"
-        fontWeight="fontWeightSemiBold"
-        sx={{ color: "text.primary" }}
-      >
-        Pre-flight checks
-      </Typography>
-      <Typography
-        variant="s1_2"
-        sx={{ color: "text.secondary", maxWidth: PANEL_MAX_WIDTH, mt: 0.75 }}
-      >
-        We&apos;re running through your onboard systems now. Re-run anything
-        that needs attention. The{" "}
-        <Link
-          href="https://docs.futureagi.com/docs/self-hosting"
-          target="_blank"
-          rel="noopener"
-          underline="always"
-        >
-          self-host docs
-        </Link>{" "}
-        are your co-pilot if a check needs a hand.
-      </Typography>
-      {setupMeta && (
-        <Stack
-          direction="row"
-          spacing={1}
-          alignItems="flex-start"
-          sx={{ mt: 1.5, maxWidth: PANEL_MAX_WIDTH }}
-          data-testid="oss-setup-kind"
-        >
-          <Iconify
-            icon={setupMeta.icon}
-            width={18}
-            sx={{ color: "primary.main", flexShrink: 0, mt: "1px" }}
-          />
-          <Typography variant="s2_1" sx={{ color: "text.secondary" }}>
-            <Box
-              component="span"
-              sx={{ color: "text.primary", fontWeight: "fontWeightSemiBold" }}
+    <>
+      <Head
+        title="Pre-flight checks"
+        sub={
+          <>
+            We&apos;re running through your onboard systems now. Re-run
+            anything that needs attention. The{" "}
+            <a
+              className="sg-link"
+              href="https://docs.futureagi.com/docs/self-hosting"
+              target="_blank"
+              rel="noopener noreferrer"
             >
-              {setupMeta.title}.
-            </Box>{" "}
-            {setupMeta.description}
-          </Typography>
-        </Stack>
+              self-host docs
+            </a>{" "}
+            are your co-pilot if a check needs a hand.
+          </>
+        }
+      />
+      {setupMeta && (
+        <div className="sg-kind" data-testid="oss-setup-kind">
+          {Ic.server(14)}
+          <span>
+            <b>{setupMeta.title}.</b> {setupMeta.description}
+          </span>
+        </div>
       )}
-    </Stack>
+    </>
   );
 
   const renderRow = (check) => {
@@ -447,292 +329,122 @@ export default function ValidationStep({
     const failed = check.status === FAILED;
     const canRerun = check.status === WARNING || failed;
     return (
-      <Stack
-        key={check.id}
-        direction="row"
-        alignItems="center"
-        spacing={1.5}
-        sx={{
-          px: 1.5,
-          py: 0.5,
-          minHeight: check.detail ? ROW_HEIGHT.twoLine : ROW_HEIGHT.default,
-          borderTop: "1px solid",
-          borderColor: failed ? roleColors("danger").border : "border.subtle",
-          bgcolor: failed ? roleColors("danger").bg : "transparent",
-        }}
-      >
-        <Box
-          sx={{
-            width: 20,
-            display: "flex",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}
-        >
-          <Iconify
-            icon={meta.icon}
-            width={16}
-            sx={{ color: roleColors(meta.role).solid }}
-          />
-        </Box>
-
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            variant="s2_1"
-            fontWeight="fontWeightMedium"
-            sx={{ color: "text.primary" }}
-          >
-            {check.label}
-          </Typography>
-          {check.detail && (
-            <Typography variant="s2" sx={{ color: "text.tertiary" }}>
-              {check.detail}
-            </Typography>
-          )}
-        </Stack>
-
+      <div key={check.id} className={`sg-chk ${failed ? "failed" : ""}`}>
+        <div className="sg-chk-t">
+          <b>{check.label}</b>
+          {check.detail && <span>{check.detail}</span>}
+        </div>
         {canRerun && (
-          <CustomTooltip show title="Re-run pre-flight" size="small" arrow>
-            <span>
-              <IconButton
-                size="small"
-                aria-label="Re-run pre-flight"
-                disabled={rerunDisabled}
-                onClick={handleRevalidate}
-                sx={{ color: "text.primary", flexShrink: 0 }}
-              >
-                <Iconify icon="solar:refresh-linear" width={16} sx={spinSx} />
-              </IconButton>
+          <button
+            type="button"
+            className="sg-icon-btn"
+            aria-label="Re-run pre-flight"
+            title="Re-run pre-flight"
+            disabled={rerunDisabled}
+            onClick={handleRevalidate}
+          >
+            <span className={revalidating ? "sg-rotating" : undefined} style={{ display: "grid" }}>
+              {Ic.refresh(14)}
             </span>
-          </CustomTooltip>
+          </button>
         )}
-
-        <StatusBadge
-          status={check.status}
-          label={meta.label}
-          role={meta.role}
-          dot={false}
-        />
-      </Stack>
+        <span className={`sg-badge ${meta.badge}`}>{meta.label}</span>
+      </div>
     );
   };
 
   const renderChecks = (
-    <Box
-      sx={{
-        border: "1px solid",
-        borderColor: "border.default",
-        borderRadius: "8px",
-        overflow: "hidden",
-        maxWidth: PANEL_MAX_WIDTH,
-      }}
-    >
-      <ButtonBase
+    <div className="sg-pf">
+      <button
+        type="button"
+        className="sg-pf-h"
         aria-expanded={showAll}
         disabled={stillRevealing || !checks.length}
         onClick={() => setExpanded((v) => !v)}
-        sx={{
-          width: "100%",
-          gap: 1.5,
-          px: 1.5,
-          py: 1.25,
-          justifyContent: "flex-start",
-          textAlign: "left",
-          "&:hover": { bgcolor: "action.hover" },
-        }}
       >
-        <Box
-          sx={{
-            width: 28,
-            height: 28,
-            borderRadius: "6px",
-            flexShrink: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: summaryIcon.bg,
-            color: summaryIcon.color,
-          }}
-        >
-          <Iconify icon={summaryIcon.icon} width={16} />
-        </Box>
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            variant="s1_2"
-            fontWeight="fontWeightSemiBold"
-            sx={{ color: "text.primary" }}
-          >
-            Onboard systems
-          </Typography>
-          <Typography variant="s2_1" sx={{ color: "text.secondary" }}>
-            {summary}
-          </Typography>
-        </Stack>
+        <span className={`sg-pf-ic ${summaryIcon.tone}`}>{summaryIcon.icon}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <b>Onboard systems</b>
+          <span className="s">{summary}</span>
+        </div>
         {checks.length > 0 && (
-          <Iconify
-            icon={
-              showAll
-                ? "solar:alt-arrow-up-linear"
-                : "solar:alt-arrow-down-linear"
-            }
-            width={20}
-            sx={{ color: "text.secondary", flexShrink: 0 }}
-          />
+          <span style={{ display: "grid", transform: showAll ? "rotate(180deg)" : "none", color: "var(--ds-fg-tertiary)" }}>
+            {Ic.chev(14)}
+          </span>
         )}
-      </ButtonBase>
-
-      <Box
-        ref={rowsRef}
-        sx={{
-          position: "relative",
-          maxHeight: ROW_HEIGHT.default * VISIBLE_ROWS,
-          overflowY: "auto",
-        }}
-      >
-        {visibleChecks.map(renderRow)}
-      </Box>
-
-      {expanded && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="center"
-          spacing={1}
-          onClick={rerunDisabled ? undefined : handleRevalidate}
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderTop: "1px solid",
-            borderColor: "border.subtle",
-            cursor: rerunDisabled ? "default" : "pointer",
-            color: rerunDisabled ? "text.disabled" : "text.primary",
-            userSelect: "none",
-            transition: "background-color 0.2s ease",
-            "&:hover": {
-              bgcolor: rerunDisabled ? "transparent" : "action.hover",
-            },
-          }}
-        >
-          <Iconify icon="solar:refresh-linear" width={16} sx={spinSx} />
-          <Typography variant="s2_1" fontWeight="fontWeightSemiBold">
-            {revalidating ? "Re-running…" : "Re-run pre-flight"}
-          </Typography>
-        </Stack>
+      </button>
+      {visibleChecks.length > 0 && (
+        <div className="sg-pf-rows" ref={rowsRef}>
+          {visibleChecks.map(renderRow)}
+        </div>
       )}
-    </Box>
+      {expanded && (
+        <button
+          type="button"
+          className="sg-rerun-all"
+          disabled={rerunDisabled}
+          onClick={handleRevalidate}
+        >
+          <span className={revalidating ? "sg-rotating" : undefined} style={{ display: "grid" }}>
+            {Ic.refresh(14)}
+          </span>
+          {revalidating ? "Re-running…" : "Re-run pre-flight"}
+        </button>
+      )}
+    </div>
   );
 
   const renderDetails = needsFix.length > 0 && !stillRevealing && (
-    <Box
-      sx={{
-        maxWidth: PANEL_MAX_WIDTH,
-        mt: 1.25,
-        border: "1px solid",
-        borderColor: "border.default",
-        borderRadius: "8px",
-      }}
-    >
-      <Typography
-        variant="s2_1"
-        fontWeight="fontWeightSemiBold"
-        sx={{
-          display: "block",
-          px: 1.5,
-          pt: 1.5,
-          color: "text.tertiary",
-        }}
-      >
-        Details
-      </Typography>
-      {needsFix.map((check, i) => (
-        <Stack
-          key={check.id}
-          direction="row"
-          spacing={1.25}
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderTop: i === 0 ? "none" : "1px solid",
-            borderColor: "border.subtle",
-          }}
-        >
-          <Link
+    <div className="sg-det">
+      <div className="sg-overline">Details</div>
+      {needsFix.map((check) => (
+        <div className="sg-det-r" key={check.id}>
+          <a
+            className="sg-link"
             href={check.docs_url || undefined}
             target="_blank"
-            rel="noopener"
-            variant="s2_2"
-            fontWeight="fontWeightSemiBold"
-            sx={{ width: 150, flexShrink: 0, color: "text.primary" }}
+            rel="noopener noreferrer"
           >
             {check.label}
-          </Link>
-          <Typography variant="s2_1" sx={{ color: "text.secondary" }}>
-            {renderInlineCode(check.fix)}
-          </Typography>
-        </Stack>
+          </a>
+          <span>
+            <InlineCode text={check.fix} />
+          </span>
+        </div>
       ))}
-    </Box>
+    </div>
   );
 
   // Plain-language next moves, once nothing stands between the operator and
   // Continue.
+  const nextIcon = { account: Ic.user(14), keys: Ic.key(14), trace: Ic.code(14) };
   const renderNextSteps = !blocked && (
-    <Box
-      sx={{
-        maxWidth: PANEL_MAX_WIDTH,
-        mt: 1.25,
-        border: "1px solid",
-        borderColor: "border.default",
-        borderRadius: "8px",
-        px: 1.5,
-        py: 1.5,
-      }}
-    >
-      <Typography
-        variant="s2_1"
-        fontWeight="fontWeightSemiBold"
-        sx={{
-          display: "block",
-          color: "text.tertiary",
-        }}
-      >
-        Next up
-      </Typography>
-      <Stack component="ol" spacing={1} sx={{ m: 0, mt: 1, p: 0 }}>
+    <div className="sg-det">
+      <div className="sg-overline">Next up</div>
+      <ol className="sg-next">
         {steps.map((next) => (
-          <Stack
-            key={next.id}
-            component="li"
-            direction="row"
-            spacing={1.25}
-            alignItems="flex-start"
-            sx={{ listStyle: "none" }}
-          >
-            <Iconify
-              icon={next.icon}
-              width={16}
-              sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
-            />
-            <Typography variant="s2_1" sx={{ color: "text.secondary" }}>
-              {renderInlineCode(next.text)}
+          <li key={next.id}>
+            {nextIcon[next.id] || Ic.arrow(14)}
+            <span>
+              <InlineCode text={next.text} />
               {next.link && (
                 <>
                   {" "}
-                  <Link
+                  <a
+                    className="sg-link"
                     href={next.link.href}
                     target="_blank"
-                    rel="noopener"
-                    underline="always"
+                    rel="noopener noreferrer"
                   >
                     {next.link.label}
-                  </Link>
+                  </a>
                 </>
               )}
-            </Typography>
-          </Stack>
+            </span>
+          </li>
         ))}
-      </Stack>
-    </Box>
+      </ol>
+    </div>
   );
 
   return (
@@ -741,63 +453,37 @@ export default function ValidationStep({
       {renderChecks}
       {renderDetails}
       {renderNextSteps}
-
-      <Stack spacing={0.5} sx={{ maxWidth: PANEL_MAX_WIDTH, mt: 2 }}>
-        <LoadingButton
-          fullWidth
-          color="primary"
-          variant="contained"
-          onClick={() => onContinue({ accountExists })}
-          disabled={blocked}
-        >
-          Continue
-        </LoadingButton>
-        {blockedByFailure && !stillRevealing && (
-          <>
-            <Typography
-              variant="s2_1"
-              sx={{
-                color: roleColors("danger").fg,
-                textAlign: "center",
-                pt: 0.5,
-              }}
-            >
-              Fix the failed systems to continue with a production launch.
-            </Typography>
-            <Divider sx={{ my: 1, color: "text.disabled" }}>
-              <Typography variant="s2_1">or</Typography>
-            </Divider>
-            <LoadingButton
-              fullWidth
-              variant="outlined"
-              onClick={() => onSwitchMode(LAUNCH_MODE.EXPERIMENT)}
-            >
-              Continue with Test flight
-            </LoadingButton>
-          </>
-        )}
-        {/* Once a mode is picked the only moves are forward: there is no Back. */}
-        {mode === LAUNCH_MODE.EXPERIMENT && (
-          <LoadingButton
-            fullWidth
-            variant="text"
-            onClick={() => onSwitchMode(LAUNCH_MODE.LIVE)}
-            sx={{ color: "text.secondary" }}
+      <Button onClick={() => onContinue({ accountExists })} disabled={blocked}>
+        Continue
+      </Button>
+      {blockedByFailure && !stillRevealing && (
+        <>
+          <p className="sg-help sg-center" style={{ color: "var(--ds-status-danger-fg)" }}>
+            Fix the failed systems to continue with a production launch.
+          </p>
+          <Or />
+          <Button
+            variant="secondary"
+            onClick={() => onSwitchMode(LAUNCH_MODE.EXPERIMENT)}
           >
-            Switch to Production
-          </LoadingButton>
-        )}
-        <LoadingButton
-          fullWidth
-          variant="text"
-          href={supportHref}
-          target="_blank"
-          rel="noopener"
-          sx={{ color: "text.secondary" }}
-        >
-          Contact support
-        </LoadingButton>
-      </Stack>
+            Continue with Test flight
+          </Button>
+        </>
+      )}
+      {/* Once a mode is picked the only moves are forward: there is no Back. */}
+      {mode === LAUNCH_MODE.EXPERIMENT && (
+        <Button variant="secondary" onClick={() => onSwitchMode(LAUNCH_MODE.LIVE)}>
+          Switch to Production
+        </Button>
+      )}
+      <a
+        className="sg-btn ghost"
+        href={supportHref}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Contact support
+      </a>
     </>
   );
 }
