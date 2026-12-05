@@ -1663,7 +1663,7 @@ def test_invite_after_a_cancelled_one_still_waits_for_accept(owner_client, org):
     assert membership.is_active is True
 
 
-def _invite_other_org_user(owner_client, default_ws, email):
+def _invite_other_org_user_with_invite(owner_client, default_ws, email):
     """Invite a user active in another org, with workspace access here.
 
     Returns the invitee and the pending invite."""
@@ -1710,7 +1710,7 @@ def _active_rows(user, organization):
 @pytest.mark.django_db
 def test_accept_of_a_cancelled_invite_is_refused(owner_client, org, default_ws):
     """An invite cancelled before the accept is refused and turns nothing on."""
-    invitee, invite = _invite_other_org_user(
+    invitee, invite = _invite_other_org_user_with_invite(
         owner_client, default_ws, "cancelled-first@other.example"
     )
     _cancel_invite(owner_client, invite)
@@ -1732,7 +1732,7 @@ def test_accept_from_a_stale_read_after_cancel_is_refused(
 ):
     """An accept that read the invite as pending before a cancel committed is
     refused once it re-reads the invite under lock."""
-    invitee, _ = _invite_other_org_user(
+    invitee, _ = _invite_other_org_user_with_invite(
         owner_client, default_ws, "cancelled-between@other.example"
     )
     stale = OrganizationInvite.objects.get(
@@ -1758,7 +1758,7 @@ def test_accept_from_a_stale_read_after_cancel_is_refused(
 def test_accept_of_a_pending_invite_turns_rows_on(owner_client, org, default_ws):
     """A pending invite is still accepted: org and workspace rows turn on and
     the invite is marked accepted by this account."""
-    invitee, invite = _invite_other_org_user(
+    invitee, invite = _invite_other_org_user_with_invite(
         owner_client, default_ws, "accepts@other.example"
     )
     assert _active_rows(invitee, org) == 0
@@ -1787,7 +1787,7 @@ def test_accept_locks_account_then_memberships_then_invite(
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
-    invitee, invite = _invite_other_org_user(
+    invitee, invite = _invite_other_org_user_with_invite(
         owner_client, default_ws, "lock-order@other.example"
     )
 
