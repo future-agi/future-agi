@@ -29,6 +29,7 @@ import { GITHUB_INSTALL_OUTCOMES, INSTALL_FLOWS, PLATFORMS } from "./constants";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getErrorMessage } from "./utils";
+import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
@@ -86,6 +87,10 @@ export default function IntegrationsList() {
       queryClient.invalidateQueries({
         queryKey: integrationKeys.connections(),
       });
+      if (reportInstallOutcome({ outcome })) {
+        setInstallMessage(GITHUB_INSTALL_OUTCOMES[outcome]);
+        return;
+      }
       const returnTo = sessionStorage.getItem(GITHUB_RETURN_TO_KEY);
       sessionStorage.removeItem(GITHUB_RETURN_TO_KEY);
       if (isAppPath(returnTo)) {
@@ -110,14 +115,14 @@ export default function IntegrationsList() {
       navigate(location.pathname, { replace: true });
       completeGitHubInstall(handoff, {
         onSuccess: (response) => finishGitHub(response.data?.result?.outcome),
-        onError: (error) =>
-          setInstallMessage({
-            severity: "error",
-            text: getErrorMessage(
-              error,
-              "Could not connect GitHub. Please try again.",
-            ),
-          }),
+        onError: (error) => {
+          const text = getErrorMessage(
+            error,
+            "Could not connect GitHub. Please try again.",
+          );
+          reportInstallOutcome({ outcome: "error", message: text });
+          setInstallMessage({ severity: "error", text });
+        },
         onSettled: () => {
           completingGitHub.current = false;
         },
@@ -125,10 +130,9 @@ export default function IntegrationsList() {
     } else if (GITHUB_INSTALL_OUTCOMES[githubOutcome]) {
       finishGitHub(githubOutcome);
     } else if (githubOutcome === "error") {
-      setInstallMessage({
-        severity: "error",
-        text: "Could not connect GitHub. Please try again.",
-      });
+      const text = "Could not connect GitHub. Please try again.";
+      reportInstallOutcome({ outcome: "error", message: text });
+      setInstallMessage({ severity: "error", text });
     }
   }, [
     location.search,

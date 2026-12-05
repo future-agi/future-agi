@@ -51,7 +51,7 @@ from simulate.utils.test_execution_utils import (
     accrue_check_run_eval_cost,
     eval_source,
 )
-from simulate.utils.verdicts import has_stored_verdict
+from simulate.utils.verdicts import has_stored_verdict, store_eval_row
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.utils.case import to_camel_case, to_snake_case
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -1027,8 +1027,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
                     "output_type": derive_kpi_output_type(eval_template),
                     "status": StatusType.FAILED.value,
                 }
-                call_execution.eval_outputs[str(eval_config.id)] = error_result
-                call_execution.save(update_fields=["eval_outputs"])
+                if store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), error_result
+                ):
+                    call_execution.save(update_fields=["eval_outputs"])
 
                 eval_config.status = StatusType.FAILED.value
                 eval_config.save(update_fields=["status", "updated_at"])
@@ -1090,12 +1092,16 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             eval_output = eval_result.get("output")
             eval_reason = eval_result.get("reason", "")
 
-            call_execution.eval_outputs[str(eval_config.id)] = {
-                "output": eval_output,
-                "reason": eval_reason,
-                "output_type": eval_result.get("output_type"),
-                "name": eval_config.name,
-            }
+            store_eval_row(
+                call_execution.eval_outputs,
+                str(eval_config.id),
+                {
+                    "output": eval_output,
+                    "reason": eval_reason,
+                    "output_type": eval_result.get("output_type"),
+                    "name": eval_config.name,
+                },
+            )
             call_execution.save(update_fields=["eval_outputs"])
 
             from model_hub.services.error_localizer_service import (
@@ -1140,8 +1146,10 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
             "output_type": derive_kpi_output_type(eval_config.eval_template),
             "status": StatusType.FAILED.value,
         }
-        call_execution.eval_outputs[str(eval_config.id)] = error_result
-        call_execution.save(update_fields=["eval_outputs"])
+        if store_eval_row(
+            call_execution.eval_outputs, str(eval_config.id), error_result
+        ):
+            call_execution.save(update_fields=["eval_outputs"])
 
         eval_config.status = StatusType.FAILED.value
         eval_config.save(update_fields=["status", "updated_at"])
@@ -1326,7 +1334,9 @@ def _run_evaluations_standalone(
                 skipped_payload["output_type"] = derive_kpi_output_type(
                     eval_config.eval_template
                 )
-                call_execution.eval_outputs[str(eval_config.id)] = skipped_payload
+                store_eval_row(
+                    call_execution.eval_outputs, str(eval_config.id), skipped_payload
+                )
             if not call_execution.call_metadata:
                 call_execution.call_metadata = {}
             call_execution.call_metadata["eval_completed"] = True

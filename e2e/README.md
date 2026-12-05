@@ -227,6 +227,15 @@ bin/e2e test
 The E2E overlay sets the collector and observation consumer image together through
 `E2E_FI_COLLECTOR_VERSION`, so both run the same observation protocol.
 
+**The Insights hub build flag.** The E2E frontend is built with `VITE_INSIGHTS_HUB=on`: the
+ordinary legs of `e2e-ci.yml` (`docker-bake.hcl` passes it through), the ordinary suite of
+`e2e-stack-profile.yml`, `bin/e2e build frontend` and `bin/e2e build standalone`. So the
+`flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the ordinary suite. `e2e-cache.yml`
+warms a separate `frontend-insights-hub` layer cache for these builds. The Skills cohorts (which
+set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and production builds
+keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
+Insights and Ask pages, so the existing Observe flows keep their URLs.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot

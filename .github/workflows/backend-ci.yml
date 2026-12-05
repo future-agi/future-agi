@@ -91,6 +91,10 @@ jobs:
         run: python3 -I .github/scripts/test_registry_retry.py
       - name: EE branch resolution on a fake EE remote
         run: python3 -I .github/scripts/test_checkout_ee_action.py
+      - name: setup-buildx driver image checker on fixtures
+        run: python3 -I .github/scripts/test_check_buildx_driver_image.py
+      - name: Every setup-buildx driver image comes from the pinned pull
+        run: python3 -I .github/scripts/check_buildx_driver_image.py
 
   changes:
     runs-on: ubuntu-latest
@@ -956,6 +960,8 @@ jobs:
         working-directory: futureagi
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -971,12 +977,14 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: uv.lock matches pyproject.toml and uv.toml
+        id: lock-check
         # Run from futureagi/ so uv.toml applies (prerelease = if-necessary is
         # recorded in the lock). A stale lock would otherwise be rewritten by
         # every `uv run` and developer `uv sync`.
         run: uv lock --check
 
       - name: Requirements exports match uv.lock (drift check)
+        id: export-check
         # requirements.txt = the base dependencies the OSS image installs;
         # ee/requirements.txt = every extra but `dev` (what the EE and cloud
         # images install), so a new extra lands there without editing this
@@ -1005,6 +1013,37 @@ jobs:
             echo "  uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev -o ee/requirements.txt"
           fi
           exit "$drift"
+
+      # A dependency change that needs a re-lock gets the files regenerated
+      # here, with this job's uv and the commands above, as a patch the author
+      # applies instead of running uv locally. Only after a failed lock or
+      # export check, and only for same-repository PRs: fork artifacts would be
+      # public and the queue re-tests merged code. A failed lock check skips
+      # the export check, so both exports are always regenerated.
+      - name: Re-lock and re-export the dependency files
+        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          uv lock
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt >/dev/null
+          uv export --frozen --no-dev --no-hashes --no-emit-project --all-extras --no-extra dev -o ee/requirements.txt >/dev/null
+          files=(uv.lock requirements.txt ee/requirements.txt)
+          changed=$(git diff --name-only -- "${files[@]}")
+          if [ -z "$changed" ]; then
+            echo "Re-locking changed none of the dependency files; no patch."
+            exit 0
+          fi
+          git diff --binary -- "${files[@]}" > "$RUNNER_TEMP/dependency-lock.patch"
+          echo "Files that differ after re-locking:"
+          sed 's/^/  /' <<<"$changed"
+          echo "::error::Apply the dependency-lock-patch artifact with git apply dependency-lock.patch from the repository root."
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() && (steps.lock-check.outcome == 'failure' || steps.export-check.outcome == 'failure') && github.event_name == 'pull_request' && github.workflow == 'Backend CI' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: dependency-lock-patch
+          path: ${{ runner.temp }}/dependency-lock.patch
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Boot Django, load URLconf and temporal registry
         run: |
@@ -1177,8 +1216,16 @@ jobs:
     runs-on: ubuntu-latest
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
-    # producer fails naming it rather than on this timeout.
-    timeout-minutes: 10
+    # producer fails naming it rather than on this timeout. A read is retried
+    # for up to 300 s (GitHub answered 502 for minutes on 4 Dec 2026), and no
+    # retry pause ends later than 540 s after the script starts
+    # (check_collected_ids.py API_RETRY_CUTOFF_SECONDS: 90 s settle + 300 s
+    # outage + 150 s margin). Worst case: 540 s + one 60 s try in flight +
+    # about 60 s of downloads and checks after recovery = 660 s, plus about
+    # 1 minute of checkout and upload: about 12 minutes, 3 short of this.
+    # Only gh hanging on every download left after the cutoff (one 60 s try
+    # each, 6 at a time) can run past it, and that still fails, here.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

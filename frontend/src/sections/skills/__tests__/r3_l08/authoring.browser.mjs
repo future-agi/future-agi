@@ -52,12 +52,23 @@ const scenes = {
 };
 createRoot(document.getElementById('root')).render(<SettingsProvider defaultSettings={{themeMode:params.get('theme')||'light',themeDirection:'ltr',themeContrast:'default',themeColorPresets:'default'}}><ThemeProvider><SnackbarProvider><Box sx={{p:2,minWidth:0}}><Typography variant='s3' color='text.secondary'>Synthetic component fixture · no backend or publication</Typography><Box sx={{mt:2,minWidth:0}}>{scenes[params.get('scene')]}</Box></Box></SnackbarProvider></ThemeProvider></SettingsProvider>);
 `;
+// The import dialog and compatibility inventory read the server's Skills bounds;
+// the fixture has no backend, so every screen keeps the LIMITS defaults.
+const skillsApi = `export const useSkillsLimits = () => ({ data: undefined });`;
 const server = await createServer({
   configFile: false, root: process.cwd(),
   plugins: [react(), {
-    name: "l8-authoring-fixture",
-    resolveId(id) { return id === "/__l8.jsx" ? id : null; },
-    load(id) { return id === "/__l8.jsx" ? entry : null; },
+    name: "l8-authoring-fixture", enforce: "pre",
+    resolveId(id) {
+      if (id === "/__l8.jsx") return id;
+      if (/^(?:.*\/)?src\/api\/skills$/.test(id)) return "\0l8-skills-api";
+      return null;
+    },
+    load(id) {
+      if (id === "/__l8.jsx") return entry;
+      if (id === "\0l8-skills-api") return skillsApi;
+      return null;
+    },
     configureServer(vite) {
       vite.middlewares.use((request, response, next) => {
         if (!request.url.startsWith("/l8-authoring")) { next(); return; }

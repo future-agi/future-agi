@@ -218,10 +218,48 @@ export interface HarnessEnvironmentSeed {
   scenarioKeys: string[];
   refundKeys: string[];
   lookupKeys: string[];
-  /** With `trial`: the finished run and its one trial. */
+  /** With `trial`: the finished run and its one trial. With `chatCalls`: the finished run of chat calls. */
   runTestId?: string;
   testExecutionId?: string;
   callExecutionId?: string;
+  /** With `chatCalls`: each call's id by its scenario key. */
+  callIds?: Record<string, string>;
+  /** With `pendingCheck`: the queued re-check the pairing waits for. */
+  pendingCheckJobId?: string;
+  /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
+  completedRuns?: CompletedRunSeedResult[];
+  /** With `batches`: seeded HarnessScenarioBatch provenance containers. */
+  batches?: ScenarioBatchSeedResult[];
+}
+
+export type TrialOutcomeSeed =
+  | "passed"
+  | "failed"
+  | "inconclusive"
+  | { outcome: "passed" | "failed" | "inconclusive"; comparable?: boolean };
+
+export interface CompletedRunSeedInput {
+  outcomes: Record<string, TrialOutcomeSeed[]>;
+  minutesAgo?: number;
+}
+
+export interface CompletedRunSeedResult {
+  runId: string;
+  testExecutionId: string;
+}
+
+export interface ScenarioBatchSeedInput {
+  source: "derived" | "manual" | "chat" | "extend" | "rebuild" | "session" | "transcript" | "dataset" | "epoch";
+  label?: string;
+  keys: string[];
+  minutesAgo?: number;
+}
+
+export interface ScenarioBatchSeedResult {
+  batchId: string;
+  source: string;
+  label: string;
+  keys: string[];
 }
 
 /**
@@ -231,11 +269,12 @@ export interface HarnessEnvironmentSeed {
  * certified). Uncertified, the pairing has no bundle and its first check is a
  * validation. `productionOnly` names a tool the contract says reaches production.
  * `failedCheck` names an action an uncertified pairing's last validation failed on,
- * leaving its bundle failed by that check.
+ * leaving its bundle failed by that check. `pendingCheck` starts a re-check of an
+ * uncertified pairing whose workflow never starts, so the pairing stays validating.
  * Refund scenarios use `lookup_order` and `issue_refund`; lookups use only
  * `lookup_order`. See e2e/lib/harness_environment_seed.py.
  */
-export function seedHarnessEnvironment(opts: {
+export interface HarnessEnvironmentSeedOptions {
   organizationId: string;
   workspaceId: string;
   refunds?: number;
@@ -243,6 +282,7 @@ export function seedHarnessEnvironment(opts: {
   certified?: boolean;
   productionOnly?: 'lookup_order' | 'issue_refund';
   failedCheck?: 'lookup_order' | 'issue_refund';
+  pendingCheck?: boolean;
   /** The default pair's proofs by key; without it every case is proved. A key left out has no proof. */
   proofs?: Record<string, Record<string, unknown>>;
   /** Keys archived with their content kept. */
@@ -258,7 +298,63 @@ export function seedHarnessEnvironment(opts: {
   workers?: 'sealed' | 'not_fronted' | 'old_seal';
   // Each refund case gives the refund worker a budget, so the case relies on that worker.
   refundWorkerBudget?: boolean;
-}): HarnessEnvironmentSeed {
+  /**
+   * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
+   * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
+   * ended in `outcome`. Not with `trial`.
+   */
+  chatCalls?: { reply: string | null; outcome: 'passed' | 'failed' }[];
+  /** Opt-in completed child runs (HostedHarnessJob + CallExecution + HostedHarnessExecution). */
+  completedRuns?: CompletedRunSeedInput[];
+  /** Opt-in HarnessScenarioBatch provenance groups attached to seeded scenarios. */
+  batches?: ScenarioBatchSeedInput[];
+  /** Opt-in: persist kind="scenarios" HostedHarnessStageOutput so POST /scenarios/amend/ can amend the seeded suite. */
+  editableScenarios?: boolean;
+  /** Opt-in: scenario keys (or "@n" indices) seeded with must_pass=true in the sealed v1 suite. */
+  mustPassKeys?: string[];
+  /** Opt-in: use_case (Goal group) name per scenario key or "@n" index; omitted scenarios stay ungrouped. */
+  useCases?: Record<string, string>;
+}
+
+export function buildHarnessEnvironmentSeedOptions(
+  opts: Omit<HarnessEnvironmentSeedOptions, 'organizationId' | 'workspaceId'>,
+) {
+  return {
+    refunds: opts.refunds ?? 1,
+    lookups: opts.lookups ?? 1,
+    certified: opts.certified ?? true,
+    production_only: opts.productionOnly ?? null,
+    failed_check: opts.failedCheck ?? null,
+    pending_check: opts.pendingCheck ?? false,
+    proofs: opts.proofs ?? null,
+    archived: opts.archived ?? [],
+    actors: opts.actors ?? false,
+    trial: opts.trial ?? false,
+    tool_detail: opts.toolDetail ?? false,
+    workers: opts.workers ?? null,
+    refund_worker_budget: opts.refundWorkerBudget ?? false,
+    chat_calls: opts.chatCalls ?? null,
+    completed_runs: opts.completedRuns
+      ? opts.completedRuns.map((run) => ({
+        outcomes: run.outcomes,
+        ...(run.minutesAgo !== undefined ? { minutes_ago: run.minutesAgo } : {}),
+      }))
+      : null,
+    batches: opts.batches
+      ? opts.batches.map((batch) => ({
+        source: batch.source,
+        ...(batch.label !== undefined ? { label: batch.label } : {}),
+        keys: batch.keys,
+        ...(batch.minutesAgo !== undefined ? { minutes_ago: batch.minutesAgo } : {}),
+      }))
+      : null,
+    editable_scenarios: opts.editableScenarios ?? false,
+    must_pass_keys: opts.mustPassKeys ?? null,
+    use_cases: opts.useCases ?? null,
+  };
+}
+
+export function seedHarnessEnvironment(opts: HarnessEnvironmentSeedOptions): HarnessEnvironmentSeed {
   const suffix = seedSuffix();
   return runSeedScript(
     resolveBackendContainer(),
@@ -268,20 +364,7 @@ export function seedHarnessEnvironment(opts: {
       SEED_ORG_ID: opts.organizationId,
       SEED_WORKSPACE_ID: opts.workspaceId,
       SEED_SUFFIX: suffix,
-      SEED_OPTIONS: JSON.stringify({
-        refunds: opts.refunds ?? 1,
-        lookups: opts.lookups ?? 1,
-        certified: opts.certified ?? true,
-        production_only: opts.productionOnly ?? null,
-        failed_check: opts.failedCheck ?? null,
-        proofs: opts.proofs ?? null,
-        archived: opts.archived ?? [],
-        actors: opts.actors ?? false,
-        trial: opts.trial ?? false,
-        tool_detail: opts.toolDetail ?? false,
-        workers: opts.workers ?? null,
-        refund_worker_budget: opts.refundWorkerBudget ?? false,
-      }),
+      SEED_OPTIONS: JSON.stringify(buildHarnessEnvironmentSeedOptions(opts)),
     },
   ) as HarnessEnvironmentSeed;
 }
@@ -1140,4 +1223,316 @@ export interface StopConfirmationSeed {
 
 export function seedStopConfirmationJourney(opts: { organizationId: string; workspaceId: string }): StopConfirmationSeed {
   return runInlineSeed<StopConfirmationSeed>('e2e-stopc-', STOP_CONFIRMATION_SEED_SCRIPT, opts);
+}
+
+const UNFINISHED_RUNS_JOURNEY_SEED_SCRIPT = `
+import json
+import os
+import uuid
+from datetime import timedelta
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+import django
+django.setup()
+from django.utils import timezone
+
+from accounts.models import Organization
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
+from simulate.models import (
+    AgentDefinition,
+    HostedHarnessAttempt,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+    RunTest,
+    Scenarios,
+)
+from simulate.models.test_execution import CallExecution, TestExecution
+
+BILLABLE_CALL = {
+    "started_at": "2026-12-04T09:00:00.000Z",
+    "ended_at": "2026-12-04T09:00:15.000Z",
+    "duration_ms": 15000,
+    "turns": 4,
+    "transcript_artifact": None,
+    "recording_artifacts": [],
+}
+
+
+def make_job(organization, workspace, run_test, name, **fields):
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        name=name,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=2,
+        payload={
+            "source": {"kind": "archive"},
+            "metadata": {
+                "name": name,
+                "authoring_object_key": "harness/environments/seeded.tar.gz",
+            },
+        },
+        **fields,
+    )
+
+
+def seed_run(
+    *,
+    organization,
+    workspace,
+    run_test,
+    agent,
+    environment,
+    env_scenarios,
+    scenarios,
+    name,
+    run_status,
+    job_state,
+    attempt_state,
+    cancel_reason,
+    attempt_terminal_reason,
+    second_status,
+    second_body,
+    second_call_status,
+):
+    now = timezone.now()
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=agent,
+        status=run_status,
+        total_scenarios=2,
+        total_calls=2,
+        started_at=now - timedelta(minutes=2),
+        completed_at=now - timedelta(minutes=1),
+        scenario_ids=[str(scenarios["passed"].id), str(scenarios["unfinished"].id)],
+    )
+    run_job = make_job(
+        organization,
+        workspace,
+        run_test,
+        name,
+        environment=environment,
+        test_execution=execution,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+        state=job_state,
+        current_stage=job_state,
+        current_attempt_number=1,
+        cancel_reason=cancel_reason,
+        terminal_at=now - timedelta(minutes=1),
+    )
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=run_job,
+        attempt_number=1,
+        token_hash=uuid.uuid4().hex,
+        fence_hash=uuid.uuid4().hex,
+        expires_at=now + timedelta(hours=1),
+        state=attempt_state,
+        terminal_reason=attempt_terminal_reason,
+        terminal_event_received=True,
+    )
+    first_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenarios["passed"],
+        status=CallExecution.CallStatus.COMPLETED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        started_at=now - timedelta(minutes=2),
+        completed_at=now - timedelta(minutes=1),
+        call_metadata={
+            "harness_scenario_key": env_scenarios["passed"].scenario_key,
+            "eval_completed": True,
+        },
+    )
+    second_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenarios["unfinished"],
+        status=second_call_status,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        started_at=now - timedelta(minutes=2),
+        completed_at=now - timedelta(minutes=1),
+        call_metadata={
+            "harness_scenario_key": env_scenarios["unfinished"].scenario_key,
+            "eval_completed": True,
+        },
+    )
+    first_alloc = HostedHarnessExecution.no_workspace_objects.create(
+        job=run_job,
+        source_scenario=env_scenarios["passed"],
+        execution_key=f"{env_scenarios['passed'].scenario_key}#0",
+        trial_index=0,
+        call_execution=first_call,
+    )
+    second_alloc = HostedHarnessExecution.no_workspace_objects.create(
+        job=run_job,
+        source_scenario=env_scenarios["unfinished"],
+        execution_key=f"{env_scenarios['unfinished'].scenario_key}#0",
+        trial_index=0,
+        call_execution=second_call,
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run_job,
+        attempt=attempt,
+        scenario=env_scenarios["passed"],
+        execution=first_alloc,
+        attempt_number=1,
+        digest="sha256:" + "1" * 64,
+        status="passed",
+        body={
+            "scenario_key": first_alloc.execution_key,
+            "status": "passed",
+            "call": BILLABLE_CALL,
+            "failure": None,
+        },
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=run_job,
+        attempt=attempt,
+        scenario=env_scenarios["unfinished"],
+        execution=second_alloc,
+        attempt_number=1,
+        digest="sha256:" + "2" * 64,
+        status=second_status,
+        body={"scenario_key": second_alloc.execution_key, **second_body},
+    )
+    return execution, run_job
+
+
+def main():
+    organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
+    workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
+    suffix = os.environ["SEED_SUFFIX"]
+    agent = AgentDefinition.objects.create(
+        agent_name=f"e2e-unfinished-agent-{suffix}",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        description="e2e SIM unfinished calls flag seed",
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    scenarios = {}
+    for kind in ("passed", "unfinished"):
+        scenarios[kind] = Scenarios.objects.create(
+            name=f"e2e-unfinished-{kind}-{suffix}",
+            description="e2e SIM unfinished calls scenario",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=organization,
+            workspace=workspace,
+            agent_definition=agent,
+            status=StatusType.COMPLETED.value,
+        )
+    run_test = RunTest.objects.create(
+        name=f"e2e-unfinished-run-{suffix}",
+        agent_definition=agent,
+        organization=organization,
+        workspace=workspace,
+    )
+    run_test.scenarios.add(*scenarios.values())
+    env_name = f"e2e-unfinished-env-{suffix}"
+    environment = make_job(organization, workspace, run_test, env_name)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED,
+        current_stage="completed",
+    )
+    env_scenarios = {}
+    for index, kind in enumerate(("passed", "unfinished"), start=1):
+        env_scenarios[kind] = HostedHarnessScenario.no_workspace_objects.create(
+            job=environment,
+            scenario_key=f"{kind}-{suffix}",
+            scenario=scenarios[kind],
+            number=index,
+            name=scenarios[kind].name,
+        )
+
+    # Older run: COMPLETED job with one passed call and one lost result (platform_error, resumable=False).
+    completed_exec, completed_job = seed_run(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        agent=agent,
+        environment=environment,
+        env_scenarios=env_scenarios,
+        scenarios=scenarios,
+        name=env_name,
+        run_status=TestExecution.ExecutionStatus.COMPLETED,
+        job_state=HostedHarnessJob.State.COMPLETED,
+        attempt_state=HostedHarnessAttempt.State.COMPLETED,
+        cancel_reason=None,
+        attempt_terminal_reason=None,
+        second_status="errored",
+        second_body={
+            "status": "errored",
+            "call": BILLABLE_CALL,
+            "failure": {
+                "domain": "platform_sync",
+                "stage": "running",
+                "code": "result_not_received",
+                "message": "result_not_received",
+            },
+        },
+        second_call_status=CallExecution.CallStatus.FAILED,
+    )
+
+    # Newer run: CANCELED job (user_canceled) with one passed call and one skipped call (stopped, resumable=True).
+    stopped_exec, stopped_job = seed_run(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        agent=agent,
+        environment=environment,
+        env_scenarios=env_scenarios,
+        scenarios=scenarios,
+        name=env_name,
+        run_status=TestExecution.ExecutionStatus.CANCELLED,
+        job_state=HostedHarnessJob.State.CANCELED,
+        attempt_state=HostedHarnessAttempt.State.CANCELED,
+        cancel_reason="user_canceled",
+        attempt_terminal_reason="user_canceled",
+        second_status="skipped",
+        second_body={"status": "skipped", "call": None, "failure": None},
+        second_call_status=CallExecution.CallStatus.CANCELLED,
+    )
+
+    print(json.dumps({
+        "environmentId": str(environment.id),
+        "runTestId": str(run_test.id),
+        "stoppedExecutionId": str(stopped_exec.id),
+        "stoppedJobId": str(stopped_job.id),
+        "completedExecutionId": str(completed_exec.id),
+        "completedJobId": str(completed_job.id),
+    }))
+
+
+main()
+`;
+
+export interface UnfinishedRunsJourneySeed {
+  environmentId: string;
+  runTestId: string;
+  stoppedExecutionId: string;
+  stoppedJobId: string;
+  completedExecutionId: string;
+  completedJobId: string;
+}
+
+export function seedUnfinishedRunsJourney(opts: {
+  organizationId: string;
+  workspaceId: string;
+}): UnfinishedRunsJourneySeed {
+  return runInlineSeed<UnfinishedRunsJourneySeed>(
+    'e2e-unfinished-',
+    UNFINISHED_RUNS_JOURNEY_SEED_SCRIPT,
+    opts,
+  );
 }
