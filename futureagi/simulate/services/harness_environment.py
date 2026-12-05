@@ -257,8 +257,17 @@ def filter_for_list(
                     default=Value(False),
                     output_field=BooleanField(),
                 ),
+            )
+            .annotate(
+                # Chain after ``list_is_voice`` rather than negating ``_voice_q()``:
+                # ``_voice_q()`` checks ``payload__metadata__design__modality`` which is
+                # SQL NULL when ``design`` is absent, so ``NOT (_voice_q())`` evaluates
+                # to NULL and drops every non-design row.
                 list_is_computer=Case(
-                    When(~_voice_q() & _needs_computer_q(), then=Value(True)),
+                    When(
+                        Q(list_is_voice=False) & _needs_computer_q(),
+                        then=Value(True),
+                    ),
                     default=Value(False),
                     output_field=BooleanField(),
                 ),
