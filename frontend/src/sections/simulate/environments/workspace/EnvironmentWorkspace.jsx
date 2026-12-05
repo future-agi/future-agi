@@ -365,7 +365,7 @@ export default function EnvironmentWorkspace() {
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
       open
-      env={env}
+      env={composition ? { ...env, composition } : env}
       scenarioIds={runDialog.ids}
       trials={runDialog.trials || 1}
       initialPicks={runDialog.initialPicks}

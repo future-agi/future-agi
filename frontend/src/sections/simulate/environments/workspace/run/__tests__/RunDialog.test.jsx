@@ -283,6 +283,23 @@ describe("RunDialog", () => {
     ]);
   });
 
+  it("offers no older release-backed version of an environment started from a ready one", async () => {
+    // A chat edit made scenarios v2; runs play only the release it describes.
+    state.versions = {
+      ...VERSIONS,
+      suite: [
+        item({ id: "s2", label: "v2", is_default: true, origin: "release" }),
+        item({ id: "s1", label: "v1", origin: "release", pickable: false }),
+      ],
+    };
+    const user = userEvent.setup();
+    renderDialog();
+
+    await user.click(screen.getByRole("combobox", { name: "Scenarios" }));
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((one) => one.textContent)).toEqual(["v2 (default)"]);
+  });
+
   it("offers the agent versions that can run, the default pre-selected", async () => {
     const user = userEvent.setup();
     renderDialog();
@@ -1315,6 +1332,25 @@ describe("RunDialog split of a locked version", () => {
     state.versions = VERSIONS;
     renderDialog({ scenarioIds: undefined });
     expect(splitPicker()).toBeNull();
+  });
+
+  it("runs a sealed release split without authored readiness or an empty agent picker", async () => {
+    const user = userEvent.setup();
+    state.versions = { ...state.versions, agent: [] };
+    state.plans["split:test"] = { scenario_keys: ["k1"] };
+    const { onSubmit } = renderDialog({
+      env: { ...ENV, composition: { suite: {} } },
+      scenarioIds: undefined,
+    });
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    await user.click(splitPicker());
+    await user.click(
+      screen.getByRole("option", { name: "Test split · 2 scenarios" }),
+    );
+    expect(useReadiness.mock.lastCall[2].enabled).toBe(false);
+    expect(runButton()).toBeEnabled();
+    await user.click(runButton());
+    expect(onSubmit.mock.lastCall[4]).toBe("test");
   });
 
   it("offers no split when the picked versions are unlocked", async () => {

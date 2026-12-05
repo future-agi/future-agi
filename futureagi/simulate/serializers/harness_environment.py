@@ -2200,6 +2200,16 @@ class HarnessAgentPolicyResponseSerializer(serializers.Serializer):
     agent_version = HarnessVersionSerializer(read_only=True, allow_null=True)
 
 
+class HarnessReadyReleaseSerializer(serializers.Serializer):
+    """The ready release whose own train and test split a lock of an environment started
+    from it takes, by its catalogue name."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    train = serializers.IntegerField(allow_null=True)
+    test = serializers.IntegerField(allow_null=True)
+
+
 class HarnessLockedVersionSerializer(serializers.Serializer):
     """A locked environment and suite version pair, with its split counts."""
 
@@ -2215,6 +2225,18 @@ class HarnessLockedVersionSerializer(serializers.Serializer):
     unlocked_by = HarnessVersionPersonSerializer(allow_null=True)
     train = serializers.IntegerField()
     test = serializers.IntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took. Null for any other lock.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether this lock's scores are comparable with every other lock of the"
+            " ready release: true when the unchanged environment covers its full Test set,"
+            " false for a copy or an edit of them (a new comparison line). Null for"
+            " any other lock."
+        ),
+    )
 
 
 class HarnessRefusalSerializer(serializers.Serializer):
@@ -2235,6 +2257,15 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     train = serializers.IntegerField(allow_null=True)
     test = serializers.IntegerField(allow_null=True)
     test_target = serializers.IntegerField(allow_null=True)
+    # The ready release whose own split a lock would take, if any.
+    ready_release = HarnessReadyReleaseSerializer(allow_null=True)
+    comparable_with_ready = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether a lock's scores would be comparable with the ready release's"
+            " other locks; null when no ready release's split applies."
+        ),
+    )
 
 
 class HarnessVersionsSerializer(serializers.Serializer):
@@ -2273,7 +2304,8 @@ class HarnessLockRefusalSerializer(serializers.Serializer):
     error = serializers.CharField(
         help_text=(
             "lock_not_ready, version_already_locked, lock_too_few_test,"
-            " lock_too_few_train, version_locked, version_conflict or"
+            " lock_too_few_ready_test, lock_too_few_train, version_locked,"
+            " version_conflict or"
             " rebuild_running."
         )
     )

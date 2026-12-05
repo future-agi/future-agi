@@ -339,7 +339,7 @@ if [ "$FAST_STARTUP" != "true" ]; then
                 python manage.py seed_system_evals
                 # Advisory, as in bootstrap_install: a ready environment that cannot be
                 # fetched or registered stays off the shelf until the next run.
-                python manage.py seed_ready_environments \
+                python manage.py seed_ready_environments --lock \
                     || echo "seed_ready_environments failed (continuing)"
             fi
             collect_static

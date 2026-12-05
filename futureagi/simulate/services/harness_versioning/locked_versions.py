@@ -5,6 +5,11 @@ records the pair and gives each scorable scenario its split. A scenario keeps th
 got at the first lock that included it, so a growing suite never moves a test task into
 train. Each lock records its roster, the scenarios it covers with their splits, since
 which tasks can run follows the default bundle, which a lock doesn't freeze.
+
+An environment started from a ready one is not split for itself: a scenario of the ready
+release takes that release's own split (`ready_splits`), the same for every organization,
+and one the customer added takes train. Its lock records the ready release and whether its
+scores are comparable with every other lock of it.
 """
 
 from __future__ import annotations
@@ -12,7 +17,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -23,6 +28,7 @@ from django.db import transaction
 from django.db.models import F, QuerySet
 from django.utils import timezone
 
+from simulate.models.harness_release import HarnessReleaseLock, HarnessSuiteRelease
 from simulate.models.harness_versioning import (
     HarnessEnvironmentVersion,
     HarnessLockedVersion,
@@ -38,6 +44,10 @@ from simulate.selectors.environment_documents import registration_key
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
+from simulate.services.harness_versioning.ready_splits import (
+    ready_root,
+    release_splits,
+)
 from simulate.services.harness_versioning.versions import (
     DefaultPair,
     _conflict,
@@ -558,10 +568,92 @@ def _ready_pair(job: HostedHarnessJob, pair: DefaultPair | None) -> DefaultPair:
     )
 
 
-def _plan_lock(job: HostedHarnessJob, pair: DefaultPair | None) -> SplitPlan:
-    """What locking the default pair, ``pair`` from default_pair, would give, or the
-    reason it can't be locked. The lock and its preview both plan here, so a lock
-    never disagrees with its preview."""
+@dataclass(frozen=True)
+class ReadyLine:
+    """The ready release an environment's scenarios come from, with its own split, and
+    whether the environment runs that release unchanged, so its lock's scores are
+    comparable with every other lock of it."""
+
+    release: HarnessSuiteRelease
+    splits: Mapping[str, str]
+    keys: frozenset[str]
+    comparable: bool
+    source_lock: HarnessReleaseLock | None = None
+
+
+def ready_line(job: HostedHarnessJob) -> ReadyLine | None:
+    """The ready release ``job``'s scenarios come from; None for an environment that
+    runs no release, or one whose release descends from no ready one."""
+    from simulate.services.harness_releases import _visible
+
+    digest = ((composition_of(job) or {}).get("suite") or {}).get("digest")
+    if not digest:
+        return None
+    suite: HarnessSuiteRelease | None = _visible(
+        HarnessSuiteRelease, job.organization, str(digest)
+    )
+    root = ready_root(suite) if suite is not None else None
+    if suite is None or root is None:
+        return None
+    splits = release_splits(root)
+    source_lock = HarnessReleaseLock._base_manager.filter(suite=root).first()
+    environment_digests = [
+        release.get("digest")
+        for release in (composition_of(job) or {}).get("environment") or []
+    ]
+    return ReadyLine(
+        release=root,
+        splits=splits,
+        keys=frozenset(
+            str(entry.get("key")) for entry in root.manifest.get("scenarios") or []
+        ),
+        comparable=suite.digest == root.digest
+        and environment_digests == [root.environment.digest],
+        source_lock=source_lock,
+    )
+
+
+def _ready_plan(
+    tasks: list[Task], assigned: Mapping[UUID, str], line: ReadyLine
+) -> SplitPlan:
+    """The splits of an environment started from a ready one. A scenario of the ready
+    release takes the release's own split, whichever agent runs it and whoever's
+    environment it is; one its release scores nowhere gets none, as in ALK. A scenario
+    the customer added takes train, so the ready test split stays the test split. A
+    split already given never moves. Leaving out a scenario the agent can't be scored on
+    moves no other: the release's split was decided without the agent."""
+    splits: dict[UUID, str] = {}
+    for task in tasks:
+        if task.scenario_id in assigned:
+            splits[task.scenario_id] = assigned[task.scenario_id]
+        elif task.key in line.splits:
+            splits[task.scenario_id] = line.splits[task.key]
+        elif task.key not in line.keys:
+            splits[task.scenario_id] = TaskSplit.TRAIN
+    counts = list(splits.values())
+    return SplitPlan(
+        train=counts.count(TaskSplit.TRAIN),
+        test=counts.count(TaskSplit.TEST),
+        test_target=sum(
+            1
+            for key, split in line.splits.items()
+            if split == TaskSplit.TEST and key in line.keys
+        ),
+        assign={
+            scenario_id: split
+            for scenario_id, split in splits.items()
+            if scenario_id not in assigned
+        },
+        splits=splits,
+    )
+
+
+def _plan_lock(
+    job: HostedHarnessJob, pair: DefaultPair | None
+) -> tuple[SplitPlan, ReadyLine | None]:
+    """What locking the default pair, ``pair`` from default_pair, would give, and the
+    ready release whose split it takes, if any, or the reason it can't be locked. The
+    lock and its preview both plan here, so a lock never disagrees with its preview."""
     from simulate.services.harness_agent_versions import _busy
     from simulate.services.harness_versioning.read import _label, require_versioning
 
@@ -591,11 +683,42 @@ def _plan_lock(job: HostedHarnessJob, pair: DefaultPair | None) -> SplitPlan:
         environment_version_id=pair.environment.id,
         blocked=production_bound(job, pins),
     )
-    plan = plan_splits(
-        tasks,
-        _assigned(tasks),
-        str(job.id),
-    )
+    line = ready_line(job)
+    if line is None:
+        plan = plan_splits(
+            tasks,
+            _assigned(tasks),
+            str(job.id),
+        )
+    else:
+        plan = _ready_plan(tasks, _assigned(tasks), line)
+        # Locks made before shared splits retain their assignments: moving a case
+        # from train to test would expose held-back answers. Such a split is its own
+        # comparison line even when the suite itself is still the ready release.
+        line = replace(
+            line,
+            comparable=line.comparable
+            and {
+                task.key
+                for task in tasks
+                if plan.splits.get(task.scenario_id) == TaskSplit.TEST
+            }
+            == {key for key, split in line.splits.items() if split == TaskSplit.TEST}
+            and all(
+                plan.splits.get(task.scenario_id) == line.splits.get(task.key)
+                for task in tasks
+            ),
+        )
+    if line is not None and plan.test < MIN_TEST_TASKS:
+        # Adding scenarios can't help: the customer's own go to train.
+        raise HostedHarnessError(
+            "lock_too_few_ready_test",
+            f"Only {plan.test} of the ready environment's test scenarios can be scored"
+            f" with this agent, and a test split needs at least {MIN_TEST_TASKS}, so it"
+            " can't be locked.",
+            status_code=422,
+            details={"train": plan.train, "test": plan.test},
+        )
     if plan.test < MIN_TEST_TASKS:
         raise HostedHarnessError(
             "lock_too_few_test",
@@ -610,7 +733,7 @@ def _plan_lock(job: HostedHarnessJob, pair: DefaultPair | None) -> SplitPlan:
             status_code=422,
             details={"train": plan.train, "test": plan.test},
         )
-    return plan
+    return plan, line
 
 
 def _next_label(environment: HostedHarnessJob, now) -> str:
@@ -639,7 +762,7 @@ def lock_version(
         ):
             if getattr(pair, piece).id != seen:
                 raise _conflict(piece, getattr(pair, piece))
-        plan = _plan_lock(locked, pair)
+        plan, line = _plan_lock(locked, pair)
         now = timezone.now()
         locked_version = HarnessLockedVersion.no_workspace_objects.create(
             environment=locked,
@@ -651,6 +774,11 @@ def lock_version(
             locked_by=user if getattr(user, "is_authenticated", False) else None,
             train_count=plan.train,
             test_count=plan.test,
+            ready_release=line.release if line is not None else None,
+            comparable_with_ready=line.comparable if line is not None else None,
+            source_release_lock=(
+                line.source_lock if line is not None and line.comparable else None
+            ),
         )
         HarnessTaskSplit.no_workspace_objects.bulk_create(
             [
@@ -680,6 +808,8 @@ def lock_version(
         locked_version=locked_version.label,
         train=plan.train,
         test=plan.test,
+        ready_release=line.release.digest if line is not None else None,
+        comparable_with_ready=line.comparable if line is not None else None,
         actor=getattr(user, "id", None),
     )
     return locked
@@ -781,6 +911,56 @@ def require_no_locked_version(environment: HostedHarnessJob) -> None:
 # --- reads -------------------------------------------------------------------------
 
 
+class ReadyReleaseRef(TypedDict):
+    """The ready release a lock's split comes from, by the name its catalogue gives it."""
+
+    id: str
+    name: str
+    train: int | None
+    test: int | None
+
+
+def _ready_names(release_ids: Collection[UUID]) -> dict[UUID, str]:
+    """Each ready release's name: its catalogue title, else its suite's name."""
+    rows = HarnessSuiteRelease._base_manager.filter(id__in=release_ids).values_list(
+        "id", "name", "environment__manifest"
+    )
+    return {
+        release_id: str(
+            (((manifest or {}).get("metadata") or {}).get("catalogue") or {}).get(
+                "title"
+            )
+            or name
+        )
+        for release_id, name, manifest in rows
+    }
+
+
+def _ready_ref(
+    release_id: UUID | None, names: Mapping[UUID, str]
+) -> ReadyReleaseRef | None:
+    if release_id is None:
+        return None
+    published = HarnessReleaseLock._base_manager.filter(suite_id=release_id).first()
+    splits = (
+        published.document["splits"]
+        if published is not None
+        else HarnessSuiteRelease._base_manager.filter(pk=release_id)
+        .values_list("splits", flat=True)
+        .first()
+    )
+    return {
+        "id": str(release_id),
+        "name": names.get(release_id, ""),
+        "train": sum(value == "train" for value in splits.values())
+        if splits is not None
+        else None,
+        "test": sum(value == "test" for value in splits.values())
+        if splits is not None
+        else None,
+    }
+
+
 class LockedVersionItem(TypedDict):
     id: str
     label: str
@@ -794,6 +974,10 @@ class LockedVersionItem(TypedDict):
     unlocked_by: dict[str, str] | None
     train: int
     test: int
+    # For an environment started from a ready one: that release, and whether this lock's
+    # scores are comparable with every other lock of it. Null for any other lock.
+    ready_release: ReadyReleaseRef | None
+    comparable_with_ready: bool | None
 
 
 def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
@@ -814,6 +998,9 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
         key=lambda locked_version: locked_version.locked_at,
         reverse=True,
     )
+    names = _ready_names(
+        {one.ready_release_id for one in locked_versions if one.ready_release_id}
+    )
     return [
         {
             "id": str(locked_version.id),
@@ -828,6 +1015,8 @@ def locked_version_items(job: HostedHarnessJob) -> list[LockedVersionItem]:
             "unlocked_by": _person(locked_version.unlocked_by),
             "train": locked_version.train_count,
             "test": locked_version.test_count,
+            "ready_release": _ready_ref(locked_version.ready_release_id, names),
+            "comparable_with_ready": locked_version.comparable_with_ready,
         }
         for locked_version in locked_versions
     ]
@@ -851,6 +1040,9 @@ class LockPreview(TypedDict):
     train: int | None
     test: int | None
     test_target: int | None
+    # What the lock would record about the ready release its split comes from.
+    ready_release: ReadyReleaseRef | None
+    comparable_with_ready: bool | None
 
 
 def lock_preview(job: HostedHarnessJob) -> LockPreview:
@@ -878,9 +1070,19 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         train=None,
         test=None,
         test_target=None,
+        ready_release=None,
+        comparable_with_ready=None,
     )
+    line = ready_line(job) if pair is not None else None
+    if line is not None:
+        preview["ready_release"] = _ready_ref(
+            line.release.id, _ready_names([line.release.id])
+        )
+        preview["test_target"] = sum(
+            split == TaskSplit.TEST for split in line.splits.values()
+        )
     try:
-        plan = _plan_lock(job, pair)
+        plan, line = _plan_lock(job, pair)
     except HostedHarnessError as refused:
         details = refused.details or {}
         preview["refusal"] = LockRefusal(code=refused.code, message=refused.message)
@@ -891,4 +1093,9 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     preview["train"] = plan.train
     preview["test"] = plan.test
     preview["test_target"] = plan.test_target
+    if line is not None:
+        preview["ready_release"] = _ready_ref(
+            line.release.id, _ready_names([line.release.id])
+        )
+        preview["comparable_with_ready"] = line.comparable
     return preview

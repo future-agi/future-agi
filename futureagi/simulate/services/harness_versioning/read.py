@@ -263,6 +263,15 @@ def _candidate_state(version: Any, states: Mapping[str, str]) -> str | None:
     return None
 
 
+def _default_agent_id(job: HostedHarnessJob) -> Any:
+    """The agent a run uses, without setting authored-version pointers on a release."""
+    if composition_of(job) is not None and job.run_test_id:
+        run_test = job.run_test
+        if run_test is not None:
+            return run_test.agent_version_id
+    return job.agent_version_id
+
+
 def _agent_definition_id(job: HostedHarnessJob) -> Any:
     if job.agent_version_id:
         definition_id = (
@@ -345,7 +354,7 @@ def _agent_versions(
     allowed = lineage_version_ids(job, definition_id)
     if allowed is not None:
         found = [version for version in found if str(version.id) in allowed]
-    pinned = job.agent_version_id
+    pinned = _default_agent_id(job)
     if pinned and pinned not in {version.id for version in found}:
         if ids is None or str(pinned) in {str(one) for one in ids}:
             found.extend(
@@ -541,10 +550,13 @@ def _agent_item(
             else "active"
         ),
         "is_default": version.id == default_id,
-        # As a run's pick or a move takes it: the default, a version whose check
-        # passed, or a legacy or pre-versioning one of the default's lineage.
-        "pickable": version.id == default_id
-        or agent_pick_allowed(job, version.id, runtime, lineage),
+        # A release runs only its bound agent. Authored environments may also pick
+        # a checked version or a legacy version of the default's lineage.
+        "pickable": is_default
+        or (
+            composition_of(job) is None
+            and agent_pick_allowed(job, version.id, runtime, lineage)
+        ),
         "created_at": version.created_at.isoformat(),
         "created_by": _person(runtime.created_by) if runtime is not None else None,
         "origin": (runtime.trigger or None) if runtime is not None else None,
@@ -604,7 +616,7 @@ def agent_version_item(job: HostedHarnessJob, version: AgentVersion) -> dict[str
     return _agent_item(
         version,
         runtimes.get(version.id),
-        job.agent_version_id,
+        _default_agent_id(job),
         _parent_agent_versions(job, runtimes),
         job,
         _default_lineage(job),
@@ -673,6 +685,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
+    agent_default = _default_agent_id(job)
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         benchmark_upstream_update,
@@ -683,7 +696,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             _agent_item(
                 version,
                 runtimes.get(version.id),
-                job.agent_version_id,
+                agent_default,
                 parents,
                 job,
                 lineage,

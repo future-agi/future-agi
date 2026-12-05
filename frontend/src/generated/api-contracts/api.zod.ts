@@ -65080,6 +65080,16 @@ export const SimulateApiHarnessAdaptationsDesignResponse = zod.object({
     }),
   ),
   fit: zod.object({
+    split_coverage: zod.object({
+      train: zod.object({
+        runnable: zod.number(),
+        total: zod.number(),
+      }),
+      test: zod.object({
+        runnable: zod.number(),
+        total: zod.number(),
+      }),
+    }),
     agent: zod.object({
       name: zod.string().min(1),
       version: zod.string().min(1),
@@ -78533,6 +78543,23 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
           ]),
           train: zod.number(),
           test: zod.number(),
+          ready_release: zod.union([
+            zod.object({
+              id: zod.string().uuid(),
+              name: zod.string().min(1),
+              train: zod.number(),
+              test: zod.number(),
+            }),
+            zod.null(),
+          ]),
+          comparable_with_ready: zod.union([
+            zod
+              .boolean()
+              .describe(
+                "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+              ),
+            zod.null(),
+          ]),
         }),
       ),
       benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -87494,6 +87521,23 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
       ]),
       train: zod.number(),
       test: zod.number(),
+      ready_release: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          train: zod.number(),
+          test: zod.number(),
+        }),
+        zod.null(),
+      ]),
+      comparable_with_ready: zod.union([
+        zod
+          .boolean()
+          .describe(
+            "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+          ),
+        zod.null(),
+      ]),
     }),
   ),
   benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -87965,6 +88009,23 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
         ]),
         train: zod.number(),
         test: zod.number(),
+        ready_release: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
+          }),
+          zod.null(),
+        ]),
+        comparable_with_ready: zod.union([
+          zod
+            .boolean()
+            .describe(
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            ),
+          zod.null(),
+        ]),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -88038,6 +88099,23 @@ export const SimulateApiHarnessEnvironmentsVersionsLockPreviewResponse =
     train: zod.union([zod.number(), zod.null()]),
     test: zod.union([zod.number(), zod.null()]),
     test_target: zod.union([zod.number(), zod.null()]),
+    ready_release: zod.union([
+      zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        train: zod.number(),
+        test: zod.number(),
+      }),
+      zod.null(),
+    ]),
+    comparable_with_ready: zod.union([
+      zod
+        .boolean()
+        .describe(
+          "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+        ),
+      zod.null(),
+    ]),
   });
 
 /**
@@ -88457,6 +88535,23 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
         ]),
         train: zod.number(),
         test: zod.number(),
+        ready_release: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
+          }),
+          zod.null(),
+        ]),
+        comparable_with_ready: zod.union([
+          zod
+            .boolean()
+            .describe(
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            ),
+          zod.null(),
+        ]),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -88974,6 +89069,23 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
         ]),
         train: zod.number(),
         test: zod.number(),
+        ready_release: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
+          }),
+          zod.null(),
+        ]),
+        comparable_with_ready: zod.union([
+          zod
+            .boolean()
+            .describe(
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            ),
+          zod.null(),
+        ]),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -89397,6 +89509,23 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
         ]),
         train: zod.number(),
         test: zod.number(),
+        ready_release: zod.union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+            train: zod.number(),
+            test: zod.number(),
+          }),
+          zod.null(),
+        ]),
+        comparable_with_ready: zod.union([
+          zod
+            .boolean()
+            .describe(
+              "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+            ),
+          zod.null(),
+        ]),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -92609,6 +92738,10 @@ export const SimulateApiHarnessJobsScenariosScenarioCoverageParams = zod.object(
   },
 );
 
+export const simulateApiHarnessReleasesListResponseResultsItemSuitesItemLockTrainMin = 0;
+
+export const simulateApiHarnessReleasesListResponseResultsItemSuitesItemLockTestMin = 0;
+
 export const SimulateApiHarnessReleasesListResponse = zod.object({
   results: zod.array(
     zod.object({
@@ -92673,6 +92806,23 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
             custom: zod.number(),
           }),
           policy_profile: zod.object({}).passthrough(),
+          lock: zod.object({
+            id: zod.string().uuid(),
+            digest: zod.string().min(1),
+            locked_at: zod.string().datetime({ offset: true }),
+            train: zod
+              .number()
+              .min(
+                simulateApiHarnessReleasesListResponseResultsItemSuitesItemLockTrainMin,
+              ),
+            test: zod
+              .number()
+              .min(
+                simulateApiHarnessReleasesListResponseResultsItemSuitesItemLockTestMin,
+              ),
+            scorer_digest: zod.string().min(1),
+            rl_access: zod.boolean(),
+          }),
         }),
       ),
       catalogue: zod
@@ -92757,6 +92907,16 @@ export const SimulateApiHarnessReleasesFitBody = zod.object({
 });
 
 export const SimulateApiHarnessReleasesFitResponse = zod.object({
+  split_coverage: zod.object({
+    train: zod.object({
+      runnable: zod.number(),
+      total: zod.number(),
+    }),
+    test: zod.object({
+      runnable: zod.number(),
+      total: zod.number(),
+    }),
+  }),
   agent: zod.object({
     name: zod.string().min(1),
     version: zod.string().min(1),

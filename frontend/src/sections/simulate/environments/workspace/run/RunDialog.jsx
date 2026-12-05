@@ -52,12 +52,15 @@ import { readinessView } from "./readiness/readinessView";
 const CHANGED_SINCE_PROVED = "scenarios_need_revalidation";
 
 // Only versions a run can take are offered: an active environment or scenario
-// version, an agent version the server marks pickable (its check passed), and
+// version the server doesn't mark unpickable (an older release-backed one, which no
+// run plays), an agent version the server marks pickable (its check passed), and
 // always the default.
 const PICKABLE = VERSION_PIECES;
 const offered = (piece, version) =>
   version.isDefault ||
-  (piece === "agent" ? version.pickable : version.status === "active");
+  (piece === "agent"
+    ? version.pickable
+    : version.status === "active" && version.pickable !== false);
 
 // The one red line, kept for what stops the run.
 const STOP_SX = { typography: "s3", color: "error.main" };
@@ -100,11 +103,14 @@ export default function RunDialog({
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  // Sealed release compositions have their own run plan; authored readiness
+  // requires draft/default pointers that these environments intentionally lack.
+  const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
     !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
   const { data: drafts } = useDrafts(env?.id, {
-    enabled: open && Boolean(env?.versioning?.enabled),
+    enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
@@ -221,7 +227,7 @@ export default function RunDialog({
   const readiness = useReadiness(env?.id, picks, {
     keys: selectionKeys,
     trials: effectiveTrials,
-    enabled: open && versioned && versionsReady && selectionSettled,
+    enabled: open && authored && versionsReady && selectionSettled,
   });
   const selection = readiness.data?.selection;
   const readyView = useMemo(
@@ -439,6 +445,7 @@ export default function RunDialog({
 
   const splitField = lockedVersion && (
     <TextField
+      id="run-split"
       select
       fullWidth
       size="small"
@@ -577,7 +584,10 @@ export default function RunDialog({
     return (
       <>
         <Stack spacing={1}>
-          {PICKABLE.map(pickerField)}
+          {PICKABLE.filter(
+            (piece) =>
+              piece !== "agent" || !env?.composition || options.agent.length,
+          ).map(pickerField)}
           {splitField}
         </Stack>
         {switchTargets.map(({ piece, saved }) => (
@@ -633,7 +643,7 @@ export default function RunDialog({
             {COPY.willRun(selection.running, selection.requested)}
           </Typography>
         )}
-        {versioned && (
+        {authored && (
           <ReadyToRunSection
             envId={env?.id}
             picks={picks}
@@ -799,6 +809,7 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    composition: PropTypes.object,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     benchmarkRelease: PropTypes.shape({
       isLocked: PropTypes.bool,

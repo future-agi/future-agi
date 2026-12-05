@@ -160,6 +160,16 @@ describe("ReadyToRunSection", () => {
     expect(screen.queryByText(/Couldn't check/)).toBeNull();
   });
 
+  it("shows nothing for a ready release, which was proved when it was sealed", () => {
+    render(
+      <Section
+        error={{ statusCode: 404, error: "readiness_not_applicable" }}
+      />,
+    );
+    expect(screen.queryByTestId("ready-to-run-no-versions")).toBeNull();
+    expect(screen.queryByText(/Couldn't check/)).toBeNull();
+  });
+
   it("shows a re-check as running from the click, with nothing to press on the last results", () => {
     report = blockedReport("pair");
     recheckResult = { isPending: true };

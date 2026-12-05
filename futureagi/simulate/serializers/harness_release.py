@@ -46,6 +46,16 @@ class HarnessSuiteOriginsSerializer(serializers.Serializer):
     custom = serializers.IntegerField()
 
 
+class HarnessReleaseLockSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    digest = serializers.CharField()
+    locked_at = serializers.DateTimeField()
+    train = serializers.IntegerField(min_value=0)
+    test = serializers.IntegerField(min_value=0)
+    scorer_digest = serializers.CharField()
+    rl_access = serializers.BooleanField()
+
+
 class HarnessSuiteSummarySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     digest = serializers.CharField()
@@ -53,6 +63,7 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     scenario_count = serializers.IntegerField()
     origins = HarnessSuiteOriginsSerializer()
     policy_profile = serializers.JSONField()
+    lock = HarnessReleaseLockSerializer(allow_null=True)
 
 
 class HarnessReleaseProvenanceSerializer(serializers.Serializer):
@@ -282,9 +293,20 @@ class HarnessReleaseFitAgentSerializer(serializers.Serializer):
     version = serializers.CharField()
 
 
+class HarnessReleaseSplitCountSerializer(serializers.Serializer):
+    runnable = serializers.IntegerField()
+    total = serializers.IntegerField()
+
+
+class HarnessReleaseSplitCoverageSerializer(serializers.Serializer):
+    train = HarnessReleaseSplitCountSerializer()
+    test = HarnessReleaseSplitCountSerializer()
+
+
 class HarnessReleaseFitResponseSerializer(serializers.Serializer):
     """How the agent fits the release before anything is built."""
 
+    split_coverage = HarnessReleaseSplitCoverageSerializer(allow_null=True)
     agent = HarnessReleaseFitAgentSerializer()
     agent_tools = HarnessReleaseFitToolSerializer(many=True)
     rows = HarnessReleaseFitRowSerializer(many=True)

@@ -321,3 +321,22 @@ describe("the fit on screen", () => {
     expect(refetchVersions).toHaveBeenCalled();
   });
 });
+
+it("shows runnable Train/Test counts even when no Test case is compatible", async () => {
+  render();
+  pick("ShopMate");
+  await waitFor(() => expect(asked).toHaveLength(1));
+  answer({
+    ...fitOf("ShopMate", TOOLS, SUGGESTED),
+    split_coverage: {
+      train: { runnable: 2, total: 2 },
+      test: { runnable: 0, total: 1 },
+    },
+  });
+  expect(
+    await screen.findByText(/2\/2 Train · 0\/1 Test scenarios runnable/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Direct runs include both splits/),
+  ).toBeInTheDocument();
+});

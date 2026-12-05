@@ -26,11 +26,17 @@ const titleOf = (name) =>
   name.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 // The suite a ready environment is used with: its base suite, the one sealed with it.
-const baseSuiteOf = (suites = []) =>
-  suites.find((s) => s.name.endsWith("_base")) ||
-  suites.find((s) => s.origins && s.origins.base === s.scenario_count) ||
-  suites[0] ||
-  null;
+const baseSuiteOf = (suites = []) => {
+  // The API orders revisions oldest first. Always use the latest base suite,
+  // including a newer unlocked revision; an older lock must not mask new content.
+  const latest = [...suites].reverse();
+  return (
+    latest.find((s) => s.name.endsWith("_base")) ||
+    latest.find((s) => s.origins && s.origins.base === s.scenario_count) ||
+    latest[0] ||
+    null
+  );
+};
 
 /** One release as the drawer's cards, browser and panel read it; null without a suite. */
 export function readyEnvironmentFrom(release) {
@@ -53,6 +59,7 @@ export function readyEnvironmentFrom(release) {
     digest: release.digest,
     system: release.system,
     tagline: catalogue?.summary || "",
+    cardTagline: catalogue?.summary || "",
     type,
     typeLabel: TYPE_LABEL[type],
     // The browser filters and groups by domain; a release is its own domain.
@@ -73,6 +80,7 @@ export function readyEnvironmentFrom(release) {
     exampleRequests: catalogue?.example_requests || [],
     suite,
     scenarioCount: suite.scenario_count,
+    lock: suite.lock || null,
     popularity: 0,
     release,
   };
