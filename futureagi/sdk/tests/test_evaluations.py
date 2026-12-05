@@ -309,6 +309,92 @@ class TestStandaloneEvalCostLogging:
         assert "ee.usage.services.metering" in standalone_billing_unavailable
         assert "ee.usage.services.config" in standalone_billing_unavailable
 
+    @pytest.mark.parametrize(
+        ("verdict", "expected"),
+        [
+            pytest.param(None, None, id="missing"),
+            pytest.param("Failed", "Failed", id="failed"),
+            pytest.param("Passed", "Passed", id="passed"),
+            # Falsy verdicts keep the "" shape the gateway rejects.
+            pytest.param(False, "", id="false"),
+            pytest.param(0.0, "", id="zero-score"),
+        ],
+    )
+    def test_protect_returns_a_missing_verdict_as_none(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        verdict,
+        expected,
+    ):
+        from dataclasses import replace
+
+        from sdk.utils import evaluations
+
+        result = replace(standalone_eval_result, value=verdict)
+        with patch("evaluations.engine.run_eval", return_value=result) as run:
+            formatted = evaluations._run_protect(
+                {"input": "test input"},
+                {},
+                False,
+                eval_template.eval_id,
+                user,
+                "sdk-eval-id",
+                workspace=workspace,
+            )
+
+        run.assert_called_once()
+        # A missing verdict stays None, never "", so clients can tell
+        # "no verdict" apart from a value.
+        assert formatted["output"] == expected
+        assert type(formatted["output"]) is type(expected)
+        assert formatted["eval_id"] == "sdk-eval-id"
+
+    def test_protect_logs_a_missing_verdict_as_none(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from dataclasses import replace
+
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"source": "standalone_v2"}),
+        )
+        bill = Mock(return_value=log_row)
+        monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", bill)
+        result = replace(standalone_eval_result, value=None)
+
+        with patch("evaluations.engine.run_eval", return_value=result) as run:
+            formatted = evaluations._run_protect(
+                {"input": "test input"},
+                {},
+                False,
+                eval_template.eval_id,
+                user,
+                "sdk-eval-id",
+                workspace=workspace,
+            )
+
+        bill.assert_called_once()
+        run.assert_called_once()
+        assert formatted["output"] is None
+        logged = json.loads(log_row.config)["output"]
+        assert logged == {"output": None, "reason": "Evaluation completed"}
+        assert logged["output"] is None
+        assert log_row.status == APICallStatusChoices.SUCCESS.value
+        log_row.save.assert_called_once_with()
+
 
 @pytest.mark.integration
 @pytest.mark.api

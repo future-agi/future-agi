@@ -583,7 +583,11 @@ class DirectEvaluator:
             return 0.0, f"Eval class {eval_type_id} not found"
 
         try:
+            from evaluations.engine.instance import refuse_decision_model
+
             config = template_config.copy()
+            # An ordinary evaluator is never given a decision model.
+            refuse_decision_model(config.get("model"))
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

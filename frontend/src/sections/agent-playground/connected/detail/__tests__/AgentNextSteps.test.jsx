@@ -167,21 +167,24 @@ describe("observeProjectPath", () => {
 });
 
 describe("AgentNextSteps", () => {
-  it("enforces Flow C when unlinked: shows Needed gate, disables Build environment, and cannot be hidden", () => {
+  it("keeps Build environment enabled when unlinked while showing Link a tracing project and preventing Hide", () => {
     renderCard(codeAgent({ environment_count: 0, observe_project: null }));
     expect(screen.getByText("Next steps")).toBeInTheDocument();
+    expect(
+      screen.getByText("Do either first; the other is here when you need it."),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("next-steps-needed-gate")).toHaveTextContent(
-      "Needed before its next run or fix · 1 left",
+      "Needed for Error Feed and real-call tracing · 1 left",
     );
     expect(traces()).toHaveTextContent(
-      "No tracing project yet. Link one first.",
+      "No tracing project yet. Link the project its traces land in, or create one.",
     );
-    expect(environment()).toHaveTextContent(
+    expect(environment()).not.toHaveTextContent(
       "After its tracing project is linked",
     );
     expect(
       within(environment()).getByRole("button", { name: "Build environment" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
   });
 

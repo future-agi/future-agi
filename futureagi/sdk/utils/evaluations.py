@@ -399,18 +399,25 @@ def _create_evaluation(
     trace_eval,
     custom_eval_name,
     span_id,
+    *,
+    workspace=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
     This result can be retrieved later for analysis.
     """
+    from tfc.middleware.workspace_context import get_current_organization
+
     status = (
         StatusChoices.COMPLETED if not result.get("failure") else StatusChoices.FAILED
     )
 
+    # The request's organization and workspace, as the async path stores: the
+    # span check, result lookup and inline eval all use them.
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=user.organization,
+        organization=get_current_organization() or user.organization,
+        workspace=workspace,
         eval_template=eval_template,
         input_data=inputs,
         eval_config=eval_config,
@@ -462,6 +469,7 @@ def _run_standalone_eval(
         trace_eval,
         custom_eval_name,
         span_id,
+        workspace=workspace,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id
@@ -614,7 +622,9 @@ def _run_protect(
             "name": eval_template.name,
             "reason": result.reason or "",
             "runtime": result.runtime or 0,
-            "output": result.value or "",
+            # A missing verdict stays None: "" would read as a value, not
+            # as "no verdict". Other falsy values keep the old "" shape.
+            "output": None if result.value is None else (result.value or ""),
             "output_type": result.output_type or "",
             "eval_id": sdk_uuid,
         }

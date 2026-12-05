@@ -855,6 +855,11 @@ class SimulationEvaluator(Evaluator):
             logger.debug(f"[RUN_EVAL] Config keys: {list(config.keys())}")
             logger.debug(f"[RUN_EVAL] Run kwargs keys: {list(updated_mapping.keys())}")
 
+            # An ordinary evaluator is never given a decision model.
+            from evaluations.engine.instance import refuse_decision_model
+
+            refuse_decision_model(config.get("model"))
+
             # Some evals expect specific config keys
             try:
                 eval_instance = eval_class(**config)
