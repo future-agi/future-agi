@@ -457,6 +457,22 @@ def test_long_token_like_run_without_dots_is_scanned_in_linear_time():
     assert time.perf_counter() - started < 5
 
 
+def test_many_private_key_headers_without_an_end_are_scanned_in_linear_time():
+    # 5,000 BEGIN headers and no END, followed by 1 MB that each header used to rescan.
+    padding = "-----BEGIN PRIVATE KEY-----\n" * 5000 + "x" * 1_000_000
+    started = time.perf_counter()
+    assert checks._secret_matches(padding) == []
+    assert time.perf_counter() - started < 5
+
+
+def test_each_private_key_header_pairs_with_the_first_end_after_it():
+    block = "-----BEGIN RSA PRIVATE KEY-----\nsynthetic\n-----END RSA PRIVATE KEY-----"
+    text = f"{block}\nmiddle\n{block}\n-----BEGIN PRIVATE KEY-----\nno end"
+    spans = [(start, end) for start, end, _ in checks._secret_matches(text)]
+    second = text.index(block, 1)
+    assert spans == [(0, len(block)), (second, second + len(block))]
+
+
 def secret_kinds(text):
     return [kind for *_, kind in checks._secret_matches(text)]
 
