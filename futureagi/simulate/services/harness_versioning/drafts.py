@@ -1998,8 +1998,14 @@ def draft_rows(environment: HostedHarnessJob):
                 **scenario_fields(document, pair["key"]),
             )
         one.draft_change = pair.get("change")
-        # What the unsaved case cites, so the list can show its sources before it is saved.
+        # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
+        one.draft_must_pass = document.get("must_pass") is True
+        one.draft_negative_controls = [
+            dict(control)
+            for control in document.get("negative_controls") or []
+            if isinstance(control, Mapping)
+        ]
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown
