@@ -195,6 +195,9 @@ class TestObserveProjectDeleteRoles:
             model_type=AIModel.ModelTypes.GENERATIVE_LLM,
             trace_type="observe",
         )
+        # The save signal fills in the current workspace context; clear it
+        # with an update, which sends no signal.
+        Project.no_workspace_objects.filter(id=second.id).update(workspace=None)
         auth_client.force_authenticate(user=_workspace_admin(organization, workspace))
 
         response = auth_client.delete(
