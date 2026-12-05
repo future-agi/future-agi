@@ -1402,6 +1402,18 @@ class RunTestKPIsResponseSerializer(serializers.Serializer):
             "(TH-8057)."
         ),
     )
+    scenario_count = serializers.IntegerField(
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "Distinct scenarios a hosted environment's run covered (its calls' case keys). "
+            "Null for a native run, whose scenarios are the run's own."
+        ),
+    )
+    started_at = serializers.DateTimeField(
+        read_only=True,
+        help_text="When this run started (not when its run test was made).",
+    )
     avg_score = serializers.FloatField(read_only=True)
     avg_response = serializers.FloatField(read_only=True)
     calls_attempted = serializers.IntegerField(read_only=True)
@@ -1902,6 +1914,29 @@ class DebugAnalysisSummarySerializer(serializers.Serializer):
     unanalyzed_call_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+class DebugAnalysisCostSerializer(serializers.Serializer):
+    """Read-only credit preview or settled spend for Debug failures."""
+
+    status = serializers.ChoiceField(choices=("estimated", "actual", "unavailable"))
+    credits = serializers.FloatField(allow_null=True)
+    credits_max = serializers.FloatField(allow_null=True)
+    calls_count = serializers.IntegerField(min_value=0)
+    already_run = serializers.BooleanField()
+
+
+class DebugAnalysisScoringWarningSerializer(serializers.Serializer):
+    """Heuristic notice when Omega flags unrecovered issues on calls whose
+    checks passed while tool-call checks are turned off."""
+
+    kind = serializers.ChoiceField(choices=("tool_evaluation_disabled",))
+    affected_call_ids = serializers.ListField(child=serializers.UUIDField())
+    affected_call_count = serializers.IntegerField(min_value=1)
+    affected_goals = serializers.ListField(child=serializers.CharField())
+    message = serializers.CharField()
+    estimated_regrade_credits = serializers.FloatField(allow_null=True)
+    regrade_call_count = serializers.IntegerField(min_value=0)
+
+
 class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     test_execution_id = serializers.UUIDField()
     status = serializers.ChoiceField(
@@ -1912,9 +1947,11 @@ class TestExecutionDebugAnalysisResponseSerializer(serializers.Serializer):
     error_message = serializers.CharField(allow_null=True)
     report = DebugAnalysisReportSerializer(allow_null=True)
     findings = DebugAnalysisFindingSerializer(many=True)
+    cost = DebugAnalysisCostSerializer()
     summary = DebugAnalysisSummarySerializer(allow_null=True)
     goals = DebugAnalysisGoalSerializer(many=True)
     one_offs = DebugAnalysisWaySerializer(many=True)
+    scoring_warning = DebugAnalysisScoringWarningSerializer(allow_null=True)
 
 
 class TestExecutionDebugAnalysisErrorSerializer(serializers.Serializer):
