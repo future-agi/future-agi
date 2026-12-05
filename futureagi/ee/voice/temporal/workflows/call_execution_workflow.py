@@ -1429,7 +1429,9 @@ class CallExecutionWorkflow:
                     task_queue=QUEUE_L,
                     result_type=FetchAndPersistCallResultOutput,
                 )
-            except Exception:
+            # Best-effort cleanup after a failure: the call is already failing, so a
+            # failed status write is logged and the workflow carries on, as before.
+            except Exception:  # noqa: BLE001
                 workflow.logger.warning("Failed to persist data for a failed call")
 
         # Persist explicit skipped outcomes for failed calls so UI can render

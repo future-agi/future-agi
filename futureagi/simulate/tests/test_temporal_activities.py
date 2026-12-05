@@ -1162,7 +1162,7 @@ class TestFetchAndPersistCallResultActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("status_code", [429, 500])
+    @pytest.mark.parametrize("status_code", [429, 500, pytest.param(None, id="tls-ca")])
     async def test_failed_vapi_read_raises_before_storing_artifacts(
         self, call_execution, status_code
     ):
@@ -1178,6 +1178,8 @@ class TestFetchAndPersistCallResultActivity:
             response = Response()
             response.status_code = status_code
             error = HTTPError(response=response)
+        elif status_code is None:
+            error = OSError("TLS CA bundle not found")
         else:
             error = VapiApiError("Provider unavailable", status_code, "get call")
         original_status = call_execution.status

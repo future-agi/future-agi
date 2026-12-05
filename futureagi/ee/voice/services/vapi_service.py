@@ -25,19 +25,9 @@ try:
     )
 except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
+
 from ee.voice.exceptions import VapiApiError, VapiCallDataFetchError
-from simulate.pydantic_schemas.chat import (
-    ChatMessage,
-    ChatRole,
-    ChatSessionResponse,
-    ChatSessionSendMessageResponse,
-)
 from ee.voice.semantics import FAGICallData, RecordingPayload
-from simulate.semantics import (
-    CallExecutionStatus,
-    CallType,
-    ToolCallingSupportedProviders,
-)
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -54,6 +44,17 @@ from ee.voice.services.types.voice import (
     TranscriptMessage,
 )
 from ee.voice.services.voice_engine import VoiceServiceBlueprint
+from simulate.pydantic_schemas.chat import (
+    ChatMessage,
+    ChatRole,
+    ChatSessionResponse,
+    ChatSessionSendMessageResponse,
+)
+from simulate.semantics import (
+    CallExecutionStatus,
+    CallType,
+    ToolCallingSupportedProviders,
+)
 from tfc.utils.slack import send_critical_slack_notification
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
@@ -2683,7 +2684,7 @@ class VapiService(VoiceServiceBlueprint):
                 fagi_call_data = await self.get_call_async(
                     GetCallInput(call_id=provider_call_id, call_data_stored=True)
                 )
-            except Exception:
+            except (VapiApiError, OSError, ValueError):
                 # Billing uses the monitored duration even if artifacts never arrive.
                 if duration_seconds is not None:
                     call.duration_seconds = int(duration_seconds)

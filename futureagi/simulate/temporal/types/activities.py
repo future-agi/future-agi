@@ -426,7 +426,7 @@ class UpdateCallStatusInput:
     test_execution_id: Optional[str] = (
         None  # If provided, marks TestExecution as RUNNING
     )
-    result_storage_error: Optional[str] = None
+    result_storage_error: str | None = None
 
 
 @dataclass

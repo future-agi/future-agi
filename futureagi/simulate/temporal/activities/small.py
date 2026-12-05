@@ -11,6 +11,8 @@ connection pool exhaustion when using PgBouncer. Without this, connections
 accumulate and hit PgBouncer's pool limit (~20 by default).
 """
 
+from uuid import UUID
+
 from django.db import close_old_connections
 from temporalio import activity
 
@@ -57,7 +59,12 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
         from simulate.models.test_execution import TestExecution
 
-        call = await CallExecution.objects.aget(id=input.call_id)
+        try:
+            call_id = UUID(input.call_id)
+        except ValueError as exc:
+            raise ValueError("call_id must be a valid UUID") from exc
+
+        call = await CallExecution.objects.aget(id=call_id)
         call.status = input.status
         update_fields = ["status"]
         if (
@@ -71,9 +78,9 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
             call.ended_reason = input.result_storage_error
             call.ended_at = call.ended_at or timezone.now()
             update_fields.extend(["ended_reason", "ended_at"])
-            await CreateCallExecution.objects.filter(
-                call_execution_id=input.call_id
-            ).aupdate(status=CreateCallExecution.CallStatus.FAILED)
+            await CreateCallExecution.objects.filter(call_execution_id=call_id).aupdate(
+                status=CreateCallExecution.CallStatus.FAILED
+            )
         await call.asave(update_fields=update_fields)
 
         activity.logger.info(f"Updated call status: {input.call_id} -> {input.status}")
