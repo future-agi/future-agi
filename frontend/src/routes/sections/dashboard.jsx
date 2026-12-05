@@ -375,6 +375,9 @@ const SimSkillsPage = lazyWithRetry(
 const SimSkillDetailPage = lazyWithRetry(
   () => import("src/pages/dashboard/simulate-v2/SkillDetailPage"),
 );
+const SimRlTrainingPage = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate-v2/RlTrainingPage"),
+);
 const SimImprovementsPage = lazyWithRetry(
   () => import("src/pages/dashboard/simulate-v2/ImprovementsPage"),
 );
@@ -1503,6 +1506,11 @@ export const dashboardRoutes = (
                  the source's runs summary. */
               path: "improvements",
               element: <SimImprovementsPage />,
+            },
+            {
+              /* RL training: every chat environment your trainer can train on. */
+              path: "rl-training",
+              element: <SimRlTrainingPage />,
             },
             {
               /* Build → Skills: the workspace skills library. */

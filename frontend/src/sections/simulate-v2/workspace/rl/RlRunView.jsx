@@ -29,18 +29,28 @@ import {
   deltaPts,
   logInputsOf,
   comparableRunsOf,
+  passRulesOf,
   previousRunOf,
   rewardTextOf,
   stepCountOf,
+  testResultsOf,
   variantOfScenarioId,
 } from "../../_mock/rlRuns";
 import RlAttemptDrawer from "./RlAttemptDrawer";
 import { Dots, FoldableChartCard, PassRateChart, TextLink } from "./RlParts";
-import { CELL_SX, NUM_SX, TABLE_SX, pctText, ptsText } from "./rlFormat";
+import {
+  CELL_SX,
+  NUM_SX,
+  TABLE_SX,
+  deltaColor,
+  pctText,
+  ptsText,
+} from "./rlFormat";
 
 const PAGE = 100;
 const RESULTS = [
   { id: "all", label: "All" },
+  { id: "passed", label: "Passed" },
   { id: "failed", label: "Failed" },
   { id: "unscored", label: "Not scored" },
 ];
@@ -93,18 +103,21 @@ function ScenariosTab({ run }) {
 }
 ScenariosTab.propTypes = { run: PropTypes.object.isRequired };
 
-function AttemptsTab({ env, run, onOpen }) {
-  const [filter, setFilter] = useState("all");
+function AttemptsTab({ env, run, onOpen, filter, rule, onFilter, onRule }) {
   const [sort, setSort] = useState({ by: "n", dir: "desc" });
   const [shown, setShown] = useState(PAGE);
   const rows = useMemo(() => {
-    const list = run.attempts.filter((a) =>
-      filter === "failed"
-        ? a.reward === 0
-        : filter === "unscored"
-          ? a.reward == null
-          : true,
-    );
+    const list = run.attempts
+      .filter((a) =>
+        filter === "failed"
+          ? a.reward === 0
+          : filter === "passed"
+            ? a.reward === 1
+            : filter === "unscored"
+              ? a.reward == null
+              : true,
+      )
+      .filter((a) => !rule || (a.reward === 0 && a.ruleId === rule.id));
     const val = {
       n: (a) => a.n,
       scenario: (a) => a.title,
@@ -116,7 +129,7 @@ function AttemptsTab({ env, run, onOpen }) {
       const y = val(b);
       return (x < y ? -1 : x > y ? 1 : 0) * dir;
     });
-  }, [run, filter, sort]);
+  }, [run, filter, rule, sort]);
   const head = (by, label, sx) => (
     <TableCell sx={sx} sortDirection={sort.by === by ? sort.dir : false}>
       <TableSortLabel
@@ -139,7 +152,7 @@ function AttemptsTab({ env, run, onOpen }) {
         <SegmentedTabs
           value={filter}
           onChange={(_, v) => {
-            setFilter(v);
+            onFilter(v);
             setShown(PAGE);
           }}
         >
@@ -150,11 +163,32 @@ function AttemptsTab({ env, run, onOpen }) {
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {`${rows.length.toLocaleString()} attempts`}
         </Typography>
+        {rule && (
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Typography
+              noWrap
+              sx={{ typography: "s3", color: "text.secondary", maxWidth: 360 }}
+            >
+              {`Failed rule: ${rule.text}`}
+            </Typography>
+            <IconButton
+              size="small"
+              onClick={onRule}
+              aria-label="Clear rule filter"
+              sx={{ p: 0.25 }}
+            >
+              <Iconify icon="solar:close-linear" width={14} />
+            </IconButton>
+          </Stack>
+        )}
       </Stack>
       <Table size="small" sx={TABLE_SX}>
         <TableHead>
           <TableRow>
             {head("n", "#", { width: 56 })}
+            {run.untagged ? null : (
+              <TableCell sx={{ textAlign: "right" }}>Round</TableCell>
+            )}
             {head("scenario", "Scenario")}
             {head("result", "Result")}
             <TableCell>Status</TableCell>
@@ -179,6 +213,11 @@ function AttemptsTab({ env, run, onOpen }) {
               >
                 {a.n}
               </TableCell>
+              {run.untagged ? null : (
+                <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                  {a.round}
+                </TableCell>
+              )}
               <TableCell sx={{ typography: "s2", maxWidth: 320 }}>
                 <Typography noWrap sx={{ typography: "s2" }}>
                   {a.title}
@@ -232,6 +271,68 @@ AttemptsTab.propTypes = {
   env: PropTypes.object,
   run: PropTypes.object.isRequired,
   onOpen: PropTypes.func.isRequired,
+  filter: PropTypes.string.isRequired,
+  rule: PropTypes.object,
+  onFilter: PropTypes.func.isRequired,
+  onRule: PropTypes.func.isRequired,
+};
+
+/* One row per pass rule (sub-goal) of the scenarios in this run: how often
+   it held, and the change against the previous run of the same way in.
+   A row opens the attempts where that rule failed. */
+function RulesTab({ rules, prev, onOpen }) {
+  if (!rules.length)
+    return (
+      <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+        No scored attempts yet.
+      </Typography>
+    );
+  return (
+    <Table size="small" sx={TABLE_SX}>
+      <TableHead>
+        <TableRow>
+          <TableCell>Pass rule</TableCell>
+          <TableCell sx={{ textAlign: "right" }}>Passed</TableCell>
+          <TableCell sx={{ textAlign: "right" }}>Pass rate</TableCell>
+          <TableCell sx={{ textAlign: "right" }}>
+            {prev ? "Change" : ""}
+          </TableCell>
+        </TableRow>
+      </TableHead>
+      <TableBody>
+        {rules.map((r) => (
+          <TableRow
+            key={r.id}
+            hover
+            {...clickable(() => onOpen(r), {
+              label: `Open attempts that failed: ${r.text}`,
+            })}
+            sx={{ cursor: "pointer", ...focusRing }}
+          >
+            <TableCell sx={{ typography: "s2", maxWidth: 480 }}>
+              <Typography noWrap sx={{ typography: "s2" }}>
+                {r.text}
+              </Typography>
+            </TableCell>
+            <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+              {`${r.passed}/${r.checked}`}
+            </TableCell>
+            <TableCell sx={{ ...NUM_SX, color: "text.primary" }}>
+              {pctText(r.rate)}
+            </TableCell>
+            <TableCell sx={{ ...NUM_SX, color: deltaColor(r.delta) }}>
+              {ptsText(r.delta) || "—"}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
+RulesTab.propTypes = {
+  rules: PropTypes.array.isRequired,
+  prev: PropTypes.object,
+  onOpen: PropTypes.func.isRequired,
 };
 
 function LogsTab({ env, run }) {
@@ -260,9 +361,27 @@ export default function RlRunView({
 }) {
   const [tab, setTab] = useState("scenarios");
   const [attempt, setAttempt] = useState(null);
-  const prev = previousRunOf(runs, run);
+  /* Attempts filtered by result, and by the pass rule that failed. */
+  const [filter, setFilter] = useState("all");
+  const [rule, setRule] = useState(null);
+  const prev = run.untagged ? null : previousRunOf(runs, run);
+  const rules = useMemo(
+    () => passRulesOf(env, envState, run, prev),
+    [env, envState, run, prev],
+  );
+  const shortcut = run.untagged
+    ? false
+    : !!testResultsOf(env, envState, runs).find((t) => t.run.id === run.id)
+        ?.shortcut;
+  const openAttempts = (result, r = null) => {
+    setFilter(result);
+    setRule(r);
+    setTab("attempts");
+  };
   /* Compare with the earlier run of the same way in, else any other run of it. */
-  const other = prev || comparableRunsOf(runs, run)[0] || null;
+  const other = run.untagged
+    ? null
+    : prev || comparableRunsOf(runs, run)[0] || null;
   const delta = deltaPts(run.passRate, prev?.passRate);
   const version = envLabelOf(env, envState, envState.lockedRelease.version);
   return (
@@ -296,13 +415,22 @@ export default function RlRunView({
               noWrap
               sx={{ typography: "s2", color: "text.secondary" }}
             >
-              {`${env.name} ${version} · train · ${RL_WAYS[run.way]} ·`}
+              {`${env.name} ${version} · train · ${RL_WAYS[run.way] || "No run name"} ·`}
             </Typography>
             <StatusBadge status={run.status} label={run.status} />
           </Stack>
         </Box>
         {/* Only a run of the same way in is a fair comparison. */}
-        <Tooltip arrow title={other ? "" : "No other run from the same way in"}>
+        <Tooltip
+          arrow
+          title={
+            other
+              ? ""
+              : run.untagged
+                ? "Add a run name to compare"
+                : "No other run from the same way in"
+          }
+        >
           <span>
             <Button
               size="small"
@@ -316,6 +444,38 @@ export default function RlRunView({
           </span>
         </Tooltip>
       </Stack>
+
+      {shortcut && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            border: 1,
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.5,
+            minHeight: 40,
+          }}
+        >
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{ color: "status.warning.fg", flexShrink: 0 }}
+          />
+          <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+            {
+              "Practice rose but test didn't. The model may have found a shortcut. "
+            }
+            <TextLink
+              onClick={() => openAttempts("passed")}
+              sx={{ typography: "s2" }}
+            >
+              Read a few passing attempts.
+            </TextLink>
+          </Typography>
+        </Stack>
+      )}
 
       <MetricStrip
         items={[
@@ -334,28 +494,54 @@ export default function RlRunView({
         ]}
       />
 
-      <FoldableChartCard title="Pass rate over time">
+      <FoldableChartCard title="Pass rate by round">
         <Box sx={{ p: 1.5 }}>
-          <PassRateChart
-            lines={[
-              { name: run.name, series: run.series },
-              ...(prev
-                ? [{ name: prev.name, series: prev.series, dashed: true }]
-                : []),
-            ]}
-          />
+          {run.untagged ? (
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              Add run and round to see a curve
+            </Typography>
+          ) : (
+            <PassRateChart
+              lines={[
+                { name: run.name, series: run.series },
+                ...(prev
+                  ? [{ name: prev.name, series: prev.series, dashed: true }]
+                  : []),
+              ]}
+              rounds={Math.max(
+                run.rounds.at(-1)?.round || 0,
+                prev?.rounds.at(-1)?.round || 0,
+              )}
+            />
+          )}
         </Box>
       </FoldableChartCard>
 
       <Box>
         <CustomTabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 1.5 }}>
           <Tab value="scenarios" label="Scenarios" />
+          <Tab value="rules" label="Pass rules" />
           <Tab value="attempts" label="Attempts" />
           <Tab value="logs" label="Logs" />
         </CustomTabs>
         {tab === "scenarios" && <ScenariosTab run={run} />}
+        {tab === "rules" && (
+          <RulesTab
+            rules={rules}
+            prev={prev}
+            onOpen={(r) => openAttempts("all", r)}
+          />
+        )}
         {tab === "attempts" && (
-          <AttemptsTab env={env} run={run} onOpen={setAttempt} />
+          <AttemptsTab
+            env={env}
+            run={run}
+            onOpen={setAttempt}
+            filter={filter}
+            rule={rule}
+            onFilter={setFilter}
+            onRule={() => setRule(null)}
+          />
         )}
         {tab === "logs" && <LogsTab env={env} run={run} />}
       </Box>

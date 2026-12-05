@@ -48,7 +48,7 @@ const OUTLINE = {
 /*
   Connect your trainer: the key, then the one command, then the facts a
   trainer may need (endpoint, way in, tool format, cost). The standard way
-  in (your agent drives) is the default; the hosted way is one link below
+  in (my agent runs on my side) is the default; the hosted way is one link below
   the command, not a choice to make first.
 */
 export default function RlConnect({
@@ -265,7 +265,7 @@ export default function RlConnect({
                           onClick={() => setPicked(other.id)}
                           sx={{ ml: 1, typography: "s2", fontWeight: 400 }}
                         >
-                          {`Or: ${other.label.toLowerCase()}`}
+                          {`Or: ${other.label}`}
                         </TextLink>
                       ) : (
                         <Box component="span" sx={{ color: "text.tertiary" }}>
@@ -290,6 +290,31 @@ export default function RlConnect({
                     },
                   ]
                 : []),
+              {
+                k: "Run and round",
+                v: (
+                  <Box sx={{ py: 0.5 }}>
+                    <Typography sx={{ typography: "s2" }}>
+                      Tag each attempt with run and round; that draws the
+                      learning curve
+                    </Typography>
+                    {[
+                      ["SDK", `run="<name>", step=<round>`],
+                      ["HTTP", "X-Training-Run / X-Training-Step headers"],
+                    ].map(([k, v]) => (
+                      <Typography
+                        key={k}
+                        sx={{ typography: "s3", color: "text.tertiary" }}
+                      >
+                        {`${k} · `}
+                        <Box component="span" sx={{ fontFamily: "monospace" }}>
+                          {v}
+                        </Box>
+                      </Typography>
+                    ))}
+                  </Box>
+                ),
+              },
               {
                 k: "Tool format",
                 v: (

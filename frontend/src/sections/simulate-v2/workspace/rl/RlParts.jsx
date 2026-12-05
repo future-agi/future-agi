@@ -136,9 +136,9 @@ const FONT = 11;
 const L = 36;
 const B = 20;
 
-/* Pass rate over a run, with other runs dashed behind it. `lines` is
+/* Pass rate by round over a run, with other runs dashed behind it. `lines` is
    [{ name, series, dashed }]; the first is drawn in the strongest colour. */
-export function PassRateChart({ lines }) {
+export function PassRateChart({ lines, rounds }) {
   const theme = useTheme();
   const boxRef = useRef(null);
   const [W, setW] = useState(600);
@@ -196,7 +196,7 @@ export function PassRateChart({ lines }) {
           fontSize={FONT}
           fill={theme.palette.text.tertiary}
         >
-          First attempts
+          {rounds ? "Round 1" : "First attempts"}
         </text>
         <text
           x={W - 8}
@@ -205,7 +205,7 @@ export function PassRateChart({ lines }) {
           fontSize={FONT}
           fill={theme.palette.text.tertiary}
         >
-          Latest
+          {rounds ? `Round ${rounds}` : "Latest"}
         </text>
         {[...lines].reverse().map((l) => {
           const idx = lines.indexOf(l);
@@ -268,7 +268,11 @@ export function PassRateChart({ lines }) {
     </Box>
   );
 }
-PassRateChart.propTypes = { lines: PropTypes.array.isRequired };
+PassRateChart.propTypes = {
+  lines: PropTypes.array.isRequired,
+  /* The last round on the x-axis; without it the axis says First … Latest. */
+  rounds: PropTypes.number,
+};
 
 /* The last attempts on a scenario: filled = passed, open = failed, dash = not scored. */
 export function Dots({ values }) {

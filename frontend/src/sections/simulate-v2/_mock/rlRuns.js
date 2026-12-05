@@ -10,8 +10,9 @@
   lock and after the first key exists; the Running one finishes after
   RL_RUN_HOURS.
 */
-import { RL_SCALE, isBrowserRlEnv } from "./release";
+import { RL_SCALE, isBrowserRlEnv, splitOf } from "./release";
 import { browserFailureOf, browserReplayOf, rlAgentNameOf } from "./rlBrowser";
+import { subGoalsOfScenario } from "./envModel";
 
 /* ── seeded numbers ──────────────────────────────────────────────────────── */
 
@@ -193,8 +194,6 @@ const RUN_SPECS = [
   },
 ];
 
-const SERIES_POINTS = 9;
-
 const trainIdsOf = (envState) => envState?.lockedRelease?.splits?.train || [];
 
 const titleOfScenario = (envState, id) =>
@@ -208,14 +207,24 @@ export const passRateOf = (attempts) => {
   return { passed, scored: scored.length, rate: passed / scored.length };
 };
 
-const seriesOf = (attempts, points = SERIES_POINTS) => {
-  const out = [];
-  const size = Math.max(1, Math.ceil(attempts.length / points));
-  for (let i = 0; i < attempts.length; i += size) {
-    const { rate } = passRateOf(attempts.slice(i, i + size));
-    if (rate != null) out.push(rate);
-  }
-  return out;
+/* Trainers tag each attempt with a run name and a round number: the run name
+   groups attempts into a training run, the round draws its curve. The sample
+   runs have this many rounds. */
+export const RL_ROUNDS = 8;
+
+/** Pass rate by round: [{ round, rate }], rounds with a scored attempt only.
+    An untagged attempt (no round) has no curve. */
+export const roundsOf = (attempts) => {
+  const by = new Map();
+  attempts.forEach((a) => {
+    if (a.round == null) return;
+    if (!by.has(a.round)) by.set(a.round, []);
+    by.get(a.round).push(a);
+  });
+  return [...by.keys()]
+    .sort((x, y) => x - y)
+    .map((round) => ({ round, rate: passRateOf(by.get(round)).rate }))
+    .filter((r) => r.rate != null);
 };
 
 /* Runs start after the lock, and after a trainer key exists: nobody trains
@@ -240,12 +249,39 @@ const statusOf = (envState, spec, start, now) => {
   return now - start < RUN_MS ? "Running" : "Done";
 };
 
-const buildRun = (env, envState, spec, anchor, now) => {
+/* The pass rules (sub-goals) of each train scenario, once per build. */
+const rulesByScenarioOf = (env, envState, ids) => {
+  const rows = envState?.scenarios || [];
+  return Object.fromEntries(
+    ids.map((id) => {
+      const row = rows.find((r) => r.id === id);
+      const rules = row ? subGoalsOfScenario(row, env, envState) : [];
+      return [id, rules.map((g) => ({ id: g.id, text: g.text, mark: g.mark }))];
+    }),
+  );
+};
+
+/* The rule a failed attempt did not meet: the one that names the tool the
+   failure names, else a critical rule picked by the seed. */
+const ruleForFailure = (rules, env, failure, rand) => {
+  if (!rules.length) return null;
+  const tool = toolsOf(env)
+    .map(shortTool)
+    .find((t) => String(failure).includes(t));
+  const hit = tool ? rules.find((r) => r.text.includes(tool)) : null;
+  if (hit) return hit;
+  const critical = rules.filter((r) => r.mark === "critical");
+  const pool = critical.length ? critical : rules;
+  return pool[Math.floor(rand() * pool.length)];
+};
+
+const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
   const start = anchor + spec.at * SEC;
   const status = statusOf(envState, spec, start, now);
   const train = trainIdsOf(envState);
   const run = `${env?.id}:${spec.key}`;
-  const total = train.length * spec.perScenario;
+  const total = spec.count || train.length * spec.perScenario;
+  const roundSize = Math.max(1, Math.ceil(total / RL_ROUNDS));
   const stoppedAt = Date.parse(envState?.rlCancelledAt) || now;
   const done =
     status === "Done"
@@ -299,6 +335,14 @@ const buildRun = (env, envState, spec, anchor, now) => {
             )
           : failureOf(env, rngOf(`${run}:f:${n}`))
         : null;
+    const rule = failure
+      ? ruleForFailure(
+          rulesOf[scenarioId] || [],
+          env,
+          failure,
+          rngOf(`${run}:g:${n}`),
+        )
+      : null;
     if (failure) {
       failedChecks[scenarioId] = failedChecks[scenarioId] || {};
       failedChecks[scenarioId][failure] =
@@ -309,9 +353,12 @@ const buildRun = (env, envState, spec, anchor, now) => {
       n,
       scenarioId,
       title: titleOfScenario(envState, scenarioId),
+      round: 1 + Math.floor((n - 1) / roundSize),
       status: attemptStatus,
       reward,
       failure,
+      ruleId: rule?.id || null,
+      failedRule: rule?.text || null,
       /* A cancelled attempt costs nothing; a grading error is charged (an
          open billing question). */
       credits: attemptStatus === "Cancelled" ? 0 : RL_SCALE.creditsPerSession,
@@ -334,6 +381,7 @@ const buildRun = (env, envState, spec, anchor, now) => {
     };
   });
   const { passed, scored, rate } = passRateOf(attempts);
+  const rounds = roundsOf(attempts);
   return {
     id: spec.key,
     name: spec.name.replace("support-agent", rlAgentNameOf(env, envState)),
@@ -347,7 +395,8 @@ const buildRun = (env, envState, spec, anchor, now) => {
     passRate: rate,
     notScored: attempts.length - scored,
     credits: attempts.reduce((n, a) => n + a.credits, 0),
-    series: seriesOf(attempts),
+    rounds,
+    series: rounds.map((r) => r.rate),
     perScenario,
   };
 };
@@ -358,9 +407,45 @@ export const rlRunsOf = (env, envState, now = Date.now()) => {
   if (!envState?.lockedRelease || !trainIdsOf(envState).length) return [];
   const anchor = anchorOf(envState);
   if (anchor == null) return [];
+  const rulesOf = rulesByScenarioOf(env, envState, trainIdsOf(envState));
   return RUN_SPECS.filter((s) => anchor + s.at * SEC <= now)
-    .map((s) => buildRun(env, envState, s, anchor, now))
+    .map((s) => buildRun(env, envState, s, anchor, now, rulesOf))
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+};
+
+/** How many attempts the sample data sends with no run name. */
+export const UNTAGGED_ATTEMPTS = 60;
+
+/**
+ * Attempts a trainer sent with no run name: a row of their own, never a
+ * training run. No round, so no curve, and nothing to compare. Null until
+ * the first run has started.
+ */
+export const untaggedRunOf = (env, envState, now = Date.now()) => {
+  if (!envState?.lockedRelease || !trainIdsOf(envState).length) return null;
+  const anchor = anchorOf(envState);
+  if (anchor == null || anchor + SEC > now) return null;
+  const spec = {
+    key: "untagged",
+    name: "Untagged attempts",
+    way: "agent",
+    base: 0.26,
+    end: 0.32,
+    at: 1,
+    count: UNTAGGED_ATTEMPTS,
+  };
+  const rulesOf = rulesByScenarioOf(env, envState, trainIdsOf(envState));
+  const run = buildRun(env, envState, spec, anchor, now, rulesOf);
+  return {
+    ...run,
+    name: spec.name,
+    way: null,
+    untagged: true,
+    status: "Done",
+    attempts: run.attempts.map((a) => ({ ...a, round: null })),
+    rounds: [],
+    series: [],
+  };
 };
 
 /** The earlier run of the same way in, or null: a score from another way
@@ -473,6 +558,19 @@ const argsOf = (tool, rand) => {
   return `{"${key}": "${key.slice(0, 1).toUpperCase()}-${id}"}`;
 };
 
+/* "Not met:" names the pass rule that failed, the same text the Pass rules
+   tab shows. An attempt with no rule keeps its own failure text. */
+const withRuleText = (replay, attempt) => {
+  if (!attempt.failedRule || replay.failedCheck == null) return replay;
+  return {
+    ...replay,
+    failedCheck: attempt.failedRule,
+    steps: replay.steps.map((st) =>
+      st.failedCheck ? { ...st, failedCheck: attempt.failedRule } : st,
+    ),
+  };
+};
+
 /**
  * One attempt's replay: what the simulated person said, each tool call with
  * its arguments and result, the model's replies, then the result.
@@ -480,7 +578,7 @@ const argsOf = (tool, rand) => {
  */
 export const replayOf = (env, run, attempt) => {
   /* A browser environment replays page or screen steps, not a chat. */
-  if (isBrowserRlEnv(env)) return browserReplayOf(env, run, attempt);
+  if (isBrowserRlEnv(env)) return withRuleText(browserReplayOf(env, run, attempt), attempt);
   const rand = rngOf(`${env?.id}:${run.id}:r:${attempt.id}`);
   const tools = toolsOf(env);
   const failed = attempt.reward === 0;
@@ -567,13 +665,13 @@ export const replayOf = (env, run, attempt) => {
   add({
     who: "result",
     text,
-    failedCheck: failed ? attempt.failure : null,
+    failedCheck: failed ? attempt.failedRule || attempt.failure : null,
     reward: attempt.reward,
   });
   return {
     steps,
     reward: attempt.reward,
-    failedCheck: failed ? attempt.failure : null,
+    failedCheck: failed ? attempt.failedRule || attempt.failure : null,
     version: "v1",
   };
 };
@@ -650,30 +748,61 @@ const mockTestScore = (env, envState, run) => {
   return { passed: Math.round(rate * total), total };
 };
 
-/** Only a finished run that came in as your agent can be scored on the test
-    split: a model checkpoint has no way to be played there yet. */
+/** Only a finished run can be scored on the test split. An agent run is
+    played by the trainer's agent; a model checkpoint through its address
+    (see `testRunPatch`). */
 export const canScoreOnTest = (run) =>
-  !!run && run.status === "Done" && run.way === "agent";
+  !!run && !run.untagged && run.status === "Done" && !!run.way;
 
 /** How long a test-split run takes in the sample data: long enough to see
     it running in its row, short enough to wait for. */
 export const TEST_RUN_MS = 25000;
 
-/** Start a test run for a finished agent run (the "Run test split" button).
-    Its score lands when it ends (`endsAt`); until then the row is Testing. */
-export const testRunPatch = (env, envState, run, now = Date.now()) => {
+/** An address a model answers on: https, nothing else. */
+export const isHttpsAddress = (text) => {
+  try {
+    const u = new URL(String(text || "").trim());
+    return u.protocol === "https:" && u.hostname.includes(".");
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Start a test run for a finished run (the "Run test split" / "Score on
+ * test" buttons). Its score lands when it ends (`endsAt`); until then the
+ * row is Testing. An agent run plays itself. A model checkpoint is played
+ * through `opts.address` (https, OpenAI chat format) with the same plain
+ * agent loop, for this and the earlier checkpoint that has no score yet, so
+ * the two are compared fairly. No address, no model run.
+ */
+export const testRunPatch = (env, envState, run, now = Date.now(), opts = {}) => {
   if (!canScoreOnTest(run)) return null;
-  const { passed, total } = mockTestScore(env, envState, run);
+  const targets = [run];
+  const address = String(opts.address || "").trim();
+  if (run.way === "model") {
+    if (!isHttpsAddress(address)) return null;
+    const runs = rlRunsOf(env, envState, now);
+    const prev = previousRunOf(runs, run);
+    const scored = testRunsOf(env, envState, runs, now);
+    if (prev && canScoreOnTest(prev) && !scored[prev.id]) targets.unshift(prev);
+  }
+  const fresh = targets.map((r) => {
+    const { passed, total } = mockTestScore(env, envState, r);
+    return {
+      runId: r.id,
+      at: new Date(now).toISOString(),
+      endsAt: new Date(now + TEST_RUN_MS).toISOString(),
+      passed,
+      total,
+      ...(run.way === "model" ? { way: "model", address } : {}),
+    };
+  });
+  const ids = new Set(fresh.map((t) => t.runId));
   return {
     rlTestRuns: [
-      {
-        runId: run.id,
-        at: new Date(now).toISOString(),
-        endsAt: new Date(now + TEST_RUN_MS).toISOString(),
-        passed,
-        total,
-      },
-      ...(envState?.rlTestRuns || []).filter((t) => t.runId !== run.id),
+      ...fresh,
+      ...(envState?.rlTestRuns || []).filter((t) => !ids.has(t.runId)),
     ],
   };
 };
@@ -698,7 +827,7 @@ export const testRunsOf = (env, envState, runs, now = Date.now()) => {
   const testing = testingOf(envState, now);
   const out = {};
   const agents = runs
-    .filter(canScoreOnTest)
+    .filter((r) => canScoreOnTest(r) && r.way === "agent")
     .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
   agents.slice(0, -1).forEach((run) => {
     const { passed, total } = mockTestScore(env, envState, run);
@@ -722,19 +851,145 @@ export const testRunsOf = (env, envState, runs, now = Date.now()) => {
   return out;
 };
 
+/* ── before training: the starting score and "Do grades vary?" ──────────── */
+
+/** The test split scored before any training, since the lock; null if not run. */
+export const baselineOf = (envState) => {
+  const b = envState?.rlBaseline;
+  const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  if (!b || !b.total || Date.parse(b.at) < lockedAt) return null;
+  return { ...b, rate: b.passed / b.total };
+};
+
+/** Score the test split now, before training: a starting point to beat.
+    Deterministic from the environment; low, because nothing has trained yet. */
+export const baselinePatch = (env, envState, now = Date.now()) => {
+  const total = (envState?.lockedRelease?.splits?.test || []).length;
+  if (!total) return null;
+  const rate = 0.12 + rngOf(`${env?.id}:baseline`)() * 0.12;
+  const passed = Math.round(rate * total);
+  return {
+    rlBaseline: {
+      at: new Date(now).toISOString(),
+      passed,
+      total,
+      rate: passed / total,
+    },
+  };
+};
+
+/** Tasks the "Do grades vary?" check plays, and tries each. */
+export const VARY_TASKS = 3;
+export const VARY_TRIES = 3;
+
+/**
+ * Three train tasks, three tries each: does a task pass sometimes and fail
+ * sometimes? One that always passes or always fails gives a trainer nothing
+ * to learn from. Deterministic from the environment id.
+ * { tasks: [{ id, title, passes: [bool], state }], varies, total, constant }
+ * state: "varies" | "always-fails" | "always-passes".
+ */
+export const varyCheckOf = (env, envState) => {
+  const ids = [...splitOf(envState).train]
+    .sort((a, b) => hashOf(`${env?.id}:v:${a}`) - hashOf(`${env?.id}:v:${b}`))
+    .slice(0, VARY_TASKS);
+  const tasks = ids.map((id) => {
+    const rand = rngOf(`${env?.id}:vary:${id}`);
+    const kind = rand();
+    const passes =
+      kind < 0.15
+        ? Array(VARY_TRIES).fill(false)
+        : kind < 0.25
+          ? Array(VARY_TRIES).fill(true)
+          : Array.from({ length: VARY_TRIES }, () => rand() < 0.5);
+    /* A task that is not constant shows both outcomes. */
+    if (kind >= 0.25 && passes.every((p) => p === passes[0]))
+      passes[VARY_TRIES - 1] = !passes[0];
+    const state = passes.every(Boolean)
+      ? "always-passes"
+      : passes.every((p) => !p)
+        ? "always-fails"
+        : "varies";
+    return { id, title: titleOfScenario(envState, id), passes, state };
+  });
+  const varies = tasks.filter((t) => t.state === "varies").length;
+  return {
+    tasks,
+    varies,
+    total: tasks.length,
+    constant: tasks.length - varies,
+  };
+};
+
+/** What the check says, in short lines: { ok, line, warning }. */
+export const varyTextOf = (check) => {
+  const fails = check.tasks.filter((t) => t.state === "always-fails").length;
+  const passes = check.tasks.filter((t) => t.state === "always-passes").length;
+  const parts = [];
+  if (fails)
+    parts.push(
+      fails === 1
+        ? "1 task always fails"
+        : `${fails} tasks always fail`,
+    );
+  if (passes)
+    parts.push(
+      passes === 1
+        ? "1 task always passes"
+        : `${passes} tasks always pass`,
+    );
+  const n = fails + passes;
+  return {
+    ok: n === 0,
+    line: `Varies on ${check.varies} of ${check.total} tasks`,
+    warning: n
+      ? `${parts.join(", ")} — nothing to learn from ${n === 1 ? "it" : "them"}`
+      : null,
+  };
+};
+
+export const varyPatch = (now = Date.now()) => ({
+  rlVary: { at: new Date(now).toISOString() },
+});
+
+/** Has the check been run since the lock? */
+export const varyDoneOf = (envState) => {
+  const v = envState?.rlVary;
+  const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
+  return !!v && Date.parse(v.at) >= lockedAt;
+};
+
+/**
+ * The smallest change in test score the split can tell apart: one test
+ * scenario is 100/total points, and never less than 5 points.
+ */
+export const closeCallPts = (total) =>
+  Math.max(5, total > 0 ? 100 / total : 0);
+
+/** Is this change smaller than the test split can tell apart? A change of
+    nothing is "No change", not a close call. */
+export const tooCloseToCall = (delta, total) =>
+  delta != null && delta !== 0 && Math.abs(delta) < closeCallPts(total);
+
 /**
  * Each run's test-split score against the earlier run of the same way that
- * has one: { run, result, prev, prevResult, delta, verdict }, newest first.
- * verdict: "better" | "worse" | "same" | "first" (scored) · "pending"
- * (finished, not scored yet) · "testing" (a test run is going, until endsAt) · "unscored" (a model checkpoint) · "training"
+ * has one (else the starting point, once scored): { run, result, prev,
+ * prevResult, delta, verdict, shortcut }, newest first.
+ * verdict: "better" | "worse" | "same" | "close" (smaller than one test
+ * scenario: too close to call) | "first" (scored) · "pending"
+ * (finished, not scored yet; a model checkpoint is scored through its
+ * address) · "testing" (a test run is going, until endsAt) · "training"
  * · "cancelled".
+ * shortcut: practice rose against the previous run of the same way but the
+ * test score did not.
  */
 export const testResultsOf = (env, envState, runs, now = Date.now()) => {
   const tests = testRunsOf(env, envState, runs, now);
   const testing = testingOf(envState, now);
+  const base = baselineOf(envState);
   return runs.map((run) => {
     const result = tests[run.id] || null;
-    const prev =
+    const prevRun =
       runs
         .filter(
           (r) =>
@@ -744,17 +999,25 @@ export const testResultsOf = (env, envState, runs, now = Date.now()) => {
         )
         .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0] ||
       null;
-    const prevResult = prev ? tests[prev.id] : null;
+    const prev = prevRun || (base ? { name: STARTING_POINT, baseline: true } : null);
+    const prevResult = prevRun ? tests[prevRun.id] : base;
     const delta =
       result && prevResult ? deltaPts(result.rate, prevResult.rate) : null;
     let verdict;
     if (run.status === "Running") verdict = "training";
     else if (run.status === "Cancelled") verdict = "cancelled";
-    else if (run.way !== "agent") verdict = "unscored";
     else if (testing[run.id]) verdict = "testing";
     else if (!result) verdict = "pending";
     else if (!prevResult) verdict = "first";
+    else if (tooCloseToCall(delta, result.total)) verdict = "close";
     else verdict = delta > 0 ? "better" : delta < 0 ? "worse" : "same";
+    const before = previousRunOf(runs, run);
+    const shortcut =
+      !!result &&
+      delta != null &&
+      delta <= 0 &&
+      !!before &&
+      deltaPts(run.passRate, before.passRate) > 0;
     return {
       run,
       result,
@@ -762,10 +1025,14 @@ export const testResultsOf = (env, envState, runs, now = Date.now()) => {
       prevResult,
       delta,
       verdict,
+      shortcut,
       endsAt: testing[run.id] || null,
     };
   });
 };
+
+/** What the first trained version is compared against. */
+export const STARTING_POINT = "Starting point";
 
 /** What a training run of the train split costs before it starts. */
 export const costEstimateOf = (envState, perTask = ATTEMPTS_PER_TASK) => {
@@ -794,4 +1061,186 @@ export const rlRunningCountOf = (envState, now = Date.now()) => {
     const start = anchor + s.at * SEC;
     return start <= now && statusOf(envState, s, start, now) === "Running";
   }).length;
+};
+
+/* ── Try a task: one attempt before anything is spent on training ────────── */
+
+/** Models we call for a try; no sample agent is made. */
+export const STOCK_MODELS = [
+  { id: "gpt-4.1-mini", name: "GPT-4.1 mini" },
+  { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
+];
+
+/** The tasks a try can play: train split only, never a test one. Before the
+    lock, the tasks the seeded split puts in train. */
+export const tryableOf = (envState) => {
+  const train = new Set(splitOf(envState).train);
+  return (envState?.scenarios || []).filter(
+    (s) => !s.archived && train.has(s.id),
+  );
+};
+
+/** Who can play: the environment's agent (when it has one), a stock model,
+    or the address of the trainer's own model. */
+export const triersOf = (env, envState) => [
+  ...(envState?.agent
+    ? [
+        {
+          kind: "agent",
+          label: `This environment's agent: ${rlAgentNameOf(env, envState)}`,
+        },
+      ]
+    : []),
+  ...STOCK_MODELS.map((m) => ({
+    kind: "stock",
+    model: m.id,
+    label: `A stock model: ${m.name}`,
+  })),
+  { kind: "address", label: "My model's address" },
+];
+
+/** "This environment's agent: …" / "GPT-4.1 mini" / the address, for a stored try. */
+export const whoTextOf = (env, envState, who) =>
+  who?.kind === "agent"
+    ? rlAgentNameOf(env, envState)
+    : who?.kind === "stock"
+      ? STOCK_MODELS.find((m) => m.id === who.model)?.name || who.model
+      : who?.address || "Your model";
+
+/** What a try costs, in one short line. Your own model server's cost is yours. */
+export const tryCostOf = (who) =>
+  `≈ ${RL_SCALE.creditsPerSession} credits${
+    who?.kind === "address" ? " · your model server's cost is yours" : ""
+  }`;
+
+const TRY_PASS = { agent: 0.62, stock: 0.45, address: 0.4 };
+
+/**
+ * Play one attempt of a train task. Deterministic: the same environment,
+ * task and player always give the same result. Null for a test task or a
+ * model address that is not https. Returns the patch to store the try.
+ * rlTries: [{ id, scenarioId, who, at, reward }], newest first.
+ */
+export const tryPatch = (env, envState, scenarioId, who, now = Date.now()) => {
+  if (!tryableOf(envState).some((s) => s.id === scenarioId)) return null;
+  if (who?.kind === "address" && !isHttpsAddress(who.address)) return null;
+  const clean =
+    who.kind === "address"
+      ? { kind: "address", address: who.address.trim() }
+      : who.kind === "stock"
+        ? { kind: "stock", model: who.model }
+        : { kind: "agent" };
+  const key = `${env?.id}:try:${scenarioId}:${clean.kind}:${clean.model || clean.address || ""}`;
+  const reward = rngOf(key)() < TRY_PASS[clean.kind] ? 1 : 0;
+  const tries = envState?.rlTries || [];
+  return {
+    rlTries: [
+      {
+        id: `try-${tries.length + 1}`,
+        scenarioId,
+        who: clean,
+        at: new Date(now).toISOString(),
+        reward,
+      },
+      ...tries,
+    ],
+  };
+};
+
+/** The tries still on the locked-or-not split (a task moved to test drops out
+    of the list: a try is never a test attempt). */
+export const triesOf = (envState) => {
+  const ok = new Set(tryableOf(envState).map((s) => s.id));
+  return (envState?.rlTries || []).filter((t) => ok.has(t.scenarioId));
+};
+
+/** "2 tries · last: Passed"; null when there are none. */
+export const triesSummaryOf = (envState) => {
+  const list = triesOf(envState);
+  if (!list.length) return null;
+  return `${list.length} ${list.length === 1 ? "try" : "tries"} · last: ${
+    list[0].reward === 1 ? "Passed" : "Failed"
+  }`;
+};
+
+/** A stored try as a run and an attempt the attempt drawer can open. */
+export const tryAttemptOf = (env, envState, t) => {
+  const title = titleOfScenario(envState, t.scenarioId);
+  const row = (envState?.scenarios || []).find((s) => s.id === t.scenarioId);
+  const rules = row
+    ? subGoalsOfScenario(row, env, envState).map((g) => ({
+        id: g.id,
+        text: g.text,
+        mark: g.mark,
+      }))
+    : [];
+  const failure =
+    t.reward === 0
+      ? isBrowserRlEnv(env)
+        ? browserFailureOf(title, rngOf(`${t.id}:f:${t.scenarioId}`))
+        : failureOf(env, rngOf(`${t.id}:f:${t.scenarioId}`))
+      : null;
+  const rule = failure
+    ? ruleForFailure(rules, env, failure, rngOf(`${t.id}:g:${t.scenarioId}`))
+    : null;
+  const attempt = {
+    id: t.id,
+    n: 1,
+    scenarioId: t.scenarioId,
+    title,
+    kind: "try",
+    round: null,
+    status: "Complete",
+    reward: t.reward,
+    failure,
+    ruleId: rule?.id || null,
+    failedRule: rule?.text || null,
+    credits: RL_SCALE.creditsPerSession,
+  };
+  const run = {
+    id: `try:${t.id}`,
+    name: `Try · ${whoTextOf(env, envState, t.who)}`,
+    way: "agent",
+    status: "Done",
+    startedAt: t.at,
+    attempts: [attempt],
+  };
+  return { run, attempt };
+};
+
+/* ── pass rules: how each sub-goal fared in a run ────────────────────────── */
+
+/**
+ * One row per pass rule (sub-goal) of the scenarios in the run:
+ * { id, text, mark, passed, checked, rate, prevRate, delta }, the lowest
+ * pass rate first. A rule is checked on every scored attempt of a scenario
+ * that has it, and failed on the attempts whose `ruleId` it is. `prev` is
+ * the previous run of the same way in (or null).
+ */
+export const passRulesOf = (env, envState, run, prev = null) => {
+  const ids = [...new Set(run.attempts.map((a) => a.scenarioId))];
+  const byScenario = rulesByScenarioOf(env, envState, ids);
+  const tally = (attempts) => {
+    const out = new Map();
+    attempts.forEach((a) => {
+      if (a.reward == null) return;
+      (byScenario[a.scenarioId] || []).forEach((r) => {
+        const row = out.get(r.id) || { ...r, passed: 0, checked: 0 };
+        row.checked += 1;
+        if (!(a.reward === 0 && a.ruleId === r.id)) row.passed += 1;
+        out.set(r.id, row);
+      });
+    });
+    return out;
+  };
+  const now = tally(run.attempts);
+  const before = prev ? tally(prev.attempts) : new Map();
+  return [...now.values()]
+    .map((r) => {
+      const o = before.get(r.id);
+      const rate = r.checked ? r.passed / r.checked : null;
+      const prevRate = o && o.checked ? o.passed / o.checked : null;
+      return { ...r, rate, prevRate, delta: deltaPts(rate, prevRate) };
+    })
+    .sort((a, b) => (a.rate ?? 2) - (b.rate ?? 2));
 };

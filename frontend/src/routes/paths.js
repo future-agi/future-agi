@@ -146,6 +146,7 @@ export const paths = {
              it tried — chart, compare, choose winner.
          L3: a run opens its run page. */
       improvements: `${ROOTS.DASHBOARD}/simulate/improvements`,
+      rlTraining: `${ROOTS.DASHBOARD}/simulate/rl-training`,
       skills: `${ROOTS.DASHBOARD}/simulate/skills`,
       skill: (id) => `${ROOTS.DASHBOARD}/simulate/skills/${id}`,
       improvementDataset: (datasetId) =>

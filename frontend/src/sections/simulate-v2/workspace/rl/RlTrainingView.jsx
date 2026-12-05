@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -21,24 +21,41 @@ import {
   splitOf,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
+import { fairExamOf } from "../../_mock/fairExam";
 import {
+  baselineOf,
   costEstimateOf,
   previousRunOf,
   testResultsOf,
   testRunPatch,
   testingOf,
+  triesOf,
+  triesSummaryOf,
+  tryAttemptOf,
+  untaggedRunOf,
+  varyCheckOf,
+  varyDoneOf,
+  varyTextOf,
 } from "../../_mock/rlRuns";
 import RlGuideDrawer from "../RlGuideDrawer";
+import RlAttemptDrawer from "./RlAttemptDrawer";
+import RlCheckStep from "./RlCheckStep";
 import RlCompareView from "./RlCompareView";
 import RlConnect from "./RlConnect";
+import RlFairExam from "./RlFairExam";
+import RlGradingDrawer from "./RlGradingDrawer";
+import RlTroubleDrawer from "./RlTroubleDrawer";
+import RlEarlierLocksDrawer from "./RlEarlierLocksDrawer";
+import RlExamDialog from "./RlExamDialog";
 import RlLockDialog from "./RlLockDialog";
 import RlRunView from "./RlRunView";
 import RlRunsTable from "./RlRunsTable";
 import RlSplitDrawer from "./RlSplitDrawer";
+import RlTryStep from "./RlTryStep";
 import RlUnlockDialog from "./RlUnlockDialog";
 import useRlRuns from "./useRlRuns";
 import { TextLink } from "./RlParts";
-import { dateText, earlierLocksText } from "./rlFormat";
+import { dateText, earlierLocksText, pctText } from "./rlFormat";
 
 const OUTLINE = {
   color: "text.primary",
@@ -124,10 +141,11 @@ Step.propTypes = {
 };
 
 /*
-  The RL training tab, one page: a Setup box (an accordion) with two steps —
-  lock a release, connect your trainer — then the training runs right below
-  it, each scored on the test split in its own row. Setup is open until a
-  trainer has sent runs, then folds to a one-line summary. Before the first
+  The RL training tab, one page: a Setup box (an accordion) with four steps —
+  try a task, lock a release, check before training, connect your trainer
+  (the first and third are optional and never block) — then the training runs
+  right below it, each scored on the test split in its own row. Setup is open
+  until a trainer has sent runs, then folds to a one-line summary. Before the first
   run the runs section says it is listening. A run (?rlRun=) and a
   comparison (?rlCompare=a,b) open in place.
 */
@@ -166,9 +184,42 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   };
 
   const [guide, setGuide] = useState(false);
+  /* Earlier locks keep their scores: their runs open read-only in a drawer. */
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  /* The help drawers: "grading" (How grading works) or "trouble". */
+  const [help, setHelp] = useState(null);
   /* Review split opens in a drawer here, so the flow stays on this tab. */
   const [splitOpen, setSplitOpen] = useState(false);
   const [confirm, setConfirm] = useState(null);
+  /* A try's attempt in the drawer, a model checkpoint being scored on test,
+     and whether the Try a task step is open (null = follow the default). */
+  const [tryAttempt, setTryAttempt] = useState(null);
+  const [exam, setExam] = useState(null);
+  const [tryOpen, setTryOpen] = useState(null);
+  /* One drawer at a time. */
+  const openHelp = (which) => {
+    setSplitOpen(false);
+    setTryAttempt(null);
+    setGuide(false);
+    setHelp(which);
+  };
+  const openSplit = () => {
+    setTryAttempt(null);
+    setHelp(null);
+    setSplitOpen(true);
+  };
+  const openTry = (t) => {
+    setSplitOpen(false);
+    setHelp(null);
+    setTryAttempt(tryAttemptOf(env, envState, t));
+  };
+  /* Attempts sent with no run name: a first row of their own. */
+  const hasRuns = runs.length > 0;
+  const untagged = useMemo(
+    () => (hasRuns ? untaggedRunOf(env, envState, Date.now()) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hasRuns, env?.id, envState?.lockedRelease, envState?.scenarios],
+  );
   /* The setup accordion: null = follow the default (open until a trainer
      has sent runs). Locking or creating a key pins it open, so it never
      folds under you while you work in it; your toggle decides after that. */
@@ -194,7 +245,10 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
       },
       { replace: false },
     );
-  const find = (id) => runs.find((r) => r.id === id) || null;
+  const find = (id) =>
+    runs.find((r) => r.id === id) ||
+    (untagged && id === untagged.id ? untagged : null) ||
+    null;
   const back = () => setQuery({ rlRun: null, rlCompare: null });
 
   /* ── A run or a comparison, in place ── */
@@ -240,6 +294,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   const st = checksStateOf(env, envState);
   const split = splitOf(envState);
   const tasks = split.train.length + split.test.length;
+  const fairIssues = locked ? [] : fairExamOf(env, envState, split);
   const checksRunning =
     envState?.releaseChecksRunning === st.version ||
     !!envState?.versionBuild?.first;
@@ -286,17 +341,49 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
       <RlSplitDrawer
         open={splitOpen}
         onClose={() => setSplitOpen(false)}
+        env={env}
         envState={envState}
         patch={patch}
         version={version}
         onOpenScenarios={toSplit}
       />
+      <RlAttemptDrawer
+        env={env}
+        envState={envState}
+        run={tryAttempt?.run || null}
+        attempt={tryAttempt?.attempt || null}
+        onClose={() => setTryAttempt(null)}
+      />
+      <RlGradingDrawer
+        open={help === "grading"}
+        onClose={() => setHelp(null)}
+        env={env}
+        envState={envState}
+      />
+      <RlEarlierLocksDrawer
+        open={earlierOpen}
+        onClose={() => setEarlierOpen(false)}
+        env={env}
+        envState={envState}
+      />
+      <RlTroubleDrawer open={help === "trouble"} onClose={() => setHelp(null)} />
       <RlGuideDrawer
         open={guide}
         onClose={() => setGuide(false)}
         env={env}
         envState={envState}
       />
+      {exam && (
+        <RlExamDialog
+          run={exam}
+          onClose={() => setExam(null)}
+          onScore={(address) => {
+            const at = Date.now();
+            patch?.(testRunPatch(env, envState, exam, at, { address }));
+            setNow(at);
+          }}
+        />
+      )}
       {confirm === "lock" && (
         <RlLockDialog
           env={env}
@@ -356,8 +443,13 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
   );
 
   /* ── One page: the setup box (an accordion), then the training runs ── */
-  const step = !locked ? 1 : !keyLive ? 2 : 3;
-  const setupDone = step === 3;
+  const step = !locked ? 2 : !keyLive ? 4 : 5;
+  const setupDone = step === 5;
+  const tries = triesOf(envState);
+  const tryShown = tryOpen ?? !locked;
+  const base = baselineOf(envState);
+  const varied = varyDoneOf(envState);
+  const vary = varied ? varyTextOf(varyCheckOf(env, envState)) : null;
   const open = setupOpen ?? !(setupDone && runs.length > 0);
   const cost = costEstimateOf(envState);
   const summary = [
@@ -394,6 +486,19 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
             Your trainer calls this environment. We run the world and score
             every attempt.
           </Typography>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mt: 0.25 }}
+          >
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {`Reward · Pass 1 · Fail 0 · Not scored none · reward ${rewardLabelOf(locked?.rewardVersion)}`}
+            </Typography>
+            <TextLink onClick={() => openHelp("grading")}>
+              How grading works
+            </TextLink>
+          </Stack>
         </Box>
 
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1 }}>
@@ -469,15 +574,38 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                 color: setupDone ? "status.success.fg" : "text.tertiary",
               }}
             >
-              {setupDone ? "Done" : `Step ${step} of 2`}
+              {setupDone ? "Done" : `Step ${step} of 4`}
             </Typography>
           </Stack>
 
           <Collapse in={open} unmountOnExit>
             <Step
               n={1}
+              done={tries.length > 0}
+              title="Try a task"
+              state={
+                triesSummaryOf(envState) ||
+                "Play one task before you spend credits · optional"
+              }
+              action={
+                <TextLink onClick={() => setTryOpen(!tryShown)}>
+                  {tryShown ? "Hide" : "Try a task"}
+                </TextLink>
+              }
+            >
+              {tryShown && (
+                <RlTryStep
+                  env={env}
+                  envState={envState}
+                  patch={patch}
+                  onOpenTry={openTry}
+                />
+              )}
+            </Step>
+            <Step
+              n={2}
               done={!!locked}
-              active={step === 1}
+              active={step === 2}
               title="Lock a release"
               state={
                 locked
@@ -495,7 +623,12 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                   : null
               }
             >
-              {step === 1 && (
+              {step === 2 && fairIssues.length > 0 && (
+                <Box sx={{ mb: 1 }}>
+                  <RlFairExam issues={fairIssues} line />
+                </Box>
+              )}
+              {step === 2 && (
                 <Stack direction="row" alignItems="center" spacing={1.5}>
                   <Typography
                     sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
@@ -509,10 +642,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                       View checks
                     </TextLink>
                   )}
-                  <TextLink
-                    onClick={() => setSplitOpen(true)}
-                    disabled={!tasks}
-                  >
+                  <TextLink onClick={openSplit} disabled={!tasks}>
                     Review split
                   </TextLink>
                   {patch && (
@@ -543,12 +673,39 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               )}
             </Step>
             <Step
-              n={2}
+              n={3}
+              done={!!base && varied}
+              title="Check before training"
+              state={
+                !locked
+                  ? "Starting score and grade check, once locked · optional"
+                  : base || vary
+                    ? [
+                        base ? `Starting score ${pctText(base.rate)}` : null,
+                        vary ? vary.line : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "Starting score and grade check · optional"
+              }
+              stateColor={vary?.warning ? "status.warning.fg" : undefined}
+            >
+              {locked && (
+                <RlCheckStep
+                  env={env}
+                  envState={envState}
+                  patch={patch}
+                  onReviewSplit={openSplit}
+                />
+              )}
+            </Step>
+            <Step
+              n={4}
               done={setupDone}
-              active={step === 2}
+              active={step === 4}
               title="Connect your trainer"
               state={
-                step < 2
+                step < 4
                   ? "Key and command, once locked"
                   : keyLive
                     ? `Key ${key.masked}`
@@ -557,30 +714,55 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
                       : "Create a key, then run the command"
               }
             >
-              {step >= 2 && (
+              {step >= 4 && (
                 <RlConnect
                   onKeyCreated={() => setSetupOpen(true)}
                   env={env}
                   envState={envState}
                   patch={patch}
                   runs={runs}
-                  onOpenGuide={() => setGuide(true)}
+                  onOpenGuide={() => {
+                    setHelp(null);
+                    setGuide(true);
+                  }}
                 />
               )}
             </Step>
             {earlier && (
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  px: 1.5,
-                  py: 1,
-                  borderTop: 1,
-                  borderColor: "divider",
-                }}
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={1.5}
+                sx={{ px: 1.5, py: 1, borderTop: 1, borderColor: "divider" }}
               >
-                {earlier}
-              </Typography>
+                <Typography
+                  sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}
+                >
+                  {earlier}
+                </Typography>
+                <Box
+                  component="button"
+                  type="button"
+                  onClick={() => {
+                    setHelp(null);
+                    setGuide(false);
+                    setEarlierOpen(true);
+                  }}
+                  sx={{
+                    border: 0,
+                    p: 0,
+                    background: "none",
+                    cursor: "pointer",
+                    font: "inherit",
+                    typography: "s3",
+                    color: "text.primary",
+                    textDecoration: "underline",
+                    flexShrink: 0,
+                  }}
+                >
+                  See their runs
+                </Box>
+              </Stack>
             )}
           </Collapse>
         </Box>
@@ -613,9 +795,16 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               }}
               tests={tests}
               now={now}
+              untagged={untagged}
+              baseline={base}
               onScore={
                 patch
                   ? (run) => {
+                      /* A model checkpoint is scored through its address. */
+                      if (run.way === "model") {
+                        setExam(run);
+                        return;
+                      }
                       const at = Date.now();
                       patch(testRunPatch(env, envState, run, at));
                       setNow(at);
@@ -653,12 +842,21 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
               <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
                 {listening
                   ? "Listening for your trainer · runs, replays and test scores show here"
-                  : step === 1
+                  : step === 2
                     ? "No runs yet · lock a release, then connect your trainer"
                     : "No runs yet · create a key, then run the command"}
               </Typography>
             </Stack>
           )}
+        </Box>
+
+        <Box>
+          <TextLink
+            onClick={() => openHelp("trouble")}
+            sx={{ typography: "s2", color: "text.secondary" }}
+          >
+            Something not working?
+          </TextLink>
         </Box>
       </Stack>
       {dialogs}

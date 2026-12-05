@@ -8,7 +8,9 @@ import {
   moveSplitPatch,
   splitOf,
 } from "../../_mock/release";
+import { fairExamOf } from "../../_mock/fairExam";
 import { scenarioTitle } from "../../_mock/scenarios";
+import RlFairExam from "./RlFairExam";
 import { TextLink } from "./RlParts";
 
 const GROUPS = [
@@ -24,6 +26,7 @@ const GROUPS = [
 export default function RlSplitDrawer({
   open,
   onClose,
+  env,
   envState,
   patch,
   version,
@@ -34,6 +37,8 @@ export default function RlSplitDrawer({
   const moves = envState?.rlSplitMoves || {};
   const canMove = !!patch && !split.locked;
   const both = canLockSplit(envState);
+  /* Before the lock only: a locked split is what it is. */
+  const issues = split.locked ? [] : fairExamOf(env, envState, split);
   const move = (id, to) => patch(moveSplitPatch(envState, [id], to));
 
   return (
@@ -76,6 +81,7 @@ export default function RlSplitDrawer({
 
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
           <Stack spacing={2}>
+            <RlFairExam issues={issues} />
             {GROUPS.map((g) => {
               const ids = split[g.id];
               const to = g.id === "train" ? "test" : "train";
@@ -216,6 +222,7 @@ export default function RlSplitDrawer({
 RlSplitDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  env: PropTypes.object,
   envState: PropTypes.object.isRequired,
   /* Null for a read-only viewer: no moves. */
   patch: PropTypes.func,

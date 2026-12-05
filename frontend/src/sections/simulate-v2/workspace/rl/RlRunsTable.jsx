@@ -11,14 +11,16 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { clickable, focusRing } from "../../components/clickable";
-import { RL_WAYS } from "../../_mock/rlRuns";
+import { RL_WAYS, STARTING_POINT } from "../../_mock/rlRuns";
 import { Sparkline } from "./RlParts";
 import {
   CELL_SX,
   NUM_SX,
   TABLE_SX,
+  dateText,
   dateTimeText,
   deltaColor,
   pctText,
@@ -26,10 +28,11 @@ import {
 } from "./rlFormat";
 
 /* Why a run has no test score yet, in a hover. */
+const SHORTCUT =
+  "Practice rose but test didn't. The model may have found a shortcut. Read a few passing attempts.";
 const NO_TEST = {
   training: "Still training",
   cancelled: "Cancelled before it finished",
-  unscored: "A model checkpoint: score it on test through the endpoint",
 };
 
 /* A test run going on in its cell: Testing, and the seconds left. */
@@ -70,7 +73,8 @@ Testing.propTypes = {
    while it runs, then the score and the change against the last scored run
    of the same way in. Started and read in the same cell. */
 function TestCell({ test, now, onScore }) {
-  const { run, result, prev, prevResult, delta, verdict, endsAt } = test;
+  const { run, result, prev, prevResult, delta, verdict, endsAt, shortcut } =
+    test;
   if (verdict === "testing") return <Testing endsAt={endsAt} now={now} />;
   if (verdict === "pending")
     return onScore ? (
@@ -99,7 +103,7 @@ function TestCell({ test, now, onScore }) {
       </Tooltip>
     );
   const hint = prevResult
-    ? `${result.passed}/${result.total} · vs ${prev.name} ${pctText(prevResult.rate)}`
+    ? `${result.passed}/${result.total} · vs ${prev.name} ${pctText(prevResult.rate)}${verdict === "worse" ? " · keep the last one" : ""}`
     : `${result.passed}/${result.total} · first score`;
   return (
     <Tooltip arrow title={hint}>
@@ -111,7 +115,12 @@ function TestCell({ test, now, onScore }) {
           component="span"
           sx={{
             ml: 0.75,
-            color: delta != null ? deltaColor(delta) : "text.tertiary",
+            color:
+              verdict === "close"
+                ? "text.secondary"
+                : delta != null
+                  ? deltaColor(delta)
+                  : "text.tertiary",
             fontWeight: verdict === "better" || verdict === "worse" ? 600 : 400,
           }}
         >
@@ -119,8 +128,24 @@ function TestCell({ test, now, onScore }) {
             ? "first"
             : verdict === "same"
               ? "no change"
-              : `${ptsText(delta)}${verdict === "worse" ? " · keep the last" : ""}`}
+              : verdict === "close"
+                ? "Too close to call"
+                : ptsText(delta)}
         </Box>
+        {shortcut && (
+          <Tooltip arrow title={SHORTCUT}>
+            <Box
+              component="span"
+              sx={{ ml: 0.75, display: "inline-flex", verticalAlign: "middle" }}
+            >
+              <Iconify
+                icon="solar:danger-triangle-linear"
+                width={14}
+                sx={{ color: "status.warning.fg" }}
+              />
+            </Box>
+          </Tooltip>
+        )}
       </Box>
     </Tooltip>
   );
@@ -129,26 +154,48 @@ TestCell.propTypes = {
   test: PropTypes.object.isRequired,
   now: PropTypes.number.isRequired,
   onScore: PropTypes.func,
+  /* Attempts sent with no run name: a first row, no curve. */
+  untagged: PropTypes.object,
+  /* The starting score on test (baselineOf): a last row, before training. */
+  baseline: PropTypes.object,
 };
 
 /* The training runs that came back: one row each, newest first. With
    `tests` (testResultsOf rows) a last column scores each on the test split. */
-export default function RlRunsTable({ runs, onOpen, tests, now, onScore }) {
+export default function RlRunsTable({
+  runs,
+  onOpen,
+  tests,
+  now,
+  onScore,
+  untagged,
+  baseline,
+}) {
   const testOf = (id) => (tests || []).find((t) => t.run.id === id) || null;
   return (
     /* The table scrolls inside its own frame when the builder leaves too
        little room, so the page itself never scrolls sideways. */
     <Box sx={{ overflowX: "auto" }}>
-      <Table size="small" sx={TABLE_SX}>
+      <Table
+        size="small"
+        sx={{
+          ...TABLE_SX,
+          /* Tight cells so all ten columns fit a 1440px window with the chat open. */
+          "& th, & td": { px: 1 },
+          "& th:first-of-type, & td:first-of-type": { pl: 1.5 },
+          "& th:last-of-type, & td:last-of-type": { pr: 1.5 },
+        }}
+      >
         <TableHead>
           <TableRow>
             <TableCell>Run</TableCell>
-            <TableCell>Way in</TableCell>
             <TableCell>Started</TableCell>
             <TableCell sx={{ textAlign: "right" }}>Attempts</TableCell>
             <TableCell sx={{ textAlign: "right" }}>Pass rate</TableCell>
             <TableCell>Trend</TableCell>
-            <TableCell sx={{ textAlign: "right" }}>Not scored</TableCell>
+            <Tooltip arrow title="Attempts with no grade">
+              <TableCell sx={{ textAlign: "right" }}>Unscored</TableCell>
+            </Tooltip>
             <TableCell sx={{ textAlign: "right" }}>Credits</TableCell>
             <TableCell>Status</TableCell>
             {tests && (
@@ -156,12 +203,66 @@ export default function RlRunsTable({ runs, onOpen, tests, now, onScore }) {
                 arrow
                 title="A normal run of the test split. Use a version only if it beats the last one."
               >
-                <TableCell>Test score</TableCell>
+                <TableCell>Test</TableCell>
               </Tooltip>
             )}
           </TableRow>
         </TableHead>
         <TableBody>
+          {untagged && (
+            <TableRow
+              hover
+              {...clickable(() => onOpen(untagged.id), {
+                label: "Open untagged attempts",
+              })}
+              sx={{ cursor: "pointer", ...focusRing }}
+            >
+              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.primary",
+                  }}
+                >
+                  {untagged.name}
+                </Typography>
+                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  Add run and round to see a curve
+                </Typography>
+              </TableCell>
+              <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                {dateText(untagged.startedAt)}
+              </TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                {untagged.attemptCount.toLocaleString()}
+              </TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                <Box component="span" sx={{ color: "text.primary" }}>
+                  {pctText(untagged.passRate)}
+                </Box>
+                <Typography
+                  component="span"
+                  sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}
+                >
+                  {`${untagged.passed}/${untagged.scored}`}
+                </Typography>
+              </TableCell>
+              <TableCell sx={{ color: "text.tertiary" }}>—</TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                {untagged.notScored}
+              </TableCell>
+              <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
+                {untagged.credits.toLocaleString()}
+              </TableCell>
+              <TableCell>
+                <StatusBadge status="Done" label="Done" />
+              </TableCell>
+              {tests && (
+                <TableCell sx={{ color: "text.tertiary" }}>—</TableCell>
+              )}
+            </TableRow>
+          )}
           {runs.map((r) => (
             <TableRow
               key={r.id}
@@ -171,22 +272,29 @@ export default function RlRunsTable({ runs, onOpen, tests, now, onScore }) {
               })}
               sx={{ cursor: "pointer", ...focusRing }}
             >
-              <TableCell
-                sx={{
-                  typography: "s2",
-                  fontWeight: 500,
-                  color: "text.primary",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {r.name}
+              <TableCell sx={{ whiteSpace: "nowrap", maxWidth: 170 }}>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.primary",
+                  }}
+                >
+                  {r.name}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.tertiary" }}
+                >
+                  {RL_WAYS[r.way]}
+                </Typography>
               </TableCell>
-              <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
-                {RL_WAYS[r.way]}
-              </TableCell>
-              <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
-                {dateTimeText(r.startedAt)}
-              </TableCell>
+              <Tooltip arrow title={dateTimeText(r.startedAt)}>
+                <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                  {dateText(r.startedAt)}
+                </TableCell>
+              </Tooltip>
               <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
                 {r.attemptCount.toLocaleString()}
               </TableCell>
@@ -226,6 +334,42 @@ export default function RlRunsTable({ runs, onOpen, tests, now, onScore }) {
               )}
             </TableRow>
           ))}
+          {tests && baseline && (
+            <TableRow>
+              <TableCell
+                sx={{
+                  typography: "s2",
+                  fontWeight: 500,
+                  color: "text.primary",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {STARTING_POINT}
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.tertiary" }}
+                >
+                  Before training
+                </Typography>
+              </TableCell>
+              <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                {dateText(baseline.at)}
+              </TableCell>
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <TableCell key={i} sx={{ color: "text.tertiary" }}>
+                  —
+                </TableCell>
+              ))}
+              <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                <Box component="span" sx={{ color: "text.primary" }}>
+                  {pctText(baseline.rate)}
+                </Box>
+                <Box component="span" sx={{ ml: 0.75, color: "text.tertiary" }}>
+                  {`${baseline.passed}/${baseline.total}`}
+                </Box>
+              </TableCell>
+            </TableRow>
+          )}
         </TableBody>
       </Table>
     </Box>
@@ -238,4 +382,8 @@ RlRunsTable.propTypes = {
   now: PropTypes.number,
   /* Starts a test run for a finished run; null for a read-only viewer. */
   onScore: PropTypes.func,
+  /* Attempts sent with no run name: a first row, no curve. */
+  untagged: PropTypes.object,
+  /* The starting score on test (baselineOf): a last row, before training. */
+  baseline: PropTypes.object,
 };

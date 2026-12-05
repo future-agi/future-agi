@@ -3,20 +3,20 @@
   environment can use (backend: whole_agent over ORS, train_my_model through a
   hosted run).
 
-  Your agent drives (whole_agent): the trainer's own agent plays each task over
+  My agent runs on my side (whole_agent): the trainer's own agent plays each task over
   ORS. The backend refuses a task with simulated actors or an opening event,
   because a bare ORS client has no way to answer them.
-  We host your agent, it calls your model (train_my_model): only an agent we
+  Future AGI runs my agent, I host the model (train_my_model): only an agent we
   host from source, whose model calls we can relay to the trainer's endpoint.
 */
 import { definitionOf } from "./agentRegistry";
 import { callerCastOf, subActorsOf } from "./subActors";
 
 export const RL_DRIVES = [
-  { id: "whole_agent", label: "Your agent drives", way: "agent" },
+  { id: "whole_agent", label: "My agent runs on my side", way: "agent" },
   {
     id: "train_my_model",
-    label: "We host your agent, it calls your model",
+    label: "Future AGI runs my agent, I host the model",
     way: "model",
   },
 ];

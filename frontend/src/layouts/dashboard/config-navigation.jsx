@@ -97,6 +97,7 @@ const ICONS = {
   persona: icon("ic_persona"),
   agents: icon("ic_agents"),
   improvements: icon("ic_chartsObserve"),
+  rlTraining: icon("ic_optimize"),
 };
 
 // ----------------------------------------------------------------------
@@ -291,6 +292,11 @@ export function useNavData() {
                 },
               ]
             : []),
+          {
+            title: "RL training",
+            path: paths.dashboard.simulate.rlTraining,
+            icon: ICONS.rlTraining,
+          },
           // {
           //   title: "Agent Definition",
           //   path: paths.dashboard.simulate.agentDefinition,

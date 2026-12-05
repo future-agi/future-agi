@@ -177,6 +177,12 @@ export default function RlCompareView({ a, b, runs, onBack, onPick }) {
               { name: to.name, series: to.series },
               { name: from.name, series: from.series, dashed: true },
             ]}
+            rounds={
+              Math.max(
+                to.rounds?.at(-1)?.round || 0,
+                from.rounds?.at(-1)?.round || 0,
+              ) || undefined
+            }
           />
         </Box>
       </FoldableChartCard>

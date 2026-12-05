@@ -37,6 +37,7 @@ import {
   nextRunNameOf,
   rlCommandOf,
   rlEndpointOf,
+  baselineOf,
   testResultsOf,
   testRunPatch,
 } from "../../_mock/rlRuns";
@@ -47,6 +48,7 @@ import { RlScaleFacts } from "../RlScaleFacts";
 import { RlRefusal } from "../RlAccessParts";
 import RlGuideDrawer from "../RlGuideDrawer";
 import { RlStepSheet } from "./RlBrowserParts";
+import RlExamDialog from "./RlExamDialog";
 import RlLockDialog from "./RlLockDialog";
 import RlUnlockDialog from "./RlUnlockDialog";
 import { CopyButton, KvRows, TextLink } from "./RlParts";
@@ -90,11 +92,17 @@ export default function RlAfterLock({
   const way = ways.find((w) => w.id === drive);
   const [checked, setChecked] = useState(null);
   const [confirm, setConfirm] = useState(null);
+  /* A model checkpoint is scored on test through its address. */
+  const [exam, setExam] = useState(null);
   /* The long example stays folded: the one command above is enough to start. */
   const [fullOpen, setFullOpen] = useState(false);
   const key = activeKeyOf(envState);
   const endpoint = rlEndpointOf(env);
-  const command = rlCommandOf(drive, env, nextRunNameOf(runs, way.way, rlAgentNameOf(env, envState)));
+  const command = rlCommandOf(
+    drive,
+    env,
+    nextRunNameOf(runs, way.way, rlAgentNameOf(env, envState)),
+  );
   const fit = driveFitOf(env, envState);
 
   /* ?rl=capacity or ?rl=credits shows a refused session; ?rl_format=x is unknown. */
@@ -219,7 +227,12 @@ export default function RlAfterLock({
         action={
           <SegmentedTabs value={drive} onChange={(_, v) => setPicked(v)}>
             {ways.map((w) => (
-              <Tab key={w.id} value={w.id} label={w.label} disabled={!w.enabled} />
+              <Tab
+                key={w.id}
+                value={w.id}
+                label={w.label}
+                disabled={!w.enabled}
+              />
             ))}
           </SegmentedTabs>
         }
@@ -451,9 +464,14 @@ export default function RlAfterLock({
       {runs.length > 0 && (
         <RlTestTable
           rows={tests}
+          baseline={baselineOf(envState)}
+          onOpenRun={(run) => onOpenRun(run.id)}
           onScore={
             patch
-              ? (run) => patch(testRunPatch(env, envState, run))
+              ? (run) =>
+                  run.way === "model"
+                    ? setExam(run)
+                    : patch(testRunPatch(env, envState, run))
               : null
           }
         />
@@ -528,6 +546,15 @@ export default function RlAfterLock({
         envState={envState}
       />
 
+      {exam && (
+        <RlExamDialog
+          run={exam}
+          onClose={() => setExam(null)}
+          onScore={(address) =>
+            patch?.(testRunPatch(env, envState, exam, Date.now(), { address }))
+          }
+        />
+      )}
       {confirm === "lock" && (
         <RlLockDialog
           env={env}

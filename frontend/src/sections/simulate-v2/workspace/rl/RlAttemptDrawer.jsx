@@ -62,13 +62,13 @@ export default function RlAttemptDrawer({
           >
             <Box flex={1} minWidth={0}>
               <Typography noWrap sx={{ typography: "m3", fontWeight: 600 }}>
-                {`Attempt ${attempt.n} · ${attempt.title}`}
+                {`${attempt.kind === "try" ? "Try" : `Attempt ${attempt.n}`} · ${attempt.title}`}
               </Typography>
               <Typography
                 noWrap
                 sx={{ typography: "s2", color: "text.secondary" }}
               >
-                {`train · ${attempt.reward == null ? "not scored" : `reward ${attempt.reward}`} · ${replay.steps.length - 1} steps`}
+                {`${attempt.kind === "try" ? "try" : "train"} · ${attempt.reward == null ? "not scored" : `reward ${attempt.reward}`} · ${replay.steps.length - 1} steps`}
               </Typography>
             </Box>
             <IconButton size="small" onClick={onClose} aria-label="Close">
