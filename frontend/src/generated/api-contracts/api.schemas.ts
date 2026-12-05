@@ -63395,6 +63395,13 @@ export const ModelHubSkillsContextDependentsListView = {
   history: "history",
 } as const;
 
+export type ModelHubSkillsDraftDeleteParams = {
+  /**
+   * @minimum 0
+   */
+  revision: number;
+};
+
 export type ModelHubSkillsLabelProtectionHistoryListParams = {
   /**
    * @minimum 1
