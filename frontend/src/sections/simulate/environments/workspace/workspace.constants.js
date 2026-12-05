@@ -608,12 +608,11 @@ export const AGENT_VERSIONS_COPY = {
 };
 
 export const RUN_DIALOG_COPY = {
+  trialsLockedByBenchmark: "Locked by benchmark release",
   seed: "Seed (optional)",
-  seedLine: "Seed",
   seedNew: "New seed",
   edit: "Edit",
   done: "Done",
-  seedHelp: "The same seed draws the same personas and variations again",
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
@@ -642,12 +641,12 @@ export const RUN_DIALOG_COPY = {
       : `Runs all ${n} scenarios in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,
   emptySuite: (suite) => `${suite} has no scenarios to run.`,
-  noneInSuite: (suite) => `None of the selected scenarios are in ${suite}.`,
   selectedScenarios: (n) => `Runs ${n} selected scenario${n === 1 ? "" : "s"}.`,
-  membersLoading: "Loading the scenarios in this version…",
   membersError: "Couldn't load the scenarios in this version.",
-  notInSuite: (keys, suite) =>
-    `${keys.length} selected scenario${keys.length === 1 ? " isn't" : "s aren't"} in ${suite} and will be skipped: ${keys.join(", ")}`,
+  // Starts the pick again from every scenario of the picked version.
+  pickAll: "Select all scenarios",
+  tooManyLeftOut: (n) =>
+    `Over ${n} left out. Clear the list and tick the ones to run instead.`,
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
   // The train or test split of the picked versions' lock.
   split: {
@@ -658,6 +657,12 @@ export const RUN_DIALOG_COPY = {
     line: (split, n, lockedVersion) =>
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
+    loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
+    // Under the locked list: why it can't change, and the user's own picks it sets aside.
+    locked: (split, picks) =>
+      picks
+        ? `Only the ${split} split's scenarios run, so this list is locked and your ${picks} picked scenario${picks === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`
+        : `Only the ${split} split's scenarios run, so this list is locked. Pick All scenarios to choose your own.`,
     rerunFallback:
       "That run's versions are unlocked now, so this run doesn't use its split.",
   },
@@ -677,11 +682,15 @@ export const RUN_DIALOG_COPY = {
   runAnyway: "Run anyway",
   // How many scenarios the run sends; held ones are never sent.
   runCount: (n) => `Run ${n} ${n === 1 ? "scenario" : "scenarios"}`,
-  willRun: (n, of) => `${n} of ${of} will run`,
-  heldBackTitle: (n) => `Held back · ${n}`,
-  heldReason: (text, n) => `${text} · ${n}`,
+  heldBackLabel: "Held back",
+  heldBackNote: "never sent, recorded as not run",
+  heldScenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  howToFix: "How to fix",
+  heldGrid: { scenarios: "Scenarios", saw: "What we saw", fix: "Fix" },
   heldUnlisted: (n) => `and ${n} more`,
-  showMore: (n) => `Show ${n} more`,
+  showAllNames: (n) => `Show all ${n}`,
+  showFewer: "Show fewer",
+  heldFallback: "Held back",
   // Held-back rows in our words: what the report words per scenario, or not at all.
   heldCodes: {
     pair_failed: "These versions failed their check together",
