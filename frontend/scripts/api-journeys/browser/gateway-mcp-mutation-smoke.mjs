@@ -112,6 +112,11 @@ async function main() {
       () => clickDialogButton(page, "Add Server"),
     );
     evidence.add_server_response = await responseResult(addServerResponse);
+    assert(
+      evidence.add_server_response.config_saved === true &&
+        evidence.add_server_response.connection_state === "not_attempted",
+      "Saving MCP settings must not report a connection.",
+    );
     await waitForTextGone(page, "Add MCP Server");
 
     const configAfterAdd = await auth.client.get(
@@ -207,13 +212,8 @@ async function main() {
     );
     await enterAutocompleteValue(
       page,
-      "Type a server ID or select from connected...",
+      "Type or select a configured server ID",
       evidence.server_id,
-    );
-    await enterAutocompleteValue(
-      page,
-      "Type a regex pattern and press Enter...",
-      evidence.custom_pattern,
     );
     await setInputByLabel(page, "Tool Name", evidence.rate_limit_tool);
     await setInputByLabel(page, "Max/min", String(evidence.rate_limit));
@@ -243,7 +243,6 @@ async function main() {
         guardrails.validate_outputs === true &&
         asArray(guardrails.blocked_tools).includes(evidence.blocked_tool) &&
         asArray(guardrails.allowed_servers).includes(evidence.server_id) &&
-        asArray(guardrails.custom_patterns).includes(evidence.custom_pattern) &&
         guardrails.tool_rate_limits?.[evidence.rate_limit_tool] ===
           evidence.rate_limit,
       `MCP guardrails did not persist browser values: ${JSON.stringify(
@@ -256,7 +255,6 @@ async function main() {
       validate_outputs: guardrails.validate_outputs,
       blocked_tools: guardrails.blocked_tools,
       allowed_servers: guardrails.allowed_servers,
-      custom_patterns: guardrails.custom_patterns,
       tool_rate_limit: guardrails.tool_rate_limits[evidence.rate_limit_tool],
     };
     await waitForTextGone(page, "You have unsaved changes.");
@@ -276,7 +274,7 @@ async function main() {
     evidence.tool_count = tools.length;
     evidence.test_tool_skipped_reason =
       tools.length === 0
-        ? "No MCP tools registered by the local gateway, so browser Test Tool remains open."
+        ? "Saving an organization server does not register its tools."
         : "";
 
     await clickVisibleText(page, "Servers", { exact: true });
@@ -309,7 +307,7 @@ async function main() {
     };
     await waitForVisibleText(
       page,
-      'No MCP servers configured. Click "Add Server" to connect an upstream MCP tool server.',
+      'No MCP servers configured. Choose "Add Server" to save server settings.',
       { exact: true },
     );
     await page.screenshot({ path: DELETE_SCREENSHOT_PATH, fullPage: true });
@@ -413,7 +411,6 @@ async function preflightMCP(client, baseline, runId) {
     edit_cache_ttl: "17m",
     blocked_tool: `dangerous_ui_mcp_${shortSuffix}`,
     rate_limit_tool: `ui_mcp_lookup_${shortSuffix}`,
-    custom_pattern: `(?i)ui_mcp_secret_${shortSuffix}`,
     rate_limit: 9,
   };
 }

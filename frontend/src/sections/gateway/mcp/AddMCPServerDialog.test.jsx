@@ -4,6 +4,8 @@ import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import AddMCPServerDialog from "./AddMCPServerDialog";
 
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock("notistack", () => ({ enqueueSnackbar: toast }));
 const mockMutate = vi.fn();
 let mockMutationState = {};
 
@@ -49,6 +51,26 @@ describe("AddMCPServerDialog", () => {
       serverId: "github",
       config: { transport: "http", url: "http://mcp:8080" },
     });
+  });
+
+  it.each([
+    [true, "Settings saved. No connection was attempted.", "info"],
+    [false, "Settings saved. Gateway sync was not confirmed; the server was not connected.", "warning"],
+  ])("separates saved settings from connection state (synced=%s)", async (synced, message, variant) => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <AddMCPServerDialog
+        open
+        onClose={onClose}
+        gatewayId="default"
+        editServer={{ serverId: "catalog", config: { url: "https://example.org" } }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Update Server" }));
+    mockMutate.mock.calls[0][1].onSuccess({ gateway_synced: synced });
+    expect(toast).toHaveBeenLastCalledWith(message, { variant });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("does not offer a stdio transport", () => {

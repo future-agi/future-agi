@@ -41,6 +41,8 @@ describe("Gateway MCP status compatibility", () => {
   it("renders configured fallback status rows with id/status fields", () => {
     render(<MCPOverviewTab mcpStatus={configuredStatus} />);
 
+    expect(screen.getByText("Configured servers").parentElement).toHaveTextContent("1");
+    expect(screen.queryByText("Connected servers")).not.toBeInTheDocument();
     expect(screen.getByText("Server Health")).toBeInTheDocument();
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
     expect(screen.getByText("Configured")).toBeInTheDocument();
@@ -71,7 +73,7 @@ describe("Gateway MCP status compatibility", () => {
 
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
     expect(screen.getByText("Configured")).toBeInTheDocument();
-    expect(screen.getByText("0 tools")).toBeInTheDocument();
+    expect(screen.queryByText("0 tools")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /edit/i }));
     expect(onEditServer).toHaveBeenCalledWith(
@@ -106,7 +108,7 @@ describe("Gateway MCP status compatibility", () => {
     expect(screen.getByText("All Servers")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No MCP tools registered. Connect an MCP server to discover tools.",
+        "No tools available. Saving a server does not connect it for tool discovery.",
       ),
     ).toBeInTheDocument();
   });

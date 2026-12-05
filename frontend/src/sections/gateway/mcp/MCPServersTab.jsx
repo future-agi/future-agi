@@ -68,8 +68,7 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
           align="center"
           sx={{ py: 3 }}
         >
-          No MCP servers configured. Click &quot;Add Server&quot; to connect an
-          upstream MCP tool server.
+          No MCP servers configured. Choose &quot;Add Server&quot; to save server settings.
         </Typography>
       </Section>
     );
@@ -81,6 +80,7 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
         {serverIds.map((serverId) => {
           const serverCfg = servers[serverId] || {};
           const health = healthMap[serverId];
+          const toolCount = getMCPServerToolCount(health);
           const transport = serverCfg.transport || "http";
           const authType = serverCfg.auth?.type || "none";
 
@@ -138,9 +138,9 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
                       size="small"
                       variant="outlined"
                     />
-                    {health && (
+                    {toolCount != null && (
                       <Chip
-                        label={`${getMCPServerToolCount(health)} tools`}
+                        label={`${toolCount} tools`}
                         size="small"
                         variant="outlined"
                         color="primary"
@@ -193,8 +193,7 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
         <DialogTitle>Remove MCP Server</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            Are you sure you want to remove the server &quot;{confirmDelete}
-            &quot;? All tools from this server will be unregistered.
+            Remove the saved settings for &quot;{confirmDelete}&quot;?
           </DialogContentText>
         </DialogContent>
         <DialogActions>
