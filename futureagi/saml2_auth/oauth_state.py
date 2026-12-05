@@ -18,6 +18,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
@@ -27,9 +28,9 @@ logger = structlog.get_logger(__name__)
 
 # Long enough to pick an account and approve consent at the provider.
 OAUTH_LOGIN_TTL_SECONDS = 600
-# Where the cookie is Secure it carries the __Host- prefix, so browsers accept
-# it only from this host itself (Secure, Path=/, no Domain): another subdomain
-# cannot set it. The plain name is used only where Secure is off.
+# Where the cookie is Secure (BASE_URL is https) it carries the __Host- prefix,
+# so browsers accept it only from this host itself (Secure, Path=/, no Domain):
+# another subdomain cannot set it. The plain name is used only over http.
 OAUTH_BROWSER_COOKIE = "fai_oauth_b"
 OAUTH_BROWSER_COOKIE_SECURE = "__Host-fai_oauth_b"
 # Path=/ so the cookie is also sent when the API is published under a path
@@ -48,7 +49,15 @@ class OAuthStateRefused(Exception):
 
 
 def _cookie_secure():
-    return settings.ENV_TYPE not in {"local", "test", "development"}
+    """Secure exactly when the API's public URL is https.
+
+    BASE_URL is where the provider sends the browser back
+    (settings.*_CALLBACK_URL), so this is the scheme the browser uses for the
+    callback whatever ENV_TYPE says: an http self-host gets a cookie it can
+    keep. Starting and checking a sign-in both read it, so they always agree
+    on the cookie's name.
+    """
+    return urlsplit(settings.BASE_URL or "").scheme.lower() == "https"
 
 
 def browser_cookie_name():

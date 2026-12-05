@@ -21,6 +21,7 @@ import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
+from django.test import RequestFactory
 from django.urls import reverse
 from django.utils.http import urlsafe_base64_decode
 from rest_framework.test import APIClient
@@ -36,7 +37,9 @@ from saml2_auth.oauth_state import (
     OAUTH_BROWSER_COOKIE,
     OAUTH_BROWSER_COOKIE_SECURE,
     OAUTH_LOGIN_TTL_SECONDS,
+    OAuthStateRefused,
     browser_cookie_name,
+    consume_oauth_login,
 )
 from saml2_auth.tests.oauth_helpers import LOGIN_PATH, start_oauth_login
 
@@ -56,6 +59,9 @@ MARKETPLACE_EMAIL = "oauth-state-marketplace@example.test"
 DIRECTORY = "3f2a8c1e-5b7d-4e9a-8c6f-1a2b3c4d5e6f"
 OBJECT_ID = "b5c1e7a2-9d3f-4a6b-8e2c-0f1a2b3c4d5e"
 GENERIC = b"Unable to process OAuth callback"
+# The API's public URL (BASE_URL) on an http and an https deployment.
+HTTP_BASE_URL = "http://api.example.test"
+HTTPS_BASE_URL = "https://api.example.test"
 CALLBACKS = {
     "google": "auth0_callback",
     "github": "github-callback",
@@ -276,16 +282,22 @@ def test_sign_in_started_in_the_same_browser_completes(providers, owner, provide
 @pytest.mark.django_db
 @pytest.mark.parametrize("provider", PROVIDERS)
 @pytest.mark.parametrize(
-    ("env_type", "name", "secure"),
+    ("env_type", "base_url", "name", "secure"),
     [
-        ("test", OAUTH_BROWSER_COOKIE, ""),
-        ("production", OAUTH_BROWSER_COOKIE_SECURE, True),
+        ("local", "http://localhost:8000", OAUTH_BROWSER_COOKIE, ""),
+        # An http self-host that runs with ENV_TYPE=production: the browser
+        # would drop a Secure cookie, so the plain name is used.
+        ("production", HTTP_BASE_URL, OAUTH_BROWSER_COOKIE, ""),
+        ("production", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE, True),
+        # Secure follows the scheme, not ENV_TYPE.
+        ("local", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE, True),
     ],
 )
 def test_sign_in_start_sets_a_browser_cookie(
-    providers, settings, provider, env_type, name, secure
+    providers, settings, provider, env_type, base_url, name, secure
 ):
     settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
     assert browser_cookie_name() == name
     response = APIClient().get(LOGIN_PATH, {"provider": provider})
     assert response.status_code == 200
@@ -310,20 +322,116 @@ def test_sign_in_start_sets_a_browser_cookie(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("provider", PROVIDERS)
-def test_secure_cookie_sign_in_completes_and_reads_only_the_host_cookie(
+def test_production_over_http_completes_with_the_plain_cookie(
     providers, owner, settings, provider
 ):
     settings.ENV_TYPE = "production"
+    settings.BASE_URL = HTTP_BASE_URL
+    client = APIClient()
+    query = _start(client, provider, providers)
+    names = {OAUTH_BROWSER_COOKIE, OAUTH_BROWSER_COOKIE_SECURE}
+    assert names & set(client.cookies) == {OAUTH_BROWSER_COOKIE}
+    cookie = client.cookies[OAUTH_BROWSER_COOKIE]
+    assert cookie["path"] == "/"
+    assert cookie["secure"] == ""
+    _signed_in(_callback(client, provider, query["state"]))
+    assert len(providers.token_exchanges()) == 1
+
+
+COOKIE_MODES = [
+    # Non-Secure modes: only the plain name is read, so a __Host- cookie is
+    # refused.
+    ("local", "http://localhost:8000", OAUTH_BROWSER_COOKIE),
+    ("production", HTTP_BASE_URL, OAUTH_BROWSER_COOKIE),
+    # Secure mode: only the __Host- name is read, so the plain name another
+    # subdomain could set is refused.
+    ("production", HTTPS_BASE_URL, OAUTH_BROWSER_COOKIE_SECURE),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(("env_type", "base_url", "name"), COOKIE_MODES)
+def test_only_the_cookie_name_for_the_current_mode_is_read(
+    providers, owner, settings, provider, env_type, base_url, name
+):
+    settings.ENV_TYPE = env_type
+    settings.BASE_URL = base_url
+    other_name = (
+        OAUTH_BROWSER_COOKIE_SECURE
+        if name == OAUTH_BROWSER_COOKIE
+        else OAUTH_BROWSER_COOKIE
+    )
     client = APIClient()
     state = _start(client, provider, providers)["state"]
-    value = client.cookies[OAUTH_BROWSER_COOKIE_SECURE].value
-    # The same value under the plain name, as another subdomain could set it,
-    # is not read where the __Host- cookie is expected.
+    assert browser_cookie_name() == name
+    value = client.cookies[name].value
+    # The issued value under the other mode's name counts as another browser.
+    request = RequestFactory().get(reverse(CALLBACKS[provider]))
+    request.COOKIES = {other_name: value}
+    with pytest.raises(OAuthStateRefused) as refused:
+        consume_oauth_login(request, provider, state)
+    assert str(refused.value) == "browser_mismatch"
     other = APIClient()
-    other.cookies[OAUTH_BROWSER_COOKIE] = value
+    other.cookies[other_name] = value
     _assert_refused(_callback(other, provider, state))
     assert providers.token_exchanges() == []
+    # Neither refusal used the state up for the browser that started it.
     _signed_in(_callback(client, provider, state))
+    assert len(providers.token_exchanges()) == 1
+
+
+CALLBACK_URL_SETTINGS = {
+    "google": ("AUTH0_CALLBACK_URL", "/saml2_auth/auth/callback/"),
+    "github": ("GITHUB_CALLBACK_URL", "/saml2_auth/github/callback/"),
+    "microsoft": ("MICROSOFT_CALLBACK_URL", "/saml2_auth/microsoft/callback/"),
+}
+
+
+def _path_matches(cookie_path, request_path):
+    """RFC 6265 section 5.1.4: whether a browser sends a cookie with
+    ``cookie_path`` on a request for ``request_path``. Django's test client
+    sends every cookie whatever its path, so this check stands in for the
+    browser."""
+    if request_path == cookie_path:
+        return True
+    if request_path.startswith(cookie_path):
+        return cookie_path.endswith("/") or request_path[len(cookie_path)] == "/"
+    return False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_callback_under_an_api_path_prefix_still_gets_the_cookie(
+    providers, owner, settings, monkeypatch, provider, scheme
+):
+    # The API is published under /api behind a proxy that strips the prefix
+    # (deploy/README.md, single-origin topology), so BASE_URL ends in /api and
+    # the provider sends the browser to /api/saml2_auth/.../callback/.
+    prefixed_base_url = f"{scheme}://app.example.test/api"
+    settings.ENV_TYPE = "production"
+    settings.BASE_URL = prefixed_base_url
+    setting, route = CALLBACK_URL_SETTINGS[provider]
+    monkeypatch.setattr(views, setting, prefixed_base_url + route)
+    client = APIClient()
+    response = client.get(LOGIN_PATH, {"provider": provider})
+    assert response.status_code == 200
+    query = parse_qs(urlparse(response.json()["result"]["url"]).query)
+    callback_path = urlparse(query["redirect_uri"][0]).path
+    assert callback_path == "/api" + route
+    expected = OAUTH_BROWSER_COOKIE_SECURE if scheme == "https" else OAUTH_BROWSER_COOKIE
+    assert browser_cookie_name() == expected
+    cookie = response.cookies[expected]
+    assert cookie["path"] == "/"
+    # The browser sends this cookie to the prefixed callback. The path it had
+    # before, /saml2_auth/, would not have been sent there.
+    assert _path_matches(cookie["path"], callback_path)
+    assert not _path_matches("/saml2_auth/", callback_path)
+    if provider == "microsoft":
+        providers.nonce = query["nonce"][0]
+    # With the prefix stripped by the proxy, Django sees its own route.
+    _signed_in(_callback(client, provider, query["state"][0]))
     assert len(providers.token_exchanges()) == 1
 
 
