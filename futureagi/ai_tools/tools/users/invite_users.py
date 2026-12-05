@@ -28,6 +28,47 @@ class InviteUsersInput(PydanticBaseModel):
     )
 
 
+def _may_replace_pending_invite(actor, actor_level, invite):
+    """Whether the actor may change a pending invite someone else may have
+    sent. These are the level and seat parts of the rule a pending change sets
+    for Members page inviters below org Admin (it also checks the recorded
+    inviter's rank, which this tool does not), applied here to every inviter.
+    The invite's organization level is below the actor's (or is Viewer, on an
+    invite the actor sent),
+    and the actor could grant each of its workspace seats, at a level below
+    their own there. The actor is an organization Admin or Owner here, so
+    their level in every workspace of the organization is the higher of that
+    and Workspace Admin, as access checks resolve it."""
+    from tfc.constants.levels import Level
+
+    reaches_level = invite.level < actor_level or (
+        invite.invited_by_id == actor.id and invite.level == Level.VIEWER
+    )
+    if not reaches_level:
+        return False
+    entries = invite.workspace_access or []
+    if not entries:
+        return False
+    actor_ws_level = max(actor_level, Level.WORKSPACE_ADMIN)
+    return all(
+        entry.get("level", Level.WORKSPACE_VIEWER) < actor_ws_level
+        for entry in entries
+    )
+
+
+def _merged_workspace_access(pending_access, requested_access):
+    """The pending invite's workspace seats plus the requested ones, at the
+    higher of the two levels where both name a workspace."""
+    from tfc.constants.levels import Level
+
+    merged = {}
+    for entry in list(pending_access or []) + list(requested_access):
+        ws_id = str(entry.get("workspace_id"))
+        level = entry.get("level", Level.WORKSPACE_VIEWER)
+        merged[ws_id] = max(merged.get(ws_id, level), level)
+    return [{"workspace_id": ws_id, "level": level} for ws_id, level in merged.items()]
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
@@ -42,6 +83,11 @@ class InviteUsersTool(BaseTool):
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
+        from accounts.models.organization_invite import (
+            InviteStatus,
+            OrganizationInvite,
+        )
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import (
             OrganizationRoles,
@@ -52,10 +98,15 @@ class InviteUsersTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
-        from accounts.utils import generate_password
+        from accounts.utils import (
+            generate_password,
+            persist_pending_org_invite,
+            send_invite_email,
+        )
         from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
+        from tfc.utils.error_codes import get_error_message
 
         org = context.organization
         inviter = context.user
@@ -108,18 +159,21 @@ class InviteUsersTool(BaseTool):
             OrganizationRoles.MEMBER_VIEW_ONLY,
         ]
 
+        inviter_level = membership_level(inviter, org)
         role = params.role
-        if role in [r.value for r in organization_level_roles]:
+        is_org_role = role in [r.value for r in organization_level_roles]
+        if is_org_role:
+            org_level = Level.STRING_TO_LEVEL[role]
             # An invite grants at most the inviter's own organization level.
-            if not can_invite_at_level(
-                membership_level(inviter, org), Level.STRING_TO_LEVEL[role]
-            ):
+            if not can_invite_at_level(inviter_level, org_level):
                 return ToolResult.error(
                     "You can't invite someone with a role above your own.",
                     error_code="PERMISSION_DENIED",
                 )
             workspace_role = RoleMapping.get_workspace_role(role)
         else:
+            # The organization level used when the account has none yet.
+            org_level = Level.MEMBER
             workspace_role = role
 
         results = []
@@ -165,39 +219,153 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
-                    # Add to workspaces
-                    ws_added = []
-                    for workspace in workspaces:
-                        # Check for soft-deleted membership
-                        existing_deleted = WorkspaceMembership.all_objects.filter(
-                            workspace=workspace,
-                            user=target_user,
-                            deleted=True,
-                        ).first()
+                    # The account and its membership rows here are read
+                    # locked, so a role change or removal running at the
+                    # same time waits, or is seen, before the level below
+                    # is worked out from them.
+                    target_user = User.objects.select_for_update(
+                        no_key=True
+                    ).get(pk=target_user.pk)
+                    list(
+                        OrganizationMembership._base_manager.select_for_update()
+                        .filter(user=target_user, organization=org)
+                        .values_list("pk", flat=True)
+                    )
 
-                        if existing_deleted:
-                            existing_deleted.deleted = False
-                            existing_deleted.is_active = True
-                            existing_deleted.role = workspace_role
-                            existing_deleted.invited_by = inviter
-                            existing_deleted.save()
-                        else:
-                            membership, created = (
-                                WorkspaceMembership.no_workspace_objects.get_or_create(
-                                    workspace=workspace,
-                                    user=target_user,
-                                    defaults={
-                                        "role": workspace_role,
-                                        "invited_by": inviter,
-                                        "is_active": True,
-                                    },
-                                )
+                    if target_user.is_deactivated:
+                        # As on the Members page, a deactivated account comes
+                        # back only through Reactivate.
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+                            }
+                        )
+                        continue
+
+                    # As for a Members page invite, accept() writes the
+                    # organization and workspace memberships. This invite
+                    # never lowers the account's current organization
+                    # level, read as access checks read it: the active
+                    # membership, or the legacy organization_role of an
+                    # account with no membership rows in this organization.
+                    # An organization role can raise that level, up to the
+                    # inviter's own level (checked above); a workspace-only
+                    # role keeps it, or gives Member when there is none.
+                    current_level = membership_level(target_user, org)
+                    if is_org_role:
+                        invite_level = max(org_level, current_level)
+                    else:
+                        invite_level = current_level or org_level
+
+                    # Accepting writes the membership at that level, invited
+                    # by this inviter. So the level, kept from an active
+                    # membership or a legacy role, must be one the inviter
+                    # could grant, as for a requested role; an Admin does
+                    # not write an invite for an Owner. That address is
+                    # refused, with nothing written.
+                    if not can_invite_at_level(inviter_level, invite_level):
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": (
+                                    "This account's organization role is "
+                                    "above what you can grant. Change it on "
+                                    "the Members page."
+                                ),
+                            }
+                        )
+                        continue
+
+                    requested_ws_level = Level.from_string(
+                        Level.normalize_ws_role(workspace_role)
+                    )
+                    workspace_access = [
+                        {"workspace_id": str(workspace.id), "level": requested_ws_level}
+                        for workspace in workspaces
+                    ]
+
+                    # An invite already pending, for an account activated or
+                    # not, may hold a higher level or other workspaces. It
+                    # is changed only when the inviter could have sent it,
+                    # and then keeps its higher level and every seat it
+                    # offers, whether it stays pending or is accepted below.
+                    pending_invite = (
+                        OrganizationInvite.objects.select_for_update()
+                        .filter(
+                            organization=org,
+                            target_email=email,
+                            status=InviteStatus.PENDING,
+                        )
+                        .first()
+                    )
+                    if pending_invite:
+                        if not _may_replace_pending_invite(
+                            inviter, inviter_level, pending_invite
+                        ):
+                            errors.append(
+                                {
+                                    "email": email,
+                                    "error": (
+                                        "Already invited, with an invite "
+                                        "you can't change here. Resend or "
+                                        "change it on the Members page."
+                                    ),
+                                }
                             )
-                            if not created:
-                                membership.role = workspace_role
-                                membership.save()
+                            continue
+                        invite_level = max(invite_level, pending_invite.level)
+                        workspace_access = _merged_workspace_access(
+                            pending_invite.workspace_access, workspace_access
+                        )
 
-                        ws_added.append(workspace.name)
+                    # Nor does it lower a workspace seat the account holds,
+                    # in any workspace the invite names, the requested ones
+                    # and those of a pending invite merged in: each gets the
+                    # higher of the invite's level and the current active
+                    # seat's. This rule is the tool's own, applied here, not
+                    # in accept(), which writes the invite's levels as given
+                    # for every other caller.
+                    seat_levels = {
+                        str(seat.workspace_id): seat.level_or_legacy
+                        for seat in WorkspaceMembership.no_workspace_objects.filter(
+                            user=target_user,
+                            workspace__organization=org,
+                            is_active=True,
+                        )
+                    }
+                    workspace_access = [
+                        {
+                            "workspace_id": entry["workspace_id"],
+                            "level": max(
+                                entry["level"],
+                                seat_levels.get(entry["workspace_id"]) or 0,
+                            ),
+                        }
+                        for entry in workspace_access
+                    ]
+
+                    invite = persist_pending_org_invite(
+                        organization=org,
+                        target_email=email,
+                        org_role=Level.to_org_string(invite_level),
+                        workspace_role=workspace_role,
+                        workspaces=workspaces,
+                        invited_by=inviter,
+                        workspace_access=workspace_access,
+                    )
+                    invite.refresh_expiration()
+                    if target_user.is_active:
+                        invite.accept(target_user)
+                    else:
+                        # As a Members page resend does (its invite create
+                        # does not refresh the expiry): a fresh expiry
+                        # (above) and the invite email with the link.
+                        # Accepting there adds the memberships.
+                        send_invite_email(email, org, inviter)
+                        status = "pending"
+
+                    ws_added = [workspace.name for workspace in workspaces]
 
                     results.append(
                         {

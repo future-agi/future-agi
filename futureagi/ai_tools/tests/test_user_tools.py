@@ -341,6 +341,869 @@ def test_an_invite_grants_at_most_the_inviters_level(
         assert created is None
 
 
+def _org_membership_of(user, organization):
+    from accounts.models.organization_membership import OrganizationMembership
+
+    return OrganizationMembership.all_objects.filter(
+        user=user, organization=organization, deleted=False
+    ).first()
+
+
+def _assert_invited_as(tool_context, user, *, org_role, ws_role):
+    """``user`` holds what a Members page invite gives once accepted."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    membership = _org_membership_of(user, tool_context.organization)
+    assert membership is not None
+    assert (membership.role, membership.level, membership.is_active) == (
+        org_role,
+        Level.STRING_TO_LEVEL[org_role],
+        True,
+    )
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=user, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level, seat.is_active) == (
+        ws_role,
+        Level.STRING_TO_LEVEL[ws_role],
+        True,
+    )
+    assert seat.organization_membership_id == membership.id
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=user.email
+    )
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == user.id
+
+
+@pytest.mark.parametrize(
+    ("role", "org_role", "ws_role"),
+    [
+        ("workspace_member", "Member", "workspace_member"),
+        ("Admin", "Admin", "workspace_admin"),
+    ],
+)
+def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
+    tool_context, role, org_role, ws_role
+):
+    from accounts.models.user import User
+
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": role}, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["created"]
+    created = User.objects.get(email=email)
+    _assert_invited_as(tool_context, created, org_role=org_role, ws_role=ws_role)
+
+
+def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_member(
+    tool_context,
+):
+    from accounts.models.user import User
+    from tfc.constants.roles import OrganizationRoles
+
+    existing = User.objects.create_user(
+        email=f"no-membership-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="No Membership",
+        organization=tool_context.organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    assert _org_membership_of(existing, tool_context.organization) is None
+
+    result = run_tool(
+        "invite_users", {"emails": [existing.email], "role": "Member"}, tool_context
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    _assert_invited_as(
+        tool_context, existing, org_role="Member", ws_role="workspace_member"
+    )
+
+
+def test_an_admin_cannot_invite_an_active_owner_through_the_assistant(
+    tool_context,
+):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _actor_at(tool_context, "Admin")
+    owner = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    other = _another_workspace(tool_context)
+
+    result = run_tool(
+        "invite_users",
+        {"emails": [owner.email], "role": "Member", "workspace_ids": [str(other.id)]},
+        actor,
+    )
+
+    # The Admin could not grant Owner, so no invite is written at that level.
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [owner.email]
+    assert "Members page" in result.data["errors"][0]["error"]
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=owner.email
+    ).exists()
+    membership = _org_membership_of(owner, tool_context.organization)
+    assert (membership.role, membership.level, membership.is_active) == (
+        "Owner",
+        Level.OWNER,
+        True,
+    )
+    assert not WorkspaceMembership._base_manager.filter(
+        user=owner, workspace=other
+    ).exists()
+
+
+def test_an_invite_through_the_assistant_never_lowers_a_member(tool_context):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _actor_at(tool_context, "Owner")
+    owner = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    other = _another_workspace(tool_context)
+
+    result = run_tool(
+        "invite_users",
+        {"emails": [owner.email], "role": "Member", "workspace_ids": [str(other.id)]},
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    membership = _org_membership_of(owner, tool_context.organization)
+    assert (membership.role, membership.level, membership.is_active) == (
+        "Owner",
+        Level.OWNER,
+        True,
+    )
+    # The invite went through accept(): it is accepted, and the new seat is
+    # tied to the Owner membership it kept.
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=owner.email
+    )
+    assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.OWNER)
+    seat = WorkspaceMembership.no_workspace_objects.get(user=owner, workspace=other)
+    assert (seat.level, seat.is_active, seat.organization_membership_id) == (
+        Level.WORKSPACE_MEMBER,
+        True,
+        membership.id,
+    )
+
+
+def _legacy_account(tool_context, organization_role):
+    """An account the tool made before: a legacy role and no membership rows."""
+    from accounts.models.user import User
+
+    account = User.objects.create_user(
+        email=f"legacy-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Legacy Account",
+        organization=tool_context.organization,
+        organization_role=organization_role,
+    )
+    assert _org_membership_of(account, tool_context.organization) is None
+    return account
+
+
+def _actor_at(tool_context, org_role):
+    from tfc.constants.levels import Level
+
+    return _acting_context(
+        tool_context, legacy_role=org_role, level=Level.STRING_TO_LEVEL[org_role]
+    )
+
+
+@pytest.mark.parametrize(
+    ("actor_role", "legacy_role"),
+    [
+        ("Admin", "Admin"),
+        ("Admin", "Viewer"),
+        ("Owner", "Owner"),
+        ("Owner", "Admin"),
+    ],
+)
+@pytest.mark.parametrize("role", [None, "Viewer"])
+def test_an_invite_through_the_assistant_keeps_a_legacy_role(
+    tool_context, actor_role, legacy_role, role
+):
+    actor = _actor_at(tool_context, actor_role)
+    account = _legacy_account(tool_context, legacy_role)
+    params = {"emails": [account.email]}
+    if role is not None:
+        params["role"] = role
+
+    result = run_tool("invite_users", params, actor)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    # Neither the default role (organization Member when the account has no
+    # level) nor Viewer moves the legacy level.
+    _assert_invited_as(
+        tool_context,
+        account,
+        org_role=legacy_role,
+        ws_role="workspace_member" if role is None else "workspace_viewer",
+    )
+    membership = _org_membership_of(account, tool_context.organization)
+    assert membership.invited_by_id == actor.user.id
+
+
+@pytest.mark.parametrize("role", [None, "Member", "Admin"])
+def test_an_admin_cannot_turn_a_legacy_owner_into_an_owner_membership(
+    tool_context, role
+):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+
+    actor = _actor_at(tool_context, "Admin")
+    account = _legacy_account(tool_context, "Owner")
+    params = {"emails": [account.email]}
+    if role is not None:
+        params["role"] = role
+
+    result = run_tool("invite_users", params, actor)
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert "above what you can grant" in result.data["errors"][0]["error"]
+    assert _org_membership_of(account, tool_context.organization) is None
+    assert not WorkspaceMembership._base_manager.filter(user=account).exists()
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=account.email
+    ).exists()
+    account.refresh_from_db()
+    assert account.organization_role == "Owner"
+
+
+@pytest.mark.parametrize(
+    ("actor_role", "legacy_role", "role", "org_role", "ws_role"),
+    [
+        ("Admin", "Viewer", "Admin", "Admin", "workspace_admin"),
+        ("Owner", "Admin", "Owner", "Owner", "workspace_admin"),
+    ],
+)
+def test_an_invite_through_the_assistant_raises_a_legacy_role(
+    tool_context, actor_role, legacy_role, role, org_role, ws_role
+):
+    actor = _actor_at(tool_context, actor_role)
+    account = _legacy_account(tool_context, legacy_role)
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": role}, actor
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    _assert_invited_as(tool_context, account, org_role=org_role, ws_role=ws_role)
+    membership = _org_membership_of(account, tool_context.organization)
+    assert membership.invited_by_id == actor.user.id
+
+
+def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
+    tool_context,
+):
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.user import User
+    from tfc.constants.roles import OrganizationRoles
+
+    account = User.objects.create_user(
+        email=f"turned-off-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Turned Off",
+        organization=tool_context.organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    account.is_active = False
+    account.save()
+    assert account.is_deactivated
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Member"}, tool_context
+    )
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert _org_membership_of(account, tool_context.organization) is None
+    assert not OrganizationInvite.objects.filter(
+        organization=tool_context.organization, target_email=account.email
+    ).exists()
+    account.refresh_from_db()
+    assert account.is_active is False
+
+
+def _another_workspace(tool_context):
+    from accounts.models.workspace import Workspace
+
+    return Workspace.objects.create(
+        name=f"Tool Workspace {uuid.uuid4().hex[:6]}",
+        organization=tool_context.organization,
+        is_default=False,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+
+
+def test_a_reinvite_through_the_assistant_keeps_a_higher_workspace_seat(
+    tool_context,
+):
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    # An organization Member who is Workspace Admin of the current workspace.
+    member = _make_workspace_user(
+        tool_context.organization,
+        tool_context.workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="tool-ws-admin",
+    )
+    other = _another_workspace(tool_context)
+
+    result = run_tool(
+        "invite_users",
+        {
+            "emails": [member.email],
+            "workspace_ids": [str(tool_context.workspace.id), str(other.id)],
+        },
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    seats = {
+        seat.workspace_id: (seat.role, seat.level, seat.is_active)
+        for seat in WorkspaceMembership.no_workspace_objects.filter(user=member)
+    }
+    # The higher seat is kept; the new seat gets the requested level.
+    assert seats == {
+        tool_context.workspace.id: ("workspace_admin", Level.WORKSPACE_ADMIN, True),
+        other.id: ("workspace_member", Level.WORKSPACE_MEMBER, True),
+    }
+    membership = _org_membership_of(member, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+
+
+def _never_activated_invitee(tool_context):
+    """An account a Members page invite made and that was never activated:
+    inactive, with an inviter, and an inactive membership waiting for the
+    accept."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    account = User.objects.create_user(
+        email=f"invitee-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name="Invitee",
+        organization=tool_context.organization,
+        organization_role=OrganizationRoles.MEMBER,
+        invited_by=tool_context.user,
+        is_active=False,
+    )
+    OrganizationMembership.no_workspace_objects.update_or_create(
+        user=account,
+        organization=tool_context.organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": False,
+        },
+    )
+    assert account.is_deactivated is False
+    return account
+
+
+def _pending_invite_for(tool_context, account, *, level, seats, invited_by):
+    """A pending invite for ``account``; ``seats`` is (workspace, level)
+    pairs."""
+    from accounts.models.organization_invite import OrganizationInvite
+
+    return OrganizationInvite.objects.create(
+        organization=tool_context.organization,
+        target_email=account.email,
+        level=level,
+        workspace_access=[
+            {"workspace_id": str(workspace.id), "level": ws_level}
+            for workspace, ws_level in seats
+        ],
+        invited_by=invited_by,
+    )
+
+
+def _has_active_access(account, organization):
+    """Any active membership or seat here, in any workspace."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    return (
+        OrganizationMembership._base_manager.filter(
+            user=account, organization=organization, is_active=True
+        ).exists()
+        or WorkspaceMembership._base_manager.filter(
+            user=account, workspace__organization=organization, is_active=True
+        ).exists()
+    )
+
+
+def test_an_invite_through_the_assistant_leaves_a_new_invitee_pending(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    account = _never_activated_invitee(tool_context)
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    accept.assert_not_called()
+    assert not _has_active_access(account, tool_context.organization)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=account.email
+    )
+    assert invite.status == InviteStatus.PENDING
+    assert invite.level == Level.MEMBER
+    assert invite.workspace_access == [
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "level": Level.WORKSPACE_MEMBER,
+        }
+    ]
+    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    account.refresh_from_db()
+    assert account.is_active is False
+
+
+def test_an_invite_through_the_assistant_leaves_a_higher_pending_invite(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    account = _never_activated_invitee(tool_context)
+    first, second = _another_workspace(tool_context), _another_workspace(tool_context)
+    # Sent by the Owner on the Members page: Admin, in two other workspaces.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.ADMIN,
+        seats=[(first, Level.WORKSPACE_ADMIN), (second, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+    before = (pending.level, pending.workspace_access, pending.invited_by_id)
+
+    # A workspace-only invite into a third workspace, the current one: it
+    # neither lowers the invite to Member nor drops the two workspaces.
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [account.email]
+    assert "Already invited" in result.data["errors"][0]["error"]
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.PENDING
+    assert (pending.level, pending.workspace_access, pending.invited_by_id) == before
+    assert OrganizationInvite.objects.filter(target_email=account.email).count() == 1
+    send.assert_not_called()
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_invite_through_the_assistant_keeps_a_pending_invites_offer(
+    tool_context, mocker
+):
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    mocker.patch("accounts.utils.send_invite_email")
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    account = _never_activated_invitee(tool_context)
+    other = _another_workspace(tool_context)
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(other, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+
+    # A lower role, into the current workspace only.
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Viewer"}, actor
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    pending.refresh_from_db()
+    # The higher level and the other workspace's seat stay; the current
+    # workspace is added at the requested level.
+    assert pending.level == Level.MEMBER
+    assert {
+        entry["workspace_id"]: entry["level"] for entry in pending.workspace_access
+    } == {
+        str(other.id): Level.WORKSPACE_MEMBER,
+        str(tool_context.workspace.id): Level.WORKSPACE_VIEWER,
+    }
+    assert pending.invited_by_id == actor.user.id
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_owners_workspace_only_invite_keeps_a_pending_admin_offer(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus
+    from tfc.constants.levels import Level
+
+    mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Owner")
+    account = _never_activated_invitee(tool_context)
+    first, second = _another_workspace(tool_context), _another_workspace(tool_context)
+    # Sent on the Members page: Admin, in workspaces A and B.
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.ADMIN,
+        seats=[(first, Level.WORKSPACE_ADMIN), (second, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+
+    # A workspace-only invite into workspace C, the current one.
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    pending.refresh_from_db()
+    # Not Member in C only: Admin stays, with A and B, and C is added.
+    assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.ADMIN)
+    assert {
+        entry["workspace_id"]: entry["level"] for entry in pending.workspace_access
+    } == {
+        str(first.id): Level.WORKSPACE_ADMIN,
+        str(second.id): Level.WORKSPACE_ADMIN,
+        str(tool_context.workspace.id): Level.WORKSPACE_MEMBER,
+    }
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_invite_for_an_active_member_leaves_a_higher_pending_invite(
+    tool_context, mocker
+):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    accept = mocker.spy(OrganizationInvite, "accept")
+    actor = _actor_at(tool_context, "Admin")
+    member = _member_in_the_organization(tool_context)
+    first, second = _another_workspace(tool_context), _another_workspace(tool_context)
+    other = _another_workspace(tool_context)
+    pending = _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.ADMIN,
+        seats=[(first, Level.WORKSPACE_ADMIN), (second, Level.WORKSPACE_ADMIN)],
+        invited_by=tool_context.user,
+    )
+    before = (pending.level, pending.workspace_access, pending.invited_by_id)
+
+    result = run_tool(
+        "invite_users",
+        {"emails": [member.email], "workspace_ids": [str(other.id)]},
+        actor,
+    )
+
+    assert result.data["results"] == [], result.content
+    assert [e["email"] for e in result.data["errors"]] == [member.email]
+    assert "Already invited" in result.data["errors"][0]["error"]
+    accept.assert_not_called()
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.PENDING
+    assert (pending.level, pending.workspace_access, pending.invited_by_id) == before
+    membership = _org_membership_of(member, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+    assert not WorkspaceMembership._base_manager.filter(
+        user=member, workspace__in=[first, second, other]
+    ).exists()
+
+
+def test_a_merged_pending_invite_keeps_a_higher_workspace_seat(tool_context):
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.workspace import WorkspaceMembership
+    from accounts.tests.test_rbac_regressions import _make_workspace_user
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _actor_at(tool_context, "Admin")
+    # An active organization Member who is Workspace Admin of workspace A,
+    # the current one.
+    member = _make_workspace_user(
+        tool_context.organization,
+        tool_context.workspace,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+        prefix="tool-ws-admin",
+    )
+    # A stale pending invite offers A at workspace member.
+    pending = _pending_invite_for(
+        tool_context,
+        member,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+    other = _another_workspace(tool_context)
+
+    # An invite into workspace C only, which merges the pending invite's A.
+    result = run_tool(
+        "invite_users",
+        {"emails": [member.email], "workspace_ids": [str(other.id)]},
+        actor,
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    pending.refresh_from_db()
+    assert pending.status == InviteStatus.ACCEPTED
+    assert OrganizationInvite.objects.filter(target_email=member.email).count() == 1
+    seats = {
+        seat.workspace_id: (seat.role, seat.level, seat.is_active)
+        for seat in WorkspaceMembership.no_workspace_objects.filter(user=member)
+    }
+    # A keeps its workspace admin seat; C is added at the requested level.
+    assert seats == {
+        tool_context.workspace.id: ("workspace_admin", Level.WORKSPACE_ADMIN, True),
+        other.id: ("workspace_member", Level.WORKSPACE_MEMBER, True),
+    }
+    membership = _org_membership_of(member, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+
+
+def test_an_invite_reads_the_accounts_level_under_a_row_lock(tool_context, mocker):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.services import organization_access
+
+    member = _member_in_the_organization(tool_context)
+    users = f'"{User._meta.db_table}"'
+    memberships = f'"{OrganizationMembership._meta.db_table}"'
+    invites = f'"{OrganizationInvite._meta.db_table}"'
+    read_level = organization_access.membership_level
+    # For each read of the invited account's level: how many queries ran
+    # before it, so the index its own queries start at.
+    level_reads = []
+
+    with CaptureQueriesContext(connection) as queries:
+
+        def record_then_read(user, organization):
+            if user.pk == member.pk:
+                level_reads.append(len(queries.captured_queries))
+            return read_level(user, organization)
+
+        mocker.patch.object(
+            organization_access, "membership_level", side_effect=record_then_read
+        )
+        result = run_tool(
+            "invite_users", {"emails": [member.email], "role": "Member"}, tool_context
+        )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    sqls = [q["sql"] for q in queries.captured_queries]
+    user_locks = [
+        i for i, sql in enumerate(sqls) if users in sql and "FOR NO KEY UPDATE" in sql
+    ]
+    membership_locks = [
+        i
+        for i, sql in enumerate(sqls)
+        if memberships in sql and sql.startswith("SELECT") and "FOR UPDATE" in sql
+    ]
+    invite_writes = [
+        i
+        for i, sql in enumerate(sqls)
+        if invites in sql and sql.startswith(("INSERT", "UPDATE"))
+    ]
+    assert user_locks, sqls
+    assert membership_locks, sqls
+    assert invite_writes, sqls
+    assert level_reads, sqls
+    # Both are locked before the account's level is read, so the read sees
+    # a role change or removal committed first, or holds it off.
+    assert user_locks[0] < level_reads[0], sqls
+    assert membership_locks[0] < level_reads[0], sqls
+    # And before the invite is written from the level read.
+    assert user_locks[0] < invite_writes[0], sqls
+    assert membership_locks[0] < invite_writes[0], sqls
+
+
+def test_an_invite_naming_a_workspace_of_another_organization_is_refused(
+    tool_context,
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+
+    foreign_org = Organization.objects.create(name="Foreign Tool Org")
+    foreign_workspace = Workspace.objects.create(
+        name="Foreign Tool Workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    member = _member_in_the_organization(tool_context)
+    new_email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool(
+        "invite_users",
+        {
+            "emails": [member.email, new_email],
+            "role": "Member",
+            "workspace_ids": [
+                str(tool_context.workspace.id),
+                str(foreign_workspace.id),
+            ],
+        },
+        tool_context,
+    )
+
+    assert result.is_error, result.content
+    assert result.error_code == "NOT_FOUND", result.content
+    assert not User.objects.filter(email=new_email).exists()
+    assert not OrganizationInvite.objects.filter(
+        target_email__in=[member.email, new_email]
+    ).exists()
+    emails = [member.email, new_email]
+    assert not OrganizationMembership.all_objects.filter(
+        organization=foreign_org, user__email__in=emails
+    ).exists()
+    assert not WorkspaceMembership._base_manager.filter(
+        workspace=foreign_workspace, user__email__in=emails
+    ).exists()
+
+
+def test_an_invite_through_the_assistant_resends_an_expired_pending_invite(
+    tool_context, mocker
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import OrganizationInvite
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    account = _never_activated_invitee(tool_context)
+    pending = _pending_invite_for(
+        tool_context,
+        account,
+        level=Level.MEMBER,
+        seats=[(tool_context.workspace, Level.WORKSPACE_MEMBER)],
+        invited_by=tool_context.user,
+    )
+    OrganizationInvite.objects.filter(pk=pending.pk).update(
+        created_at=timezone.now() - timedelta(days=10)
+    )
+    pending.refresh_from_db()
+    assert pending.is_expired
+
+    result = run_tool(
+        "invite_users", {"emails": [account.email], "role": "Member"}, actor
+    )
+
+    assert not result.is_error, result.content
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    pending.refresh_from_db()
+    assert not pending.is_expired
+    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_invite_into_an_organization_the_caller_cannot_manage_is_refused(
+    tool_context,
+):
+    from accounts.models.organization import Organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from ai_tools.base import ToolContext
+
+    other_org = Organization.objects.create(name="Unmanaged Tool Org")
+    other_workspace = Workspace.objects.create(
+        name="Unmanaged Tool Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=tool_context.user,
+    )
+    outside = ToolContext(
+        user=tool_context.user, organization=other_org, workspace=other_workspace
+    )
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": "Member"}, outside)
+
+    assert result.is_error, result.content
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    assert not User.objects.filter(email=email).exists()
+    assert not OrganizationMembership.all_objects.filter(user__email=email).exists()
+    assert not OrganizationInvite.objects.filter(target_email=email).exists()
+
+
 def test_the_creator_of_a_key_revokes_it(tool_context):
     from accounts.models.user import OrgApiKey
     from tfc.constants.levels import Level

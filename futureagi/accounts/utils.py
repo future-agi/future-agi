@@ -468,7 +468,13 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
 
 
 def persist_pending_org_invite(
-    organization, target_email, org_role, workspace_role, workspaces, invited_by
+    organization,
+    target_email,
+    org_role,
+    workspace_role,
+    workspaces,
+    invited_by,
+    workspace_access=None,
 ):
     """Create or refresh the PENDING OrganizationInvite for a newly invited user.
 
@@ -479,22 +485,27 @@ def persist_pending_org_invite(
 
     Keyed on (organization, target_email, status=PENDING) to match the
     unique_pending_invite_per_org_email constraint. org_role may be None for
-    workspace-only invites (falls back to Level.VIEWER).
+    workspace-only invites (falls back to Level.VIEWER). workspace_access,
+    when given, is written as is instead of workspace_role in each of
+    workspaces. Returns the invite.
     """
     org_level = Level.from_string(org_role) if org_role else Level.VIEWER
-    ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
-    OrganizationInvite.objects.update_or_create(
+    if workspace_access is None:
+        ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
+        workspace_access = [
+            {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
+        ]
+    invite, _created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
         defaults={
             "level": org_level,
-            "workspace_access": [
-                {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
-            ],
+            "workspace_access": workspace_access,
             "invited_by": invited_by,
         },
     )
+    return invite
 
 
 def refresh_pending_invite_expiration(organization, email):
