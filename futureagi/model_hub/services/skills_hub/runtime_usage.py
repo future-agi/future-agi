@@ -145,6 +145,10 @@ def regression_verdict(
     Trigger before/after are per-agent value lists, not averages of percentiles.
     The shared comparison projection must compute pooled metrics from trace
     identities separately; adding version/agent aggregates is not valid.
+    For a label move, callers pass only loads of the moved-to version as
+    `after`. An agent below MIN_TRACES on either side adds no change; with no
+    eligible agent the verdict is watching while collecting and
+    not_enough_data once complete, never no_change or worse.
     """
     by_agent = []
     for key in sorted(before.keys() & after.keys()):
