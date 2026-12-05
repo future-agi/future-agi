@@ -363,6 +363,13 @@ def live_run_snapshot_cache_key(
     )
 
 
+def live_run_liveness_cache_key(test_execution_id: uuid.UUID | str) -> str:
+    return (
+        f"simulate:live-run:liveness:{LIVE_RUN_SNAPSHOT_CACHE_VERSION}"
+        f":{test_execution_id}"
+    )
+
+
 def _read_snapshot_epoch(test_execution_id: str) -> str:
     epoch_key = live_run_snapshot_epoch_cache_key(test_execution_id)
     try:
@@ -407,6 +414,124 @@ def invalidate_live_run_snapshot(
         lambda: _bump_snapshot_epoch(execution_id_text),
         robust=True,
     )
+
+
+def _read_liveness_cache(test_execution_id: str) -> dict[str, Any] | None:
+    liveness_key = live_run_liveness_cache_key(test_execution_id)
+    try:
+        raw = cache.get(liveness_key)
+    except Exception:
+        logger.warning(
+            "live_run_liveness_cache_read_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": liveness_key},
+            exc_info=True,
+        )
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _write_liveness_cache(
+    test_execution_id: str,
+    *,
+    last_event_at: str | None,
+    cursor: int | None,
+) -> None:
+    liveness_key = live_run_liveness_cache_key(test_execution_id)
+    existing = _read_liveness_cache(test_execution_id) or {}
+    merged_last_event_at = existing.get("last_event_at")
+    if isinstance(last_event_at, str) and last_event_at:
+        incoming_dt = _parse_timestamp(last_event_at)
+        existing_dt = _parse_timestamp(merged_last_event_at)
+        if incoming_dt is not None and (
+            existing_dt is None or incoming_dt > existing_dt
+        ):
+            merged_last_event_at = last_event_at
+
+    existing_cursor = existing.get("cursor")
+    merged_cursor = (
+        existing_cursor
+        if isinstance(existing_cursor, int) and not isinstance(existing_cursor, bool)
+        else None
+    )
+    if isinstance(cursor, int) and not isinstance(cursor, bool) and cursor > 0:
+        if merged_cursor is None or cursor > merged_cursor:
+            merged_cursor = cursor
+
+    try:
+        cache.set(
+            liveness_key,
+            {"last_event_at": merged_last_event_at, "cursor": merged_cursor},
+            timeout=LIVE_RUN_SNAPSHOT_TERMINAL_TTL_SECONDS,
+        )
+    except Exception:
+        logger.warning(
+            "live_run_liveness_cache_write_failed",
+            extra={"test_execution_id": test_execution_id, "cache_key": liveness_key},
+            exc_info=True,
+        )
+
+
+def update_live_run_liveness(
+    test_execution_id: uuid.UUID | str | None,
+    *,
+    last_event_at: datetime | None,
+    cursor: int | None = None,
+) -> None:
+    """Refresh lightweight liveness metadata without invalidating the full snapshot cache."""
+    if test_execution_id is None:
+        return
+    if last_event_at is None and (cursor is None or cursor <= 0):
+        return
+    execution_id_text = str(test_execution_id)
+    last_event_at_iso = (
+        _format_timestamp(last_event_at) if last_event_at is not None else None
+    )
+    transaction.on_commit(
+        lambda: _write_liveness_cache(
+            execution_id_text,
+            last_event_at=last_event_at_iso,
+            cursor=cursor,
+        ),
+        robust=True,
+    )
+
+
+def _overlay_cached_liveness(
+    cached: LiveRunSnapshot,
+    test_execution_id: str,
+    *,
+    server_now: datetime,
+) -> LiveRunSnapshot:
+    cursor = cached["cursor"]
+    run_summary: LiveRunSummary = dict(cached["run"])  # type: ignore[assignment]
+    if run_summary.get("status") not in TERMINAL_LIVE_RUN_STATUSES:
+        liveness = _read_liveness_cache(test_execution_id)
+        if liveness is not None:
+            fresh_last_event_at = liveness.get("last_event_at")
+            if isinstance(fresh_last_event_at, str) and fresh_last_event_at:
+                incoming_dt = _parse_timestamp(fresh_last_event_at)
+                cached_dt = _parse_timestamp(run_summary.get("last_event_at"))
+                if incoming_dt is not None and (
+                    cached_dt is None or incoming_dt > cached_dt
+                ):
+                    run_summary["last_event_at"] = fresh_last_event_at
+            fresh_cursor = liveness.get("cursor")
+            if (
+                isinstance(fresh_cursor, int)
+                and not isinstance(fresh_cursor, bool)
+                and fresh_cursor > 0
+            ):
+                cached_cursor_int = (
+                    int(cursor) if isinstance(cursor, str) and cursor.isdigit() else 0
+                )
+                if fresh_cursor > cached_cursor_int:
+                    cursor = str(fresh_cursor)
+    return {
+        "cursor": cursor,
+        "server_now": _format_timestamp(server_now),
+        "run": run_summary,
+        "trials": cached["trials"],
+    }
 
 
 def _read_snapshot_cache(
@@ -618,12 +743,7 @@ def get_live_run_snapshot(
         cache_key = live_run_snapshot_cache_key(execution_id_text, epoch=epoch)
         cached = _read_snapshot_cache(cache_key, execution_id_text, server_now=now)
         if cached is not None:
-            return {
-                "cursor": cached["cursor"],
-                "server_now": _format_timestamp(now),
-                "run": cached["run"],
-                "trials": cached["trials"],
-            }
+            return _overlay_cached_liveness(cached, execution_id_text, server_now=now)
         # Reload projection inputs after capturing the cache epoch so a commit between
         # caller scope lookup and epoch read cannot cache pre-commit state under the new epoch.
         fresh_execution = _load_projection_execution(execution.id)

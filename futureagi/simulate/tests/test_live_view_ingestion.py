@@ -2133,6 +2133,9 @@ def test_is_valid_listen_url_enforces_wss_and_vapi_host_suffix_in_production() -
             _is_valid_listen_url("wss://user:pass@phone-call-websocket.vapi.ai/listen")
             is False
         )
+        assert _is_valid_listen_url(r"wss://attacker.example\.vapi.ai/listen") is False
+        assert _is_valid_listen_url(r"wss://attacker.example\@vapi.ai/listen") is False
+        assert _is_valid_listen_url("wss://bad_host.vapi.ai/listen") is False
 
     with override_settings(
         DEBUG=True,
@@ -2329,3 +2332,109 @@ def test_call_monitor_batch_uses_constant_queries_independent_of_batch_size(
         f"Expected O(1) SQL queries for 19 call_monitor events, "
         f"got {len(large_ctx)} vs {len(small_ctx)} for 1 event"
     )
+
+
+def test_retried_call_monitor_gets_fresh_ttl_when_attempt_1_started_over_480s_ago(
+    organization,
+) -> None:
+    from django.core.cache import cache
+
+    from simulate.models import CallExecution
+    from simulate.services.live_listen import resolve_trial_listen
+    from simulate.services.live_listen_cache import (
+        get_listen_monitor,
+        listen_url_cache_key,
+    )
+
+    scenario_key = "cancel-subscription__t1"
+    job, capability = _setup_running_attempt(
+        organization,
+        idempotency_key="retry-fresh-ttl-over-480s",
+        scenario_keys=(scenario_key,),
+    )
+    attempt = capability.attempt
+    now = timezone.now()
+    old_start = now - timedelta(seconds=600)
+
+    call = CallExecution.no_workspace_objects.filter(
+        test_execution_id=job.test_execution_id,
+    ).first()
+    assert call is not None
+    CallExecution.no_workspace_objects.filter(id=call.id).update(started_at=old_start)
+
+    res_1 = ingest_event_batch(
+        attempt,
+        [
+            _build_event(
+                capability,
+                sequence=1,
+                event_type="scenario_started",
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_event(
+                capability,
+                sequence=2,
+                event_type="call_connected",
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider_call_id": "vapi-attempt-1-call",
+                },
+            ),
+        ],
+    )
+    assert res_1 == {"acked_through_sequence": 2, "rejected": []}
+    HostedHarnessEvent.no_workspace_objects.filter(
+        attempt=attempt, sequence__in=(1, 2)
+    ).update(created_at=old_start)
+
+    retry_url = "wss://monitor.vapi.example/calls/retry-fresh-ttl/listen?sig=fresh"
+    future_expiry = (now + timedelta(minutes=8)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    res_2 = ingest_event_batch(
+        attempt,
+        [
+            _build_event(
+                capability,
+                sequence=3,
+                event_type="scenario_retried",
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_event(
+                capability,
+                sequence=4,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": retry_url,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    assert res_2 == {"acked_through_sequence": 4, "rejected": []}
+
+    cached = get_listen_monitor(
+        execution_id=job.test_execution_id,
+        scenario_key=scenario_key,
+    )
+    assert cached is not None
+    assert cached["listen_url"] == retry_url
+    raw_cached = cache.get(listen_url_cache_key(job.test_execution_id, scenario_key))
+    assert isinstance(raw_cached, dict)
+    cache_expires_at = datetime.fromisoformat(
+        raw_cached["cache_expires_at"].replace("Z", "+00:00")
+    )
+    remaining_seconds = (cache_expires_at - timezone.now()).total_seconds()
+    assert remaining_seconds > 200, (
+        f"Expected fresh TTL > 200s, got {remaining_seconds}"
+    )
+
+    resolved = resolve_trial_listen(
+        job,
+        call,
+        job.test_execution,
+        trial_is_running=True,
+        scenario_key=scenario_key,
+    )
+    assert resolved["available"] is True
+    assert resolved["url"] == retry_url

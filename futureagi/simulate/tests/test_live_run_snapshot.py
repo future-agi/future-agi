@@ -2003,3 +2003,110 @@ def test_load_trial_sources_caps_at_max_live_view_trials(organization, workspace
 
     sources = _load_trial_sources(execution, None, frozenset())
     assert len(sources) == MAX_LIVE_VIEW_TRIALS
+
+
+def test_cached_snapshot_overlays_fresh_heartbeat_liveness_without_invalidating_cache(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    from simulate.constants.live_view import AlkV14EventType
+    from simulate.models import HostedHarnessScenario
+    from simulate.selectors.live_run import get_live_run_snapshot
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_event_batch,
+    )
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-heartbeat-liveness",
+    )
+    capability = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="snap-heartbeat-liveness-sandbox",
+    )
+    execution = job.test_execution
+    assert execution is not None
+    registered_key = (
+        HostedHarnessExecution.no_workspace_objects.filter(job=job)
+        .values_list("execution_key", flat=True)
+        .first()
+        or HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .values_list("scenario_key", flat=True)
+        .first()
+    )
+    assert isinstance(registered_key, str) and registered_key
+
+    t0 = timezone.now()
+    first_event = {
+        "event_id": f"evt-{uuid.uuid4().hex}",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "sequence": 1,
+        "emitted_at": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "stage": "running",
+        "type": LiveViewEventType.SCENARIO_STARTED.value,
+        "payload": {"scenario_key": registered_key},
+        "digest": canonical_digest({"scenario_key": registered_key}),
+    }
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch(
+            "simulate.services.hosted_harness_ingestion.timezone.now", return_value=t0
+        ),
+    ):
+        res_start = ingest_event_batch(capability.attempt, [first_event])
+    assert res_start["rejected"] == []
+
+    initial_snapshot = get_live_run_snapshot(execution, use_cache=True, server_now=t0)
+    assert initial_snapshot["cursor"] == "1"
+    initial_last_event_at = initial_snapshot["run"]["last_event_at"]
+    assert initial_last_event_at is not None
+
+    t_hb = t0 + timedelta(seconds=18)
+    hb_payload = {"active": [registered_key], "queued": 0}
+    hb_event = {
+        "event_id": f"evt-{uuid.uuid4().hex}",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "sequence": 2,
+        "emitted_at": t_hb.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "stage": "running",
+        "type": AlkV14EventType.HEARTBEAT.value,
+        "payload": hb_payload,
+        "digest": canonical_digest(hb_payload),
+    }
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        patch(
+            "simulate.services.hosted_harness_ingestion.timezone.now", return_value=t_hb
+        ),
+    ):
+        res_hb = ingest_event_batch(capability.attempt, [hb_event])
+    assert res_hb["rejected"] == []
+
+    t_poll = t0 + timedelta(seconds=20)
+    with patch(
+        "simulate.selectors.live_run._build_live_run_snapshot_with_expiry",
+        side_effect=AssertionError("Expected snapshot cache hit, not DB rebuild"),
+    ):
+        cached_snapshot = get_live_run_snapshot(
+            execution, use_cache=True, server_now=t_poll
+        )
+
+    assert cached_snapshot["cursor"] == "2"
+    refreshed_last = datetime.fromisoformat(
+        cached_snapshot["run"]["last_event_at"].replace("Z", "+00:00")
+    )
+    server_now_dt = datetime.fromisoformat(
+        cached_snapshot["server_now"].replace("Z", "+00:00")
+    )
+    assert (server_now_dt - refreshed_last).total_seconds() == pytest.approx(
+        2.0, abs=0.05
+    )
+    assert cached_snapshot["run"]["last_event_at"] != initial_last_event_at

@@ -324,7 +324,10 @@ def ingest_event_batch(
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
-        from simulate.selectors.live_run import invalidate_live_run_snapshot
+        from simulate.selectors.live_run import (
+            invalidate_live_run_snapshot,
+            update_live_run_liveness,
+        )
 
         if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
             # Lock the job after the attempt (same order as artifact/manifest ingestion)
@@ -429,6 +432,12 @@ def ingest_event_batch(
             )
         if projected_state_changed:
             invalidate_live_run_snapshot(attempt.job.test_execution_id)
+        elif live_delivery and any_accepted:
+            update_live_run_liveness(
+                attempt.job.test_execution_id,
+                last_event_at=attempt.last_guest_event_at,
+                cursor=attempt.job.live_event_seq,
+            )
         if pending_live_events and attempt.job.test_execution_id is not None:
             publish_live_run_events(attempt.job.test_execution_id, pending_live_events)
         result = {
@@ -1400,6 +1409,18 @@ def _configured_call_duration_seconds(job: HostedHarnessJob) -> int:
     return DEFAULT_LISTEN_CALL_LENGTH_SECONDS
 
 
+def _event_is_after_retry_boundary(
+    *,
+    event_live_seq: int | None,
+    event_sequence: int,
+    retry_live_seq: int | None,
+    retry_sequence: int,
+) -> bool:
+    if event_live_seq is not None and retry_live_seq is not None:
+        return (event_live_seq, event_sequence) > (retry_live_seq, retry_sequence)
+    return event_sequence > retry_sequence
+
+
 def _monitored_calls_started_at(
     attempt: HostedHarnessAttempt, scenario_keys: set[str]
 ) -> dict[str, datetime]:
@@ -1407,26 +1428,56 @@ def _monitored_calls_started_at(
     if not scenario_keys:
         return {}
     started_by_key: dict[str, datetime] = {}
-    for execution_key, started_at in HostedHarnessExecution.no_workspace_objects.filter(
-        job_id=attempt.job_id,
-        execution_key__in=scenario_keys,
-        call_execution__started_at__isnull=False,
-    ).values_list("execution_key", "call_execution__started_at"):
-        if execution_key not in started_by_key and started_at is not None:
-            started_by_key[execution_key] = started_at
 
-    missing_keys = scenario_keys - started_by_key.keys()
-    if missing_keys:
+    retry_boundary_by_key: dict[str, tuple[int | None, int, datetime]] = {}
+    for scenario_key, retry_live_seq, retry_seq, retry_at in (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            attempt=attempt,
+            event_type=LiveViewEventType.SCENARIO_RETRIED,
+            accepted=True,
+        )
+        .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
+        .filter(_payload_scenario_key__in=scenario_keys)
+        .order_by(
+            "_payload_scenario_key",
+            F("live_seq").desc(nulls_last=True),
+            "-sequence",
+        )
+        .distinct("_payload_scenario_key")
+        .values_list("_payload_scenario_key", "live_seq", "sequence", "created_at")
+    ):
+        if scenario_key and retry_at is not None:
+            retry_boundary_by_key[scenario_key] = (
+                retry_live_seq,
+                retry_seq,
+                retry_at,
+            )
+
+    non_retried_keys = scenario_keys - retry_boundary_by_key.keys()
+    if non_retried_keys:
         for (
-            scenario_key,
+            execution_key,
             started_at,
-        ) in HostedHarnessScenario.no_workspace_objects.filter(
+        ) in HostedHarnessExecution.no_workspace_objects.filter(
             job_id=attempt.job_id,
-            scenario_key__in=missing_keys,
+            execution_key__in=non_retried_keys,
             call_execution__started_at__isnull=False,
-        ).values_list("scenario_key", "call_execution__started_at"):
-            if scenario_key not in started_by_key and started_at is not None:
-                started_by_key[scenario_key] = started_at
+        ).values_list("execution_key", "call_execution__started_at"):
+            if execution_key not in started_by_key and started_at is not None:
+                started_by_key[execution_key] = started_at
+
+        missing_non_retried = non_retried_keys - started_by_key.keys()
+        if missing_non_retried:
+            for (
+                scenario_key,
+                started_at,
+            ) in HostedHarnessScenario.no_workspace_objects.filter(
+                job_id=attempt.job_id,
+                scenario_key__in=missing_non_retried,
+                call_execution__started_at__isnull=False,
+            ).values_list("scenario_key", "call_execution__started_at"):
+                if scenario_key not in started_by_key and started_at is not None:
+                    started_by_key[scenario_key] = started_at
 
     still_missing = scenario_keys - started_by_key.keys()
     if still_missing:
@@ -1436,7 +1487,7 @@ def _monitored_calls_started_at(
             AlkV14EventType.CALL_MONITOR,
         )
         earliest_by_key_type: dict[tuple[str, str], datetime] = {}
-        for scenario_key, event_type, created_at in (
+        for scenario_key, event_type, live_seq, sequence, created_at in (
             HostedHarnessEvent.no_workspace_objects.filter(
                 attempt=attempt,
                 event_type__in=event_priority,
@@ -1444,9 +1495,23 @@ def _monitored_calls_started_at(
             )
             .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
             .filter(_payload_scenario_key__in=still_missing)
-            .order_by("sequence")
-            .values_list("_payload_scenario_key", "event_type", "created_at")
+            .order_by(F("live_seq").asc(nulls_last=True), "sequence")
+            .values_list(
+                "_payload_scenario_key",
+                "event_type",
+                "live_seq",
+                "sequence",
+                "created_at",
+            )
         ):
+            retry_boundary = retry_boundary_by_key.get(scenario_key)
+            if retry_boundary is not None and not _event_is_after_retry_boundary(
+                event_live_seq=live_seq,
+                event_sequence=sequence,
+                retry_live_seq=retry_boundary[0],
+                retry_sequence=retry_boundary[1],
+            ):
+                continue
             key_type = (scenario_key, event_type)
             if key_type not in earliest_by_key_type and created_at is not None:
                 earliest_by_key_type[key_type] = created_at
@@ -1456,6 +1521,11 @@ def _monitored_calls_started_at(
                 if recorded_at is not None:
                     started_by_key[scenario_key] = recorded_at
                     break
+            if (
+                scenario_key not in started_by_key
+                and scenario_key in retry_boundary_by_key
+            ):
+                started_by_key[scenario_key] = retry_boundary_by_key[scenario_key][2]
     return started_by_key
 
 
@@ -2017,13 +2087,19 @@ def _hostname_matches_allowed_suffixes(
     return False
 
 
+_VALID_LISTEN_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
 def _is_valid_listen_url(value: object) -> bool:
     if (
         not isinstance(value, str)
         or not value
         or len(value) > 2048
         or not value.startswith(("ws://", "wss://"))
-        or any(char.isspace() or ord(char) < 32 for char in value)
+        or "\\" in value
+        or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value)
     ):
         return False
     try:
@@ -2033,8 +2109,14 @@ def _is_valid_listen_url(value: object) -> bool:
         return False
     if (
         not parsed.hostname
+        or "@" in parsed.netloc
         or parsed.username is not None
         or parsed.password is not None
+    ):
+        return False
+    normalized_host = parsed.hostname.lower()
+    if len(normalized_host) > 253 or not _VALID_LISTEN_HOSTNAME_RE.fullmatch(
+        normalized_host
     ):
         return False
     allow_insecure_ws = bool(
@@ -2046,7 +2128,7 @@ def _is_valid_listen_url(value: object) -> bool:
     if parsed.scheme not in allowed_schemes:
         return False
     return _hostname_matches_allowed_suffixes(
-        parsed.hostname, _allowed_listen_host_suffixes()
+        normalized_host, _allowed_listen_host_suffixes()
     )
 
 

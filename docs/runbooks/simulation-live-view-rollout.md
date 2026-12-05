@@ -786,7 +786,6 @@ or security containment event.
 `simulate.liveView` gates Live View read/management REST endpoints, WebSocket
 subscriptions, public share reports, `RunDetail.jsx` live UI, live-view run
 submit `202 run_submit_unconfirmed` handling (`futureagi/simulate/services/harness_provider.py`),
-pre-Temporal hosted cancel routing (`futureagi/simulate/views/run_test.py:1477-1484`),
 and inline blocker `PATCH` edits (`start_command` / `session_id` in
 `futureagi/simulate/views/harness_environment.py`).
 
@@ -804,11 +803,13 @@ and require §5.2 or §5.4 if they must be reverted:
    For a listen-URL containment incident, revert the G3 pin and/or cancel
    affected runs, flush the listen caches (§5.3), and **flush again once runs
    drain** so in-flight guests cannot refill the cache.
-2. **Temporal hosted-cancel deferred cleanup** (`_cancel_with_temporal` ->
-   `_cancel_hosted_harness_job` in `futureagi/simulate/views/run_test.py` when
-   `TEMPORAL_TEST_EXECUTION_ENABLED=true`): records `simulate_run_stop_record`
-   history and schedules deferred cancel verification when Temporal signaling
-   fails, regardless of the UI flag.
+2. **Hosted cancellation and deferred cleanup** (`_cancel_hosted_harness_job`
+   in `futureagi/simulate/views/run_test.py`): routes hosted harness stops
+   directly to the hosted gateway cancellation workflow, records
+   `simulate_run_stop_record` history, and schedules deferred cleanup
+   verification on signal failure independently of **both**
+   `SIMULATE_LIVE_VIEW_ENABLED` and `TEMPORAL_TEST_EXECUTION_ENABLED`.
+   Disabling `simulate.liveView` does not alter this cancellation route.
 3. **Background Temporal maintenance schedules** (`futureagi/tfc/temporal/schedules/simulate.py`):
    `sweep-orphaned-queued-harness-runs` (60 s) and `prune-old-live-view-events`
    (daily, `LIVE_VIEW_EVENT_RETENTION_DAYS=14`) continue running independently
