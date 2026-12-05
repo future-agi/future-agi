@@ -16,8 +16,70 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { TruncTooltip } from "../../scenarios/ScenarioTableCells";
 
 const SPEEDS = [0.5, 1, 2];
+
+function normalizePersona(raw) {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? { name: trimmed, role: "", tooltip: trimmed } : null;
+  }
+  if (typeof raw === "object") {
+    const name = String(raw.name || raw.label || "").trim();
+    const role = String(raw.role || raw.title || "").trim();
+    const description = String(raw.description || "").trim();
+    if (!name && !role) return null;
+    const display = name || role;
+    const tooltip = [display, role && role !== display ? role : "", description]
+      .filter(Boolean)
+      .join(" — ");
+    return { name: display, role: role !== display ? role : "", tooltip };
+  }
+  return null;
+}
+
+function normalizeCheck(raw) {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    const name = raw.trim();
+    return name ? { name, held: null, judged: null, reason: "" } : null;
+  }
+  if (typeof raw === "object") {
+    const name = String(raw.name || raw.label || raw.check || "").trim();
+    if (!name) return null;
+    return {
+      name,
+      held: typeof raw.held === "boolean" ? raw.held : null,
+      judged: typeof raw.judged === "boolean" ? raw.judged : null,
+      reason: String(raw.reason || raw.detail || raw.message || "").trim(),
+    };
+  }
+  return null;
+}
+
+function checkChipColor(chk) {
+  if (chk.held === false) return "error";
+  if (chk.held === true && chk.judged === true) return "success";
+  if (chk.held === true && chk.judged === false) return "info";
+  return "default";
+}
+
+function siteChangeChipMeta(rawResult) {
+  const text = typeof rawResult === "string" ? rawResult.trim() : "";
+  if (!text) return { label: "Unknown", color: "default" };
+  if (/fail|block|error|denied/i.test(text)) {
+    return { label: text, color: "error" };
+  }
+  if (/roll|revert|pending|skip/i.test(text)) {
+    return { label: text, color: "warning" };
+  }
+  if (/commit|ok|pass|applied|success|saved/i.test(text)) {
+    return { label: text, color: "success" };
+  }
+  return { label: text, color: "default" };
+}
 
 export function isSafeMediaUrl(url) {
   if (typeof url !== "string") return false;
@@ -60,13 +122,15 @@ function stepLabel(step) {
 export default function VisualReplayPane({ visualEvidence }) {
   const videoRef = useRef(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speedIdx, setSpeedIdx] = useState(1);
+  const [showStepKeyframe, setShowStepKeyframe] = useState(false);
 
   useEffect(() => {
     setSelectedIdx(0);
     setPlaying(false);
+    setShowStepKeyframe(false);
   }, [visualEvidence]);
-  const [playing, setPlaying] = useState(false);
-  const [speedIdx, setSpeedIdx] = useState(1);
 
   const steps = useMemo(
     () => (Array.isArray(visualEvidence?.steps) ? visualEvidence.steps : []),
@@ -86,6 +150,17 @@ export default function VisualReplayPane({ visualEvidence }) {
         : [],
     [visualEvidence],
   );
+  const persona = useMemo(
+    () => normalizePersona(visualEvidence?.persona),
+    [visualEvidence?.persona],
+  );
+  const expectedChecks = useMemo(
+    () =>
+      Array.isArray(visualEvidence?.expected_checks)
+        ? visualEvidence.expected_checks.map(normalizeCheck).filter(Boolean)
+        : [],
+    [visualEvidence?.expected_checks],
+  );
 
   if (!visualEvidence) return null;
 
@@ -96,6 +171,8 @@ export default function VisualReplayPane({ visualEvidence }) {
   const guards = visualEvidence.cua_guards || null;
   const actionCounts = visualEvidence.action_counts || {};
   const videoUrl = isSafeMediaUrl(visualEvidence.video_url) ? visualEvidence.video_url : null;
+  const safeScreenshots = screenshots.filter((s) => isSafeMediaUrl(s?.url));
+  const posterUrl = safeScreenshots[0]?.url || undefined;
   const currentUrl =
     activeStep?.detail?.url ||
     steps.find((s) => s?.detail?.url)?.detail?.url ||
@@ -105,21 +182,19 @@ export default function VisualReplayPane({ visualEvidence }) {
 
   const activeFrameRef =
     activeStep?.after_frame || activeStep?.before_frame || null;
+  // Match screenshots strictly by frame_ref (never a fragile sha prefix substring);
+  // fall back to exact step number only when the step carries no frame_ref.
   const activeShot =
-    (activeFrameRef &&
-      screenshots.find(
-        (s) =>
-          s.frame_ref === activeFrameRef ||
-          (s.sha256 && activeFrameRef.includes(s.sha256.slice(0, 16))),
-      )) ||
-    screenshots.find((s) => s.step === activeStep?.step) ||
-    screenshots[selectedIdx] ||
+    (activeFrameRef
+      ? screenshots.find((s) => s.frame_ref === activeFrameRef)
+      : screenshots.find((s) => s.step === activeStep?.step)) ||
     null;
 
   const togglePlay = () => {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      setShowStepKeyframe(false);
       el.play?.().catch(() => {});
       setPlaying(true);
     } else {
@@ -145,8 +220,35 @@ export default function VisualReplayPane({ visualEvidence }) {
     return null;
   };
 
+  const handleVideoTimeUpdate = () => {
+    const el = videoRef.current;
+    if (!el || !steps.length) return;
+    const current = el.currentTime;
+    if (!Number.isFinite(current)) return;
+    const t0 = stepTimeSec(steps[0]);
+    if (t0 !== null) {
+      let matched = 0;
+      for (let i = 0; i < steps.length; i += 1) {
+        const ti = stepTimeSec(steps[i]);
+        if (ti !== null && ti - t0 <= current + 0.05) {
+          matched = i;
+        }
+      }
+      setSelectedIdx((prev) => (prev === matched ? prev : matched));
+      return;
+    }
+    if (Number.isFinite(el.duration) && el.duration > 0 && steps.length > 1) {
+      const ratio = Math.max(0, Math.min(1, current / el.duration));
+      const matched = Math.round(ratio * (steps.length - 1));
+      setSelectedIdx((prev) => (prev === matched ? prev : matched));
+    }
+  };
+
   const handleSelectStep = (idx) => {
     setSelectedIdx(idx);
+    if (!playing) {
+      setShowStepKeyframe(true);
+    }
     const el = videoRef.current;
     if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
     const t0 = stepTimeSec(steps[0]);
@@ -165,10 +267,12 @@ export default function VisualReplayPane({ visualEvidence }) {
   const coordTopPct = hasCoords
     ? Math.max(0, Math.min(100, (Number(activeStep.y) / viewport.height) * 100))
     : 0;
+  const actionCount = visualEvidence.step_count ?? steps.length;
+  const keyframeCount = screenshots.length;
 
   return (
     <Stack spacing={2} sx={{ p: 2 }} data-testid="visual-replay-pane">
-      {(visualEvidence.task || visualEvidence.persona) && (
+      {(visualEvidence.task || persona || expectedChecks.length > 0) && (
         <Box
           data-testid="replay-task-banner"
           sx={{
@@ -183,14 +287,19 @@ export default function VisualReplayPane({ visualEvidence }) {
             <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ letterSpacing: 0.5 }}>
               Scenario task
             </Typography>
-            {visualEvidence.persona ? (
-              <Chip
-                size="small"
-                variant="outlined"
-                icon={<Iconify icon="solar:user-circle-linear" width={14} />}
-                label={visualEvidence.persona}
-                sx={{ maxWidth: "70%" }}
-              />
+            {persona ? (
+              <TruncTooltip title={persona.tooltip}>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  data-testid="replay-persona-chip"
+                  icon={<Iconify icon="solar:user-circle-linear" width={14} />}
+                  label={
+                    persona.role ? `${persona.name} · ${persona.role}` : persona.name
+                  }
+                  sx={{ maxWidth: "70%" }}
+                />
+              </TruncTooltip>
             ) : null}
           </Stack>
           {visualEvidence.task ? (
@@ -198,17 +307,27 @@ export default function VisualReplayPane({ visualEvidence }) {
               {visualEvidence.task}
             </Typography>
           ) : null}
-          {Array.isArray(visualEvidence.expected_checks) && visualEvidence.expected_checks.length > 0 ? (
+          {expectedChecks.length > 0 ? (
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-              {visualEvidence.expected_checks.map((chk, i) => (
-                <Chip
-                  key={`${chk}-${i}`}
-                  size="small"
-                  variant="soft"
-                  color="info"
-                  label={chk}
-                />
-              ))}
+              {expectedChecks.map((chk, i) => {
+                const chip = (
+                  <Chip
+                    key={`${chk.name}-${i}`}
+                    size="small"
+                    variant="soft"
+                    color={checkChipColor(chk)}
+                    data-testid={`expected-check-chip-${i}`}
+                    label={chk.name}
+                  />
+                );
+                return chk.reason ? (
+                  <Tooltip key={`${chk.name}-${i}`} arrow title={chk.reason}>
+                    {chip}
+                  </Tooltip>
+                ) : (
+                  chip
+                );
+              })}
             </Stack>
           ) : null}
         </Box>
@@ -240,22 +359,35 @@ export default function VisualReplayPane({ visualEvidence }) {
             <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "warning.main" }} />
             <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "success.main" }} />
           </Stack>
-          <Typography
-            noWrap
-            sx={{
-              flex: 1,
-              fontFamily: "monospace",
-              fontSize: 12,
-              color: "grey.300",
-              bgcolor: "grey.900",
-              px: 1.25,
-              py: 0.25,
-              borderRadius: 1,
-            }}
-            data-testid="replay-url-bar"
-          >
-            {currentUrl}
-          </Typography>
+          <TruncTooltip title={currentUrl}>
+            <Typography
+              noWrap
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                fontFamily: "monospace",
+                fontSize: 12,
+                color: "grey.300",
+                bgcolor: "grey.900",
+                px: 1.25,
+                py: 0.25,
+                borderRadius: 1,
+              }}
+              data-testid="replay-url-bar"
+            >
+              {currentUrl}
+            </Typography>
+          </TruncTooltip>
+          <Tooltip arrow title="Copy URL">
+            <IconButton
+              size="small"
+              aria-label="Copy URL"
+              onClick={() => navigator.clipboard?.writeText(currentUrl)}
+              sx={{ color: "grey.400", p: 0.25 }}
+            >
+              <Iconify icon="solar:copy-linear" width={14} />
+            </IconButton>
+          </Tooltip>
           <Chip
             size="small"
             color="info"
@@ -277,17 +409,42 @@ export default function VisualReplayPane({ visualEvidence }) {
           }}
         >
           {videoUrl ? (
-            <Box
-              component="video"
-              ref={videoRef}
-              src={videoUrl}
-              playsInline
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onEnded={() => setPlaying(false)}
-              data-testid="visual-replay-video"
-              sx={{ width: "100%", height: "100%", objectFit: "contain" }}
-            />
+            <>
+              <Box
+                component="video"
+                ref={videoRef}
+                src={videoUrl}
+                poster={posterUrl}
+                preload="metadata"
+                playsInline
+                onPlay={() => {
+                  setShowStepKeyframe(false);
+                  setPlaying(true);
+                }}
+                onPause={() => setPlaying(false)}
+                onEnded={() => setPlaying(false)}
+                onTimeUpdate={handleVideoTimeUpdate}
+                data-testid="visual-replay-video"
+                sx={{ width: "100%", height: "100%", objectFit: "contain" }}
+              />
+              {!playing && showStepKeyframe && isSafeMediaUrl(activeShot?.url) && (
+                <Box
+                  component="img"
+                  src={activeShot.url}
+                  alt={`Step ${activeStep?.step || selectedIdx + 1}`}
+                  data-testid="visual-replay-paused-keyframe"
+                  sx={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "contain",
+                    bgcolor: "common.black",
+                    pointerEvents: "none",
+                  }}
+                />
+              )}
+            </>
           ) : isSafeMediaUrl(activeShot?.url) ? (
             <Box
               component="img"
@@ -419,7 +576,7 @@ export default function VisualReplayPane({ visualEvidence }) {
       </Box>
 
       {/* Screenshots thumbnail strip */}
-      {screenshots.length > 0 && (
+      {safeScreenshots.length > 0 && (
         <Box>
           <Typography
             variant="caption"
@@ -427,7 +584,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             fontWeight={600}
             sx={{ display: "block", mb: 0.75 }}
           >
-            SCREENSHOTS · {screenshots.length}
+            Keyframes · {safeScreenshots.length}
           </Typography>
           <Stack
             direction="row"
@@ -435,14 +592,20 @@ export default function VisualReplayPane({ visualEvidence }) {
             sx={{ overflowX: "auto", pb: 0.5 }}
             data-testid="replay-screenshots-strip"
           >
-            {screenshots.map((shot, idx) => {
-              const stepIdx = steps.findIndex((s) => s.step === shot.step);
-              const targetIdx = stepIdx >= 0 ? stepIdx : idx;
+            {safeScreenshots.map((shot, idx) => {
+              const stepIdx = shot.frame_ref
+                ? steps.findIndex(
+                    (s) =>
+                      s.after_frame === shot.frame_ref ||
+                      s.before_frame === shot.frame_ref,
+                  )
+                : steps.findIndex((s) => s.step === shot.step);
+              const targetIdx = stepIdx >= 0 ? stepIdx : Math.min(idx, Math.max(0, steps.length - 1));
               const blocked = isBlockedStep(steps[targetIdx]);
               const selected = targetIdx === selectedIdx;
               return (
                 <Box
-                  key={shot.step ?? idx}
+                  key={shot.frame_ref ?? shot.step ?? idx}
                   role="button"
                   tabIndex={0}
                   onClick={() => handleSelectStep(targetIdx)}
@@ -569,7 +732,7 @@ export default function VisualReplayPane({ visualEvidence }) {
           sx={{ mb: 1 }}
         >
           <Typography variant="caption" color="text.secondary" fontWeight={600}>
-            STEP ACTIONS ({steps.length})
+            {actionCount} actions · {keyframeCount} keyframes
           </Typography>
           <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
             {Object.entries(actionCounts).map(([name, count]) => (
@@ -671,29 +834,26 @@ export default function VisualReplayPane({ visualEvidence }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {siteChanges.map((row, idx) => (
-                <TableRow key={`${row.record || idx}-${idx}`}>
-                  <TableCell>{row.site || "-"}</TableCell>
-                  <TableCell sx={{ fontFamily: "monospace" }}>
-                    {row.record || "-"}
-                  </TableCell>
-                  <TableCell>{row.change || "-"}</TableCell>
-                  <TableCell>
-                    <Chip
-                      size="small"
-                      color={
-                        /fail|block|error|denied/i.test(String(row.result || ""))
-                          ? "error"
-                          : /roll|revert|pending|skip/i.test(String(row.result || ""))
-                            ? "warning"
-                            : "success"
-                      }
-                      variant="soft"
-                      label={row.result || "Committed"}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
+              {siteChanges.map((row, idx) => {
+                const chipMeta = siteChangeChipMeta(row.result);
+                return (
+                  <TableRow key={`${row.record || idx}-${idx}`}>
+                    <TableCell>{row.site || "-"}</TableCell>
+                    <TableCell sx={{ fontFamily: "monospace" }}>
+                      {row.record || "-"}
+                    </TableCell>
+                    <TableCell>{row.change || "-"}</TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        color={chipMeta.color}
+                        variant="soft"
+                        label={chipMeta.label}
+                      />
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </Box>
@@ -712,11 +872,30 @@ VisualReplayPane.propTypes = {
     }),
     video_url: PropTypes.string,
     steps: PropTypes.arrayOf(PropTypes.object),
+    step_count: PropTypes.number,
     screenshots: PropTypes.arrayOf(PropTypes.object),
     cua_guards: PropTypes.object,
     task: PropTypes.string,
-    persona: PropTypes.string,
-    expected_checks: PropTypes.arrayOf(PropTypes.string),
+    persona: PropTypes.oneOfType([
+      PropTypes.string,
+      PropTypes.shape({
+        name: PropTypes.string,
+        role: PropTypes.string,
+        label: PropTypes.string,
+        description: PropTypes.string,
+      }),
+    ]),
+    expected_checks: PropTypes.arrayOf(
+      PropTypes.oneOfType([
+        PropTypes.string,
+        PropTypes.shape({
+          name: PropTypes.string,
+          held: PropTypes.bool,
+          judged: PropTypes.bool,
+          reason: PropTypes.string,
+        }),
+      ]),
+    ),
     site_changes: PropTypes.arrayOf(PropTypes.object),
     allowed_sites: PropTypes.arrayOf(PropTypes.string),
     action_counts: PropTypes.object,

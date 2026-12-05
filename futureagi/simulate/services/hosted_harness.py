@@ -772,6 +772,26 @@ def create_selected_harness_run(
         )
 
         child_payload = json.loads(json.dumps(environment.payload))
+        if pins is not None and pins.environment_version is not None:
+            version_docs = getattr(pins.environment_version, "documents", None)
+            surface_snap = (
+                version_docs.get("surface_snapshot")
+                if isinstance(version_docs, dict)
+                else None
+            )
+            if isinstance(surface_snap, dict):
+                if surface_snap.get("browser") is not None:
+                    child_payload["browser"] = json.loads(
+                        json.dumps(surface_snap["browser"])
+                    )
+                else:
+                    child_payload.pop("browser", None)
+                if surface_snap.get("surface_overrides") is not None:
+                    child_payload["surface_overrides"] = json.loads(
+                        json.dumps(surface_snap["surface_overrides"])
+                    )
+                else:
+                    child_payload.pop("surface_overrides", None)
         if (
             pins is not None
             and pins.runtime is not None
@@ -4829,6 +4849,40 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             completed_calls=calls_completed,
             failed_calls=calls_failed,
         )
+        # When every counted call in the run has reached a terminal state while the run
+        # is still in a transport status (pending/queued/running), transition it cleanly
+        # to EVALUATING and trigger settlement so a missed RUNNING update or terminal job
+        # poll cannot leave the run stuck on Queued with an active Stop button.
+        execution_state = (
+            TestExecution.no_workspace_objects.filter(id=locked_job.test_execution_id)
+            .values("status", "total_calls")
+            .first()
+        )
+        terminal_calls = calls_completed + calls_failed
+        if (
+            execution_state is not None
+            and execution_state["status"] in TRANSPORT_RUN_STATUSES
+            and terminal_calls > 0
+            and (execution_state["total_calls"] or 0) > 0
+            and terminal_calls >= int(execution_state["total_calls"])
+            and not CallExecution.no_workspace_objects.filter(
+                test_execution_id=locked_job.test_execution_id,
+                status__in=(
+                    CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
+                    CallExecution.CallStatus.ONGOING,
+                ),
+            ).exists()
+        ):
+            moved = TestExecution.no_workspace_objects.filter(
+                id=locked_job.test_execution_id,
+                status__in=TRANSPORT_RUN_STATUSES,
+            ).update(
+                status=TestExecution.ExecutionStatus.EVALUATING,
+                error_reason=None,
+            )
+            if moved:
+                settle_run_after_commit(locked_job.test_execution_id)
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".

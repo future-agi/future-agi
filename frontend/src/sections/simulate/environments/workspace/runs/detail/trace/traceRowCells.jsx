@@ -314,7 +314,9 @@ export function TraceCell({
           onClick={open}
           {...span}
         >
-          <Box sx={clampSx}>{t.scenario || "-"}</Box>
+          <TruncTooltip title={t.scenario}>
+            <Box sx={clampSx}>{t.scenario || "-"}</Box>
+          </TruncTooltip>
         </TableCell>
       );
     case "situation":

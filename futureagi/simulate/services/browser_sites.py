@@ -167,36 +167,51 @@ def browser_sites(value: Any) -> list[str]:
 def browser_sites_at_pin(payload: Mapping[str, Any] | None) -> list[str]:
     """The sites a job's browser may open; none for a job without a browser.
 
-    Reads ``browser.allowed_sites`` (or ``surface_overrides.allowed_sites`` / ``surface.allowed_sites``
-    when present on the payload). A stored list the save would refuse is refused here too, never cut.
+    Single canonical reader across every surface path: reads ``surface_overrides.allowed_sites``,
+    then canonical ``browser.allowed_sites``, then ``surface.allowed_sites``. Never reads
+    untrusted ``metadata.browser_allowed_sites`` so a job without a browser section never
+    inherits metadata-only sites. A stored list the save would refuse is refused here too, never cut.
     """
     if not isinstance(payload, Mapping):
         return []
-    browser = payload.get("browser")
-    sites = browser.get("allowed_sites") if isinstance(browser, Mapping) else None
+    sites: Any = None
+    overrides = payload.get("surface_overrides")
+    if isinstance(overrides, Mapping) and "allowed_sites" in overrides:
+        sites = overrides.get("allowed_sites")
     if sites is None:
-        overrides = payload.get("surface_overrides")
-        if isinstance(overrides, Mapping) and "allowed_sites" in overrides:
-            sites = overrides.get("allowed_sites")
-        else:
-            surface = payload.get("surface")
-            if isinstance(surface, Mapping):
-                sites = surface.get("allowed_sites")
+        browser = payload.get("browser")
+        if isinstance(browser, Mapping) and "allowed_sites" in browser:
+            sites = browser.get("allowed_sites")
+    if sites is None:
+        surface = payload.get("surface")
+        if isinstance(surface, Mapping) and "allowed_sites" in surface:
+            sites = surface.get("allowed_sites")
     if sites is None or sites == []:
         return []
     return _in_one_form(sites)
 
 
+def contract_environment_needs(contract: Any) -> set[str]:
+    """Extract normalized ``environment_needs`` from a contract or ``how_it_runs`` block."""
+    if not isinstance(contract, Mapping):
+        return set()
+    raw = contract.get("environment_needs")
+    if not raw and isinstance(contract.get("how_it_runs"), Mapping):
+        raw = contract["how_it_runs"].get("environment_needs")
+    if not isinstance(raw, list):
+        return set()
+    return {str(n).strip().lower() for n in raw if str(n).strip()}
+
+
 def needs_browser(contract: Any) -> bool:
     """Whether an agent's contract says it needs a browser from its environment."""
-    needs = contract.get("environment_needs") if isinstance(contract, dict) else None
-    return isinstance(needs, list) and "browser" in needs
+    return "browser" in contract_environment_needs(contract)
 
 
 def needs_computer(contract: Any) -> bool:
     """Whether an agent's contract says it needs a desktop / computer-use environment."""
-    needs = contract.get("environment_needs") if isinstance(contract, dict) else None
-    return isinstance(needs, list) and ("desktop" in needs or "computer" in needs)
+    needs = contract_environment_needs(contract)
+    return "desktop" in needs or "computer" in needs
 
 
 BROWSER_ENVIRONMENT_REQUIRED = (

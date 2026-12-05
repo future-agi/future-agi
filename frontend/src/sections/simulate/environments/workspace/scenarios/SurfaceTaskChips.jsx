@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { Chip, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { TruncTooltip } from "./ScenarioTableCells";
 
 const CATEGORY_LABELS = {
   core_workflow: "Core workflow",
@@ -41,23 +42,21 @@ export default function SurfaceTaskChips({
   worldSurface = null,
   compact = false,
 }) {
-  if (!surfaceTask && !worldSurface) return null;
+  if (!surfaceTask) return null;
 
   const category = formatCategory(surfaceTask?.category);
-  const startUrl =
-    surfaceTask?.start_url || worldSurface?.first_page || null;
+  // Only show a start URL authored on the scenario itself; never silently stamp
+  // the environment's first_page onto unrelated scenarios.
+  const startUrl = surfaceTask?.start_url || null;
   const operatorRole = surfaceTask?.operator_role || null;
-  const rawPerturbations = Array.isArray(surfaceTask?.perturbations)
+  // Do not duplicate env-level read_only_writes policy as a per-scenario perturbation.
+  const perturbations = Array.isArray(surfaceTask?.perturbations)
     ? surfaceTask.perturbations.filter(Boolean).map(String)
     : [];
-  const perturbations =
-    worldSurface?.read_only_writes &&
-    !rawPerturbations.some((p) => p.toLowerCase().includes("read-only"))
-      ? [...rawPerturbations, "Read-only writes"]
-      : rawPerturbations;
   const verifiers = Array.isArray(surfaceTask?.verifiers)
     ? surfaceTask.verifiers.filter(Boolean).map(String)
     : [];
+  void worldSurface;
 
   if (
     !category &&
@@ -95,25 +94,30 @@ export default function SurfaceTaskChips({
         />
       )}
       {startUrl && (
-        <Chip
-          size="small"
-          variant="outlined"
-          label={startUrl}
-          sx={{
-            ...baseSx,
-            fontFamily: "ui-monospace, Menlo, monospace",
-            maxWidth: compact ? 220 : 380,
-          }}
-        />
+        <TruncTooltip title={startUrl}>
+          <Chip
+            size="small"
+            variant="outlined"
+            data-testid="surface-task-start-url"
+            label={startUrl}
+            sx={{
+              ...baseSx,
+              fontFamily: "ui-monospace, Menlo, monospace",
+              maxWidth: compact ? 220 : 380,
+            }}
+          />
+        </TruncTooltip>
       )}
       {operatorRole && (
-        <Chip
-          size="small"
-          variant="outlined"
-          icon={<Iconify icon="solar:user-circle-linear" width={12} />}
-          label={operatorRole}
-          sx={{ ...baseSx, maxWidth: compact ? 180 : 320 }}
-        />
+        <TruncTooltip title={operatorRole}>
+          <Chip
+            size="small"
+            variant="outlined"
+            icon={<Iconify icon="solar:user-circle-linear" width={12} />}
+            label={operatorRole}
+            sx={{ ...baseSx, maxWidth: compact ? 180 : 320 }}
+          />
+        </TruncTooltip>
       )}
       {perturbations.map((item) => (
         <Chip

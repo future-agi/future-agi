@@ -24,7 +24,7 @@ def test_validate_surface_metadata_accepts_valid_browser_and_desktop() -> None:
             "browser_local_world": True,
             "browser_read_only_writes": True,
             "browser_first_page": "http://app.acme-admin.com/invoices",
-            "browser_allowed_sites": ["app.acme-admin.com", "*.stripe.com"],
+            "browser_allowed_sites": ["app.acme-admin.com", "checkout.stripe.com"],
             "browser_host_overrides": {
                 "app.acme-admin.com": "127.0.0.1:4101",
                 "taskly.local.dev": "[::1]:4102",
@@ -210,15 +210,45 @@ def test_view_decorators_on_partial_update_and_surface_sites_are_separate() -> N
     assert "post" not in ss_decs.lower()
 
 
-def test_mime_normalization_and_hosted_visual_ingestion_logic() -> None:
-    """Verify SVG/HTML screenshots are rejected, WebM audio != video, and visual writer is wired."""
-    hhi_file = (
-        Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+def test_mime_normalization_and_hosted_visual_ingestion_behavior() -> None:
+    """Behavioral test: SVG/HTML screenshots are rejected, WebM video != audio, and timeline/guards are private."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_ingestion import (
+        _PRIVATE_MEDIA_ARTIFACT_KINDS,
+        _normalized_artifact_content_type,
     )
-    src = hhi_file.read_text(encoding="utf-8")
-    assert "invalid_screenshot_type" in src
-    assert 'return "video/webm" if kind == "recording_video" else "audio/webm"' in src
-    assert "_ingest_hosted_visual_artifacts(artifacts, metadata)" in src
+
+    with pytest.raises(HostedHarnessError) as exc_svg:
+        _normalized_artifact_content_type(
+            kind="screenshot", supplied="image/svg+xml", header=b"<svg></svg>"
+        )
+    assert exc_svg.value.code == "invalid_screenshot_type"
+
+    with pytest.raises(HostedHarnessError) as exc_html:
+        _normalized_artifact_content_type(
+            kind="screenshot", supplied="text/html", header=b"<html></html>"
+        )
+    assert exc_html.value.code == "invalid_screenshot_type"
+
+    webm_header = b"\x1a\x45\xdf\xa3" + b"\x00" * 8
+    assert (
+        _normalized_artifact_content_type(
+            kind="recording_video",
+            supplied="application/octet-stream",
+            header=webm_header,
+        )
+        == "video/webm"
+    )
+    assert (
+        _normalized_artifact_content_type(
+            kind="recording_combined",
+            supplied="application/octet-stream",
+            header=webm_header,
+        )
+        == "audio/webm"
+    )
+    assert "visual_timeline" in _PRIVATE_MEDIA_ARTIFACT_KINDS
+    assert "cua_guards" in _PRIVATE_MEDIA_ARTIFACT_KINDS
 
 
 def test_update_environment_surface_sites_uses_no_workspace_objects_lock() -> None:
@@ -232,22 +262,27 @@ def test_update_environment_surface_sites_uses_no_workspace_objects_lock() -> No
 
 
 def test_world_serializer_exposes_surface_field() -> None:
-    ser_file = (
-        Path(__file__).resolve().parents[1] / "serializers" / "harness_environment.py"
+    from simulate.serializers.harness_environment import (
+        HarnessEnvironmentWorldSerializer,
     )
-    src = ser_file.read_text(encoding="utf-8")
-    section = src.split("class HarnessEnvironmentWorldSerializer")[1].split("class ")[0]
-    assert "surface = serializers.DictField(" in section
+
+    assert "surface" in HarnessEnvironmentWorldSerializer().fields
 
 
-def test_hosted_visual_artifacts_load_by_scenario_and_keep_text_modality() -> None:
-    """B1: Visual artifacts load by (job, scenario_key) like tool_trace and never force VOICE modality."""
-    hhi_file = (
-        Path(__file__).resolve().parents[1] / "services" / "hosted_harness_ingestion.py"
+def test_hosted_visual_artifacts_keep_text_modality_behavior() -> None:
+    """B1 behavioral test: browser/desktop visual scenarios resolve to TEXT modality, not VOICE."""
+    from simulate.models import CallExecution
+    from simulate.services.hosted_harness_ingestion import _resolve_scenario_modality
+
+    job = SimpleNamespace(
+        payload={
+            "agent": {"connector": "hosted_code"},
+            "metadata": {"surface_works_by": "screen"},
+        },
+        stage_outputs=[],
     )
-    src = hhi_file.read_text(encoding="utf-8")
-    assert "kind__in=_VISUAL_ARTIFACT_KINDS" in src
-    assert "kind__in=_AUDIO_RECORDING_ARTIFACT_KINDS" in src
+    modality = _resolve_scenario_modality(job, {"status": "passed", "call": {}})
+    assert modality == CallExecution.SimulationCallType.TEXT
 
 
 def test_e2b_provider_routes_desktop_needs_to_desktop_template() -> None:
@@ -305,24 +340,37 @@ def test_seam1_guest_job_document_merges_surface_overrides_without_mutating_prov
     assert payload["metadata"]["surface_works_by"] == "page"
 
 
-def test_seam1_resolved_egress_domains_includes_browser_allowed_sites_and_overrides() -> (
-    None
-):
-    """Seam 1B: browser_allowed_sites (initial + surface_overrides) enter egress allowlist."""
-    from simulate.services.hosted_harness_gateway import _resolved_egress_domains
+def test_seam1_resolved_egress_domains_uses_canonical_browser_sites_at_pin() -> None:
+    """Seam 1B: browser_sites_at_pin is the single canonical source for BOTH browser limit and egress."""
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.hosted_harness_gateway import (
+        _resolved_egress_domains,
+        _with_browser_allowed_sites,
+        guest_job_document,
+    )
 
     payload = {
         "security": {"allowed_egress_domains": ["api.example.com"]},
-        "metadata": {"browser_allowed_sites": ["old.example.com"]},
-        "surface_overrides": {
-            "browser_allowed_sites": ["portal.example.com", "*.staging.example.org"]
-        },
+        "browser": {"allowed_sites": ["portal.example.com", "shop.example.org"]},
+        "metadata": {"browser_allowed_sites": ["stale.example.com"]},
     }
-    resolved = _resolved_egress_domains(payload, {}, {}, None, browser_sites=())
+    canonical = browser_sites_at_pin(payload)
+    assert canonical == ["portal.example.com", "shop.example.org"]
+
+    # Egress uses ONLY canonical browser_sites, never stale loose metadata
+    resolved = _resolved_egress_domains(payload, {}, {}, None, browser_sites=canonical)
     assert "api.example.com" in resolved
     assert "portal.example.com" in resolved
-    assert "*.staging.example.org" in resolved
-    assert "old.example.com" not in resolved
+    assert "shop.example.org" in resolved
+    assert "stale.example.com" not in resolved
+
+    # Dispatched guest doc gets the exact same canonical browser limit
+    dispatched = _with_browser_allowed_sites(guest_job_document(payload), canonical)
+    assert dispatched["metadata"]["browser_allowed_sites"] == canonical
+
+    # Loose metadata alone without passing browser_sites does NOT silently widen egress
+    resolved_empty = _resolved_egress_domains(payload, {}, {}, None, browser_sites=())
+    assert "stale.example.com" not in resolved_empty
 
 
 def test_seam2_environment_needs_and_surface_launch_labels_and_e2b_desktop_routing() -> (
@@ -676,3 +724,193 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
     )
     assert serialized[0]["persona"] == {"name": "Finance Operations Analyst"}
     assert serialized[1].get("surface_task") is None
+
+
+def test_build_visual_evidence_emits_structured_persona_and_expected_checks() -> None:
+    """P0-3: dict persona & dict expected_checks are projected as structured objects, never str(dict)."""
+    call = SimpleNamespace(
+        call_metadata={
+            "alk_visual_artifacts": {
+                "surface": "browser",
+                "persona": {"name": "Alice Chen", "role": "Returning buyer"},
+                "expected_checks": [
+                    {
+                        "name": "order_created",
+                        "held": True,
+                        "judged": True,
+                        "reason": "Found in DB",
+                    },
+                    {
+                        "name": "no_double_charge",
+                        "held": False,
+                        "judged": True,
+                        "reason": "Duplicate payment",
+                    },
+                    "plain_string_check",
+                ],
+                "timeline": {"steps": []},
+            }
+        }
+    )
+    ev = build_visual_evidence(call)
+    assert ev is not None
+    assert ev["persona"] == {"name": "Alice Chen", "role": "Returning buyer"}
+    assert ev["expected_checks"] == [
+        {
+            "name": "order_created",
+            "held": True,
+            "judged": True,
+            "reason": "Found in DB",
+        },
+        {
+            "name": "no_double_charge",
+            "held": False,
+            "judged": True,
+            "reason": "Duplicate payment",
+        },
+        {"name": "plain_string_check"},
+    ]
+
+    string_persona_call = SimpleNamespace(
+        call_metadata={
+            "alk_visual_artifacts": {
+                "surface": "browser",
+                "persona": "QA Reviewer",
+                "timeline": {"steps": []},
+            }
+        }
+    )
+    ev2 = build_visual_evidence(string_persona_call)
+    assert ev2 is not None
+    assert ev2["persona"] == {"label": "QA Reviewer"}
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_key"),
+    [
+        ({"browser_allowed_sites": ["*.stripe.com"]}, "browser_allowed_sites"),
+        ({"browser_allowed_sites": ["*.co.uk"]}, "browser_allowed_sites"),
+        ({"browser_allowed_sites": ["a.onion"]}, "browser_allowed_sites"),
+        ({"browser_allowed_sites": ["foo.test"]}, "browser_allowed_sites"),
+        (
+            {"browser_allowed_sites": [f"s{i}.example.com" for i in range(11)]},
+            "browser_allowed_sites",
+        ),
+        (
+            {"browser_first_page": "https://user:pass@app.example.com/"},
+            "browser_first_page",
+        ),
+        (
+            {"browser_first_page": "https://app.example.com:6379/x"},
+            "browser_first_page",
+        ),
+        (
+            {
+                "browser_allowed_sites": ["shop.example.com"],
+                "browser_first_page": "https://other.example.com/login",
+            },
+            "browser_first_page",
+        ),
+    ],
+)
+def test_strict_allowed_sites_and_start_url_security_rules(
+    metadata: dict, expected_key: str
+) -> None:
+    with pytest.raises(SurfaceValidationError) as exc_info:
+        validate_surface_metadata(metadata)
+    assert expected_key in exc_info.value.errors
+
+
+def test_unified_browser_vs_desktop_detection_handles_disabled_desktop_dict() -> None:
+    """P2-16: desktop_environment={'enabled': False} is never treated as desktop anywhere."""
+    from simulate.services.browser_surface import (
+        detect_surface_kind,
+        environment_needs_for_job,
+    )
+    from simulate.services.harness_environment import (
+        _payload_has_browser,
+        _payload_has_desktop,
+    )
+
+    disabled_desktop = {"metadata": {"desktop_environment": {"enabled": False}}}
+    assert detect_surface_kind(disabled_desktop, is_payload=True) is None
+    assert environment_needs_for_job(disabled_desktop) == []
+    assert surface_summary_from_metadata(disabled_desktop["metadata"]) is None
+    assert _payload_has_desktop(disabled_desktop) is False
+    assert _payload_has_browser(disabled_desktop) is False
+
+    strict_browser = {"browser": {"allowed_sites": ["shop.example.com"]}}
+    assert detect_surface_kind(strict_browser, is_payload=True) == "browser"
+    assert environment_needs_for_job(strict_browser) == ["browser"]
+    assert _payload_has_browser(strict_browser) is True
+    assert _payload_has_desktop(strict_browser) is False
+    summary = surface_summary_from_metadata(effective_surface_metadata(strict_browser))
+    assert summary is not None
+    assert summary["allowed_sites"] == ["shop.example.com"]
+    assert summary["max_parallel_browsers"] is None
+
+
+def test_call_serializer_duration_skips_chat_message_diff_for_visual_trials() -> None:
+    """P1-8: visual replay calls prefer duration_seconds / wall-clock delta over 0s chat-message diff."""
+    from datetime import UTC, datetime, timedelta
+
+    from simulate.models import CallExecution
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+
+    ser = CallExecutionDetailSerializer()
+    t0 = datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
+    visual_call = SimpleNamespace(
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        duration_seconds=69,
+        started_at=t0,
+        ended_at=t0 + timedelta(seconds=69),
+        completed_at=t0 + timedelta(seconds=69),
+        call_metadata={"alk_visual_artifacts": {"surface": "browser"}},
+    )
+    assert ser.get_duration(visual_call) == 69
+
+    no_duration_call = SimpleNamespace(
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        duration_seconds=None,
+        started_at=t0,
+        ended_at=t0 + timedelta(seconds=39),
+        completed_at=t0 + timedelta(seconds=39),
+        call_metadata={"alk_visual_artifacts": {"surface": "desktop"}},
+    )
+    assert ser.get_duration(no_duration_call) == 39.0
+
+
+def test_call_provider_infers_surface_provider_and_tool_status_recognizes_surface_tools() -> (
+    None
+):
+    """P1-9 & P1-11: CUA calls infer Browser/Desktop provider and contract tools get 'surface' status."""
+    from simulate.services.call_provider import (
+        HOSTED_TARGET_PROVIDER,
+        call_agent_provider,
+        record_harness_target,
+    )
+    from simulate.services.harness_tool_reach import tool_status
+
+    fake_call = SimpleNamespace(
+        test_execution=SimpleNamespace(agent_version=None, agent_definition=None),
+        agent_version=None,
+        provider_call_data={},
+        call_metadata={},
+    )
+    meta = {"alk_visual_artifacts": {"surface": "desktop", "works_by": "screen"}}
+    record_harness_target(meta, fake_call)
+    assert meta[HOSTED_TARGET_PROVIDER] == "Desktop · E2B"
+
+    fake_call.call_metadata = {
+        HOSTED_TARGET_PROVIDER: "",
+        "alk_visual_artifacts": {"surface": "browser", "works_by": "page"},
+    }
+    assert call_agent_provider(fake_call) == "Browser · Playwright"
+
+    contract = {
+        "environment_needs": ["browser"],
+        "tools": [{"name": "click"}, {"name": "navigate"}],
+    }
+    statuses = tool_status(contract)
+    assert [s["status"] for s in statuses] == ["surface", "surface"]
+    assert all(s["reset_between_trials"] is True for s in statuses)

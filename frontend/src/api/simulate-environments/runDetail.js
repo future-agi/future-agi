@@ -216,6 +216,28 @@ export function useRunDetail(
   const identity = useMemo(() => {
     if (!execution) return null;
     const ordinal = execution.ordinal ?? null;
+    const totalCalls = summary?.total ?? 0;
+    const outcomes = summary?.outcomes || {};
+    const liveCalls = (outcomes.queued ?? 0) + (outcomes.in_progress ?? 0);
+    const terminalCalls =
+      (outcomes.passed ?? 0) +
+      (outcomes.failed ?? 0) +
+      (outcomes.inconclusive ?? 0) +
+      (outcomes.no_score ?? 0) +
+      (outcomes.error ?? 0) +
+      (outcomes.cancelled ?? 0);
+    // Safety net: if every counted call has ended and none are live/in-flight,
+    // never show a stale "Queued" status or an active Stop button.
+    const allCallsEnded =
+      totalCalls > 0 && liveCalls === 0 && terminalCalls >= totalCalls;
+    const staleQueued =
+      allCallsEnded &&
+      (execution.status === "pending" || execution.status === "queued");
+    const runStateStatus = staleQueued
+      ? scoringPending
+        ? "evaluating"
+        : "completed"
+      : execution.status;
     return {
       id: execution.id,
       executionId: execution.id,
@@ -229,19 +251,24 @@ export function useRunDetail(
       status:
         execution.status === "cancelling"
           ? "cancelling"
-          : ACTIVE_EXECUTION_STATUSES.has(execution.status)
-            ? "running"
-            : execution.status === "failed"
-              ? "failed"
-              : execution.status === "cancelled"
-                ? "cancelled"
-                : summary?.outcomes?.passed > 0
-                  ? "passed"
-                  : "failed",
-      runState: runStateFor(execution.status, execution.stop),
+          : staleQueued
+            ? summary?.outcomes?.passed > 0
+              ? "passed"
+              : "failed"
+            : ACTIVE_EXECUTION_STATUSES.has(execution.status)
+              ? "running"
+              : execution.status === "failed"
+                ? "failed"
+                : execution.status === "cancelled"
+                  ? "cancelled"
+                  : summary?.outcomes?.passed > 0
+                    ? "passed"
+                    : "failed",
+      runState: runStateFor(runStateStatus, execution.stop),
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
-      stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
+      stoppable:
+        !allCallsEnded && STOPPABLE_EXECUTION_STATUSES.has(execution.status),
       // Evals can only be graded again once the execution is `completed`.
       executionStatus: execution.status ?? null,
       scoringPending,
@@ -706,7 +733,7 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,

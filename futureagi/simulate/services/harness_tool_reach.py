@@ -302,7 +302,7 @@ NO_WORLD_DOOR = (
 )
 
 
-ToolState = Literal["simulated", "in_process", "unsupported", "unknown"]
+ToolState = Literal["simulated", "in_process", "surface", "unsupported", "unknown"]
 DoorProblemCode = Literal["fault_unreachable", "actor_no_door"]
 ToolEffect = Literal["read", "write", "unknown"]
 TABLES_NOT_RECORDED = (
@@ -460,6 +460,7 @@ def _tables(spec: Mapping[str, Any]) -> ToolTables:
 STATUS_LABELS: dict[ToolState, str] = {
     "simulated": "Simulated",
     "in_process": "Runs inside the agent",
+    "surface": "Runs on simulated surface",
     "unsupported": "Unsupported",
     "unknown": "Where it runs is not known",
 }
@@ -515,18 +516,29 @@ def _bound(bound: object, side: str) -> float | None:
 def tool_status(contract: object) -> list[ToolStatus]:
     """Each contract tool as the Tools card shows it: its arguments, what it returns, when it refuses, where it runs
     in a test, whether the world resets it between trials and what it changes."""
+    from simulate.services.browser_sites import needs_browser, needs_computer
+
     contract = contract if isinstance(contract, dict) else {}
     reach = door_reach(contract)
     unsupported = set(production_only(contract))
     entries = {str(entry["tool"]): entry for entry in _entrypoints(contract)}
+    is_surface_contract = needs_browser(contract) or needs_computer(contract)
     statuses: list[ToolStatus] = []
     for name, spec in _tool_specs(contract).items():
         known = name not in unsupported and name in reach
+        entry = entries.get(name)
+        entry_mode = str((entry or {}).get("mode") or "").strip().lower()
         status: ToolState
         if name in unsupported:
             status = "unsupported"
+        elif known and reach[name]:
+            status = "simulated"
+        elif entry_mode in ("surface", "browser", "desktop") or (
+            is_surface_contract and not (known and reach[name])
+        ):
+            status = "surface"
         elif known:
-            status = "simulated" if reach[name] else "in_process"
+            status = "in_process"
         else:
             status = "unknown"
         statuses.append(
@@ -537,9 +549,11 @@ def tool_status(contract: object) -> list[ToolStatus]:
                 "status_reason": production_only_reason(name)
                 if status == "unsupported"
                 else None,
-                "reset_between_trials": reach[name] if known else None,
-                "runs_at": _runs_at(entries.get(name)),
-                "writes": _writes(entries.get(name)),
+                "reset_between_trials": (
+                    True if status == "surface" else (reach[name] if known else None)
+                ),
+                "runs_at": _runs_at(entry),
+                "writes": _writes(entry),
                 "description": str(spec.get("description") or ""),
                 "arguments": tool_arguments(spec),
                 "returns": [
@@ -548,7 +562,7 @@ def tool_status(contract: object) -> list[ToolStatus]:
                 ],
                 "requires": _texts(spec.get("requires")),
                 "refuses": str(spec.get("refuses") or ""),
-                "effect": _effect(entries.get(name)),
+                "effect": _effect(entry),
                 "effects": str(spec.get("effects") or ""),
                 "tables": _tables(spec),
             }

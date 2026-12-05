@@ -39,23 +39,35 @@ describe("Browser & Computer-Use Platform UI", () => {
     fireEvent.click(screen.getByTestId("works-by-screen"));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ worksBy: "screen" }));
 
-    // SSRF patterns blocked in chip input
+    // SSRF patterns and wildcards blocked in chip input
     const siteInput = screen.getByTestId("browser-allowed-sites-input");
     fireEvent.change(siteInput, { target: { value: "169.254.169.254" } });
     fireEvent.click(screen.getByTestId("browser-allowed-sites-add"));
-    expect(screen.getByText(/Enter a domain like/i)).toBeTruthy();
+    expect(screen.getByText(/Enter a public host name like/i)).toBeTruthy();
 
-    // Valid public wildcard accepted
     fireEvent.change(siteInput, { target: { value: "*.stripe.com" } });
     fireEvent.click(screen.getByTestId("browser-allowed-sites-add"));
+    expect(screen.getByText(/no wildcards/i)).toBeTruthy();
+
+    // Valid exact public hostname accepted
+    fireEvent.change(siteInput, { target: { value: "checkout.stripe.com" } });
+    fireEvent.click(screen.getByTestId("browser-allowed-sites-add"));
     expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ allowedSitesText: "app.acme.com, *.stripe.com" }),
+      expect.objectContaining({ allowedSitesText: "app.acme.com, checkout.stripe.com" }),
     );
   });
 
-  it("public site & first page validators block IP literals, internal hosts, and TLD wildcards", () => {
+  it("public site & first page validators match strict backend rules (no wildcards, local TLDs, public suffixes, userinfo, non-default ports)", () => {
     expect(isValidPublicSitePattern("app.acme-admin.com")).toBe(true);
-    expect(isValidPublicSitePattern("*.stripe.com")).toBe(true);
+    expect(isValidPublicSitePattern("checkout.stripe.com")).toBe(true);
+    expect(isValidPublicSitePattern("*.stripe.com")).toBe(false);
+    expect(isValidPublicSitePattern("*.co.uk")).toBe(false);
+    expect(isValidPublicSitePattern("co.uk")).toBe(false);
+    expect(isValidPublicSitePattern("github.io")).toBe(false);
+    expect(isValidPublicSitePattern("example.com.")).toBe(false);
+    expect(isValidPublicSitePattern("foo.test")).toBe(false);
+    expect(isValidPublicSitePattern("a.onion")).toBe(false);
+    expect(isValidPublicSitePattern("xn--")).toBe(false);
     expect(isValidPublicSitePattern("169.254.169.254")).toBe(false);
     expect(isValidPublicSitePattern("localhost")).toBe(false);
     expect(isValidPublicSitePattern("metadata.google.internal")).toBe(false);
@@ -68,12 +80,22 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(validateFirstPageUrl("http://169.254.43518/latest/meta-data/")).not.toBe("");
     expect(validateFirstPageUrl("http://127.1/")).not.toBe("");
     expect(validateFirstPageUrl("http://0x7f.0.0.1/")).not.toBe("");
+    expect(validateFirstPageUrl("https://u:p@app.acme-admin.com/")).not.toBe("");
+    expect(validateFirstPageUrl("https://app.acme-admin.com:6379/x")).not.toBe("");
+    expect(validateFirstPageUrl("https://app.acme-admin.com:443/invoices")).toBe("");
+    expect(validateFirstPageUrl("http://app.acme-admin.com:80/invoices")).toBe("");
     expect(validateFirstPageUrl("https://app.acme-admin.com/invoices")).toBe("");
+    expect(
+      validateFirstPageUrl("https://other.example.com/", ["app.acme-admin.com"]),
+    ).toMatch(/must match one of the allowed sites/i);
+    expect(
+      validateFirstPageUrl("https://app.acme-admin.com/home", ["app.acme-admin.com"]),
+    ).toBe("");
     expect(validateFirstPageUrl("http://169.254.169.254/")).not.toBe("");
     expect(validateFirstPageUrl("file:///etc/passwd")).not.toBe("");
   });
 
-  it("draftToPreflightPayload serializes browserSurface settings into metadata", () => {
+  it("draftToPreflightPayload serializes browserSurface allowed sites into canonical browser.allowed_sites", () => {
     const { payload } = draftToPreflightPayload({
       kind: "repo",
       provider: "github",
@@ -86,7 +108,7 @@ describe("Browser & Computer-Use Platform UI", () => {
         worksBy: "screen",
         viewport: { width: 1440, height: 900 },
         firstPage: "https://app.acme-admin.com",
-        allowedSitesText: "app.acme-admin.com, *.stripe.com",
+        allowedSitesText: "app.acme-admin.com, checkout.stripe.com",
         localWorld: true,
         readOnlyWrites: true,
       },
@@ -95,13 +117,18 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(payload.metadata.surface_works_by).toBe("screen");
     expect(payload.metadata.desktop_environment).toEqual({ width: 1440, height: 900 });
     expect(payload.metadata.browser_first_page).toBe("https://app.acme-admin.com");
-    expect(payload.metadata.browser_allowed_sites).toEqual(["app.acme-admin.com", "*.stripe.com"]);
+    expect(payload.browser).toEqual({
+      allowed_sites: ["app.acme-admin.com", "checkout.stripe.com"],
+    });
+    expect(payload.metadata.browser_allowed_sites).toBeUndefined();
     expect(payload.metadata.browser_local_world).toBe(true);
     expect(payload.metadata.browser_read_only_writes).toBe(true);
   });
 
-  it("BrowserSitesCard renders simulated sites and validates new allowed sites", async () => {
-    const onSaveSites = vi.fn().mockResolvedValue(undefined);
+  it("BrowserSitesCard renders simulated sites, enforces strict site validation, and omits fake badges", async () => {
+    const onSaveSites = vi.fn().mockResolvedValue({
+      surface: { allowed_sites: ["app.acme-admin.com", "checkout.stripe.com"] },
+    });
     wrap(
       <BrowserSitesCard
         surface={{
@@ -111,7 +138,7 @@ describe("Browser & Computer-Use Platform UI", () => {
           read_only_writes: true,
           allowed_sites: ["app.acme-admin.com"],
           simulated_sites: [
-            { name: "Acme Admin", host: "app.acme-admin.com", seed: "Seed A", pages: 6, reset_seconds: 1.1 },
+            { name: "Acme Admin", host: "app.acme-admin.com", pages: 6, reset_seconds: 1.1 },
           ],
         }}
         onSaveSites={onSaveSites}
@@ -119,15 +146,21 @@ describe("Browser & Computer-Use Platform UI", () => {
     );
 
     expect(screen.getByText("Acme Admin")).toBeTruthy();
+    // Never fabricates Seed A, Up to 25 browsers, or hardcoded RL/grading badges
+    expect(screen.queryByText(/Seed A/)).toBeNull();
+    expect(screen.queryByText(/Up to 25 browsers/)).toBeNull();
+    expect(screen.queryByText(/OpenEnv RL ready/)).toBeNull();
+    expect(screen.queryByText(/Deterministic grading/)).toBeNull();
+
     const input = screen.getByTestId("allow-site-input");
-    fireEvent.change(input, { target: { value: "*.com" } });
+    fireEvent.change(input, { target: { value: "*.stripe.com" } });
     fireEvent.click(screen.getByTestId("allow-site-button"));
     expect(onSaveSites).not.toHaveBeenCalled();
 
-    fireEvent.change(input, { target: { value: "*.stripe.com" } });
+    fireEvent.change(input, { target: { value: "checkout.stripe.com" } });
     fireEvent.click(screen.getByTestId("allow-site-button"));
     await waitFor(() =>
-      expect(onSaveSites).toHaveBeenCalledWith(["app.acme-admin.com", "*.stripe.com"]),
+      expect(onSaveSites).toHaveBeenCalledWith(["app.acme-admin.com", "checkout.stripe.com"]),
     );
   });
 
@@ -212,16 +245,16 @@ describe("Browser & Computer-Use Platform UI", () => {
     );
   });
 
-  it("BrowserSitesCard renders Verification & RL Surface footer with honest readiness statuses", () => {
+  it("BrowserSitesCard renders only real backend readiness checks without hardcoded fake badges", () => {
     wrap(
       <BrowserSitesCard
         surface={{
           kind: "desktop",
           works_by: "screen",
           viewport: { width: 1280, height: 800 },
-          allowed_sites: ["portal.acme-ops.example"],
+          allowed_sites: ["portal.acme-ops.com"],
           simulated_sites: [
-            { name: "Acme Ops", host: "portal.acme-ops.example", seed: "Seed Ops-Q4", pages: 14, reset_seconds: 1.6 },
+            { name: "Acme Ops", host: "portal.acme-ops.com", seed: "Seed Ops-Q4", pages: 14, reset_seconds: 1.6 },
           ],
           readiness_checks: [
             { id: "opens_page", label: "Opens a page", passed: true, status: "verified" },
@@ -233,8 +266,8 @@ describe("Browser & Computer-Use Platform UI", () => {
     );
 
     const strip = screen.getByTestId("browser-rl-readiness-strip");
-    expect(strip).toHaveTextContent("Deterministic grading: DB + DOM + FS + Guards");
-    expect(strip).toHaveTextContent("OpenEnv RL ready");
+    expect(strip).not.toHaveTextContent("Deterministic grading");
+    expect(strip).not.toHaveTextContent("OpenEnv RL ready");
     expect(screen.getByTestId("readiness-check-opens_page")).toHaveTextContent(
       "Opens a page · verified",
     );
@@ -244,6 +277,78 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(screen.getByTestId("readiness-check-isolated_browser")).toHaveTextContent(
       "One browser per task · pending",
     );
+  });
+
+  it("VisualReplayPane renders structured dict persona & expected_checks, filters unsafe thumbnails, syncs video timeupdate, and labels unknown site changes honestly", () => {
+    const jsScheme = ["java", "script:alert(1)"].join("");
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          task: "Complete checkout for order #42",
+          persona: { name: "Alice Chen", role: "Returning shopper" },
+          expected_checks: [
+            { name: "order_created", held: true, judged: true, reason: "DB row confirmed" },
+            { name: "no_double_charge", held: false, judged: true, reason: "Charged twice" },
+          ],
+          video_url: "https://cdn.futureagi.com/run.mp4",
+          step_count: 108,
+          steps: [
+            { step: 1, action: "navigate", t_s: 0, after_frame: "frames/aaaa1111bbbb2222.png" },
+            { step: 2, action: "click", x: 300, y: 200, t_s: 4, after_frame: "frames/cccc3333dddd4444.png" },
+          ],
+          screenshots: [
+            { step: 1, frame_ref: "frames/aaaa1111bbbb2222.png", url: "https://cdn.futureagi.com/f1.png" },
+            { step: 2, frame_ref: "frames/cccc3333dddd4444.png", url: jsScheme },
+          ],
+          site_changes: [
+            { site: "Shop", record: "ORD-42", change: "Insert", result: "" },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("replay-persona-chip")).toHaveTextContent("Alice Chen · Returning shopper");
+    expect(screen.getByTestId("expected-check-chip-0")).toHaveTextContent("order_created");
+    expect(screen.getByTestId("expected-check-chip-1")).toHaveTextContent("no_double_charge");
+    expect(screen.queryByText(/\{'name'/)).toBeNull();
+    expect(screen.getByText("108 actions · 2 keyframes")).toBeTruthy();
+
+    // Unsafe thumbnail filtered out; safe first screenshot used as video poster & preload=metadata
+    const video = screen.getByTestId("visual-replay-video");
+    expect(video.getAttribute("poster")).toBe("https://cdn.futureagi.com/f1.png");
+    expect(video.getAttribute("preload")).toBe("metadata");
+    const thumbs = screen.getByTestId("replay-screenshots-strip").querySelectorAll("img");
+    expect(thumbs).toHaveLength(1);
+    expect(thumbs[0].getAttribute("src")).toBe("https://cdn.futureagi.com/f1.png");
+
+    // timeupdate advances selected step during video playback
+    Object.defineProperty(video, "currentTime", { value: 4.1, configurable: true });
+    fireEvent.timeUpdate(video);
+    expect(screen.getByText("Step 2 / 2")).toBeTruthy();
+
+    // Empty site change result shows Unknown, NOT Committed
+    const changesTable = screen.getByTestId("replay-site-changes");
+    expect(changesTable).toHaveTextContent("Unknown");
+    expect(changesTable).not.toHaveTextContent("Committed");
+  });
+
+  it("SurfaceTaskChips drops worldSurface.first_page fallback and does not duplicate env read-only policy", () => {
+    wrap(
+      <SurfaceTaskChips
+        surfaceTask={{ category: "core_workflow", verifiers: ["DB"] }}
+        worldSurface={{
+          first_page: "http://shop.acme-store.com/login",
+          read_only_writes: true,
+        }}
+      />,
+    );
+    const chips = screen.getByTestId("surface-task-chips");
+    expect(chips).toHaveTextContent("Core workflow");
+    expect(chips).not.toHaveTextContent("shop.acme-store.com");
+    expect(chips).not.toHaveTextContent("Read-only writes");
   });
 
   it("toScenarioRow preserves surface_task & persona and SurfaceTaskChips renders crisp surface chips", () => {

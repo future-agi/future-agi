@@ -66625,9 +66625,15 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       zod.object({
         tool: zod.string().min(1),
         status: zod
-          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .enum([
+            "simulated",
+            "in_process",
+            "surface",
+            "unsupported",
+            "unknown",
+          ])
           .describe(
-            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
           ),
         status_label: zod
           .string()
@@ -67571,9 +67577,15 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       zod.object({
         tool: zod.string().min(1),
         status: zod
-          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .enum([
+            "simulated",
+            "in_process",
+            "surface",
+            "unsupported",
+            "unknown",
+          ])
           .describe(
-            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+            "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
           ),
         status_label: zod
           .string()
@@ -79011,9 +79023,15 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         zod.object({
           tool: zod.string().min(1),
           status: zod
-            .enum(["simulated", "in_process", "unsupported", "unknown"])
+            .enum([
+              "simulated",
+              "in_process",
+              "surface",
+              "unsupported",
+              "unknown",
+            ])
             .describe(
-              "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+              "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
             ),
           status_label: zod
             .string()
@@ -80200,9 +80218,15 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         zod.object({
           tool: zod.string().min(1),
           status: zod
-            .enum(["simulated", "in_process", "unsupported", "unknown"])
+            .enum([
+              "simulated",
+              "in_process",
+              "surface",
+              "unsupported",
+              "unknown",
+            ])
             .describe(
-              "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+              "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
             ),
           status_label: zod
             .string()

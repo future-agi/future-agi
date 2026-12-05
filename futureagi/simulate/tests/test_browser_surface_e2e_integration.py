@@ -79,7 +79,7 @@ def _browser_job_body(**metadata_overrides):
         metadata={
             "agent_surface": "browser",
             "surface_works_by": "page",
-            "browser_allowed_sites": ["shop.example.com", "*.support.example.com"],
+            "browser_allowed_sites": ["shop.example.com", "support.example.com"],
             "browser_first_page": "https://shop.example.com/orders",
             "browser_viewport": {"width": 1280, "height": 800},
             "browser_local_world": True,
@@ -99,8 +99,8 @@ def _desktop_job_body(**metadata_overrides):
         metadata={
             "agent_surface": "desktop",
             "surface_works_by": "screen",
-            "browser_allowed_sites": ["portal.acme.example"],
-            "browser_first_page": "https://portal.acme.example/inbox",
+            "browser_allowed_sites": ["portal.acme-ops.com"],
+            "browser_first_page": "https://portal.acme-ops.com/inbox",
             "browser_viewport": {"width": 1440, "height": 900},
             "desktop_os": "linux",
             "desktop_apps": ["chromium", "libreoffice-calc", "terminal"],
@@ -159,7 +159,7 @@ def test_post_harness_jobs_accepts_valid_browser_and_desktop_surfaces(
         assert browser_job.payload["metadata"]["agent_surface"] == "browser"
         assert browser_job.payload["metadata"]["browser_allowed_sites"] == [
             "shop.example.com",
-            "*.support.example.com",
+            "support.example.com",
         ]
 
         resp_desktop = member.post(
@@ -282,22 +282,25 @@ def test_patch_surface_sites_viewer_403_editor_200_provenance_and_v1_v2_reads(
     )
     assert bad.status_code == 400, bad.content
 
-    # Editor updates browser_allowed_sites -> 200
+    # Editor updates browser_allowed_sites -> 200 (sorted canonical form in browser.allowed_sites)
     time.sleep(0.02)
-    new_sites = ["checkout.example.com", "billing.example.com"]
+    new_sites = ["billing.example.com", "checkout.example.com"]
     ok = member.patch(
         f"{ENVS_URL}{job.id}/surface-sites/",
-        {"browser_allowed_sites": new_sites},
+        {"browser_allowed_sites": ["checkout.example.com", "billing.example.com"]},
         format="json",
     )
     assert ok.status_code == 200, ok.content
     body = ok.json()
     assert body["surface"]["allowed_sites"] == new_sites
 
-    # Persists under payload["surface_overrides"], preserves original payload["metadata"] provenance,
-    # and bumps content_updated_at
+    # Persists under canonical payload["browser"]["allowed_sites"], preserves original
+    # payload["metadata"] provenance, updates browser_sites_at_pin, and bumps content_updated_at
+    from simulate.services.browser_sites import browser_sites_at_pin
+
     job.refresh_from_db()
-    assert job.payload["surface_overrides"]["browser_allowed_sites"] == new_sites
+    assert job.payload["browser"]["allowed_sites"] == new_sites
+    assert browser_sites_at_pin(job.payload) == new_sites
     assert job.payload["metadata"]["browser_allowed_sites"] == original_sites
     assert job.content_updated_at is not None
     if before_updated is not None:
@@ -674,3 +677,205 @@ def _run_real_hosted_harness_visual_ingestion_and_v3_call_detail(
     assert ev["cua_guards"]["enforced"] is True
     assert ev["action_counts"]["click"] == 2
     assert len(ev["site_changes"]) == 2
+    # visual_timeline and cua_guards artifacts are stored under private harness-trial-media/
+    stored_arts = (call.call_metadata or {}).get("hosted_harness_artifacts") or {}
+    assert stored_arts["visual_timeline"]["private"] is True
+    assert "url" not in stored_arts["visual_timeline"]
+    assert stored_arts["visual_timeline"]["object_key"].startswith(
+        "harness-trial-media/"
+    )
+    assert stored_arts["cua_guards"]["private"] is True
+    assert "url" not in stored_arts["cua_guards"]
+    assert stored_arts["cua_guards"]["object_key"].startswith("harness-trial-media/")
+
+
+def test_ingest_artifact_budget_exceeded_rolls_back_db_row_and_deletes_object(
+    organization, workspace
+):
+    """P1-7: over-budget artifact upload raises inside atomic block so no dangling DB row persists."""
+    import hashlib
+    import io
+    from unittest.mock import MagicMock
+
+    from simulate.models import HostedHarnessArtifact, HostedHarnessAttempt
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_ingestion import ingest_artifact
+
+    job = _create_ready_browser_env(organization, workspace, key="e2e-budget-rollback")
+    job.max_artifact_bytes = 100
+    job.uploaded_artifact_bytes = 10
+    job.save(
+        update_fields=["max_artifact_bytes", "uploaded_artifact_bytes", "updated_at"]
+    )
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=1,
+        expires_at=timezone.now() + timedelta(minutes=10),
+    )
+    payload_bytes = b'{"steps": ["exceeds-budget-1234567890"]}'
+    digest = hashlib.sha256(payload_bytes).hexdigest()
+
+    fake_storage = MagicMock()
+
+    def _consume_budget(*_args, **_kwargs):
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            uploaded_artifact_bytes=95
+        )
+
+    fake_storage.put_object.side_effect = _consume_budget
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=fake_storage,
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        ingest_artifact(
+            attempt,
+            digest=digest,
+            kind="visual_timeline",
+            size=len(payload_bytes),
+            content_type="application/json",
+            stream=io.BytesIO(payload_bytes),
+            scenario_key="s1",
+        )
+    assert exc_info.value.code == "artifact_budget_exceeded"
+    assert exc_info.value.status_code == 413
+    # No dangling artifact row committed in DB
+    assert not HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, sha256=digest
+    ).exists()
+    # Uploaded object was cleaned up from storage
+    assert fake_storage.put_object.called
+    assert fake_storage.remove_object.called
+
+
+def test_update_execution_counts_settles_stuck_pending_run_when_all_calls_ended(
+    organization, workspace
+):
+    """P0-2: when all calls end while execution is still pending/queued, transition to EVALUATING and settle."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessAttempt,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
+    from simulate.services.hosted_harness import update_execution_counts
+
+    job = _create_ready_browser_env(organization, workspace, key="e2e-stuck-queued")
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=0,
+        expires_at=timezone.now() + timedelta(minutes=10),
+    )
+    run_test = RunTest.objects.create(
+        name="Stuck Queued RunTest",
+        organization=organization,
+        workspace=workspace,
+    )
+    scenario = Scenarios.objects.create(
+        name="Checkout flow",
+        description="Complete checkout",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.PENDING,
+        total_calls=1,
+        total_scenarios=1,
+    )
+    call = CallExecution.no_workspace_objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+    )
+    reg = HostedHarnessScenario.no_workspace_objects.create(
+        job=job,
+        scenario_key="checkout-1",
+        scenario=scenario,
+        call_execution=call,
+    )
+    HostedHarnessReceipt.no_workspace_objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=reg,
+        attempt_number=0,
+        status="passed",
+        digest="a" * 64,
+        body={"status": "passed"},
+    )
+    job.test_execution = execution
+    job.save(update_fields=["test_execution", "updated_at"])
+
+    with patch(
+        "simulate.services.hosted_harness.settle_run_after_commit"
+    ) as settle_mock:
+        update_execution_counts(job)
+
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.EVALUATING
+    assert execution.completed_calls == 1
+    settle_mock.assert_called_once_with(execution.id)
+
+
+def test_patch_surface_sites_bumps_environment_version_and_preserves_old_version(
+    organization, workspace
+):
+    """P1-6: editing surface sites on a versioned env creates a new HarnessEnvironmentVersion."""
+    from simulate.models import HarnessEnvironmentVersion
+    from simulate.models.harness_versioning import (
+        ArchiveLayout,
+        HashKind,
+        VersionOrigin,
+        VersionStatus,
+    )
+
+    job = _create_ready_browser_env(organization, workspace, key="e2e-surface-version")
+    v1 = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        version_number=1,
+        status=VersionStatus.ACTIVE,
+        origin=VersionOrigin.AUTHORING,
+        hash="sha256:" + "1" * 64,
+        hash_kind=HashKind.TREE_V1,
+        archive_object_key="env/v1.tar.gz",
+        archive_layout=ArchiveLayout.SPLIT,
+        archive_sha256="1" * 64,
+        archive_size=128,
+        documents={},
+    )
+    job.environment_version = v1
+    job.save(update_fields=["environment_version", "updated_at"])
+
+    member = _member_client(organization, workspace)
+    resp = member.patch(
+        f"{ENVS_URL}{job.id}/surface-sites/",
+        {"browser_allowed_sites": ["billing.example.com"]},
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+
+    job.refresh_from_db()
+    assert job.environment_version_id != v1.id
+    v2 = job.environment_version
+    assert v2.version_number == 2
+    assert v2.parent_id == v1.id
+    assert v2.documents["surface_snapshot"]["browser"]["allowed_sites"] == [
+        "billing.example.com"
+    ]
+    v1.refresh_from_db()
+    assert "surface_snapshot" in v1.documents

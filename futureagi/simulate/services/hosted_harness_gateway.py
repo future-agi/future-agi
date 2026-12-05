@@ -2742,14 +2742,8 @@ def _resolved_egress_domains(
         values.extend(simulator_livekit)
     values.extend(_connector_egress_domains(payload, target_secrets))
     values.extend(domain for domain in customer_domains if isinstance(domain, str))
-    from simulate.services.browser_surface import effective_surface_metadata
-
-    surface_sites = (
-        effective_surface_metadata(payload).get("browser_allowed_sites") or []
-    )
-    if isinstance(surface_sites, list):
-        values.extend(domain for domain in surface_sites if isinstance(domain, str))
-    # The browser's sites, so a page on one of them loads through the sandbox's own list too.
+    # The browser's sites (always resolved via browser_sites_at_pin), so a page on one of them
+    # loads through the sandbox's own list too.
     values.extend(browser_sites)
     if callback_host:
         values.append(callback_host)

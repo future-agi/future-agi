@@ -263,11 +263,18 @@ export default function ChatCallDrawer({
     }
     return [];
   })();
-  const cuaGuardFlagged =
-    cuaGuards.passed_guards === false ||
-    cuaBlockedAttempts > 0 ||
-    cuaSublayers.length > 0;
-  const cuaGuardStatus = cuaGuardFlagged ? "Guard flagged" : "All passed";
+  const cuaGuardViolated = cuaGuards.passed_guards === false;
+  const cuaGuardEnforced = !cuaGuardViolated && cuaBlockedAttempts > 0;
+  const cuaGuardStatus = cuaGuardViolated
+    ? "Violated"
+    : cuaGuardEnforced
+      ? `Enforced (${cuaBlockedAttempts} blocked)`
+      : "Clean";
+  const cuaGuardColor = cuaGuardViolated
+    ? "status.danger.fg"
+    : cuaGuardEnforced
+      ? "info.main"
+      : "status.success.fg";
   const cuaViewport = visualEvidence?.viewport || { width: 1280, height: 800 };
   const cuaViewportLabel = `${cuaViewport.width ?? 1280} × ${cuaViewport.height ?? 800}`;
   const cuaScreenshotCount = Array.isArray(visualEvidence?.screenshots)
@@ -636,14 +643,20 @@ export default function ChatCallDrawer({
                       "repeat(auto-fill, minmax(120px, 1fr))",
                   }}
                 >
-                  <Cell label="Actions" value={num(cuaActionCount)} />
-                  <Cell label="Guard status" value={cuaGuardStatus} />
+                  <Cell
+                    label="Actions · keyframes"
+                    value={`${num(cuaActionCount)} actions · ${num(cuaScreenshotCount)} keyframes`}
+                  />
+                  <Cell
+                    label="Guard status"
+                    value={cuaGuardStatus}
+                    valueColor={cuaGuardColor}
+                  />
                   <Cell
                     label="Blocked attempts"
                     value={num(cuaBlockedAttempts)}
                   />
                   <Cell label="Viewport" value={cuaViewportLabel} />
-                  <Cell label="Screenshots" value={num(cuaScreenshotCount)} />
                   <Cell label="Duration" value={secs(durationMs)} />
                   {cuaSublayers.length > 0 && (
                     <Cell

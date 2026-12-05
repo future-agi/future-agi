@@ -685,19 +685,44 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         agent_type = agent_definition.agent_type if agent_definition else None
         return agent_type == "text" or run_test.source_type == "prompt"
 
+    def _has_visual_evidence(self, obj):
+        """Return True when the call carries browser/desktop visual replay artifacts."""
+        meta = getattr(obj, "call_metadata", None)
+        if not isinstance(meta, dict):
+            return False
+        visual = meta.get("alk_visual_artifacts")
+        return isinstance(visual, dict) and bool(visual)
+
     def get_duration(self, obj):
-        """Calculate duration in seconds from started_at and completed_at, or from chat messages for chat agents"""
+        """Calculate duration in seconds from duration_seconds / timestamps, or chat messages for chat agents."""
         # Handle grouped/flattened data
         if isinstance(obj, dict):
             duration = obj.get("duration_seconds")
             return round(duration, 2) if duration is not None else None
+
+        # Browser/desktop visual trials record transcripts in a single batch at ingestion, so
+        # message-timestamp diffs collapse to ~0s; prefer explicit duration_seconds or wall-clock delta.
+        if self._has_visual_evidence(obj):
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
+            started = getattr(obj, "started_at", None)
+            ended = getattr(obj, "ended_at", None) or getattr(obj, "completed_at", None)
+            if started and ended:
+                return round(max(0.0, (ended - started).total_seconds()), 2)
+            return None
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
-                return round(duration_delta.total_seconds(), 2)
+                seconds = round(duration_delta.total_seconds(), 2)
+                if seconds > 0 or getattr(obj, "duration_seconds", None) in (None, 0):
+                    return seconds
+            duration = getattr(obj, "duration_seconds", None)
+            if duration is not None:
+                return round(duration, 2)
             return None
 
         # For voice agents, use duration_seconds field

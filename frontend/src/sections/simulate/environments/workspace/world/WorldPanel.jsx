@@ -76,6 +76,7 @@ export default function WorldPanel({
   const origin = repoOriginOf(env);
   const toolCount = toolStatus.length || toolNamesOf(env).length;
   const answered = toolStatus.filter((t) => t.status === "simulated").length;
+  const surfaceCount = toolStatus.filter((t) => t.status === "surface").length;
   const showGraph = Boolean(envState?.agent) || toolCount > 0;
   const drawerTool = tools.find((t) => t.tool === openTool) || null;
   const removal =
@@ -113,15 +114,19 @@ export default function WorldPanel({
           onSaveSites={
             backed && env?.id
               ? async (sites) => {
-                  await updateHarnessEnvironmentSurfaceSites(env.id, {
-                    browser_allowed_sites: sites,
-                  });
+                  const res = await updateHarnessEnvironmentSurfaceSites(
+                    env.id,
+                    {
+                      browser_allowed_sites: sites,
+                    },
+                  );
                   queryClient?.invalidateQueries({
                     queryKey: ["harness-environment", env.id],
                   });
                   enqueueSnackbar("Allowed sites updated", {
                     variant: "success",
                   });
+                  return res;
                 }
               : null
           }
@@ -146,6 +151,7 @@ export default function WorldPanel({
               agentLabel(env?.testSubject),
               toolStatus.length,
               answered,
+              { surfaceCount, worldSurface: env?.worldSurface || null },
             )}
           </Typography>
         )}

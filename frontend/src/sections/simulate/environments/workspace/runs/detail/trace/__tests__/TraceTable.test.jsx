@@ -1030,4 +1030,19 @@ describe("TraceTable calls with no pass or fail", () => {
     ).toBeInTheDocument();
     expect(line).toHaveAccessibleName("The roommate never spoke");
   });
+
+  it("constrains a 500-character group header label within TRACE_HEAD_WIDTH.callDetails without overflowing", () => {
+    const longPrompt = "A".repeat(500);
+    render(
+      table({
+        groups: [group(longPrompt, ["long-1"])],
+        columns: new Set(["callDetails", "turns"]),
+      }),
+    );
+    const labelCell = screen.getByTestId("trace-group-label-cell");
+    const style = window.getComputedStyle(labelCell);
+    expect(style.maxWidth).toBe("200px");
+    expect(style.overflow).toBe("hidden");
+    expect(screen.getByTestId("trace-group-label")).toHaveTextContent(longPrompt);
+  });
 });

@@ -52,7 +52,7 @@ export function OutcomeReason({ reason }) {
 }
 OutcomeReason.propTypes = { reason: PropTypes.string };
 
-export function Cell({ label, value }) {
+export function Cell({ label, value, valueColor }) {
   return (
     <Box
       sx={{
@@ -77,6 +77,7 @@ export function Cell({ label, value }) {
           typography: "m3",
           fontWeight: 500,
           fontVariantNumeric: "tabular-nums",
+          ...(valueColor ? { color: valueColor } : {}),
         }}
       >
         {value}
@@ -84,7 +85,11 @@ export function Cell({ label, value }) {
     </Box>
   );
 }
-Cell.propTypes = { label: PropTypes.string, value: PropTypes.node };
+Cell.propTypes = {
+  label: PropTypes.string,
+  value: PropTypes.node,
+  valueColor: PropTypes.string,
+};
 
 export function Attr({ label, value }) {
   return (

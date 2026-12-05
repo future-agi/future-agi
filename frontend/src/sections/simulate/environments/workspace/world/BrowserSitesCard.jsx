@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -11,7 +11,10 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { isValidPublicSitePattern } from "../../buildDrawer/forms/BrowserSurfaceFields";
+import {
+  MAX_BROWSER_SITES,
+  isValidPublicSitePattern,
+} from "../../buildDrawer/forms/BrowserSurfaceFields";
 
 export default function BrowserSitesCard({
   surface,
@@ -22,12 +25,22 @@ export default function BrowserSitesCard({
   const [siteInput, setSiteInput] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [localSites, setLocalSites] = useState(() =>
+    Array.isArray(surface?.allowed_sites) ? surface.allowed_sites : [],
+  );
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!inFlightRef.current) {
+      setLocalSites(
+        Array.isArray(surface?.allowed_sites) ? surface.allowed_sites : [],
+      );
+    }
+  }, [surface?.allowed_sites]);
 
   if (!surface) return null;
 
-  const allowedSites = Array.isArray(surface.allowed_sites)
-    ? surface.allowed_sites
-    : [];
+  const allowedSites = localSites;
   const simulatedSites = Array.isArray(surface.simulated_sites)
     ? surface.simulated_sites
     : [];
@@ -37,11 +50,35 @@ export default function BrowserSitesCard({
     ? surface.readiness_checks
     : [];
 
+  const commitSites = async (nextSites, fallbackError) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setError("");
+    setSaving(true);
+    try {
+      const result = await onSaveSites?.(nextSites);
+      const returnedSites = result?.surface?.allowed_sites;
+      if (Array.isArray(returnedSites)) {
+        setLocalSites(returnedSites);
+      } else {
+        setLocalSites(nextSites);
+      }
+      return true;
+    } catch (err) {
+      setError(err?.message || fallbackError);
+      return false;
+    } finally {
+      inFlightRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleAddSite = async () => {
+    if (saving || inFlightRef.current) return;
     const cleaned = siteInput.trim().toLowerCase();
     if (!cleaned) return;
     if (!isValidPublicSitePattern(cleaned)) {
-      setError("Enter a hostname like app.example.com or *.example.com");
+      setError("Enter a public host name like app.example.com (no wildcards or internal hosts)");
       return;
     }
     if (allowedSites.includes(cleaned)) {
@@ -49,28 +86,25 @@ export default function BrowserSitesCard({
       setError("");
       return;
     }
-    setError("");
-    setSaving(true);
-    try {
-      await onSaveSites?.([...allowedSites, cleaned]);
+    if (allowedSites.length >= MAX_BROWSER_SITES) {
+      setError(`At most ${MAX_BROWSER_SITES} allowed sites can be configured`);
+      return;
+    }
+    const ok = await commitSites(
+      [...allowedSites, cleaned],
+      "Could not update allowed sites",
+    );
+    if (ok) {
       setSiteInput("");
-    } catch (err) {
-      setError(err?.message || "Could not update allowed sites");
-    } finally {
-      setSaving(false);
     }
   };
 
   const handleRemoveSite = async (host) => {
-    setError("");
-    setSaving(true);
-    try {
-      await onSaveSites?.(allowedSites.filter((s) => s !== host));
-    } catch (err) {
-      setError(err?.message || "Could not remove site");
-    } finally {
-      setSaving(false);
-    }
+    if (saving || inFlightRef.current) return;
+    await commitSites(
+      allowedSites.filter((s) => s !== host),
+      "Could not remove site",
+    );
   };
 
   return (
@@ -128,11 +162,13 @@ export default function BrowserSitesCard({
               label="External writes blocked"
             />
           )}
-          <Chip
-            size="small"
-            variant="outlined"
-            label={`Up to ${surface.max_parallel_browsers || 25} browsers`}
-          />
+          {surface.max_parallel_browsers != null && (
+            <Chip
+              size="small"
+              variant="outlined"
+              label={`Up to ${surface.max_parallel_browsers} browsers`}
+            />
+          )}
         </Stack>
       </Stack>
 
@@ -160,46 +196,57 @@ export default function BrowserSitesCard({
 
       {simulatedSites.length > 0 ? (
         <Stack spacing={1} sx={{ mb: 2 }}>
-          {simulatedSites.map((site) => (
-            <Stack
-              key={site.host}
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              sx={{
-                px: 1.5,
-                py: 1,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.neutral",
-              }}
-            >
-              <Stack spacing={0.25}>
-                <Typography variant="body2" fontWeight={600}>
-                  {site.name || site.host}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ fontFamily: "monospace" }}
-                >
-                  {site.host} · {site.seed || "Seed A"} · {site.pages || 1}{" "}
-                  {site.pages === 1 ? "page" : "pages"}
-                </Typography>
+          {simulatedSites.map((site) => {
+            const metaParts = [
+              site.host,
+              site.seed || null,
+              site.pages != null
+                ? `${site.pages} ${site.pages === 1 ? "page" : "pages"}`
+                : null,
+            ].filter(Boolean);
+            const resetVerified = site.reset_verified === true;
+            return (
+              <Stack
+                key={site.host}
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.neutral",
+                }}
+              >
+                <Stack spacing={0.25}>
+                  <Typography variant="body2" fontWeight={600}>
+                    {site.name || site.host}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ fontFamily: "monospace" }}
+                  >
+                    {metaParts.join(" · ")}
+                  </Typography>
+                </Stack>
+                <Chip
+                  size="small"
+                  color={resetVerified ? "success" : "default"}
+                  variant={resetVerified ? "soft" : "outlined"}
+                  label={
+                    site.reset_seconds
+                      ? resetVerified
+                        ? `Reset ✓ ${site.reset_seconds}s`
+                        : `Reset ~${site.reset_seconds}s`
+                      : "Reset per trial"
+                  }
+                />
               </Stack>
-              <Chip
-                size="small"
-                color="success"
-                variant="soft"
-                label={
-                  site.reset_seconds
-                    ? `Reset ✓ ${site.reset_seconds}s`
-                    : "Reset per trial"
-                }
-              />
-            </Stack>
-          ))}
+            );
+          })}
         </Stack>
       ) : (
         <Typography
@@ -256,7 +303,7 @@ export default function BrowserSitesCard({
           <TextField
             size="small"
             fullWidth
-            placeholder="app.example.com or *.example.com"
+            placeholder="app.example.com"
             value={siteInput}
             onChange={(e) => setSiteInput(e.target.value)}
             onKeyDown={(e) => {
@@ -287,68 +334,58 @@ export default function BrowserSitesCard({
         </Alert>
       )}
 
-      <Divider sx={{ my: 1.5 }} />
+      {readinessChecks.length > 0 && (
+        <>
+          <Divider sx={{ my: 1.5 }} />
 
-      {/* Verification & RL Surface */}
-      <Box data-testid="browser-rl-readiness-strip">
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          fontWeight={600}
-          sx={{ display: "block", mb: 1 }}
-        >
-          VERIFICATION & RL SURFACE
-        </Typography>
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          <Chip
-            size="small"
-            variant="soft"
-            color="success"
-            icon={<Iconify icon="solar:shield-check-linear" width={14} />}
-            label="Deterministic grading: DB + DOM + FS + Guards"
-          />
-          <Chip
-            size="small"
-            variant="soft"
-            color="info"
-            icon={<Iconify icon="solar:bolt-linear" width={14} />}
-            label="OpenEnv RL ready"
-          />
-          {readinessChecks.map((check) => {
-            const status = String(check?.status || "pending").toLowerCase();
-            const isVerified = status === "verified";
-            const isConfigured = status === "configured";
-            const color = isVerified
-              ? check.passed === false
-                ? "error"
-                : "success"
-              : isConfigured
-                ? check.passed === false
-                  ? "warning"
-                  : "info"
-                : "default";
-            const statusLabel = isVerified
-              ? check.passed === false
-                ? "failed"
-                : "verified"
-              : isConfigured
-                ? check.passed === false
-                  ? "not configured"
-                  : "configured"
-                : "pending";
-            return (
-              <Chip
-                key={check.id || check.label}
-                size="small"
-                variant={isVerified ? "soft" : "outlined"}
-                color={color}
-                data-testid={`readiness-check-${check.id || check.label}`}
-                label={`${check.label} · ${statusLabel}`}
-              />
-            );
-          })}
-        </Stack>
-      </Box>
+          {/* Surface readiness checks (only real backend-reported checks) */}
+          <Box data-testid="browser-rl-readiness-strip">
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              fontWeight={600}
+              sx={{ display: "block", mb: 1 }}
+            >
+              SURFACE READINESS CHECKS
+            </Typography>
+            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+              {readinessChecks.map((check) => {
+                const status = String(check?.status || "pending").toLowerCase();
+                const isVerified = status === "verified";
+                const isConfigured = status === "configured";
+                const color = isVerified
+                  ? check.passed === false
+                    ? "error"
+                    : "success"
+                  : isConfigured
+                    ? check.passed === false
+                      ? "warning"
+                      : "info"
+                    : "default";
+                const statusLabel = isVerified
+                  ? check.passed === false
+                    ? "failed"
+                    : "verified"
+                  : isConfigured
+                    ? check.passed === false
+                      ? "not configured"
+                      : "configured"
+                    : "pending";
+                return (
+                  <Chip
+                    key={check.id || check.label}
+                    size="small"
+                    variant={isVerified ? "soft" : "outlined"}
+                    color={color}
+                    data-testid={`readiness-check-${check.id || check.label}`}
+                    label={`${check.label} · ${statusLabel}`}
+                  />
+                );
+              })}
+            </Stack>
+          </Box>
+        </>
+      )}
     </Box>
   );
 }
