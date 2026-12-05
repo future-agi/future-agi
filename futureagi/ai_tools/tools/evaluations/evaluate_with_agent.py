@@ -113,22 +113,51 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         return False
 
 
+def _estimated_run_cost_usd() -> float:
+    """Price a full-length run before the scout has chosen a strategy."""
+    from agentic_eval.core.utils.model_config import ModelConfigs
+    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+    from ee.agenthub.eval_orchestrator import EvalOrchestrator
+
+    turns = EvalOrchestrator.MAX_TURNS + 2  # Include both forced-submission calls.
+    # (Model, calls, input tokens/call, output tokens/call). Allow for a short
+    # scout brief, accumulated tool history on every turn and large-model judges.
+    # Formalization has no separate cap: budget one per turn in addition to all
+    # judges. These token allowances are estimates, not enforced limits.
+    steps = (
+        (ModelConfigs.TURING_FLASH, 1, 4_000, 2_000),
+        (ModelConfigs.TURING_SMALL, turns, 16_000, 16_000),
+        (ModelConfigs.TURING_FLASH, turns, 8_000, 2_000),
+        (ModelConfigs.TURING_LARGE, EvalOrchestrator.MAX_EVAL_CALLS, 16_000, 4_000),
+    )
+    cost_usd = 0.0
+    for model, calls, prompt, completion in steps:
+        tokens = {
+            "prompt_tokens": calls * prompt,
+            "completion_tokens": calls * completion,
+        }
+        cost_usd += float(calculate_total_cost(model.model_name, tokens)["total_cost"])
+    return cost_usd
+
+
 def _usage_refusal(context: ToolContext) -> ToolResult | None:
-    """Refuse when the organization has no AI credits left for model calls.
-
-    The check a Falcon chat turn makes before its model call, under the same
-    event type. It only reads; the charge is the usage event emitted after
-    the run. Where there is no billing module, nothing is checked.
-    """
-    try:
-        from ee.usage.schemas.event_types import BillingEventType
-        from ee.usage.services.metering import check_usage
-    except ImportError:
-        return None
-
+    """Check the cap and pause budgets against estimated credits; reserve nothing."""
     org_id = str(context.organization_id)
     try:
-        check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT)
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.budgets import with_pause_budgets
+        from ee.usage.services.config import BillingConfig
+        from ee.usage.services.metering import check_usage
+    except ImportError:
+        logger.warning(
+            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"
+        )
+        return None
+
+    try:
+        amount = BillingConfig.get().calculate_ai_credits(_estimated_run_cost_usd())
+        check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT, amount=amount)
+        check = with_pause_budgets(org_id, check, amount)
     except Exception:  # noqa: BLE001 - billing's Redis or config; fail closed
         logger.exception("evaluate_with_agent_usage_check_failed", org_id=org_id)
         return ToolResult.error(
@@ -168,6 +197,7 @@ def _charge_ai_credits(
     """
     if not usage:
         return
+    org_id = str(context.organization_id)
     try:
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
@@ -177,9 +207,11 @@ def _charge_ai_credits(
         from ee.usage.services.config import BillingConfig
         from ee.usage.services.emitter import emit
     except ImportError:
+        logger.warning(
+            "evaluate_with_agent_billing_unavailable", org_id=org_id, phase="charge"
+        )
         return
 
-    org_id = str(context.organization_id)
     try:
         cost_usd = 0.0
         prompt_tokens = 0
@@ -201,8 +233,8 @@ def _charge_ai_credits(
             pricing_source = str(cost.get("pricing_source") or "")
             if pricing_source and pricing_source not in pricing_sources:
                 pricing_sources.append(pricing_source)
-        # Billing converts a zero cost to one credit; nothing spent is free.
-        if cost_usd <= 0:
+        # With reported tokens, let billing apply its minimum even at zero cost.
+        if not (prompt_tokens or completion_tokens):
             return
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(

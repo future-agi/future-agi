@@ -7,9 +7,10 @@ stubbed, so each test reads the one event the tool emits.
 """
 
 import json
+import sys
 from collections import defaultdict
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 
@@ -18,6 +19,7 @@ from ai_tools.tests.fixtures import make_trace
 
 pytestmark = pytest.mark.requires_ee
 
+_TOOL = "ai_tools.tools.evaluations.evaluate_with_agent"
 _CRITERIA = "Is the answer helpful?"
 _EMPTY_RESOURCES = {"knowledge_bases": [], "feedback_count": 0, "mcp_tools": []}
 
@@ -109,13 +111,29 @@ def gateway():
 
 
 @pytest.fixture
+def single_turn_trace(tool_context, gateway):
+    gateway.replies.extend(
+        [
+            _reply(_SCOUT_BRIEF, 100, 10),
+            _reply(_tool_call("submit_result", _SUBMIT), 1_000, 50),
+        ]
+    )
+    return make_trace(tool_context)
+
+
+@pytest.fixture
 def billing():
-    allowed = SimpleNamespace(allowed=True, reason="", error_code="")
-    config = SimpleNamespace(calculate_ai_credits=lambda usd: usd * _CREDITS_PER_USD)
+    allowed = SimpleNamespace(allowed=True, dimension="ai_credits")
+    config = SimpleNamespace(
+        calculate_ai_credits=lambda usd: usd * _CREDITS_PER_USD if usd > 0 else 1.0
+    )
     with (
         patch(
             "ee.usage.services.metering.check_usage", return_value=allowed
         ) as check_usage,
+        patch(
+            "ee.usage.services.budgets.pause_budget_refusal", return_value=None
+        ) as pause_budget,
         patch("ee.usage.services.config.BillingConfig.get", return_value=config),
         patch(
             "agentic_eval.core_evals.fi_utils.token_count_helper.calculate_total_cost",
@@ -123,7 +141,9 @@ def billing():
         ) as price,
         patch("ee.usage.services.emitter.emit") as emit,
     ):
-        yield SimpleNamespace(check_usage=check_usage, price=price, emit=emit)
+        yield SimpleNamespace(
+            check_usage=check_usage, pause_budget=pause_budget, price=price, emit=emit
+        )
 
 
 def _evaluate(trace, context):
@@ -157,6 +177,12 @@ def _the_event(emit):
 
 
 class TestCharge:
+    @pytest.fixture(autouse=True)
+    def fixed_estimate(self):
+        # Observe only pricing for the charge. TestCreditCheck uses the real estimate.
+        with patch(f"{_TOOL}._estimated_run_cost_usd", return_value=0.5):
+            yield
+
     def test_every_model_call_is_charged_once_at_its_model_price(
         self, tool_context, gateway, billing
     ):
@@ -235,22 +261,14 @@ class TestCharge:
         )
 
     def test_a_run_that_fails_after_model_calls_is_still_charged(
-        self, tool_context, gateway, billing
+        self, tool_context, gateway, billing, single_turn_trace
     ):
-        trace = make_trace(tool_context)
-        gateway.replies.extend(
-            [
-                _reply(_SCOUT_BRIEF, 100, 10),
-                _reply(_tool_call("submit_result", _SUBMIT), 1_000, 50),
-            ]
-        )
-
         with patch(
             "ee.agenthub.eval_orchestrator.orchestrator.EvalOrchestrator"
             "._build_final_result",
             side_effect=RuntimeError("result could not be built"),
         ):
-            result = _evaluate(trace, tool_context)
+            result = _evaluate(single_turn_trace, tool_context)
 
         assert result.is_error
         assert gateway.models == ["turing_flash", "turing_small"]
@@ -277,23 +295,110 @@ class TestCharge:
         assert len(gateway.models) == 2
         billing.emit.assert_not_called()
 
+    def test_reported_tokens_at_zero_cost_emit_the_minimum(
+        self, tool_context, billing, single_turn_trace
+    ):
+        billing.price.side_effect = None
+        billing.price.return_value = {"total_cost": 0}
+
+        result = _evaluate(single_turn_trace, tool_context)
+
+        assert not result.is_error, result.content
+        event = _the_event(billing.emit)
+        assert event.properties["total_tokens"] == 1_160
+        assert event.amount == 1.0
+
+    @pytest.mark.parametrize("failing_step", ["price", "emit"])
+    def test_metering_failure_preserves_result_and_logs(
+        self, tool_context, billing, single_turn_trace, failing_step
+    ):
+        getattr(billing, failing_step).side_effect = RuntimeError("metering is down")
+        with patch(f"{_TOOL}.logger") as log:
+            result = _evaluate(single_turn_trace, tool_context)
+
+        assert not result.is_error, result.content
+        assert result.data["result"] == _SUBMIT["result"]
+        log.exception.assert_called_once_with(
+            "evaluate_with_agent_usage_emit_failed",
+            org_id=str(tool_context.organization.id),
+        )
+
+
+def test_missing_billing_warns_for_check_and_charge(
+    monkeypatch, tool_context, billing, single_turn_trace
+):
+    monkeypatch.setitem(sys.modules, "ee.usage.schemas.event_types", None)
+    with patch(f"{_TOOL}.logger") as log:
+        result = _evaluate(single_turn_trace, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["result"] == _SUBMIT["result"]
+    org_id = str(tool_context.organization.id)
+    assert log.warning.call_args_list == [
+        call("evaluate_with_agent_billing_unavailable", org_id=org_id, phase="check"),
+        call("evaluate_with_agent_billing_unavailable", org_id=org_id, phase="charge"),
+    ]
+    billing.check_usage.assert_not_called()
+    billing.emit.assert_not_called()
+
 
 class TestCreditCheck:
-    def test_no_credits_left_refuses_before_any_model_call(
+    def test_insufficient_credits_refuse_before_any_model_call(
         self, tool_context, gateway, billing
     ):
         trace = make_trace(tool_context)
-        billing.check_usage.return_value = SimpleNamespace(
-            allowed=False,
-            reason="Free tier AI credits limit reached",
-            error_code="FREE_TIER_LIMIT",
-        )
+        allowed = billing.check_usage.return_value
+
+        def check(org_id, event_type, amount=1):
+            # Enough for the default per-call check, not the estimated run.
+            if amount <= 2:
+                return allowed
+            return SimpleNamespace(
+                allowed=False,
+                dimension="ai_credits",
+                reason="Free tier AI credits limit reached",
+                error_code="FREE_TIER_LIMIT",
+            )
+
+        billing.check_usage.side_effect = check
 
         result = _evaluate(trace, tool_context)
 
         assert result.is_error
         assert result.error_code == "FREE_TIER_LIMIT"
         assert "Free tier AI credits limit reached" in result.content
+        assert gateway.models == []
+        billing.emit.assert_not_called()
+
+    def test_pause_budget_checks_the_same_full_run_as_the_credit_cap(
+        self, tool_context, gateway, billing
+    ):
+        trace = make_trace(tool_context)
+        billing.pause_budget.return_value = SimpleNamespace(
+            allowed=False, error_code="BUDGET_LIMIT", reason="Over budget"
+        )
+
+        result = _evaluate(trace, tool_context)
+
+        # Independent of the estimator: scout, formalization on every turn,
+        # all regular and forced turns, and all judges on the large model.
+        amount = _CREDITS_PER_USD * _cost(
+            {
+                "turing_flash": (4_000 + 17 * 8_000, 2_000 + 17 * 2_000),
+                "turing_small": (17 * 16_000, 17 * 16_000),
+                "turing_large": (3 * 16_000, 3 * 4_000),
+            }
+        )
+        org_id = str(tool_context.organization.id)
+        billing.check_usage.assert_called_once_with(
+            org_id, "falcon_ai_chat", amount=pytest.approx(amount)
+        )
+        billing.pause_budget.assert_called_once_with(
+            org_id, "ai_credits", pytest.approx(amount)
+        )
+        assert result.is_error
+        assert result.error_code == "BUDGET_LIMIT"
+        assert "Over budget" in result.content
         assert gateway.models == []
         billing.emit.assert_not_called()
 

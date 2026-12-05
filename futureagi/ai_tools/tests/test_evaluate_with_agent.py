@@ -14,7 +14,6 @@ deterministic, and free of external dependencies. What we're testing:
 
 import sys
 import uuid
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -158,8 +157,10 @@ def allow_any_source():
 def allow_ai_credits():
     """The credit check and the charge are covered in
     test_evaluate_with_agent_billing.py."""
-    allowed = SimpleNamespace(allowed=True, reason="", error_code="")
-    with patch("ee.usage.services.metering.check_usage", return_value=allowed):
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal",
+        return_value=None,
+    ):
         yield
 
 

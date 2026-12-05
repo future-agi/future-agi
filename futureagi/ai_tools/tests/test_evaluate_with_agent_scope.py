@@ -54,8 +54,10 @@ def allow_agentic_eval_feature():
 
 @pytest.fixture(autouse=True)
 def allow_ai_credits():
-    allowed = SimpleNamespace(allowed=True, reason="", error_code="")
-    with patch("ee.usage.services.metering.check_usage", return_value=allowed):
+    with patch(
+        "ai_tools.tools.evaluations.evaluate_with_agent._usage_refusal",
+        return_value=None,
+    ):
         yield
 
 
