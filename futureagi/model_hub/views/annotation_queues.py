@@ -146,6 +146,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
+    span_note_author_in_org,
 )
 from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
@@ -1460,8 +1461,27 @@ def _item_note_rows(item):
     )
 
 
-def _span_note_rows(span):
-    """Return SpanNotes for the given span.
+def _span_notes_for_org(span_id, organization_id):
+    """SpanNotes on ``span_id`` whose author is, or was, a member of
+    ``organization_id``, the organization reading.
+
+    A span note has no project or organization column, and the same span id
+    can exist in several organizations, so the author's membership is what
+    ties a note to an organization. The membership must not be deleted and
+    must be active, or inactive with no pending invite there: an invite the
+    author never accepted does not count (``span_note_author_in_org``).
+    Keyed on ``created_by_user``: write paths set ``created_by_annotator`` to
+    the same user.
+    """
+    if organization_id is None:
+        return SpanNotes.objects.none()
+    return SpanNotes.objects.filter(
+        span_note_author_in_org(organization_id), span_id=span_id
+    )
+
+
+def _span_note_rows(span, organization_id):
+    """Return the reading organization's SpanNotes for the given span.
 
     *span* is a ``CHSpan`` resolved from CH via
     ``_span_notes_target_for_queue_item`` (or a Django ``ObservationSpan`` on the
@@ -1471,7 +1491,7 @@ def _span_note_rows(span):
     if span is None:
         return []
     return list(
-        SpanNotes.objects.filter(span_id=span.id)
+        _span_notes_for_org(span.id, organization_id)
         .select_related("created_by_user")
         .order_by("-created_at")
     )
@@ -1485,12 +1505,14 @@ def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
     when the editable field above it is per-queue and empty (the
     SpanNote was written via another queue or the legacy inline endpoint
     and is not associated with this queue). Other annotators' SpanNotes
-    remain visible as cross-queue historical context.
+    remain visible as cross-queue historical context, if their author is
+    (or was) a member of the queue's organization.
     """
     queue_notes = _item_note_rows(item)
     seen_user_ids = {note.annotator_id for note in queue_notes if note.annotator_id}
     payloads = [_serialize_queue_item_note(note) for note in queue_notes]
-    for span_note in _span_note_rows(span_notes_target):
+    reading_org_id = item.queue.organization_id
+    for span_note in _span_note_rows(span_notes_target, reading_org_id):
         if span_note.created_by_user_id in seen_user_ids:
             continue
         if viewer_user_id and span_note.created_by_user_id == viewer_user_id:
@@ -4486,8 +4508,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 else span_notes_source_id
             )
             if span_notes_lookup_id:
+                # Only notes whose author is (or was) in this queue's org.
                 db_notes = list(
-                    SpanNotes.objects.filter(span_id=span_notes_lookup_id)
+                    _span_notes_for_org(span_notes_lookup_id, queue.organization_id)
                     .select_related("created_by_user")
                     .order_by("-created_at")
                 )

@@ -24,6 +24,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.test import TestCase
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -878,3 +879,130 @@ def test_save_through_a_legacy_item_never_moves_another_copys_score(
         "SCORE_PROJECT_MISMATCH_EXISTING_SCORE"
     )
     _assert_untouched(newer_score, rating=5, project=replayed_span.newer)
+
+
+# ---------------------------------------------------------------------------
+# Default-queue attach after a save.
+#
+# After a save commits, a hook attaches the source's scores that are on no
+# queue item yet (SDK bulk annotations write them so) to the resolved copy's
+# default queue item. It matched on the bare source id, so a save from one
+# copy attached another copy's scores to this copy's queue item.
+# ---------------------------------------------------------------------------
+
+
+def _default_queue(user, project, label):
+    queue = AnnotationQueue.objects.create(
+        name=f"Default - {project.name}",
+        is_default=True,
+        project=project,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=user.organization,
+        workspace=project.workspace,
+        created_by=user,
+    )
+    AnnotationQueueLabel.objects.create(queue=queue, label=label)
+    return queue
+
+
+def _unqueued_score_on_each_copy(user, replayed_span, source_type):
+    """A score on each copy outside any queue, as SDK bulk annotation writes
+    them, each by its own annotator. Returns ``{project: score}``."""
+    source = (
+        {"observation_span_id": SPAN_ID}
+        if source_type == "observation_span"
+        else {"trace_id": replayed_span.trace_id}
+    )
+    scores = {}
+    for project in (replayed_span.older, replayed_span.newer):
+        annotator = User.objects.create_user(
+            email=f"sdk-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="SDK annotator",
+            organization=user.organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        scores[project] = Score.objects.create(
+            source_type=source_type,
+            label=replayed_span.label,
+            value={"rating": 1},
+            annotator=annotator,
+            organization=user.organization,
+            workspace=project.workspace,
+            tracer_project_id=project.id,
+            **source,
+        )
+    return scores
+
+
+def _queue_item_ids(scores):
+    for score in scores.values():
+        score.refresh_from_db()
+    return {project: score.queue_item_id for project, score in scores.items()}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_single_create_attaches_only_the_resolved_copys_scores(
+    auth_client, user, replayed_span, source_type
+):
+    queues = {
+        project: _default_queue(user, project, replayed_span.label)
+        for project in (replayed_span.older, replayed_span.newer)
+    }
+    unqueued = _unqueued_score_on_each_copy(user, replayed_span, source_type)
+
+    # POST /scores/ takes no pin: the source resolves to the newer copy.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = auth_client.post(
+            SCORES_URL,
+            {
+                "source_type": source_type,
+                "source_id": SPAN_ID
+                if source_type == "observation_span"
+                else replayed_span.trace_id,
+                "label_id": str(replayed_span.label.id),
+                "value": {"rating": 4},
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queues[replayed_span.newer], deleted=False)
+    own = Score.objects.get(label=replayed_span.label, annotator=user, deleted=False)
+    assert own.queue_item_id == item.id
+    # The newer copy's score joins its item; the older copy's stays off it.
+    assert _queue_item_ids(unqueued) == {
+        replayed_span.older: None,
+        replayed_span.newer: item.id,
+    }
+    assert not QueueItem.objects.filter(queue=queues[replayed_span.older]).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source_type", SOURCE_TYPES)
+def test_bulk_create_attaches_only_the_pinned_copys_scores(
+    auth_client, user, replayed_span, source_type
+):
+    queues = {
+        project: _default_queue(user, project, replayed_span.label)
+        for project in (replayed_span.older, replayed_span.newer)
+    }
+    unqueued = _unqueued_score_on_each_copy(user, replayed_span, source_type)
+
+    # The older copy's drawer saves; the newer copy is the newest write.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = _save(
+            auth_client, replayed_span, source_type, replayed_span.older, 4
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    item = QueueItem.objects.get(queue=queues[replayed_span.older], deleted=False)
+    own = Score.objects.get(label=replayed_span.label, annotator=user, deleted=False)
+    assert own.queue_item_id == item.id
+    # The older copy's score joins its item; the newer copy's stays off it.
+    assert _queue_item_ids(unqueued) == {
+        replayed_span.older: item.id,
+        replayed_span.newer: None,
+    }
+    assert not QueueItem.objects.filter(queue=queues[replayed_span.newer]).exists()
