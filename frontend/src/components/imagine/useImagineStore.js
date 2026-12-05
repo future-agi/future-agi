@@ -10,6 +10,12 @@ const useImagineStore = create((set, get) => ({
   // Keyed by trace+widget so each trace gets its own analysis
   analysisCache: {},
 
+  // Unsaved views only: { widgetId: { traceId, content } } records the trace
+  // the content Falcon supplied was first shown on, so it is not shown on
+  // another trace. Kept apart from the widgets so it is never saved with the
+  // view.
+  contentTraces: {},
+
   addWidget: (widget) =>
     set((s) => {
       const idx = s.widgets.findIndex((w) => w.id === widget.id);
@@ -27,13 +33,23 @@ const useImagineStore = create((set, get) => ({
     })),
 
   removeWidget: (id) =>
-    set((s) => ({
-      widgets: s.widgets.filter((w) => w.id !== id),
-    })),
+    set((s) => {
+      const contentTraces = { ...s.contentTraces };
+      delete contentTraces[id];
+      return {
+        widgets: s.widgets.filter((w) => w.id !== id),
+        contentTraces,
+      };
+    }),
 
   replaceAll: (widgets) => set({ widgets }),
 
-  clearWidgets: () => set({ widgets: [] }),
+  clearWidgets: () => set({ widgets: [], contentTraces: {} }),
+
+  recordContentTrace: (widgetId, traceId, content) =>
+    set((s) => ({
+      contentTraces: { ...s.contentTraces, [widgetId]: { traceId, content } },
+    })),
 
   setConversationId: (conversationId) => set({ conversationId }),
 
@@ -70,6 +86,7 @@ const useImagineStore = create((set, get) => ({
       isLoading: false,
       conversationId: null,
       analysisCache: {},
+      contentTraces: {},
       _savedViewId: null,
     }),
 }));

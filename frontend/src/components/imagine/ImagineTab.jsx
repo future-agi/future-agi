@@ -329,6 +329,7 @@ export default function ImagineTab({
             emptyState={emptyState}
             chatRef={chatRef}
             traceId={traceId}
+            savedViewId={savedViewId}
           />
         </Box>
 
