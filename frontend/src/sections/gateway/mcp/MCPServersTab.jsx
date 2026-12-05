@@ -86,7 +86,12 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
 
           return (
             <Grid item xs={12} sm={6} md={4} key={serverId}>
-              <Section variant="panel" sx={{ height: "100%" }}>
+              <Section
+                component="section"
+                aria-label={`MCP server ${serverId}`}
+                variant="panel"
+                sx={{ height: "100%" }}
+              >
                 <Stack spacing={1.5}>
                   <Stack
                     direction="row"

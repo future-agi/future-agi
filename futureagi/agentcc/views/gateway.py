@@ -1853,7 +1853,7 @@ class AgentccGatewayViewSet(ViewSet):
             organization=self._current_org(request), is_active=True, deleted=False
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
-        servers = mcp.get("servers", {})
+        servers = mcp.get("servers") or {}
         return self._gm.success_response(
             {
                 "enabled": mcp.get("enabled") is True,

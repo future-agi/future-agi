@@ -31,6 +31,23 @@ class TestGatewayMCPStatus:
         assert response.status_code == 200
         assert response.json()["result"]["enabled"] is False
 
+    def test_mcp_status_returns_no_servers_after_saving_null_map(
+        self, auth_client, gateway_id
+    ):
+        with patch("agentcc.services.gateway_client.GatewayClient._request"):
+            saved = auth_client.post(
+                "/agentcc/org-configs/",
+                {"mcp": {"enabled": True, "servers": None}},
+                format="json",
+            )
+        assert saved.status_code == 200, saved.json()
+        assert saved.json()["result"]["mcp"]["servers"] is None
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-status/")
+        assert response.status_code == 200
+        assert response.json()["result"]["enabled"] is True
+        assert response.json()["result"]["servers"] == []
+
     @pytest.mark.parametrize("enabled", [True, False])
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_mcp_status_only_reports_this_orgs_configuration(

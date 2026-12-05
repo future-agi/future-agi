@@ -154,7 +154,7 @@ async function main() {
     await page.screenshot({ path: ADD_SCREENSHOT_PATH, fullPage: true });
     evidence.add_screenshot = ADD_SCREENSHOT_PATH;
 
-    await clickCardButton(page, evidence.server_id, "Edit");
+    await clickServerButton(page, evidence.server_id, "Edit");
     await waitForVisibleText(page, "Edit MCP Server", { exact: true });
     await waitForVisibleValue(page, evidence.server_id);
     await setInputByLabel(page, "URL", evidence.updated_server_url);
@@ -279,7 +279,7 @@ async function main() {
 
     await clickVisibleText(page, "Servers", { exact: true });
     await waitForPath(page, "/dashboard/gateway/mcp/servers");
-    await clickCardButton(page, evidence.server_id, "Delete");
+    await clickServerButton(page, evidence.server_id, "Delete");
     await waitForVisibleText(page, "Remove MCP Server", { exact: true });
 
     const [deleteServerResponse] = await waitForResponsesDuring(
@@ -820,30 +820,11 @@ async function clickVisibleText(
   assert(clicked, `Could not click visible text: ${text}`);
 }
 
-async function clickCardButton(page, cardText, buttonText, timeout = 30000) {
-  await waitForVisibleText(page, cardText, { exact: true, timeout });
-  const clicked = await page.evaluate(
-    ({ cardText: expectedCardText, buttonText: expectedButtonText }) => {
-      const card = window
-        .visibleElements()
-        .find(
-          (element) =>
-            window.normalizeText(element.textContent) === expectedCardText,
-        )
-        ?.closest(".MuiCard-root");
-      if (!card) return false;
-      const button = Array.from(card.querySelectorAll("button")).find(
-        (candidate) =>
-          window.normalizeText(candidate.textContent) === expectedButtonText &&
-          !candidate.disabled,
-      );
-      if (!button) return false;
-      window.dispatchClick(button);
-      return true;
-    },
-    { cardText, buttonText },
-  );
-  assert(clicked, `Could not click ${buttonText} for card ${cardText}`);
+async function clickServerButton(page, serverId, buttonText) {
+  const panel = `section[aria-label="MCP server ${cssEscape(serverId)}"]`;
+  await page
+    .locator(`${panel} ::-p-aria(${buttonText}[role="button"])`)
+    .click();
 }
 
 async function clickDialogButton(page, label, timeout = 30000) {
