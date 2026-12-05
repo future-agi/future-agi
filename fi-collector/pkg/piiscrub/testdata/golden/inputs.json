@@ -986,6 +986,26 @@
       "id": "nopii-empty-01",
       "text": "",
       "note": "empty string returns early in scrub_pii_in_string; predicted unchanged"
+    },
+    {
+      "id": "phone-negative-date-01",
+      "text": "released on 2026-12-05 at 07:00",
+      "note": "date; baseline for where a phone superset may over-redact"
+    },
+    {
+      "id": "phone-negative-version-01",
+      "text": "upgrade to version 1.63.0.2026",
+      "note": "version string; over-redaction baseline"
+    },
+    {
+      "id": "phone-negative-order-id-01",
+      "text": "order 2026120507001234 shipped",
+      "note": "long numeric id; over-redaction baseline"
+    },
+    {
+      "id": "phone-negative-dotted-01",
+      "text": "build 10.20.30.40.50 done",
+      "note": "dotted digits; over-redaction baseline"
     }
   ],
   "values": [
@@ -1158,6 +1178,31 @@
       "id": "value-empty-01",
       "value": "",
       "note": "empty string; json.loads fails and the empty scan returns it unchanged"
+    },
+    {
+      "id": "value-messages-openai-01",
+      "value": "[{\"role\": \"user\", \"content\": \"my card is 4111 1111 1111 1111 and mail user@example.com\"}, {\"role\": \"assistant\", \"content\": \"noted\"}]",
+      "note": "gen_ai messages JSON string; content scrubbed, roles kept"
+    },
+    {
+      "id": "value-messages-blocks-01",
+      "value": "[{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"call +1 415 555 0123 or ip 192.0.2.5\"}]}]",
+      "note": "content blocks JSON string"
+    },
+    {
+      "id": "value-tool-args-01",
+      "value": "{\"to\": \"user@example.com\", \"ssn\": \"123-45-6789\", \"count\": 3}",
+      "note": "tool call arguments JSON string"
+    },
+    {
+      "id": "value-event-exception-01",
+      "value": "ValueError: could not charge 4111111111111111 for user@example.com",
+      "note": "exception.message-like text (event attribute value)"
+    },
+    {
+      "id": "value-event-stacktrace-01",
+      "value": "Traceback (most recent call last):\n  File \"app.py\", line 3, in <module>\n    send(\"user@example.com\")",
+      "note": "exception.stacktrace-like text"
     }
   ],
   "attributes": [
@@ -1270,6 +1315,16 @@
       "id": "attr-empty-values-01",
       "attributes": {"input.value": "", "output.value": null, "user.query": true},
       "note": "empty string, null and bool under content keys; all unchanged"
+    },
+    {
+      "id": "attr-event-choice-01",
+      "attributes": {"gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"},
+      "note": "event attribute shape; content-key substring message"
+    },
+    {
+      "id": "attr-messages-input-01",
+      "attributes": {"gen_ai.input.messages": "[{\"role\": \"user\", \"parts\": [{\"type\": \"text\", \"content\": \"ssn 123-45-6789\"}]}]"},
+      "note": "gen_ai.input.messages JSON"
     }
   ]
 }

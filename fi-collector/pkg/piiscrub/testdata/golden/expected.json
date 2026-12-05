@@ -18,7 +18,7 @@
     },
     "attr-content-int-01": {
       "scrubbed": {
-        "http.request.body.size": 4111111111111111,
+        "http.request.body.size": "<CREDIT_CARD>",
         "llm.token_count.prompt": 42
       }
     },
@@ -61,6 +61,11 @@
         "user.query": true
       }
     },
+    "attr-event-choice-01": {
+      "scrubbed": {
+        "gen_ai.choice": "{\"message\": {\"content\": \"reply to user@example.com\"}}"
+      }
+    },
     "attr-list-value-01": {
       "scrubbed": {
         "llm.input_messages": [
@@ -74,6 +79,11 @@
     "attr-media-01": {
       "scrubbed": {
         "input.value": "data:image/png;base64,AAAA user@example.com"
+      }
+    },
+    "attr-messages-input-01": {
+      "scrubbed": {
+        "gen_ai.input.messages": "[{\"role\": \"user\", \"parts\": [{\"type\": \"text\", \"content\": \"ssn 123-45-6789\"}]}]"
       }
     },
     "attr-mixed-case-01": {
@@ -2174,6 +2184,32 @@
       ],
       "scrubbed": "<PHONE_NUMBER>"
     },
+    "phone-negative-date-01": {
+      "findings": [],
+      "scrubbed": "released on 2026-12-05 at 07:00"
+    },
+    "phone-negative-dotted-01": {
+      "findings": [
+        {
+          "byte_end": 17,
+          "byte_start": 6,
+          "end": 17,
+          "entity_type": "IP_ADDRESS",
+          "recognizer": "IpRecognizer",
+          "score": 0.6,
+          "start": 6
+        }
+      ],
+      "scrubbed": "build <IP_ADDRESS>.50 done"
+    },
+    "phone-negative-order-id-01": {
+      "findings": [],
+      "scrubbed": "order 2026120507001234 shipped"
+    },
+    "phone-negative-version-01": {
+      "findings": [],
+      "scrubbed": "upgrade to version 1.63.0.2026"
+    },
     "phone-nomatch-01": {
       "findings": [],
       "scrubbed": "released on 2024-01-15"
@@ -2558,8 +2594,14 @@
     "value-empty-01": {
       "scrubbed": ""
     },
+    "value-event-exception-01": {
+      "scrubbed": "ValueError: could not charge <CREDIT_CARD> for <EMAIL_ADDRESS>"
+    },
+    "value-event-stacktrace-01": {
+      "scrubbed": "Traceback (most recent call last):\n  File \"app.py\", line 3, in <module>\n    send(\"<EMAIL_ADDRESS>\")"
+    },
     "value-int-01": {
-      "scrubbed": 4111111111111111
+      "scrubbed": "<CREDIT_CARD>"
     },
     "value-json-array-01": {
       "scrubbed": "[\"<EMAIL_ADDRESS>\", 1, 2.5, null]"
@@ -2583,16 +2625,16 @@
       "scrubbed": "{\"note\": \"{\\\"inner\\\": \\\"<EMAIL_ADDRESS>\\\"}\"}"
     },
     "value-json-nonascii-01": {
-      "scrubbed": "{\"a\": \"caf\\u00e9\"}"
+      "scrubbed": "{\"a\":\"caf\u00e9\"}"
     },
     "value-json-nonascii-02": {
-      "scrubbed": "{\"msg\": \"Gr\\u00fc\\u00dfe an <EMAIL_ADDRESS> \\ud83d\\ude00\"}"
+      "scrubbed": "{\"msg\": \"Gr\u00fc\u00dfe an <EMAIL_ADDRESS> \ud83d\ude00\"}"
     },
     "value-json-number-field-01": {
       "scrubbed": "{\"phone\": 2125550123}"
     },
     "value-json-numbers-01": {
-      "scrubbed": "[1.1, 100.0, 12345678901234567890, 0, -0.0, Infinity, 1e+16, 1e-07]"
+      "scrubbed": "[1.10, 1E2, 12345678901234567890, -0, -0.0, 1e400, 1e16, 1e-7]"
     },
     "value-json-object-01": {
       "scrubbed": "{\"msg\": \"reach <EMAIL_ADDRESS>\"}"
@@ -2654,6 +2696,12 @@
     "value-media-video-01": {
       "scrubbed": "data:video/mp4;base64,AAAA 4111 1111 1111 1111"
     },
+    "value-messages-blocks-01": {
+      "scrubbed": "[{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"call <PHONE_NUMBER> or ip <IP_ADDRESS>\"}]}]"
+    },
+    "value-messages-openai-01": {
+      "scrubbed": "[{\"role\": \"user\", \"content\": \"my card is <CREDIT_CARD> and mail <EMAIL_ADDRESS>\"}, {\"role\": \"assistant\", \"content\": \"noted\"}]"
+    },
     "value-scalars-01": {
       "scrubbed": [
         2125550123,
@@ -2663,6 +2711,9 @@
         0,
         -1.5
       ]
+    },
+    "value-tool-args-01": {
+      "scrubbed": "{\"to\": \"<EMAIL_ADDRESS>\", \"ssn\": \"123-45-6789\", \"count\": 3}"
     }
   }
 }
