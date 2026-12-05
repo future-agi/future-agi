@@ -1335,9 +1335,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   reach it from, and never publish the bundled bucket beyond an evaluation.
 - reCAPTCHA (`config.recaptcha`) is off by default. On, it guards sign-up,
   login and token refresh for every host but localhost, and needs
-  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend image built with
-  `VITE_GOOGLE_SITE_KEY` (a build-time setting the published image lacks):
-  without both, every login is refused.
+  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend site key,
+  `VITE_GOOGLE_SITE_KEY`, either built into the image or set in the frontend
+  container's environment, which writes it to the runtime config at start
+  (the published image has none built in): without both, every login is
+  refused.
 - No pod mounts a service account token, unless
   `serviceAccount.automountServiceAccountToken` is on (for a sidecar that
   needs one): then the backend, worker, UI, collector, gateway and serving
@@ -1457,7 +1459,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
 | `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
-| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail). |
+| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |

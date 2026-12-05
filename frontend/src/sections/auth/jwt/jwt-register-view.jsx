@@ -40,11 +40,46 @@ import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import {
+  CONTACT_US_URL,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
+  rememberSocialProvider,
+} from "./social-signup";
+import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
+
+// Why a sign-up submit did not go through. Sent with no email, name or
+// server text.
+const SIGNUP_FAILURE = {
+  recaptchaFailed: "recaptcha_failed",
+  workEmailRequired: "work_email_required",
+  serverError: "server_error",
+};
+
+// Fixed texts of the sign-up endpoint (futureagi/accounts/views/signup.py and
+// accounts/utils.py), used only to tell these refusals apart.
+const RECAPTCHA_REJECTED_MESSAGE = "reCAPTCHA verification failed";
+const WORK_EMAIL_SERVER_MESSAGE =
+  "Please sign up with your work email address.";
+
+const trackSignupFailed = (reason, statusCode) => {
+  trackEvent(Events.signupSubmitFailed, {
+    reason,
+    ...(reason === SIGNUP_FAILURE.serverError && Number.isFinite(statusCode)
+      ? { [PropertyName.status]: statusCode }
+      : {}),
+  });
+};
+
+const isRecaptchaRejection = (error) =>
+  error?.statusCode === 400 &&
+  [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
 
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
   const [errorMsg, setErrorMsg] = useState("");
   const [registerSuccess, setRegisterSuccess] = useState(false);
+  // reCAPTCHA failed to load or the server rejected its token.
+  const [recaptchaFailed, setRecaptchaFailed] = useState(false);
   // Confirmed read only: the hook falls back to "oss" when deployment-info
   // errors, and a cloud user must never be shown the password fields.
   const {
@@ -60,6 +95,19 @@ export default function JwtRegisterView() {
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loading, setLoading] = useState(false);
+  // Provider whose redirect is in progress; the social buttons stay disabled
+  // until the browser leaves the page.
+  const [socialLoading, setSocialLoading] = useState("");
+
+  useEffect(() => {
+    // Back from the provider can restore this page from the bfcache with the
+    // buttons still disabled.
+    const resetSocialLoading = (event) => {
+      if (event.persisted) setSocialLoading("");
+    };
+    window.addEventListener("pageshow", resetSocialLoading);
+    return () => window.removeEventListener("pageshow", resetSocialLoading);
+  }, []);
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
@@ -152,27 +200,37 @@ export default function JwtRegisterView() {
     context: { registerSuccess },
   });
 
-  const { handleSubmit, watch, setError } = methods;
+  const {
+    handleSubmit,
+    watch,
+    setError,
+    formState: { errors },
+  } = methods;
   const email = watch("email");
+  // Client rule or server refusal: either way the next step is the same.
+  const workEmailRejected =
+    errors.email?.type === "work-email" ||
+    errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
     persistReturnTo();
+    setErrorMsg("");
+    setRecaptchaFailed(false);
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
     // No site key on self-hosted, and the backend skips verification there.
     let token = "";
     if (!isOSS) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
-        enqueueSnackbar({
-          message: "reCAPTCHA not ready. Please try again",
-          variant: "error",
-        });
+        setLoading(false);
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
         return;
       }
     }
-    setErrorMsg("");
     try {
-      setLoading(true);
       const payload = {
         email: data?.email,
         full_name: data?.fullName,
@@ -279,8 +337,23 @@ export default function JwtRegisterView() {
       } else {
         logger.error("Registration Error:", error);
       }
+      if (isRecaptchaRejection(error)) {
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
+        return;
+      }
       const signupErrors = getSignupFieldErrors(error);
       if (signupErrors) {
+        const workEmail = signupErrors.fields.some(
+          ({ name, message }) =>
+            name === "email" && message === WORK_EMAIL_SERVER_MESSAGE,
+        );
+        trackSignupFailed(
+          workEmail
+            ? SIGNUP_FAILURE.workEmailRequired
+            : SIGNUP_FAILURE.serverError,
+          error?.statusCode,
+        );
         signupErrors.fields.forEach(({ name, message }) =>
           setError(name, { type: "server", message }, { shouldFocus: true }),
         );
@@ -288,6 +361,7 @@ export default function JwtRegisterView() {
         return;
       }
 
+      trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
       setErrorMsg(
         typeof error === "string"
           ? error
@@ -305,12 +379,16 @@ export default function JwtRegisterView() {
 
   const handleLogin = async (data) => {
     persistReturnTo();
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
     let token;
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
+      setLoading(false);
+      // This step's form has no place for an inline message.
       enqueueSnackbar({
-        message: "reCAPTCHA not ready. Please try again",
+        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
         variant: "error",
       });
       return;
@@ -365,11 +443,21 @@ export default function JwtRegisterView() {
     }
   };
 
-  const onSubmit = handleSubmit(async (data) => {
-    (await registerSuccess) ? handleLogin(data) : handleSignup(data);
-  });
+  const onSubmit = handleSubmit(
+    async (data) => {
+      (await registerSuccess) ? handleLogin(data) : handleSignup(data);
+    },
+    (formErrors) => {
+      // The work-email rule runs in the browser, before handleSignup.
+      if (!registerSuccess && formErrors?.email?.type === "work-email") {
+        trackSignupFailed(SIGNUP_FAILURE.workEmailRequired);
+      }
+    },
+  );
 
   const handleServiceProvider = async (provider) => {
+    if (socialLoading) return;
+    setSocialLoading(provider);
     persistReturnTo();
     try {
       const response = await axios.get(
@@ -383,14 +471,17 @@ export default function JwtRegisterView() {
       localStorage.setItem("signupProvider", provider);
 
       if (response.data?.result?.url) {
+        rememberSocialProvider(provider);
         window.location.href = response.data.result.url;
       } else {
+        setSocialLoading("");
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
           variant: "error",
         });
       }
     } catch (error) {
+      setSocialLoading("");
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
         error?.name === "NotAllowedError"
@@ -452,6 +543,19 @@ export default function JwtRegisterView() {
         name="email"
         label={requireWorkEmail ? "Business Email ID" : "Email ID"}
       />
+      {workEmailRejected && (
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", marginTop: -1 }}
+        >
+          Personal addresses such as Gmail or Outlook can&apos;t be used to
+          create an account. No work email?{" "}
+          <Link href={CONTACT_US_URL} target="_blank" rel="noopener noreferrer">
+            Contact us
+          </Link>
+          .
+        </Typography>
+      )}
       {isOSS && (
         <>
           <RHFTextField
@@ -517,6 +621,9 @@ export default function JwtRegisterView() {
           {errorMsg}
         </Alert>
       )}
+      {recaptchaFailed && (
+        <RecaptchaAlert onRetry={onSubmit} disabled={loading} />
+      )}
 
       <LoadingButton
         size="large"
@@ -578,10 +685,22 @@ export default function JwtRegisterView() {
       <Stack spacing={1.5}>
         {!isOSS && (
           <>
-            <Button
+            {/* A Google Marketplace sign-up joins the purchasing organization
+                and has no work-email rule, so the notice would be wrong. */}
+            {requireWorkEmail && !onboarding_gcp_token && (
+              <Typography
+                variant="body2"
+                sx={{ color: "text.secondary", textAlign: "center" }}
+              >
+                {WORK_ACCOUNT_SOCIAL_NOTICE}
+              </Typography>
+            )}
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "google"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("google")}
               startIcon={<Iconify icon="logos:google-icon" width={20} />}
             >
@@ -591,7 +710,7 @@ export default function JwtRegisterView() {
               >
                 Continue with Google
               </Typography>
-            </Button>
+            </LoadingButton>
             {/*
       <Button
         sx={{
@@ -622,10 +741,12 @@ export default function JwtRegisterView() {
           Continue with Microsoft
         </Typography>
       </Button> */}
-            <Button
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "github"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("github")}
               startIcon={
                 <Iconify
@@ -641,12 +762,13 @@ export default function JwtRegisterView() {
               >
                 Continue with Github
               </Typography>
-            </Button>
+            </LoadingButton>
             {!onboarding_gcp_token && (
               <Button
                 size="large"
                 variant="outlined"
                 color="inherit"
+                disabled={!!socialLoading}
                 onClick={handleSsoLogin}
                 startIcon={
                   <SvgColor
