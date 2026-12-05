@@ -443,9 +443,10 @@ tools:
   # simulation: agents and their versions, through the version engine
   - name: create_agent
     group: simulation
-    description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent''s versions are built from with create_environment_build''s agent version body.'
+    description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent''s versions are built from with create_environment_build''s agent version body. For a Vapi or Retell agent with an assistant id and api key, it reads the assistant from the provider and checks the credentials with it.'
     operation: {method: POST, path: "/simulate/agent-definitions/create/"}
     access: write
+    open_world: true
   - name: update_agent
     group: simulation
     description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.
@@ -515,9 +516,10 @@ tools:
     access: destructive
   - name: set_production_version
     group: simulation
-    description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
+    description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. A follower whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges. Returns the version and the environments moved to it; followers still validating move once their check passes.
     operation: {method: POST, path: "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/"}
     access: write
+    open_world: true
     idempotent: true
   - name: list_agent_runs
     group: simulation
@@ -757,9 +759,10 @@ tools:
     access: destructive
   - name: set_environment_default_version
     group: simulation
-    description: Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.
+    description: Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes; that check runs in a build sandbox and makes model calls, which may incur usage charges. Returns every version.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/"}
     access: write
+    open_world: true
     idempotent: true
   - name: get_environment_version_diff
     group: simulation
@@ -773,9 +776,10 @@ tools:
     access: read
   - name: set_environment_agent_policy
     group: simulation
-    description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+    description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). Moving to another agent version whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the environment moves once the check passes.
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/agent-policy/"}
     access: write
+    open_world: true
     idempotent: true
   - name: preview_environment_lock
     group: simulation
@@ -1008,9 +1012,10 @@ tools:
     entitlement: fix_my_agent
   - name: make_epoch_candidate_default
     group: epoch
-    description: Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+    description: Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
     operation: {method: POST, path: "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/"}
     access: write
+    open_world: true
     entitlement: fix_my_agent
   - name: open_epoch_candidate_pull_request
     group: epoch

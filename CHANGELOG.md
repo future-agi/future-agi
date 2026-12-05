@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **mcp:** The MCP tools that can start a paid validation in a build sandbox (setting an environment's default agent version, promoting a production version, setting an environment's agent policy, and making an epoch candidate the default) now declare that they reach outside systems and say they may incur usage charges, so MCP clients do not approve them automatically. Registering a Vapi or Retell agent with its credentials, which reads the assistant from the provider, now declares it too.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
