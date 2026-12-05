@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessJob } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { getHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
 import {
@@ -262,6 +266,11 @@ export function harnessEnvState(item, world) {
   };
 }
 
+// A design is built by the builder with no agent; once an agent is connected onto it
+// (`release_composition`) it is a regular environment.
+export const designOf = (metadata) =>
+  (!metadata?.release_composition && metadata?.design) || null;
+
 // Map a harness job detail into the environment record the workspace reads. The
 // world fields are whatever the run's own stage outputs carry, and nothing else:
 // a real environment is never filled in from a fixture, so a field the run has
@@ -274,7 +283,7 @@ export function harnessJobToEnvironment(item) {
   const env = {
     id: job.job_id,
     supportsEvidenceImports: !(
-      job.metadata?.design || job.metadata?.adaptation
+      designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
@@ -297,7 +306,7 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
-    versioning: job.metadata?.design
+    versioning: designOf(job.metadata)
       ? { ...item?.versioning, enabled: false }
       : item?.versioning || null,
     tools: world.tools,
@@ -305,6 +314,12 @@ export function harnessJobToEnvironment(item) {
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(item?.benchmark_release
+      ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
+      : {}),
+    ...(item?.upstream_update
+      ? { upstreamUpdate: upstreamUpdateFromApi(item.upstream_update) }
+      : {}),
   };
 
   return { env, world };
@@ -336,6 +351,8 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "benchmarkRelease",
+  "upstreamUpdate",
 ];
 
 const withEarlyDetail = (env, detailEnv) => {

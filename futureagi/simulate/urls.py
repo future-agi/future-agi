@@ -141,6 +141,7 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
@@ -183,6 +184,12 @@ from .views.run_results_v3 import (
     RunTracesV3View,
     RunTrialRoutesV3View,
 )
+from .views.sandbox_logs import (
+    AgentScanLogsView,
+    AgentVersionPreflightLogsView,
+    CallSandboxLogsV3View,
+    RunSandboxLogsV3View,
+)
 from .views.scenarios import EditScenarioPromptsView
 
 app_name = "simulate"
@@ -219,6 +226,9 @@ router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(
@@ -307,6 +317,16 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/export/",
         RunExportV3View.as_view(),
         name="v3-test-execution-export",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/sandbox-logs/",
+        RunSandboxLogsV3View.as_view(),
+        name="v3-test-execution-sandbox-logs",
+    ),
+    path(
+        "v3/call-executions/<uuid:call_execution_id>/sandbox-logs/",
+        CallSandboxLogsV3View.as_view(),
+        name="v3-call-execution-sandbox-logs",
     ),
     path(
         "v3/test-executions/<uuid:test_execution_id>/asks/",
@@ -496,6 +516,11 @@ urlpatterns = [
         AgentScanDetailView.as_view(),
         name="agents-scan-detail",
     ),
+    path(
+        "agents/scan/<uuid:scan_id>/logs/",
+        AgentScanLogsView.as_view(),
+        name="agents-scan-logs",
+    ),
     path("agents/connect/", AgentConnectView.as_view(), name="agents-connect"),
     path("agents/connected/", ConnectedAgentView.as_view(), name="agents-connected"),
     path(
@@ -547,6 +572,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/agent/",
         StoredAgentView.as_view(),
         name="agent-versions-stored-agent",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
+        AgentVersionPreflightLogsView.as_view(),
+        name="agent-version-preflight-logs",
     ),
     # Simulator Agent API endpoints
     path(
