@@ -6,6 +6,7 @@ Includes Phase 5.2 tests for advanced filters, search, sessions, and export.
 """
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -2075,6 +2076,52 @@ class TestRequestLogMetadataValues:
         assert result["application"] == ["checkout", "search"]
         assert result["service"] == ["answer", "fraud-check", "recommendations"]
 
+    def test_provider_and_model_values_are_distinct_and_workspace_scoped(
+        self, auth_client, organization, user, tagged_logs
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other request log workspace",
+            organization=organization,
+            created_by=user,
+        )
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            provider="other-provider",
+            model="other-model",
+            started_at=timezone.now(),
+        )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["anthropic", "openai"]
+        assert result["model"] == ["claude-3", "gpt-4"]
+
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_SAMPLE_SIZE", 2)
+    @patch("agentcc.services.request_log_metadata.METADATA_VALUES_LIMIT", 1)
+    def test_provider_and_model_are_capped_per_field_from_recent_requests(
+        self, auth_client, organization, workspace
+    ):
+        now = timezone.now()
+        newest_first = [
+            ("provider-b", "model-c"),
+            ("provider-c", "model-b"),
+            ("provider-a", "model-a"),
+        ]
+        for age, (provider, model) in enumerate(newest_first):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                started_at=now - timedelta(minutes=age),
+                provider=provider,
+                model=model,
+            )
+        response = auth_client.get("/agentcc/request-logs/metadata-values/")
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["provider"] == ["provider-b"]
+        assert result["model"] == ["model-b"]
+
     def test_tags_only_cover_declared_custom_properties(
         self, auth_client, organization, tagged_logs
     ):
@@ -2090,19 +2137,24 @@ class TestRequestLogMetadataValues:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["tags"] == []
 
-    def test_values_with_a_comma_are_not_offered(
-        self, auth_client, organization, workspace, tagged_logs
+    @pytest.mark.parametrize("value", ["", "billing,payments"])
+    def test_empty_values_and_values_with_a_comma_are_not_offered(
+        self, auth_client, organization, workspace, tagged_logs, value
     ):
         AgentccRequestLog.objects.create(
             organization=organization,
             workspace=workspace,
-            request_id="tag-comma",
             started_at=timezone.now(),
-            metadata={"application": "billing,payments"},
+            provider=value,
+            model=value,
+            metadata={"application": value},
         )
         response = auth_client.get("/agentcc/request-logs/metadata-values/")
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["result"]["application"] == ["checkout", "search"]
+        result = response.json()["result"]
+        assert result["application"] == ["checkout", "search"]
+        assert value not in result["provider"]
+        assert value not in result["model"]
 
     def test_other_org_values_are_excluded(
         self, auth_client, organization, tagged_logs

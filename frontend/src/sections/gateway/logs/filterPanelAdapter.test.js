@@ -52,6 +52,32 @@ describe("request log filter adapter", () => {
     expect(options("tags")).toEqual(["team:search"]);
   });
 
+  it("offers logged providers and combines logged and configured models", () => {
+    const fields = requestFilterFields(["shared-model", "configured-model"], {
+      provider: ["local-provider", "remote-provider"],
+      model: ["logged-alias", "shared-model"],
+    });
+    expect(fields.find((f) => f.id === "provider")).toMatchObject({
+      type: "enum",
+      multiple: true,
+      options: ["local-provider", "remote-provider"],
+      operators: ["in"],
+    });
+    expect(fields.find((f) => f.id === "model").options).toEqual([
+      "configured-model",
+      "logged-alias",
+      "shared-model",
+    ]);
+  });
+
+  it("accepts an exact provider when no log suggestions are available", () => {
+    const provider = requestFilterFields().find((f) => f.id === "provider");
+    expect(provider.options).toEqual([]);
+    expect(
+      fromPanelValue([{ field: "provider", operator: "in", value: "unseen" }]),
+    ).toEqual({ provider: "unseen" });
+  });
+
   it("round-trips application, service and tag filters", () => {
     const flat = {
       application: "checkout,search",
