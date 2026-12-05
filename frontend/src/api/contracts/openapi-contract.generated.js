@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1436,
+  endpointCount: 1437,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -9553,6 +9553,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/HealthCheckResponse",
           },
           500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/health/auth/": {
+      get: {
+        operationId: "health_auth_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HealthCheckResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {

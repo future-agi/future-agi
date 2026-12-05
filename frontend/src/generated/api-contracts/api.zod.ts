@@ -12447,6 +12447,27 @@ export const HealthListResponse = zod.object({
 });
 
 /**
+ * The request passes through the same middleware and the same default
+authentication classes as the sign-up POST. It then probes, with fixed
+values only, what sign-in depends on: the cache, the database and token
+encryption. No credentials, no reCAPTCHA, no user lookup, no database
+writes, and the view itself writes nothing to the cache.
+
+Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
+and 503 with a fixed body when any fails. Which probe failed is logged,
+never returned. The path does not end in ``login/``, ``token/`` or
+``signup/``, so the sign-in IP limits never count or block it.
+ * @summary ``GET /health/auth/``: whether sign-in and sign-up can work, for uptime
+checks.
+ */
+export const healthAuthListResponseStatusDefault = true;
+
+export const HealthAuthListResponse = zod.object({
+  status: zod.boolean().default(healthAuthListResponseStatusDefault),
+  result: zod.string().min(1),
+});
+
+/**
  * API endpoints for managing integration connections.
  */
 export const integrationsConnectionsListQueryPageNumberDefault = 0;
