@@ -1441,15 +1441,61 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
         )
     )
 
+    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
-        "FI_API_KEY",
-        "GROQ_API_KEY",
         "OPENAI_API_KEY",
-        "TOGETHER_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
+
+
+_LIVEKIT_GOOGLE_AGENT = (
+    "import os\n"
+    "from livekit.agents import AgentSession\n"
+    "from livekit.plugins import google\n"
+    "# A dead fallback: Vertex is used whenever it is configured.\n"
+    'GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")\n'
+    "llm = google.LLM({llm})\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("llm", "adc"),
+    [
+        ('model="gemini-2.0-flash", api_key=GEMINI_API_KEY', []),
+        ('model="gemini-2.0-flash", vertexai=True', ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]),
+    ],
+)
+def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
+    archive = _source_tarball(
+        {
+            "agent.py": _LIVEKIT_GOOGLE_AGENT.format(llm=llm),
+            ".env.example": (
+                "LIVEKIT_URL=\n"
+                "# For Vertex instead of an API key:\n"
+                "# GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json\n"
+            ),
+            "requirements.txt": "livekit-agents[google]~=1.0  # GOOGLE_APPLICATION_CREDENTIALS\n",
+        }
+    )
+
+    connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert connectors == ["livekit"]
+    assert required_files == adc
+    assert detect_source_api_keys(archive) == []
+
+
+def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
+    for files in (
+        {"agent.py": "import google.auth\ncredentials, _ = google.auth.default()\n"},
+        {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
+    ):
+        _connectors, required_files, _scanned = detect_source_credentials(
+            _source_tarball(files)
+        )
+        assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], files
 
 
 def test_source_scan_reads_api_keys_only_within_the_agents_reach():
