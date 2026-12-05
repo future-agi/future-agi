@@ -2306,13 +2306,16 @@ def _legacy_eval_span_project_id(project_id, custom_eval_config) -> str:
     return str(custom_eval_config.project_id)
 
 
-def _runner_span_project_id(observation_span_id, eval_tags) -> str:
-    """The project ``eval_observation_span_runner`` reads its span in.
+def _runner_span_project_id(observation_span_id) -> str | None:
+    """The project ``eval_observation_span_runner`` reads its span in, or None.
 
     The scheduler (``run_evals_on_spans``) dispatches spans it found in the
-    Postgres span table, whose row names the span's project. When that row
-    cannot be read, the project of the configs the version's eval tags name
-    is used: the version's configs belong to the version's project."""
+    Postgres span table, whose row names the span's project. Only that row
+    decides the project. When it cannot be read (the span was deleted after
+    dispatch, or the read failed) this returns None and the runner treats the
+    span as missing. The version's eval tags are never used to pick a project:
+    the client sets them, and a config id in them can name another
+    organization's project."""
     from django.db import DatabaseError
 
     try:
@@ -2323,32 +2326,8 @@ def _runner_span_project_id(observation_span_id, eval_tags) -> str:
             .first()
         )
     except DatabaseError:
-        project_id = None
-    if project_id:
-        return str(project_id)
-    tags = eval_tags
-    if isinstance(tags, str):
-        try:
-            tags = json.loads(tags)
-        except json.JSONDecodeError:
-            tags = []
-    config_ids = [
-        tag.get("custom_eval_config_id")
-        for tag in tags or []
-        if isinstance(tag, dict) and tag.get("custom_eval_config_id")
-    ]
-    config_project = (
-        CustomEvalConfig.objects.filter(id__in=config_ids)
-        .values_list("project_id", flat=True)
-        .first()
-        if config_ids
-        else None
-    )
-    if config_project:
-        return str(config_project)
-    raise ObservationSpan.DoesNotExist(
-        f"No project found for span {observation_span_id}; refusing an unscoped read."
-    )
+        return None
+    return str(project_id) if project_id else None
 
 
 def _redirect_retired_eval_task_activity(eval_task_id) -> bool:
@@ -2524,9 +2503,16 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
         # in both modes — downstream `except` blocks unchanged.
         from tracer.services.clickhouse.v2.eval_loader import get_observation_span
 
+        span_project_id = _runner_span_project_id(observation_span_id)
+        if span_project_id is None:
+            # Same handling as a span the loader cannot find: nothing is read
+            # or scored, and the error below is raised for the activity.
+            raise ObservationSpan.DoesNotExist(
+                f"No readable span row for {observation_span_id}; "
+                "refusing to pick its project another way."
+            )
         observation_span = get_observation_span(
-            observation_span_id,
-            project_id=_runner_span_project_id(observation_span_id, eval_tags),
+            observation_span_id, project_id=span_project_id
         )
         if not observation_span or not eval_tags:
             return
