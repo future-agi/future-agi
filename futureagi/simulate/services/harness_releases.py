@@ -2853,15 +2853,15 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
 ) -> HostedHarnessJob:
-    """Finish a copy from its `design-output`: a completed design registers the sealed
-    environment and suite as the organization's own releases and records them in
-    `metadata.customization_result`; anything else fails the job with the reason."""
+    """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
+    registers the sealed environment and suite as the organization's own releases and records
+    them in `metadata.customization_result`; anything else fails the job with the reason."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if not customization_settled(locked):
-            _settle_customization(locked, output)
+            _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 
 
@@ -2885,7 +2885,7 @@ def _check_copy_lineage(output: Path, source: dict[str, Any]) -> None:
 
 
 def _customized(
-    job: HostedHarnessJob, output: Path
+    job: HostedHarnessJob, output: Path, attempt_id: Any
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The copy's registered releases, or why there are none."""
     result = _read_object(output, "result.json")
@@ -2895,6 +2895,11 @@ def _customized(
         return {}, _customization_failure(
             str(failure.get("code") or "design_failed"),
             str(failure.get("message") or "the design did not finish"),
+        )
+    if result.get("attempt_id") != str(attempt_id):
+        # Only the design this attempt ran is registered as the copy.
+        return {}, _customization_failure(
+            "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
     environment, suite = register_release(
@@ -2914,9 +2919,10 @@ def _settle_customization(
     output: Path | None,
     *,
     failure: dict[str, Any] | None = None,
+    attempt_id: Any = None,
 ) -> None:
-    """Record the outcome of a copy, or the `failure` it already has; the caller holds its row
-    lock."""
+    """Record the outcome of a copy from attempt `attempt_id`'s `output`, or the `failure` it
+    already has; the caller holds its row lock."""
     from simulate.models import HostedHarnessConversation
 
     result: dict[str, Any] = {}
@@ -2930,7 +2936,7 @@ def _settle_customization(
             )
         else:
             try:
-                result, failure = _customized(job, Path(output))
+                result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
     now = timezone.now()

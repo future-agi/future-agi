@@ -34258,7 +34258,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: {
           $ref: "#/definitions/SkillsHubEmptyRequest",
         },
-        queryParameters: {},
+        queryParameters: {
+          revision: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 0,
+            },
+          },
+        },
         responses: {
           400: {
             $ref: "#/definitions/SkillsError",
@@ -86226,6 +86234,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent type",
           type: "string",
           minLength: 1,
+        },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+        runner_kind: {
+          title: "Runner kind",
+          type: "string",
         },
         determinism: {
           title: "Determinism",
@@ -138474,6 +138490,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        category: {
+          title: "Category",
+          type: "string",
+        },
+        runner_kind: {
+          title: "Runner kind",
+          type: "string",
+        },
         modality: {
           title: "Modality",
           type: "string",
@@ -143532,6 +143556,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         nl_assertions_matched: {
           title: "Nl assertions matched",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        fail_to_pass_matched: {
+          title: "Fail to pass matched",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        pass_to_pass_matched: {
+          title: "Pass to pass matched",
           type: "boolean",
           "x-nullable": true,
         },

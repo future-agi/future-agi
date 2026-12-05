@@ -50286,6 +50286,12 @@ export const ModelHubSkillsDraftDeleteParams = zod.object({
   skill_id: zod.string().uuid(),
 });
 
+export const modelHubSkillsDraftDeleteQueryRevisionMin = 0;
+
+export const ModelHubSkillsDraftDeleteQueryParams = zod.object({
+  revision: zod.number().min(modelHubSkillsDraftDeleteQueryRevisionMin),
+});
+
 export const ModelHubSkillsDraftDeleteBody = zod.object({}).passthrough();
 
 export const ModelHubSkillsDraftPublishCreateParams = zod.object({
@@ -65158,6 +65164,8 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       name: zod.string().min(1),
       family: zod.string().min(1),
       domain: zod.string().min(1),
+      category: zod.string().optional(),
+      runner_kind: zod.string().optional(),
       modality: zod.string().min(1),
       agent_type: zod.string().min(1),
       description: zod.string().min(1),
@@ -65340,6 +65348,8 @@ export const SimulateApiHarnessBenchmarksRetrieveImportResponse = zod.object({
   grader_label: zod.string().min(1),
   metric_name: zod.string().min(1),
   agent_type: zod.string().min(1),
+  category: zod.string().optional(),
+  runner_kind: zod.string().optional(),
   determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
   deterministic_checks: zod.array(zod.string().min(1)),
   llm_judged_checks: zod.array(zod.string().min(1)),
@@ -94389,6 +94399,8 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       outputs_matched: zod.boolean().optional(),
       env_assertions_matched: zod.boolean().optional(),
       nl_assertions_matched: zod.boolean().optional(),
+      fail_to_pass_matched: zod.boolean().optional(),
+      pass_to_pass_matched: zod.boolean().optional(),
       reward_basis: zod.array(zod.string().min(1)).optional(),
       turns_used: zod.number().optional(),
       max_turns: zod.number().optional(),
