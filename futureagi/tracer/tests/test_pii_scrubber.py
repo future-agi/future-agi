@@ -1713,9 +1713,7 @@ class TestJsonStringValues:
         scan.assert_not_called()
 
     @pytest.mark.parametrize("shape", sorted(REFUSED))
-    def test_json_the_parser_refuses_is_scanned_as_text_when_best_effort(
-        self, shape
-    ):
+    def test_json_the_parser_refuses_is_scanned_as_text_when_best_effort(self, shape):
         from tracer.utils import pii_scrubber
 
         text = self.REFUSED[shape] % "jane.doe@example.com"

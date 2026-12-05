@@ -21,6 +21,11 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.harness_named_suites import HarnessNamedSuiteViewSet
+from simulate.views.harness_quality_review import (
+    HarnessScenarioQualityReviewBulkView,
+    HarnessScenarioQualityReviewView,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -115,6 +120,7 @@ from .views.agent_connect import (
     ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
+from .views.agent_tracing_pr import AgentTracingPullRequestView
 from .views.agent_version import (
     ActivateAgentVersionView,
     AgentVersionCallExecutionView,
@@ -135,6 +141,7 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
@@ -161,6 +168,12 @@ from .views.livekit_api import (
     ValidateLiveKitCredentialsView,
 )
 from .views.persona import PersonaDuplicateView, PersonaViewSet
+from .views.run_asks import (
+    RunAskCheckView,
+    RunAskDetailView,
+    RunAskStopView,
+    RunAsksView,
+)
 from .views.run_results_v3 import (
     CallExecutionV3DetailView,
     CallExecutionV3WorkersView,
@@ -199,9 +212,17 @@ router.register(
     basename="harness-scenario-tags",
 )
 router.register(
+    r"harness-environments/(?P<environment_id>[^/.]+)/named-suites",
+    HarnessNamedSuiteViewSet,
+    basename="harness-named-suites",
+)
+router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(
@@ -230,6 +251,16 @@ router.register(
 )
 
 urlpatterns = [
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/quality-review/bulk/",
+        HarnessScenarioQualityReviewBulkView.as_view(),
+        name="harness-scenario-quality-review-bulk",
+    ),
+    path(
+        "api/harness-environments/<uuid:environment_id>/scenarios/<str:scenario_key>/quality-review/",
+        HarnessScenarioQualityReviewView.as_view(),
+        name="harness-scenario-quality-review",
+    ),
     path("api/", include(router.urls)),
     path(
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",
@@ -280,6 +311,26 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/export/",
         RunExportV3View.as_view(),
         name="v3-test-execution-export",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/",
+        RunAsksView.as_view(),
+        name="v3-test-execution-asks",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/check/",
+        RunAskCheckView.as_view(),
+        name="v3-test-execution-ask-check",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
+        RunAskDetailView.as_view(),
+        name="v3-test-execution-ask-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/stop/",
+        RunAskStopView.as_view(),
+        name="v3-test-execution-ask-stop",
     ),
     path(
         "api/harness/ingress/<str:token>/",
@@ -437,6 +488,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/found-check/",
         AgentFoundCheckView.as_view(),
         name="agent-found-check",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/tracing-pr/",
+        AgentTracingPullRequestView.as_view(),
+        name="agent-tracing-pr",
     ),
     path("agents/scan/", AgentScanView.as_view(), name="agents-scan"),
     path(

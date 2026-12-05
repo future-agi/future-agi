@@ -13,11 +13,43 @@ from simulate.models.agent_definition import (
     AgentDefinitionAuthenticationChoices,
     AgentTypeChoices,
 )
+from simulate.serializers.harness_job import TARGET_SYSTEM_PROMPT_MAX_CHARS
+from simulate.serializers.requests.production_project import (
+    ProductionProjectFieldsMixin,
+)
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
 
 
-class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def configured_connector(attrs: Any) -> str | None:
+    if attrs.get("agent_type") != AgentTypeChoices.VOICE:
+        return None
+    provider = _text(attrs.get("provider"))
+    if provider in ("livekit", "livekit_bridge"):
+        return "livekit"
+    if (
+        provider in ("phone", ProviderChoices.OTHERS)
+        and _text(attrs.get("contact_number"))
+        and not _text(attrs.get("assistant_id"))
+        and not _text(attrs.get("websocket_url"))
+    ):
+        return "phone"
+    return None
+
+
+def connect_prompt(attrs: Any) -> str:
+    if configured_connector(attrs) is None:
+        return attrs.get("description") or ""
+    return (attrs.get("system_prompt") or "").strip() or (
+        attrs.get("description") or ""
+    ).strip()
+
+
+class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for POST /agent-definitions/create/.
     Validates all incoming fields for agent definition creation.
@@ -36,6 +68,18 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
 
     # Optional fields
     description = serializers.CharField(required=False, allow_blank=True, default="")
+    system_prompt = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=TARGET_SYSTEM_PROMPT_MAX_CHARS,
+        help_text=(
+            "The agent's system prompt, for LiveKit and phone connects only, "
+            "where it is used in place of description. Ignored for every other "
+            "agent. Scenarios are written from it; the live agent is never "
+            "changed."
+        ),
+    )
     provider = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=None
     )
@@ -170,6 +214,7 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Object-level validations that depend on multiple fields."""
+        attrs = super().validate(attrs)
         agent_type = attrs.get("agent_type")
         contact_number = attrs.get("contact_number")
         inbound = attrs.get("inbound", True)
@@ -288,10 +333,26 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
                     }
                 )
 
+        if configured_connector(attrs):
+            prompt = _text(connect_prompt(attrs))
+            if not prompt:
+                raise serializers.ValidationError(
+                    {"system_prompt": "Add the agent's system prompt"}
+                )
+            if len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
+                raise serializers.ValidationError(
+                    {
+                        "system_prompt": (
+                            "The system prompt can be at most "
+                            f"{TARGET_SYSTEM_PROMPT_MAX_CHARS} characters"
+                        )
+                    }
+                )
+
         return attrs
 
 
-class AgentDefinitionEditRequestSerializer(serializers.Serializer):
+class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     """
     Request serializer for PUT /agent-definitions/{id}/edit/.
     All fields are optional to support partial updates.
@@ -299,9 +360,6 @@ class AgentDefinitionEditRequestSerializer(serializers.Serializer):
 
     source_version_id = serializers.UUIDField(required=False)
     observability_enabled = serializers.BooleanField(required=False)
-    # The Observe project a code agent's production traces land in; null
-    # clears it. Leaves the observability switch as it is.
-    production_project_id = serializers.UUIDField(required=False, allow_null=True)
     agent_name = serializers.CharField(max_length=255, required=False)
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False

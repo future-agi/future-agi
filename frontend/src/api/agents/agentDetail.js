@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -103,7 +104,14 @@ export const mapAgentDetail = (raw) => ({
   testedByEnvironment: !!raw.tested_by_environment,
   observabilityEnabled: raw.observability_enabled,
   observeProject: raw.observe_project
-    ? { id: raw.observe_project.id, name: raw.observe_project.name }
+    ? {
+        id: raw.observe_project.id,
+        name: raw.observe_project.name,
+        hasTraces:
+          typeof raw.observe_project.has_traces === "boolean"
+            ? raw.observe_project.has_traces
+            : null,
+      }
     : null,
   agentType: raw.agent_type ?? null,
   description: raw.description || null,
@@ -151,15 +159,18 @@ export const mapVersionDetail = (raw) => ({
   participants: raw.participants,
 });
 
-export function useAgentDetail(agentId) {
+export async function fetchAgentDetailRaw(agentId) {
+  return unwrap(
+    (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
+  );
+}
+
+export function useAgentDetail(agentId, { enabled = true } = {}) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
-    queryFn: async () =>
-      unwrap(
-        (await axios.get(endpoints.agentDefinitions.detail(agentId))).data,
-      ),
+    queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
-    enabled: !!agentId,
+    enabled: !!agentId && enabled,
   });
 }
 
@@ -346,29 +357,81 @@ export function useEditVoiceCredentials(agentId) {
   });
 }
 
-export function useSetObservability(agentId) {
+export function useSetObservability(agentId, { errorHandled = false } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
     mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+      ]),
   });
 }
 
-// Links a code agent to the Observe project its production traces land in;
-// a null projectId clears it. The observability switch is left as it is.
-export function useLinkObserveProject(agentId) {
+// Links an agent to the tracing project its production traces land in, or
+// reserves a new empty project; a null projectId clears the link.
+export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (/** @type {{ projectId: string | null }} */ { projectId }) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), {
-        production_project_id: projectId,
-      }),
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(endpoints.agentDefinitions.edit(agentId), body);
+    },
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["agents", "build-preflight", agentId],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+      ]),
+  });
+}
+
+const TRACING_PR_TEMPLATE =
+  "/simulate/agent-definitions/{agent_id}/tracing-pr/";
+
+export const isTracingPrAvailable = () =>
+  isContractedApiPath(TRACING_PR_TEMPLATE);
+
+export function useOpenTracingPr(agentId) {
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async () => {
+      if (!isTracingPrAvailable()) {
+        throw new Error("Draft pull request setup is not available yet.");
+      }
+      const url = TRACING_PR_TEMPLATE.replace(
+        "{agent_id}",
+        encodeURIComponent(String(agentId)),
+      );
+      return unwrap((await axios.post(url, {})).data);
+    },
   });
 }
 

@@ -738,14 +738,17 @@ class TestALockedVersion:
 
         assert dict(found.splits) == {KEYS[0]: TaskSplit.TEST}
 
-    def test_a_run_off_any_locked_version_samples_as_before(self, source_run):
+    def test_a_run_off_any_locked_version_samples_by_environment(self, source_run):
         with patch(
             "simulate.selectors.agent_fix.split_held_back", return_value=["x"]
         ) as split:
             held = held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None)
 
         assert held == ["x"]
-        assert split.call_args.args == (str(source_run.id), {KEYS[0]: ["refunded"]})
+        assert split.call_args.args == (
+            str(source_run.environment_id),
+            {KEYS[0]: ["refunded"]},
+        )
 
     def test_the_launch_holds_back_the_test_split_below_twelve_cases(
         self, environment, user
@@ -1006,7 +1009,7 @@ class TestLaunch:
             fix_run = _launch(source_run, user)
 
         assert split.call_args.args == (
-            str(source_run.id),
+            str(source_run.environment_id),
             {KEYS[0]: ["refunded"]},
         )
         assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]

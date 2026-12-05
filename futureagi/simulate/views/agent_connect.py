@@ -13,6 +13,9 @@ from simulate.serializers.requests.agent_connect import (
     AgentSourceRequestSerializer,
     ConnectedAgentQuerySerializer,
 )
+from simulate.serializers.requests.production_project import (
+    PRODUCTION_PROJECT_FIELD_NAMES,
+)
 from simulate.serializers.response.agent_connect import (
     AgentConnectAvailabilityResponseSerializer,
     AgentConnectResponseSerializer,
@@ -21,10 +24,19 @@ from simulate.serializers.response.agent_connect import (
     AgentScanStartedResponseSerializer,
     ConnectedAgentResponseSerializer,
 )
+from simulate.serializers.response.agent_definition import (
+    ProductionProjectConflictResponseSerializer,
+)
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectConflict,
+    ProductionProjectError,
+    conflict_body,
+    extract_project_selection,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -46,6 +58,13 @@ class _ConnectView(APIView):
                 extra={"retryable": exc.retryable},
             )
             return Response(body, status=exc.status_code, headers=exc.headers())
+        if isinstance(exc, ProductionProjectConflict):
+            return Response(conflict_body(exc), status=status.HTTP_409_CONFLICT)
+        if isinstance(exc, ProductionProjectError):
+            return Response(
+                build_error_envelope(str(exc), status_code=status.HTTP_400_BAD_REQUEST),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return super().handle_exception(exc)
 
     @staticmethod
@@ -61,27 +80,19 @@ class _ConnectView(APIView):
 
 def _with_connected(scan: AgentScan, agents: list) -> list:
     """Each agent found, with the agent already connected from it, if any."""
-    source = scan.source or {}
-    marked = []
-    for found in agents:
-        connected = agent_connect.existing_connected_agent(
-            scan.organization_id,
-            scan.workspace_id,
-            {
-                **source,
-                "subfolder": found.get("subfolder") or "",
-                "entry": found.get("entry") or "",
-            },
-        )
-        marked.append(
-            {
-                **found,
-                "connected_agent_id": (
-                    connected[0].id if connected is not None else None
-                ),
-            }
-        )
-    return marked
+    matches = agent_connect.existing_connected_agents(
+        scan.organization_id,
+        scan.workspace_id,
+        scan.source or {},
+        agents,
+    )
+    return [
+        {
+            **found,
+            "connected_agent_id": (connected[0].id if connected is not None else None),
+        }
+        for found, connected in zip(agents, matches, strict=True)
+    ]
 
 
 def _scan_body(scan: AgentScan) -> dict:
@@ -169,6 +180,7 @@ class AgentConnectView(_ConnectView):
             200: AgentConnectResponseSerializer,
             201: AgentConnectResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             422: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -178,6 +190,9 @@ class AgentConnectView(_ConnectView):
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        project_selection = extract_project_selection(data, request.data)
+        for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
+            data.pop(field_name, None)
         connected = agent_connect.connect_agent(
             organization=organization,
             workspace=workspace,
@@ -185,6 +200,7 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            project_selection=project_selection,
         )
         body = {
             "agent_id": connected.definition.id,

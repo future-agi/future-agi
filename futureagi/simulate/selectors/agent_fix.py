@@ -4,6 +4,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -92,7 +93,7 @@ from simulate.pydantic_schemas.agent_fix import (
     VerdictTierPart,
 )
 from simulate.selectors.evidence_import import evidence_origins
-from simulate.selectors.runs import user_executions
+from simulate.selectors.runs import user_executions, user_runs
 from simulate.services.agent_fix_agents import (
     AgentKind,
     agent_kind,
@@ -1178,6 +1179,7 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
             "test_execution_id",
             "agent_version_id",
             "created_at",
+            "terminal_at",
         ).order_by("created_at")
     )
     number = (
@@ -1215,12 +1217,16 @@ def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
                     )
                 )
             ),
+            continuation_taken=Exists(retries_taking_the_retry(OuterRef("pk"))),
         )
         .select_related(
             "source_run",
             "environment__environment_version",
+            "environment__agent_version__agent_definition",
+            "environment__agent_version__harness_runtime",
             "base_agent_version__agent_definition",
             "base_agent_version__harness_runtime",
+            "closed_by",
         )
         .prefetch_related(
             "candidates__agent_version",
@@ -1382,6 +1388,8 @@ def is_retryable(fix_run: AgentFixRun) -> bool:
         fix_run.state != AgentFixRun.State.FAILED
         or was_the_retry(fix_run)
         or is_outside_attempt(fix_run)
+        or is_recheck(fix_run)
+        or (fix_run.request or {}).get("continued_from_budget_usd") is not None
     ):
         return False
     taken = getattr(fix_run, "retry_taken", None)
@@ -1396,11 +1404,293 @@ def is_outside_attempt(fix_run: AgentFixRun) -> bool:
     return bool((fix_run.request or {}).get("outside_candidate"))
 
 
+def is_recheck(fix_run: AgentFixRun) -> bool:
+    """Whether the fix re-checks an earlier winner's patch on a newer agent version."""
+    return bool((fix_run.request or {}).get("recheck"))
+
+
+def is_continuable(fix_run: AgentFixRun) -> bool:
+    """Whether Raise budget and continue can start a continuation from this Epoch."""
+    if (
+        fix_run.state != AgentFixRun.State.OUT_OF_BUDGET
+        or bool(fix_run.closed_as)
+        or fix_run.source_run_id is None
+        or is_outside_attempt(fix_run)
+        or is_recheck(fix_run)
+        or bool((fix_run.request or {}).get("verify_change"))
+    ):
+        return False
+    own_spent = getattr(fix_run, "fix_spent_usd", None)
+    spent_floor = (
+        Decimal(own_spent) if own_spent is not None else Decimal(fix_run.spent_usd or 0)
+    )
+    if max(lineage_budget_usd(fix_run), spent_floor) * Decimal(100) >= Decimal(
+        BUDGET_CREDITS_MAX
+    ):
+        return False
+    taken = getattr(fix_run, "continuation_taken", None)
+    if taken is None:
+        taken = retries_taking_the_retry(fix_run.id).exists()
+    return not taken
+
+
+def lineage_spent_usd(fix_run: AgentFixRun) -> Decimal:
+    """Total billed spend (model calls + check runs + evals) across this Epoch and any
+    earlier runs it continued/retried. Never falls back to unannotated ``spent_usd``."""
+    if fix_run.retried_from_id is None and fix_run.attempt_of_id is None:
+        own = getattr(fix_run, "fix_spent_usd", None)
+        if own is not None:
+            return Decimal(own)
+        row = with_spend(
+            AgentFixRun.no_workspace_objects.filter(id=fix_run.id).only(
+                "id", "spent_usd"
+            )
+        ).first()
+        return Decimal(getattr(row, "fix_spent_usd", None) or 0) if row else Decimal(0)
+    ids = fix_lineage(fix_run)
+    rows = with_spend(
+        AgentFixRun.no_workspace_objects.filter(id__in=ids).only("id", "spent_usd")
+    )
+    return sum(
+        (Decimal(getattr(row, "fix_spent_usd", None) or 0) for row in rows),
+        Decimal(0),
+    )
+
+
+def lineage_budget_usd(fix_run: AgentFixRun) -> Decimal:
+    """Total budget authorized for this Epoch's lineage (or its own budget if not continued)."""
+    req = fix_run.request or {}
+    raw = req.get("lineage_budget_usd") or req.get("budget_usd") or 0
+    return Decimal(str(raw))
+
+
+def estimated_seconds_remaining(fix_run: AgentFixRun) -> int | None:
+    """Honest time-left estimate while running: None until >=1 check run completes, then
+    median completed check-run duration * remaining steps, clamped to the run's deadline."""
+    if fix_run.state not in AgentFixRun.ACTIVE_STATES:
+        return None
+    check_runs: list[HostedHarnessJob] = list(
+        getattr(fix_run, "check_run_list", None) or ()
+    )
+    now = timezone.now()
+    durations = [
+        max(1.0, (run.terminal_at - run.created_at).total_seconds())
+        for run in check_runs
+        if run.state == HostedHarnessJob.State.COMPLETED
+        and run.terminal_at is not None
+        and run.created_at is not None
+    ]
+    if not durations:
+        return None
+    med = float(median(durations))
+    req = fix_run.request or {}
+    if is_recheck(fix_run):
+        spec = req.get("recheck") or {}
+        total_steps = 1 if spec.get("reused_baseline_run_id") else 2
+        remaining_steps = max(0, total_steps - len(durations))
+    elif req.get("verify_change"):
+        remaining_steps = max(0, 1 - len(durations))
+    else:
+        plan = fix_run.plan or {}
+        max_candidates = int(plan.get("max_candidates") or 4)
+        repeats = int(plan.get("repeats") or 2)
+        completed_baselines = sum(
+            1
+            for r in check_runs
+            if r.state == HostedHarnessJob.State.COMPLETED
+            and _BASELINE_LABEL.match(r.fix_label or "")
+        )
+        completed_finalists = sum(
+            1
+            for r in check_runs
+            if r.state == HostedHarnessJob.State.COMPLETED
+            and _FINALIST_LABEL.match(r.fix_label or "")
+        )
+        completed_screens = max(
+            0, len(durations) - completed_baselines - completed_finalists
+        )
+        step = fix_run.step or ""
+        if step == FixStep.VERIFY.value:
+            remaining_steps = max(1, repeats - completed_finalists)
+        elif step == FixStep.SEARCH.value:
+            remaining_steps = max(0, max_candidates - completed_screens) + repeats
+        elif step == FixStep.REPRODUCE.value:
+            remaining_steps = (
+                max(0, repeats - completed_baselines) + max_candidates + repeats
+            )
+        else:
+            remaining_steps = max(
+                1, repeats + max_candidates + repeats - len(durations)
+            )
+    active_credit = 0.0
+    for run in check_runs:
+        if run.state not in FINISHED_RUN_STATES and run.created_at is not None:
+            elapsed = max(0.0, (now - run.created_at).total_seconds())
+            active_credit += min(med * 0.9, elapsed)
+    raw_seconds = max(0.0, remaining_steps * med - active_credit)
+    until_deadline = max(0, int((fix_deadline(fix_run) - now).total_seconds()))
+    return min(int(round(raw_seconds)), until_deadline)
+
+
+def agent_moved_on(
+    fix_run: AgentFixRun, *, candidates: Sequence[AgentFixCandidate] | None = None
+) -> bool:
+    """Whether the environment's default DB AgentVersion moved past this Epoch's base
+    version (excluding when this Epoch's own winner became the current default).
+
+    List and detail reads check DB ``environment.agent_version_id`` (zero extra queries);
+    git-side drift without a newly synced AgentVersion is still caught at PR open."""
+    environment = fix_run.environment
+    if environment is None or environment.agent_version_id is None:
+        return False
+    current_id = environment.agent_version_id
+    if current_id == fix_run.base_agent_version_id:
+        return False
+    items = (
+        list(candidates) if candidates is not None else list(fix_run.candidates.all())
+    )
+    if any(
+        c.outcome == AgentFixCandidate.Outcome.WINNER
+        and c.agent_version_id == current_id
+        for c in items
+    ):
+        return False
+    return True
+
+
+def current_agent_version_view(fix_run: AgentFixRun) -> dict[str, Any] | None:
+    """Preloaded current default agent version of ``fix_run.environment`` (0 N+1)."""
+    environment = fix_run.environment
+    if environment is None or environment.agent_version_id is None:
+        return None
+    version = environment.agent_version
+    if version is None:
+        return None
+    label = version.version_name or (
+        f"v{version.version_number}" if version.version_number is not None else None
+    )
+    ref = None
+    try:
+        runtime = version.harness_runtime
+    except HarnessAgentVersionRuntime.DoesNotExist:
+        runtime = None
+    if (
+        runtime is not None
+        and runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.GITHUB
+    ):
+        source = runtime.source if isinstance(runtime.source, Mapping) else {}
+        branch = short_ref(source.get("ref")) or "default branch"
+        commit = str(source.get("commit_sha") or "")[:7]
+        ref = f"{branch} @ {commit}" if commit else branch
+    return {
+        "id": version.id,
+        "version_number": version.version_number,
+        "label": label,
+        "ref": ref,
+    }
+
+
+def recheck_required_keys(fix_run: AgentFixRun) -> list[str]:
+    """Ordered unique scenario keys required to re-check ``fix_run``'s winning change."""
+    req = fix_run.request or {}
+    return list(
+        dict.fromkeys(
+            [
+                *(req.get("held_back_scenario_keys") or []),
+                *(req.get("target_scenario_keys") or []),
+                *(req.get("protected_scenario_keys") or []),
+            ]
+        )
+    )
+
+
+def reusable_recheck_baseline(
+    fix_run: AgentFixRun,
+    current_version_id: UUID,
+    required_keys: Sequence[str],
+) -> HostedHarnessJob | None:
+    """Find a completed user run on ``current_version_id`` whose environment version,
+    suite version, and judged scenarios cover every scenario required for re-check."""
+    if not required_keys:
+        return None
+    expected_env_ver = fix_run.environment.environment_version_id or (
+        fix_run.source_run.environment_version_id
+        if fix_run.source_run_id and fix_run.source_run is not None
+        else None
+    )
+    expected_suite_ver = fix_run.suite_version_id or (
+        fix_run.source_run.suite_version_id
+        if fix_run.source_run_id and fix_run.source_run is not None
+        else fix_run.environment.suite_version_id
+    )
+    filters: dict[str, Any] = {
+        "environment_id": fix_run.environment_id,
+        "agent_version_id": current_version_id,
+        "state": HostedHarnessJob.State.COMPLETED,
+        "deleted": False,
+        "test_execution__isnull": False,
+        "test_execution__deleted": False,
+    }
+    if expected_env_ver is not None:
+        filters["environment_version_id"] = expected_env_ver
+    if expected_suite_ver is not None:
+        filters["suite_version_id"] = expected_suite_ver
+    wanted = set(required_keys)
+    candidates = (
+        HostedHarnessJob.no_workspace_objects.filter(user_runs(), **filters)
+        .annotate(number=run_number())
+        .order_by("-terminal_at", "-created_at")[:5]
+    )
+    for run in candidates:
+        judged = {row.key for row in scenario_results(run) if row.passed is not None}
+        if wanted.issubset(judged):
+            return run
+    return None
+
+
+def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
+    """Cost and baseline-reuse preview for re-checking a stale unshipped winner on the
+    environment's current agent version. Computed on detail reads only."""
+    if (
+        fix_run.state not in (AgentFixRun.State.READY, AgentFixRun.State.OUT_OF_BUDGET)
+        or fix_run.closed_as
+        or bool((fix_run.request or {}).get("variation_parents"))
+        or not agent_moved_on(fix_run)
+    ):
+        return None
+    winner = fix_winner(fix_run)
+    if winner is None or not winner.patch_object_key or winner.pull_request_url:
+        return None
+    current_version = current_agent_version_view(fix_run)
+    if current_version is None:
+        return None
+    keys = recheck_required_keys(fix_run)
+    if not keys:
+        return None
+    baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
+    steps = 1 if baseline is not None else 2
+    per_exec = worst_case_usd_per_execution()
+    estimated_credits = round(float(len(keys) * steps * per_exec) * 100, 2)
+    return {
+        "reuses_baseline": baseline is not None,
+        "baseline_run_id": baseline.test_execution_id if baseline is not None else None,
+        "baseline_run_number": (
+            getattr(baseline, "number", None) if baseline is not None else None
+        ),
+        "steps": steps,
+        "scenario_count": len(keys),
+        "estimated_credits": estimated_credits,
+        "target_agent_version": current_version,
+    }
+
+
 def fix_lineage(fix_run: AgentFixRun) -> list[Any]:
     """The fix's id, then the ids of the fixes whose check runs it reuses, newest first:
     the failed fixes it retries, or the outside attempts on its run before it."""
-    ids, earlier = [fix_run.id], fix_run.retried_from_id or fix_run.attempt_of_id
-    while earlier is not None:
+    ids, seen = [fix_run.id], {fix_run.id}
+    earlier = fix_run.retried_from_id or fix_run.attempt_of_id
+    while earlier is not None and earlier not in seen:
+        seen.add(earlier)
         ids.append(earlier)
         before = (
             AgentFixRun.no_workspace_objects.filter(id=earlier)
@@ -1711,11 +2001,17 @@ def listed_epochs(
     *,
     states: list[str] | None = None,
     search: str | None = None,
+    agent_definition_id: UUID | None = None,
 ) -> QuerySet[AgentFixRun]:
     """The epochs of ``environments`` a list shows. With ``states``, only those in them;
-    with ``search``, only those whose environment's name, as the Environments list
-    searches it, or whose agent's name holds it."""
+    with ``agent_definition_id``, only epochs for that agent; with ``search``, only those
+    whose environment's name, as the Environments list searches it, or whose agent's name
+    holds it."""
     fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
+    if agent_definition_id is not None:
+        fixes = fixes.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
     if states:
         fixes = fixes.filter(state__in=states)
     term = (search or "").strip()
@@ -1729,12 +2025,20 @@ def listed_epochs(
 
 def epoch_environments(
     environments: QuerySet[HostedHarnessJob],
+    *,
+    agent_definition_id: UUID | None = None,
 ) -> list[dict[str, Any]]:
     """The ``environments`` that have an epoch, newest first, as a list's Environment filter
-    offers them: all of them, whichever page, state or search the list is on."""
-    with_epochs = Exists(
-        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    offers them: all of them, whichever page, state or search the list is on. With
+    ``agent_definition_id``, only the environments that have an epoch for that agent."""
+    epoch_filter = AgentFixRun.no_workspace_objects.filter(
+        environment_id=OuterRef("pk")
     )
+    if agent_definition_id is not None:
+        epoch_filter = epoch_filter.filter(
+            base_agent_version__agent_definition_id=agent_definition_id
+        )
+    with_epochs = Exists(epoch_filter)
     return [
         environment_ref(job)
         for job in with_version_contract(environments.filter(with_epochs))
@@ -1874,6 +2178,7 @@ def split_held_back(
     parents: Mapping[str, str] | None = None,
     *,
     held: Collection[str] = (),
+    excluded: Collection[str] = (),
 ) -> list[str]:
     """The failing cases the worker never sees, so the verdict can prove the fix holds beyond
     the cases it was made on: one in three, picked by a stable hash of ``seed`` and the key,
@@ -1886,16 +2191,21 @@ def split_held_back(
     variations). They still count towards the floor of twelve and the one in three, so
     the sample takes only what is left of that share; it never picks them, and they are
     not left to search on, so a sampled case always leaves another, unheld one for each
-    sub-goal it fails."""
+    sub-goal it fails. ``excluded`` names cases earlier Epochs already searched (with
+    their variations): they count towards the floor and share and stay searchable for
+    sub-goal coverage, but are never sampled into held-back."""
     parents = parents or {}
     cases = [key for key, names in failing.items() if names]
     if len(cases) < HELD_BACK_MIN_CASES:
         return []
     already = {key for key in cases if key in held or parents.get(key, key) in held}
+    prior_searched = {
+        key for key in cases if key in excluded or parents.get(key, key) in excluded
+    }
     quota = len(cases) // HELD_BACK_SHARE - len(already)
     families: dict[str, list[str]] = {}
     for key in cases:
-        if key not in already:
+        if key not in already and key not in prior_searched:
             families.setdefault(parents.get(key, key), []).append(key)
     searched = Counter(
         name for key in cases if key not in already for name in failing[key]
@@ -1916,38 +2226,119 @@ def split_held_back(
     return picked
 
 
+@dataclass(frozen=True)
+class SplitHistory:
+    """Scenario keys earlier Epochs on an environment held back or searched."""
+
+    held: frozenset[str] = frozenset()
+    searched: frozenset[str] = frozenset()
+
+    @property
+    def carried(self) -> frozenset[str]:
+        """Keys held back by an earlier Epoch that no earlier Epoch searched."""
+        return self.held - self.searched
+
+
+def split_seed(source_run: HostedHarnessJob) -> str:
+    """Stable hash seed for an unlocked run's held-back sample: its environment, so
+    different runs of the same environment pick the same split."""
+    return str(source_run.environment_id or source_run.id)
+
+
+def environment_split_history(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> SplitHistory:
+    """Every scenario key earlier Epochs on ``environment_id`` held back, and every key
+    they searched (normalized to parent keys when variations ran).
+
+    Uses ``_base_manager`` so soft-deleted Epochs still guard their held-back cases.
+    Outside attempts, verify-change runs, and Epochs that ended as ``TOO_FEW_CASES``
+    never ran the improver's search and are ignored. Settled ``FAILED``, ``STOPPED``,
+    and ``NOT_REPRODUCED`` Epochs conservatively keep their recorded split because
+    their engine may already have read searched targets; runs still in
+    ``variations_pending`` contribute only their held-back keys."""
+    if environment_id is None:
+        return SplitHistory()
+    rows = AgentFixRun._base_manager.filter(environment_id=environment_id)
+    if exclude_fix_run_id is not None:
+        rows = rows.exclude(id=exclude_fix_run_id)
+    held: set[str] = set()
+    searched: set[str] = set()
+    for state, request in rows.values_list("state", "request"):
+        if not isinstance(request, Mapping):
+            continue
+        if (
+            request.get("outside_candidate") is not None
+            or request.get("verify_change") is not None
+            or state == AgentFixRun.State.TOO_FEW_CASES
+        ):
+            continue
+        parents = request.get("variation_parents") or {}
+        run_held = {
+            parents.get(key, key)
+            for key in (request.get("held_back_scenario_keys") or ())
+        }
+        held.update(run_held)
+        if request.get("variations_pending"):
+            continue
+        run_targets = {
+            parents.get(key, key) for key in (request.get("target_scenario_keys") or ())
+        }
+        searched.update(run_targets - run_held)
+    return SplitHistory(held=frozenset(held), searched=frozenset(searched))
+
+
+def carried_held_back_keys(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> frozenset[str]:
+    """Scenario keys held back by earlier Epochs on ``environment_id`` that no earlier
+    Epoch searched: a later unlocked Epoch never searches or protects them."""
+    return environment_split_history(
+        environment_id, exclude_fix_run_id=exclude_fix_run_id
+    ).carried
+
+
 def unlocked_held_back(
     seed: str,
     failing: Mapping[str, list[str]],
     tested: Collection[str],
     parents: Mapping[str, str] | None = None,
+    *,
+    excluded: Collection[str] = (),
 ) -> list[str]:
-    """Off a locked version: every failing case in ``tested`` (those an earlier lock
-    tested, which a later lock tests again), with its variations (keys of ``parents``),
-    however few, then split_held_back's sample of the other failing cases. The sample is
-    sized against every failing case, so its floor of twelve and its one in three count
-    the tested ones too, and it takes only what the tested ones leave of that share. It
-    never takes the last untested case of a failing sub-goal: a tested case is never
-    searched on. With nothing tested, it is split_held_back's sample of every failing
-    case, as before. When the two together would hold back every failing case, only
-    the tested ones are, so something is left to learn from."""
+    """Off a locked version: every failing case in ``tested`` (cases an earlier lock
+    tested or an earlier Epoch held back), with its variations (keys of ``parents``),
+    however few, then ``split_held_back``'s sample of the other failing cases (never
+    sampling ``excluded``, cases earlier Epochs already searched). The sample is sized
+    against every failing case, so its floor of twelve and its one in three count
+    ``tested`` and ``excluded`` too, and it takes only what ``tested`` leaves of that
+    share. It never takes the last searchable case of a failing sub-goal: a held-back
+    case is never searched on. With nothing in ``tested`` or ``excluded``, it is
+    ``split_held_back``'s sample of every failing case, as before. When ``tested`` and
+    the sample together would hold back every failing case, only ``tested`` is held
+    back, so something is left to learn from."""
     parents = parents or {}
+    held_set = set(tested) - set(excluded)
     held = [
         key
         for key, names in failing.items()
-        if names and parents.get(key, key) in tested
+        if names and (key in held_set or parents.get(key, key) in held_set)
     ]
-    if not held:
+    if not held and not excluded:
         return (
             split_held_back(seed, failing, parents)
             if parents
             else split_held_back(seed, failing)
         )
-    sample = split_held_back(seed, failing, parents, held=held)
+    sample = (
+        split_held_back(seed, failing, parents, held=held, excluded=excluded)
+        if excluded
+        else split_held_back(seed, failing, parents, held=held)
+    )
     combined = list(dict.fromkeys([*held, *sample]))
     if all(key in combined for key, names in failing.items() if names):
-        # The tested cases and the sample together would leave nothing to learn from:
-        # the tested cases stay held back and prove the fix; the sample is dropped.
+        # The forced cases and the sample together would leave nothing to learn from:
+        # the forced cases stay held back and prove the fix; the sample is dropped.
         return held
     return combined
 
@@ -1956,18 +2347,46 @@ def held_back_keys(
     source_run: HostedHarnessJob,
     failing: Mapping[str, list[str]],
     locked_version: "LockedVersionSplits | None",
+    *,
+    parents: Mapping[str, str] | None = None,
+    exclude_fix_run_id: UUID | None = None,
+    extra_held: Collection[str] = (),
+    history: SplitHistory | None = None,
+    earlier_tested: Collection[str] | None = None,
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
-    failing cases of its test split, however few. On any other run, the failing cases
-    an earlier lock tested, and split_held_back's sample of the rest, sized against
-    every failing case (unlocked_held_back)."""
+    failing cases of its test split, however few. On any other run, they are the failing
+    cases an earlier lock tested or earlier Epochs on the same environment held back
+    (carried forward so a later Epoch never searches them), plus ``split_held_back``'s
+    environment-seeded sample of new failing cases (never sampling cases earlier Epochs
+    searched)."""
     if locked_version is None:
         from simulate.services.harness_versioning.locked_versions import (
             earlier_test_keys,
         )
 
+        resolved = (
+            history
+            if history is not None
+            else environment_split_history(
+                source_run.environment_id, exclude_fix_run_id=exclude_fix_run_id
+            )
+        )
+        tested = (
+            earlier_test_keys(source_run)
+            if earlier_tested is None
+            else frozenset(earlier_tested)
+        )
+        # Anything an earlier lock tested or this launch explicitly held back stays held
+        # back even if an earlier run's history overlaps it.
+        extra = frozenset(extra_held)
+        forced = tested | resolved.carried | extra
         return unlocked_held_back(
-            str(source_run.id), failing, earlier_test_keys(source_run)
+            split_seed(source_run),
+            failing,
+            forced,
+            parents,
+            excluded=resolved.searched - tested - extra,
         )
     return [
         key
@@ -2338,12 +2757,20 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         key: origin.import_id for origin in origins for key in origin.scenario_keys
     }
     locked_version = run_locked_version(source_run)
+    earlier_tested: frozenset[str] = (
+        frozenset() if locked_version else earlier_test_keys(source_run)
+    )
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
     # Off a locked version, a case an earlier lock tested still reads as test: a later
     # lock tests it again, so it is never suggested as must-pass.
     splits = (
         locked_version.splits
         if locked_version
-        else dict.fromkeys(earlier_test_keys(source_run), TaskSplit.TEST.value)
+        else dict.fromkeys(earlier_tested, TaskSplit.TEST.value)
     )
     scenarios = [
         one.model_copy(
@@ -2403,11 +2830,14 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
             target_scenario_keys=[
                 one.key for one in scenarios if one.failing_sub_goals
             ],
-            # A test-split case can't be must-pass: the search would learn from it.
+            # A test-split or carried held-back case can't be must-pass: the search
+            # would learn from it.
             protected_scenario_keys=[
                 one.key
                 for one in scenarios
-                if one.passed and one.split != TaskSplit.TEST.value
+                if one.passed
+                and one.split != TaskSplit.TEST.value
+                and one.key not in history.carried
             ],
         ),
         surfaces=launch_surfaces(offered),
@@ -2445,9 +2875,16 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         else None,
         # As launch picks them for the suggested targets. On a locked pair they are the
         # failing cases of its test split, known now. Off one, with variations to write
-        # first, they are picked after, with the variations.
-        held_back_scenario_keys=held_back_keys(source_run, targets, locked_version)
-        if locked_version or not variations
+        # first, they are picked after with the variations unless earlier Epochs already
+        # held back some of these targets.
+        held_back_scenario_keys=held_back_keys(
+            source_run,
+            targets,
+            locked_version,
+            history=history,
+            earlier_tested=earlier_tested,
+        )
+        if locked_version or not variations or bool(history.carried & set(targets))
         else None,
         held_back_from="locked_version" if locked_version else "sample",
         locked_version_label=locked_version.label if locked_version else None,
