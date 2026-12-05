@@ -3332,10 +3332,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         validated_data = serializer.validated_data
 
         try:
-            version_obj = set_default_prompt_version(
-                template=template,
-                version_name=validated_data.get("version_name"),
-            )
+            with transaction.atomic():
+                # Every default and label writer locks the template row first,
+                # so concurrent changes serialise in one lock order.
+                PromptTemplate.objects.filter(id=template.id).select_for_update(
+                    of=("self",)
+                ).first()
+                version_obj = set_default_prompt_version(
+                    template=template,
+                    version_name=validated_data.get("version_name"),
+                )
+
             return self._gm.success_response(
                 PromptHistoryExecutionSerializer(version_obj).data
             )
@@ -3395,6 +3402,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             now = timezone.now()
             if validated_data.get("set_default"):
                 with transaction.atomic():
+                    # Same template lock as the other default writers.
+                    PromptTemplate.objects.filter(id=template.id).select_for_update(
+                        of=("self",)
+                    ).first()
                     PromptVersion.objects.filter(
                         original_template=template,
                         deleted=False,
