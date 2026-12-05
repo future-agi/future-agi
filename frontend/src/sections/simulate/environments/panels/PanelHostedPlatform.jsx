@@ -346,6 +346,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     value={id} onChange={set("id")}
                     autoComplete="new-password"
                     mono
+                    helper={chosen.idHelper}
                   />
                   <Field
                     label="LiveKit URL"
@@ -355,7 +356,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   />
                   <Field
                     label={chosen.keyLabel || "API key"}
-                    placeholder="sk-…"
+                    placeholder={chosen.keyPlaceholder || "sk-…"}
                     value={key} onChange={set("key")}
                     type="password"
                     autoComplete="new-password"
@@ -382,6 +383,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 value={id} onChange={set("id")}
                 autoComplete="new-password"
                 mono
+                helper={chosen.idHelper}
               />
               {isLiveKit && (
                 <Field
@@ -410,7 +412,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 <Field
                   label={chosen.keyLabel || "API key"}
                   required
-                  placeholder="sk-…"
+                  placeholder={chosen.keyPlaceholder || "sk-…"}
                   value={key} onChange={set("key")}
                   type="password"
                   autoComplete="new-password"
