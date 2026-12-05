@@ -282,8 +282,8 @@ class RedactionTest(unittest.TestCase):
         body = {
             "table": [
                 {
-                    uuid_key: {"value": "a"},
-                    "1c9b7d2f-3e4a-4b6c-8d9e-8f7a6b5c4d3e": {"value": "b"},
+                    uuid_key: {"value": "A1"},
+                    "1c9b7d2f-3e4a-4b6c-8d9e-8f7a6b5c4d3e": {"value": "B2"},
                     "12345": 1,
                     "deadbeefcafe": 2,
                     "Jane Doe": 3,
@@ -309,7 +309,10 @@ class RedactionTest(unittest.TestCase):
         for raw in (uuid_key, "12345", "deadbeefcafe", "Jane Doe", "jane@example.com"):
             self.assertNotIn(raw, text)
         # Values under replaced keys are still redacted, not dropped.
-        self.assertIn({"value": "x"}, row.values())
+        self.assertEqual(
+            sorted(v["value"] for v in row.values() if isinstance(v, dict)),
+            ["xx", "xx"],
+        )
         self.assertEqual(record.redact({"table": []}), {"table": []})
 
     def test_each_string_shape_is_redacted(self):
@@ -531,7 +534,7 @@ class SafetyTest(RecorderCase):
         self.assertNotIn("eyJ", text)
 
     def test_a_secret_in_a_kept_string_drops_the_record(self):
-        # Keys are kept verbatim, so the scan sees them.
+        # Original keys are scanned before they are replaced by placeholders.
         self.recorder.observe(
             wsgi(), FakeResponse(b'{"' + SK_KEY.encode() + b'":1}')
         )
@@ -547,6 +550,33 @@ class SafetyTest(RecorderCase):
         self.assertEqual(self.records(), [])
         stats = self.stats()
         self.assertEqual((stats["dropped_secret"], stats["recorded"]), (2, 0))
+
+    def test_a_secret_key_nested_in_a_list_drops_the_record(self):
+        body = json.dumps({"items": [{"ok": 1}, {EMAIL: 1}]}).encode()
+        self.recorder.observe(wsgi(), FakeResponse(body))
+        self.assertEqual(self.records(), [])
+        stats = self.stats()
+        self.assertEqual((stats["dropped_secret"], stats["recorded"]), (1, 0))
+
+    def test_replaced_keys_are_written_as_numbered_placeholders(self):
+        first = "0b8a6c1e-2f3d-4a5b-9c8d-7e6f5a4b3c2d"
+        second = "1c9b7d2f-3e4a-4b6c-8d9e-8f7a6b5c4d3e"
+        body = {"rows": [{first: {"n": 1}, second: {"n": 2}, "name": "Ab"}]}
+        # This body is over the default 64-byte test cap.
+        self.recorder.close()
+        self.recorder = self.make(max_body_bytes=4096)
+        for _ in range(2):
+            self.recorder.observe(wsgi(), FakeResponse(json.dumps(body).encode()))
+        written = self.records()
+        self.assertEqual(len(written), 2)
+        # Deterministic: the same input gives the same placeholders.
+        self.assertEqual(written[0]["body"], written[1]["body"])
+        row = written[0]["body"]["rows"][0]
+        self.assertEqual(set(row), {"k1", "k2", "name"})
+        self.assertEqual((row["k1"], row["k2"]), ({"n": 1}, {"n": 2}))
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn(first, text)
+        self.assertNotIn(second, text)
 
     def test_a_token_shaped_route_word_drops_the_record(self):
         # Templating keeps route words; the scan still covers the path.

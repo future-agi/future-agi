@@ -30,13 +30,17 @@ gilfoyle-1205-drift-artifacts-r2). Before anything is written:
   else by ``"x" * min(len, 64)``. An enum-like identifier
   (KEEP_IDENTIFIER, ``^[a-z_]{1,32}$``) that matches no secret pattern is
   kept verbatim, and ``""`` stays ``""``.
-- The method, templated path, every key and every kept string are scanned
-  with SECRET_PATTERNS, the generic ``name=value`` credential check and an
-  email pattern; any match drops the whole record (``dropped_secret``).
+- Object keys: only identifier-like field names (SCHEMA_KEY, and not
+  hex or UUID-like) are kept; any other key is data and becomes ``k1``,
+  ``k2``, ... numbered within its object (redact_keys).
+- The original keys at every depth are scanned before redaction, and the
+  method, templated path and redacted body after it, with SECRET_PATTERNS,
+  the generic ``name=value`` credential check and an email pattern; any
+  match drops the whole record (``dropped_secret``). Raw values are never
+  scanned or written.
 
 Known limits of the redaction (report-only, so they are accepted):
-object keys are kept as written, so a key that is data (a column id, say)
-is written too; a string over 64 characters is capped, so a maxLength
+a string over 64 characters is capped, so a maxLength
 above 64 can never be seen broken; and a pattern or enum that ``"x" * n``
 or a placeholder does not satisfy (sha256, semver, numeric strings,
 upper-case or hyphenated enums) shows as false drift.
@@ -327,6 +331,31 @@ def _strings(value):
             yield from _strings(item)
 
 
+def _keys(value):
+    """Every object key in value, at any depth (objects inside lists too)."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _keys(item)
+
+
+def key_secret(body):
+    """The secret pattern any ORIGINAL object key matches, or None.
+
+    Run before redaction: data keys become k1, k2, ... and the scan of the
+    written record would no longer see a secret or email used as a key.
+    Only keys are scanned here, never raw values.
+    """
+    for key in _keys(body):
+        kind = secret_kind(key)
+        if kind:
+            return kind
+    return None
+
+
 def record_secret(method, path, body):
     """The secret pattern any written string matches, or None."""
     for text in (method, path):
@@ -458,6 +487,9 @@ class Recorder:
             self.stats["no_contract"] += 1
             return
         path = template_path(path, route_words)
+        if key_secret(body) is not None:
+            self.stats["dropped_secret"] += 1
+            return
         body = redact(body)
         if record_secret(method, path, body) is not None:
             self.stats["dropped_secret"] += 1
