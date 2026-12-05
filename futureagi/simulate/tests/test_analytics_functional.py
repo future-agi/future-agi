@@ -464,6 +464,34 @@ class TestCallReporting:
             assert {row["id"] for row in page["results"]} == expected_ids
             assert page["next"] is None
 
+    def test_run_call_list_excludes_deleted_snapshots(
+        self, auth_client, test_execution, scenario
+    ):
+        call = CallExecution.objects.create(
+            test_execution=test_execution, scenario=scenario, status="completed"
+        )
+        live_snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+        )
+        # The newest snapshot would occupy a page slot if filtered after pagination.
+        CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+            deleted=True,
+        )
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(call.id), str(live_snapshot.id)}
+        response = auth_client.get(url, {"limit": len(expected_ids)})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert page["count"] == len(page["results"]) == len(expected_ids)
+        assert {row["id"] for row in page["results"]} == expected_ids
+        assert page["next"] is None
+
     def test_cancelled_call_keeps_its_execution_failure_count(
         self, auth_client, run_test, scenario
     ):
