@@ -1127,7 +1127,7 @@ class TestWorkingCopyRegressionGuards:
                 workspace_id=str(workspace.id),
             )
 
-        assert len(resolve_calls) == 1
+        assert len(resolve_calls) == (1 if enabled else 0)
         assert eval_inst.kwargs["model"] == "turing_small"
         if enabled:
             assert eval_inst.kwargs["rule_prompt"] == "Saved V1 criteria {{input}}"

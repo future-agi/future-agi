@@ -29,13 +29,14 @@ from model_hub.services.eval_template_as_of import (
     TemplateCopyNotSaveable,
     is_template_version_copy,
 )
+from model_hub.views import develop_dataset as develop_dataset_module
 from model_hub.views import prompt_template as prompt_template_module
 from model_hub.views import separate_evals as separate_evals_module
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.utils import evals as evals_module
 from model_hub.views.utils.evals import run_eval_func
 from sdk.utils import evaluations as sdk_evaluations_module
-from tfc.constants.api_calls import APICallStatusChoices
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.roles import OrganizationRoles
 from tracer.utils import eval as tracer_eval_module
 
@@ -249,12 +250,13 @@ def test_tracer_stamp_eval_version_propagates_database_error():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
 @pytest.mark.parametrize("path", ["span", "trace", "session"])
-def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_and_single_resolution(
-    monkeypatch, path
+def test_tracer_paths_respect_switch_for_validation_billing_dual_write_and_resolution(
+    monkeypatch, path, enabled
 ):
     org, workspace, user = _make_org_ws_user(f"tracer-{path}")
-    # Draft row: Jev model, Pass/Fail output, draft-only required key.
+    # Draft row: Jev model, choices output, draft-only required key.
     template = EvalTemplate.no_workspace_objects.create(
         name=f"tracer-{path}-{uuid.uuid4().hex[:8]}",
         organization=org,
@@ -263,7 +265,7 @@ def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_an
         eval_type="llm",
         config={
             "eval_type_id": "CustomPromptEvaluator",
-            "output": "Pass/Fail",
+            "output": "choices",
             "required_keys": ["draft_only_key"],
             "rule_prompt": "ROW {{draft_only_key}}",
             "model": "jev-latest",
@@ -352,15 +354,15 @@ def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_an
     def fake_run_eval(request):
         run_eval_requests.append(request)
         return EvalResult(
-            value=0.8,
-            data={"score": 0.8},
+            value={"score": 0.8, "choice": "Yes"},
+            data={"score": 0.8, "choice": "Yes"},
             reason="good",
             failure=False,
             runtime=0.01,
             model_used="turing_large",
             metrics=[{"value": 0.8}],
             metadata={},
-            output_type="score",
+            output_type="score" if enabled else "choices",
         )
 
     monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
@@ -393,7 +395,7 @@ def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_an
         lambda *_: SimpleNamespace(get=lambda **_: custom_cfg),
     )
 
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         if path == "span":
             tracer_eval_module._execute_evaluation(
                 span.id,
@@ -421,21 +423,37 @@ def test_tracer_paths_switch_on_use_version_for_validation_billing_dual_write_an
 
     assert resolve_calls == [v1]
     assert len(validated_templates) == 1
-    assert is_template_version_copy(validated_templates[0])
-    assert validated_templates[0].config["required_keys"] == ["input"]
     assert len(billed_calls) == 1
-    assert billed_calls[0]["api_call_type"] == "turing_large_evaluator"
     assert billed_calls[0]["config"]["version_id"] == str(v1.id)
     assert billed_calls[0]["config"]["version_number"] == v1.version_number
     assert len(run_eval_requests) == 1
-    assert is_template_version_copy(run_eval_requests[0].eval_template)
     assert len(persisted_rows) == 1
-    assert persisted_rows[0]["output_float"] == 0.8
+
+    if enabled:
+        assert is_template_version_copy(validated_templates[0])
+        assert validated_templates[0].config["required_keys"] == ["input"]
+        assert (
+            billed_calls[0]["api_call_type"]
+            == APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+        )
+        assert is_template_version_copy(run_eval_requests[0].eval_template)
+        assert persisted_rows[0]["output_float"] == 0.8
+        assert "output_str_list" not in persisted_rows[0]
+    else:
+        assert not is_template_version_copy(validated_templates[0])
+        assert validated_templates[0].config["required_keys"] == ["draft_only_key"]
+        assert (
+            billed_calls[0]["api_call_type"] == APICallTypeChoices.JEV_EVALUATOR.value
+        )
+        assert not is_template_version_copy(run_eval_requests[0].eval_template)
+        assert persisted_rows[0]["output_str_list"] == ["Yes"]
+        assert "output_float" not in persisted_rows[0]
 
 
 @pytest.mark.django_db
-def test_tracer_span_experiment_project_config_and_error_localizer_use_version_copy(
-    monkeypatch,
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_tracer_span_experiment_project_config_and_error_localizer_respect_switch(
+    monkeypatch, enabled
 ):
     org, workspace, user = _make_org_ws_user("tracer-exp-el")
     template = EvalTemplate.no_workspace_objects.create(
@@ -545,7 +563,7 @@ def test_tracer_span_experiment_project_config_and_error_localizer_use_version_c
         lambda **kw: el_calls.append(kw),
     )
 
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         tracer_eval_module._execute_evaluation(
             span.id,
             custom_cfg.id,
@@ -556,23 +574,28 @@ def test_tracer_span_experiment_project_config_and_error_localizer_use_version_c
         )
 
     registered_names = [entry["name"] for entry in project.config]
-    assert "Avg. V1ChoiceA (exp-cfg)" in registered_names
-    assert "Avg. V1ChoiceB (exp-cfg)" in registered_names
-    assert all("DraftOnly" not in name for name in registered_names)
     assert len(el_calls) == 1
-    assert is_template_version_copy(el_calls[0]["eval_template"])
-    assert el_calls[0]["eval_template"].pass_threshold == 0.4
+    if enabled:
+        assert "Avg. V1ChoiceA (exp-cfg)" in registered_names
+        assert "Avg. V1ChoiceB (exp-cfg)" in registered_names
+        assert all("DraftOnly" not in name for name in registered_names)
+        assert is_template_version_copy(el_calls[0]["eval_template"])
+        assert el_calls[0]["eval_template"].pass_threshold == 0.4
+    else:
+        assert "Avg. exp-cfg" in registered_names
+        assert all("V1ChoiceA" not in name for name in registered_names)
+        assert not is_template_version_copy(el_calls[0]["eval_template"])
+        assert el_calls[0]["eval_template"].pass_threshold == 0.95
 
 
 # =============================================================================
-# 3. prompt_template.py direct EvaluationRunner path uses version model/config
+# 3. prompt_template.py direct EvaluationRunner path respects switch state
 # =============================================================================
 
 
 @pytest.mark.django_db
-def test_prompt_template_run_evaluation_uses_version_model_not_draft_row_model(
-    monkeypatch,
-):
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_prompt_template_run_evaluation_respects_switch_state(monkeypatch, enabled):
     org, workspace, user = _make_org_ws_user("prompt-tpl")
     template = EvalTemplate.no_workspace_objects.create(
         name=f"prompt-tpl-{uuid.uuid4().hex[:8]}",
@@ -661,7 +684,7 @@ def test_prompt_template_run_evaluation_uses_version_model_not_draft_row_model(
         prompt_template=fake_prompt,
     )
 
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         view.run_evaluation(
             evaluation=fake_eval,
             response="assistant reply",
@@ -672,25 +695,30 @@ def test_prompt_template_run_evaluation_uses_version_model_not_draft_row_model(
         )
 
     assert len(created) == 1
-    assert created[0].kwargs["model"] == "turing_flash"
-    assert created[0].kwargs["rule_prompt"] == "V1 {{input}}"
+    if enabled:
+        assert created[0].kwargs["model"] == "turing_flash"
+        assert created[0].kwargs["rule_prompt"] == "V1 {{input}}"
+    else:
+        assert created[0].kwargs["model"] == "gpt-4o-mini"
+        assert created[0].kwargs["rule_prompt"] == "ROW {{input}}"
 
 
 # =============================================================================
-# 4. Dataset error localizer reads self.eval_template (version copy)
+# 4. Dataset error localizer respects switch state
 # =============================================================================
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
 @pytest.mark.parametrize(
-    "row_enabled, version_enabled, expected_called",
+    "row_enabled, version_enabled",
     [
-        (False, True, True),
-        (True, False, False),
+        (False, True),
+        (True, False),
     ],
 )
-def test_dataset_error_localizer_uses_versioned_copy_not_live_row(
-    monkeypatch, row_enabled, version_enabled, expected_called
+def test_dataset_error_localizer_respects_switch_state(
+    monkeypatch, enabled, row_enabled, version_enabled
 ):
     org, workspace, user = _make_org_ws_user("ds-el-ver")
     dataset = Dataset.objects.create(
@@ -764,7 +792,7 @@ def test_dataset_error_localizer_uses_versioned_copy_not_live_row(
         lambda **kw: el_calls.append(kw),
     )
 
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         runner = EvaluationRunner(
             user_eval_metric_id=metric.id, is_only_eval=True, update_metric_status=False
         )
@@ -797,25 +825,33 @@ def test_dataset_error_localizer_uses_versioned_copy_not_live_row(
         )
         runner._process_eval_result(row, {})
 
+    expected_called = version_enabled if enabled else row_enabled
     assert len(el_calls) == (1 if expected_called else 0)
     if expected_called:
         passed_tpl = el_calls[0]["eval_template"]
-        assert is_template_version_copy(passed_tpl)
-        assert passed_tpl.error_localizer_enabled is True
-        assert passed_tpl.pass_threshold == 0.35
-        assert passed_tpl.criteria == "V1 {{input}}"
-        with pytest.raises(TemplateCopyNotSaveable):
-            passed_tpl.save()
+        if enabled:
+            assert is_template_version_copy(passed_tpl)
+            assert passed_tpl.error_localizer_enabled is True
+            assert passed_tpl.pass_threshold == 0.35
+            assert passed_tpl.criteria == "V1 {{input}}"
+            with pytest.raises(TemplateCopyNotSaveable):
+                passed_tpl.save()
+        else:
+            assert not is_template_version_copy(passed_tpl)
+            assert passed_tpl.error_localizer_enabled is True
+            assert passed_tpl.pass_threshold == 0.9
+            assert passed_tpl.criteria == "ROW {{input}}"
 
 
 # =============================================================================
-# 5. TraceEvalView and EvalPlayGroundAPIView use versioned copy when switch ON
+# 5. TraceEvalView and EvalPlayGroundAPIView respect switch state
 # =============================================================================
 
 
 @pytest.mark.django_db
-def test_trace_eval_view_switch_on_maps_and_scores_from_version_not_draft_row(
-    organization, workspace, user, monkeypatch
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_trace_eval_view_respects_switch_state(
+    organization, workspace, user, monkeypatch, enabled
 ):
     from model_hub.models.ai_model import AIModel
     from tracer.models.project import Project
@@ -830,7 +866,7 @@ def test_trace_eval_view_switch_on_maps_and_scores_from_version_not_draft_row(
     )
     trace = Trace.objects.create(
         project=project,
-        input={"input": "hello from trace"},
+        input={"input": "hello from trace", "draft_key": "hello from draft"},
         output={"output": "world"},
     )
     # Draft row has different required_keys, choice_scores, and pass_threshold.
@@ -895,23 +931,31 @@ def test_trace_eval_view_switch_on_maps_and_scores_from_version_not_draft_row(
         organization=organization,
         user=user,
     )
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         resp = separate_evals_module.TraceEvalView().post(request, template.id)
 
     assert resp.status_code == 200, resp.data
     result = resp.data["result"]
     assert result["status"] == "completed"
-    assert result["score"] == 0.8
-    assert result["passed"] is True
     assert len(seen_calls) == 1
-    assert seen_calls[0]["mapping"] == {"input": "hello from trace"}
-    assert seen_calls[0]["resolved_version"] == v1
-    assert is_template_version_copy(seen_calls[0]["template"])
+    if enabled:
+        assert result["score"] == 0.8
+        assert result["passed"] is True
+        assert seen_calls[0]["mapping"] == {"input": "hello from trace"}
+        assert seen_calls[0]["resolved_version"] == v1
+        assert is_template_version_copy(seen_calls[0]["template"])
+    else:
+        assert result["score"] == 0.1
+        assert result["passed"] is False
+        assert seen_calls[0]["mapping"] == {"draft_key": "hello from draft"}
+        assert seen_calls[0]["resolved_version"] is None
+        assert not is_template_version_copy(seen_calls[0]["template"])
 
 
 @pytest.mark.django_db
-def test_eval_playground_view_switch_on_validates_against_version_not_draft_row(
-    auth_client, organization, workspace, user, monkeypatch
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_eval_playground_view_respects_switch_state(
+    auth_client, organization, workspace, user, monkeypatch, enabled
 ):
     # Draft row rejects threshold=1 (minimum=10); saved V1 permits minimum=0.
     template = EvalTemplate.no_workspace_objects.create(
@@ -979,7 +1023,7 @@ def test_eval_playground_view_switch_on_validates_against_version_not_draft_row(
         "model_hub.utils.jev_templates.validate_jev_binding", spy_validate_jev_binding
     )
 
-    with override_settings(**{SETTING_NAME: 1}):
+    with override_settings(**{SETTING_NAME: enabled}):
         resp = auth_client.post(
             "/model-hub/eval-playground/",
             {
@@ -992,12 +1036,35 @@ def test_eval_playground_view_switch_on_validates_against_version_not_draft_row(
             format="json",
         )
 
-    assert resp.status_code == 200, resp.data
-    assert len(seen_jev_templates) == 1
-    assert is_template_version_copy(seen_jev_templates[0])
-    assert len(seen_calls) == 1
-    assert seen_calls[0]["resolved_version"] == v1
-    assert is_template_version_copy(seen_calls[0]["template"])
+    if enabled:
+        assert resp.status_code == 200, resp.data
+        assert len(seen_jev_templates) == 1
+        assert is_template_version_copy(seen_jev_templates[0])
+        assert len(seen_calls) == 1
+        assert seen_calls[0]["resolved_version"] == v1
+        assert is_template_version_copy(seen_calls[0]["template"])
+    else:
+        assert resp.status_code == 400
+        assert len(seen_jev_templates) == 1
+        assert not is_template_version_copy(seen_jev_templates[0])
+        assert seen_calls == []
+
+        with override_settings(**{SETTING_NAME: 0}):
+            resp_ok = auth_client.post(
+                "/model-hub/eval-playground/",
+                {
+                    "template_id": str(template.id),
+                    "model": "gpt-4o-mini",
+                    "mapping": {"input": "hello"},
+                    "config": {"params": {"threshold": 15}},
+                    "use_working_copy": False,
+                },
+                format="json",
+            )
+        assert resp_ok.status_code == 200, resp_ok.data
+        assert len(seen_calls) == 1
+        assert seen_calls[0]["resolved_version"] is None
+        assert not is_template_version_copy(seen_calls[0]["template"])
 
 
 # =============================================================================
@@ -1060,12 +1127,13 @@ def test_resolve_version_prefers_live_row_over_soft_deleted_same_version_number(
 
 
 # =============================================================================
-# 7. SDK _run_protect reads required_keys from version copy when switch ON
+# 7. SDK _run_protect respects switch state for required_keys and template copy
 # =============================================================================
 
 
 @pytest.mark.django_db
-def test_sdk_run_protect_switch_on_reads_required_keys_from_version(monkeypatch):
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_sdk_run_protect_respects_switch_state(monkeypatch, enabled):
     org, workspace, user = _make_org_ws_user("sdk-protect")
     eval_id = 987654
     template = EvalTemplate.no_workspace_objects.create(
@@ -1119,7 +1187,7 @@ def test_sdk_run_protect_switch_on_reads_required_keys_from_version(monkeypatch)
         )
 
     with (
-        override_settings(**{SETTING_NAME: 1}),
+        override_settings(**{SETTING_NAME: enabled}),
         patch("evaluations.engine.run_eval", side_effect=fake_run_eval),
     ):
         sdk_evaluations_module._run_protect(
@@ -1133,6 +1201,279 @@ def test_sdk_run_protect_switch_on_reads_required_keys_from_version(monkeypatch)
         )
 
     assert len(seen_requests) == 1
-    assert seen_requests[0].inputs["v1_key"] == "hello"
-    assert "draft_key" not in seen_requests[0].inputs
-    assert is_template_version_copy(seen_requests[0].eval_template)
+    if enabled:
+        assert seen_requests[0].inputs["v1_key"] == "hello"
+        assert "draft_key" not in seen_requests[0].inputs
+        assert is_template_version_copy(seen_requests[0].eval_template)
+    else:
+        assert seen_requests[0].inputs["draft_key"] == "hello"
+        assert "v1_key" not in seen_requests[0].inputs
+        assert not is_template_version_copy(seen_requests[0].eval_template)
+
+
+# =============================================================================
+# 8. Dataset preview views (PreviewRunEvalView & ComparePreviewRunEvalView)
+# =============================================================================
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_preview_run_eval_view_respects_switch_state(
+    auth_client, organization, workspace, user, monkeypatch, enabled
+):
+    dataset = Dataset.objects.create(
+        name="preview-switch-ds", organization=organization, workspace=workspace
+    )
+    col = Column.objects.create(
+        name="input",
+        dataset=dataset,
+        source=SourceChoices.OTHERS.value,
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(dataset=dataset, row=row, column=col, value="sample")
+
+    # Draft row: DeterministicEvaluator (FutureAGI), run_prompt_column=True,
+    # minimum=10. Saved V1: CustomPromptEvaluator (non-FutureAGI),
+    # run_prompt_column=False, minimum=0.
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"preview-switch-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "DeterministicEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+            "run_prompt_column": True,
+            "function_params_schema": {
+                "threshold": {"type": "number", "minimum": 10},
+            },
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "gpt-4o-mini",
+            "run_prompt_column": False,
+            "function_params_schema": {
+                "threshold": {"type": "number", "minimum": 0},
+            },
+        },
+        criteria="V1 {{input}}",
+        model="gpt-4o-mini",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    seen_jev_templates = []
+    seen_row_calls = []
+
+    def spy_validate_jev_binding(tpl, **kwargs):
+        seen_jev_templates.append(tpl)
+        return None
+
+    def fake_process_eval_for_single_row(
+        runner,
+        req_user,
+        target_row,
+        mappings,
+        data_config,
+        run_prompt_column,
+        eval_class,
+        eval_tpl,
+        futureagi_eval,
+        source,
+        ds_id,
+        model=None,
+        runtime_config=None,
+    ):
+        seen_row_calls.append(
+            {
+                "runner": runner,
+                "run_prompt_column": run_prompt_column,
+                "eval_class": eval_class,
+                "eval_template": eval_tpl,
+                "futureagi_eval": futureagi_eval,
+                "runtime_config": runtime_config,
+            }
+        )
+        return {"output": "Passed", "reason": "ok"}
+
+    monkeypatch.setattr(
+        "model_hub.utils.jev_templates.validate_jev_binding", spy_validate_jev_binding
+    )
+    monkeypatch.setattr(
+        develop_dataset_module,
+        "process_eval_for_single_row",
+        fake_process_eval_for_single_row,
+    )
+
+    threshold_val = 1 if enabled else 15
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+            {
+                "template_id": str(template.id),
+                "model": "gpt-4o-mini",
+                "config": {
+                    "mapping": {"input": str(col.id)},
+                    "params": {"threshold": threshold_val},
+                },
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.data
+    assert len(seen_jev_templates) == 1
+    assert len(seen_row_calls) == 1
+    call = seen_row_calls[0]
+    if enabled:
+        assert is_template_version_copy(seen_jev_templates[0])
+        assert is_template_version_copy(call["eval_template"])
+        assert call["eval_class"] is develop_dataset_module.CustomPromptEvaluator
+        assert call["futureagi_eval"] is False
+        assert call["run_prompt_column"] is False
+        assert call["runner"].user_eval_metric_id == "CustomPromptEvaluator"
+        assert call["runner"]._resolved_version == v1
+        assert call["runtime_config"]["params"]["threshold"] == 1
+    else:
+        assert not is_template_version_copy(seen_jev_templates[0])
+        assert not is_template_version_copy(call["eval_template"])
+        assert call["eval_class"] is develop_dataset_module.DeterministicEvaluator
+        assert call["futureagi_eval"] is True
+        assert call["run_prompt_column"] is True
+        assert call["runner"].user_eval_metric_id == "DeterministicEvaluator"
+        assert getattr(call["runner"], "_resolved_version", None) is None
+        assert call["runtime_config"]["params"]["threshold"] == 15
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_compare_preview_run_eval_view_respects_switch_state(
+    auth_client, organization, workspace, user, monkeypatch, enabled
+):
+    dataset = Dataset.objects.create(
+        name="cmp-preview-switch-ds", organization=organization, workspace=workspace
+    )
+    col = Column.objects.create(
+        name="input",
+        dataset=dataset,
+        source=SourceChoices.OTHERS.value,
+        data_type="text",
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(dataset=dataset, row=row, column=col, value="sample")
+
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"cmp-preview-switch-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config={
+            "eval_type_id": "DeterministicEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "ROW {{input}}",
+            "model": "gpt-4o-mini",
+            "run_prompt_column": True,
+        },
+        criteria="ROW {{input}}",
+        model="gpt-4o-mini",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=template,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "V1 {{input}}",
+            "model": "gpt-4o-mini",
+            "run_prompt_column": False,
+        },
+        criteria="V1 {{input}}",
+        model="gpt-4o-mini",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        make_default=True,
+    )
+
+    seen_row_calls = []
+
+    def fake_process_eval_for_single_row(
+        runner,
+        req_user,
+        target_row,
+        mappings,
+        data_config,
+        run_prompt_column,
+        eval_class,
+        eval_tpl,
+        futureagi_eval,
+        source,
+        ds_id,
+        model=None,
+        runtime_config=None,
+    ):
+        seen_row_calls.append(
+            {
+                "runner": runner,
+                "run_prompt_column": run_prompt_column,
+                "eval_class": eval_class,
+                "eval_template": eval_tpl,
+                "futureagi_eval": futureagi_eval,
+            }
+        )
+        return {"output": "Passed", "reason": "ok"}
+
+    monkeypatch.setattr(
+        develop_dataset_module,
+        "process_eval_for_single_row",
+        fake_process_eval_for_single_row,
+    )
+
+    with override_settings(**{SETTING_NAME: enabled}):
+        resp = auth_client.post(
+            "/model-hub/datasets/compare/preview-run-eval/",
+            {
+                "template_id": str(template.id),
+                "model": "gpt-4o-mini",
+                "dataset_ids": [str(dataset.id)],
+                "dataset_info": {"base_0": {str(dataset.id): str(row.id)}},
+                "config": {"mapping": {"input": col.name}},
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.data
+    assert len(seen_row_calls) == 1
+    call = seen_row_calls[0]
+    if enabled:
+        assert is_template_version_copy(call["eval_template"])
+        assert call["eval_class"] is develop_dataset_module.CustomPromptEvaluator
+        assert call["futureagi_eval"] is False
+        assert call["run_prompt_column"] is False
+        assert call["runner"].user_eval_metric_id == "CustomPromptEvaluator"
+        assert call["runner"]._resolved_version == v1
+    else:
+        assert not is_template_version_copy(call["eval_template"])
+        assert call["eval_class"] is develop_dataset_module.DeterministicEvaluator
+        assert call["futureagi_eval"] is True
+        assert call["run_prompt_column"] is True
+        assert call["runner"].user_eval_metric_id == "DeterministicEvaluator"
+        assert getattr(call["runner"], "_resolved_version", None) is None

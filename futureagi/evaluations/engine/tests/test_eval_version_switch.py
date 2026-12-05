@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import uuid
 from pathlib import Path
@@ -327,23 +328,68 @@ class TestVersionSwitchSettingAndHelper:
             text = path.read_text(encoding="utf-8", errors="ignore")
             if SETTING_NAME in text:
                 stray_readers.append(str(path.relative_to(futureagi_root)))
+                continue
+            try:
+                tree = ast.parse(text, filename=str(path))
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and (
+                    node.module == "evaluations.engine.version_switch"
+                ):
+                    imported = {alias.name for alias in node.names}
+                    if "SETTING_NAME" in imported or "*" in imported:
+                        stray_readers.append(str(path.relative_to(futureagi_root)))
+                        break
+                if (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "SETTING_NAME"
+                    and isinstance(node.value, ast.Name)
+                    and "version_switch" in node.value.id
+                ):
+                    stray_readers.append(str(path.relative_to(futureagi_root)))
+                    break
 
         assert stray_readers == [], (
-            f"Callers must ask build_from_version_enabled(), not read {SETTING_NAME}: "
-            f"{stray_readers}"
+            f"Callers must ask build_from_version_enabled(), not read {SETTING_NAME} "
+            f"directly or via SETTING_NAME: {stray_readers}"
         )
 
-        # Drift report and alignment pass must never consult the rollout switch.
-        for service_name in (
-            "eval_version_drift_report.py",
-            "eval_version_alignment_pass.py",
-        ):
-            service_path = futureagi_root / "model_hub" / "services" / service_name
-            if service_path.is_file():
-                text = service_path.read_text(encoding="utf-8")
-                assert SETTING_NAME not in text
-                assert "build_from_version_enabled" not in text
-                assert "version_switch" not in text
+        # Drift report service and management command must exist and never consult
+        # the rollout switch directly, by helper import, or via module reference.
+        forbidden_tokens = (
+            SETTING_NAME,
+            "SETTING_NAME",
+            "build_from_version_enabled",
+            "version_switch",
+        )
+        protected_paths = (
+            futureagi_root / "model_hub" / "services" / "eval_version_drift_report.py",
+            futureagi_root
+            / "model_hub"
+            / "management"
+            / "commands"
+            / "report_eval_version_drift.py",
+        )
+        for target_path in protected_paths:
+            assert target_path.is_file(), (
+                f"Expected drift report file to exist: {target_path}"
+            )
+            text = target_path.read_text(encoding="utf-8")
+            for token in forbidden_tokens:
+                assert token not in text, (
+                    f"{target_path.relative_to(futureagi_root)} must not reference "
+                    f"{token}"
+                )
+            tree = ast.parse(text, filename=str(target_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert "version_switch" not in alias.name
+                elif isinstance(node, ast.ImportFrom):
+                    assert "version_switch" not in (node.module or "")
+                    for alias in node.names:
+                        assert alias.name not in forbidden_tokens
 
 
 # =============================================================================
@@ -424,39 +470,74 @@ class TestResolveVersionRepair:
 
     @pytest.mark.parametrize("enabled", [0, 1])
     def test_database_error_propagates_loudly_never_silently_falls_back_to_row(
-        self, enabled
+        self, monkeypatch, enabled
     ):
         org, workspace, _user, template, _v1 = _make_diverged_llm_template()
+        monkeypatch.setattr(
+            instance_module,
+            "_get_credentials",
+            lambda *_a, **_kw: ("sk-test", "openai"),
+        )
 
         with override_settings(**{SETTING_NAME: enabled}):
             with _fail_version_reads(), pytest.raises(OperationalError):
                 resolve_version(template, organization=org)
 
-            with _fail_version_reads(), pytest.raises(OperationalError):
-                create_eval_instance(
-                    _CapturingEvaluator,
-                    template,
-                    organization_id=str(org.id),
-                    workspace_id=str(workspace.id),
-                )
-
-            with (
-                patch(
-                    "evaluations.engine.runner.get_eval_class",
-                    return_value=_CapturingEvaluator,
-                ),
-                _fail_version_reads(),
-                pytest.raises(OperationalError),
-            ):
-                run_eval(
-                    EvalRequest(
-                        eval_template=template,
-                        inputs={"input": "hello"},
+            if enabled:
+                with _fail_version_reads(), pytest.raises(OperationalError):
+                    create_eval_instance(
+                        _CapturingEvaluator,
+                        template,
                         organization_id=str(org.id),
                         workspace_id=str(workspace.id),
-                        skip_params_preparation=True,
                     )
-                )
+
+                with (
+                    patch(
+                        "evaluations.engine.runner.get_eval_class",
+                        return_value=_CapturingEvaluator,
+                    ),
+                    _fail_version_reads(),
+                    pytest.raises(OperationalError),
+                ):
+                    run_eval(
+                        EvalRequest(
+                            eval_template=template,
+                            inputs={"input": "hello"},
+                            organization_id=str(org.id),
+                            workspace_id=str(workspace.id),
+                            skip_params_preparation=True,
+                        )
+                    )
+            else:
+                # Switch OFF never queries versions inside the engine.
+                with _fail_version_reads():
+                    built, _ = create_eval_instance(
+                        _CapturingEvaluator,
+                        template,
+                        model=None,
+                        organization_id=str(org.id),
+                        workspace_id=str(workspace.id),
+                    )
+                assert built.kwargs["rule_prompt"] == "ROW prompt {{input}}"
+
+                with (
+                    patch(
+                        "evaluations.engine.runner.get_eval_class",
+                        return_value=_CapturingEvaluator,
+                    ),
+                    _fail_version_reads(),
+                ):
+                    result = run_eval(
+                        EvalRequest(
+                            eval_template=template,
+                            inputs={"input": "hello"},
+                            organization_id=str(org.id),
+                            workspace_id=str(workspace.id),
+                            skip_params_preparation=True,
+                        )
+                    )
+                assert result.failure is False
 
             with _fail_version_reads(), pytest.raises(OperationalError):
                 run_eval_func(
@@ -476,7 +557,7 @@ class TestResolveVersionRepair:
 
 @pytest.mark.django_db
 class TestEngineSwitchBehavior:
-    def test_setting_off_uses_no_resolved_version_anywhere_even_though_resolver_returns_it(
+    def test_setting_off_skips_version_lookup_and_builds_from_live_row(
         self, monkeypatch
     ):
         org, workspace, _user, template, v1 = _make_diverged_llm_template()
@@ -504,7 +585,8 @@ class TestEngineSwitchBehavior:
                 workspace_id=str(workspace.id),
             )
 
-        assert seen == [v1]
+        assert seen == []
+        assert real_resolve(template, organization=org) == v1
         assert built.kwargs["rule_prompt"] == "ROW prompt {{input}}"
         assert built.kwargs["model"] == "gpt-4o-mini"
         assert built.kwargs["pass_threshold"] == 0.9
@@ -512,6 +594,55 @@ class TestEngineSwitchBehavior:
         assert built.kwargs["choices"] == ["RowA", "RowB"]
         assert built.kwargs["multi_choice"] is True
         assert built.kwargs["check_internet"] is True
+
+    def test_setting_off_does_not_fail_when_given_foreign_version_number(
+        self, monkeypatch
+    ):
+        org, workspace, _user, template, _v1 = _make_diverged_llm_template()
+        seen = []
+        real_resolve = instance_module.resolve_version
+
+        def spy_resolve(*args, **kwargs):
+            seen.append((args, kwargs))
+            return real_resolve(*args, **kwargs)
+
+        monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
+        monkeypatch.setattr(
+            instance_module,
+            "_get_credentials",
+            lambda *_a, **_kw: ("sk-test", "openai"),
+        )
+
+        # Version 999 does not exist on this template; with switch OFF the
+        # engine must skip version lookup and build cleanly from the live row.
+        with override_settings(**{SETTING_NAME: 0}):
+            built, _ = create_eval_instance(
+                _CapturingEvaluator,
+                template,
+                model=None,
+                version_number=999,
+                organization_id=str(org.id),
+                workspace_id=str(workspace.id),
+            )
+            with patch(
+                "evaluations.engine.runner.get_eval_class",
+                return_value=_CapturingEvaluator,
+            ):
+                result = run_eval(
+                    EvalRequest(
+                        eval_template=template,
+                        inputs={"input": "hello"},
+                        version_number=999,
+                        organization_id=str(org.id),
+                        workspace_id=str(workspace.id),
+                        skip_params_preparation=True,
+                    )
+                )
+
+        assert seen == []
+        assert built.kwargs["rule_prompt"] == "ROW prompt {{input}}"
+        assert built.kwargs["model"] == "gpt-4o-mini"
+        assert result.failure is False
 
     def test_setting_on_builds_from_default_and_pinned_version_and_respects_working_copy(
         self, monkeypatch
@@ -866,6 +997,102 @@ class TestEmptyVsFilledVersionModelEquivalence:
         assert built.kwargs["pass_threshold"] == 0.42
         assert built.kwargs["choice_scores"] == {"BindA": 1.0, "BindB": 0.0}
 
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "config_model, filled_version_model, with_binding_model",
+        [
+            ("gpt-4o", "jev-1.13.0", False),
+            (None, "jev-1.13.0", False),
+            ("jev-1.14.0", "jev-1.13.0", False),
+            ("jev-1.14.0", "jev-1.13.0", True),
+        ],
+    )
+    def test_decision_model_empty_vs_filled_version_model_builds_same_evaluator(
+        self,
+        monkeypatch,
+        config_model,
+        filled_version_model,
+        with_binding_model,
+    ):
+        pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
+        from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+        org, workspace, user = _make_org_ws_user("model-eq-dec")
+        row_config = {
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "rule_prompt": "Judge {{input}}",
+        }
+        if config_model is not None:
+            row_config["model"] = config_model
+
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"model-eq-dec-{uuid.uuid4().hex[:8]}",
+            organization=org,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            eval_type="llm",
+            config=dict(row_config),
+            criteria="Judge {{input}}",
+            model=filled_version_model,
+            pass_threshold=0.5,
+        )
+        version = EvalTemplateVersion.objects.create_version(
+            eval_template=template,
+            config_snapshot=dict(row_config),
+            criteria="Judge {{input}}",
+            model="",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+        monkeypatch.setattr(
+            instance_module,
+            "_get_credentials",
+            lambda *_a, **_kw: ("sk-test", "openai"),
+        )
+        monkeypatch.setattr(
+            instance_module,
+            "_get_typesafe_api_key",
+            lambda *_a, **_kw: "org-typesafe-key-test",
+        )
+        monkeypatch.setattr("tfc.capabilities.service.check_or_raise", lambda *_, **__: None)
+
+        call_kwargs = {
+            "organization_id": str(org.id),
+            "workspace_id": str(workspace.id),
+        }
+        if with_binding_model:
+            call_kwargs["model"] = "jev-latest"
+            call_kwargs["runtime_config"] = {"run_config": {"model": "jev-latest"}}
+        else:
+            call_kwargs["model"] = None
+
+        with override_settings(**{SETTING_NAME: 1}):
+            unfilled, unfilled_criteria = create_eval_instance(
+                _CapturingEvaluator, template, **call_kwargs
+            )
+            EvalTemplateVersion.all_objects.filter(id=version.id).update(
+                model=filled_version_model
+            )
+            filled, filled_criteria = create_eval_instance(
+                _CapturingEvaluator, template, **call_kwargs
+            )
+
+        assert type(unfilled) is type(filled)
+        assert unfilled_criteria == filled_criteria
+        if with_binding_model:
+            assert isinstance(filled, JevEvaluator)
+            assert unfilled._model == filled._model == "jev-latest"
+        elif config_model == "jev-1.14.0":
+            assert isinstance(filled, JevEvaluator)
+            assert unfilled._model == filled._model == "jev-1.14.0"
+        else:
+            assert isinstance(filled, _CapturingEvaluator)
+            assert unfilled.kwargs == filled.kwargs
+
 
 # =============================================================================
 # 5. Dataset runner and run_eval_func with setting ON vs OFF
@@ -1174,7 +1401,8 @@ def test_decision_branch_setting_off_uses_no_resolved_version_even_when_resolver
             workspace_id=str(workspace.id),
         )
 
-    assert seen == [v1]
+    assert seen == []
+    assert real_resolve(template, organization=org) == v1
     assert isinstance(built, JevEvaluator)
     assert built.rule_prompt == "ROW jev {{input}}"
     assert built._model == "jev-latest"
