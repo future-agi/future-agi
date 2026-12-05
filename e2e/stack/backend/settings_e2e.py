@@ -3,19 +3,19 @@
 import os
 from dataclasses import replace
 
+from django.apps import AppConfig
 from tfc.capabilities.registry import FEATURE_REGISTRY
 from tfc.settings import settings as production_settings
 from tfc.settings.settings import *
 
 ROOT_URLCONF = "tfc.urls_e2e"
 
+INSTALLED_APPS = list(production_settings.INSTALLED_APPS)
+
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.
 if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
-    INSTALLED_APPS = [
-        *production_settings.INSTALLED_APPS,
-        "tfc.e2e_skills_transport.SkillsFixtureConfig",
-    ]
+    INSTALLED_APPS.append("tfc.e2e_skills_transport.SkillsFixtureConfig")
     SKILLS_TESTING_ENABLED = True
     SKILLS_GITHUB_ENABLED = True
     SKILLS_VERIFIED_MODELS = ["gpt-4o-mini"]
@@ -144,59 +144,73 @@ SIMULATE_LIVE_VIEW_ORG_IDS = _E2ELiveViewOrgAllowlist()
 
 # Allow fake-guest execution in the E2E test image. When HARNESS_GUEST_DRIVER is
 # not globally set to "fake" (mixed E2E CI running flows/simulate/* alongside
-# flows/live-view/*), route ONLY jobs carrying fake_guest metadata to the fake
-# guest so ordinary simulate flows still reach Temporal untouched.
+# flows/live-view/*), install per-job routing in AppConfig.ready() so settings
+# import never loads Django models before apps are ready.
 ALLOW_FAKE_HARNESS_GUEST = True
-if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
+
+
+def _job_uses_e2e_fake_guest(job_id: str) -> bool:
+    from simulate.models import HostedHarnessJob
+
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values("environment_id", "payload")
+        .first()
+    )
+    if not job:
+        return False
+    metadata = (job.get("payload") or {}).get("metadata") or {}
+    if metadata.get("fake_guest_script") or metadata.get("fake_guest_dispatch_faults"):
+        return True
+    env_id = job.get("environment_id")
+    if env_id is None:
+        return False
+    parent_payload = (
+        HostedHarnessJob.no_workspace_objects.filter(id=env_id)
+        .values_list("payload", flat=True)
+        .first()
+    )
+    parent_meta = (
+        (parent_payload or {}).get("metadata") or {}
+        if isinstance(parent_payload, dict)
+        else {}
+    )
+    return bool(
+        parent_meta.get("fake_guest_script")
+        or parent_meta.get("fake_guest_dispatch_faults")
+    )
+
+
+def _issue_job_uses_e2e_fake_guest(issue_job_id: str) -> bool:
+    from simulate.models import AgentFixIssueJob
+
+    env_id = (
+        AgentFixIssueJob.no_workspace_objects.filter(id=issue_job_id)
+        .values_list("environment_id", flat=True)
+        .first()
+    )
+    return bool(env_id and _job_uses_e2e_fake_guest(str(env_id)))
+
+
+def _install_e2e_fake_guest_routing() -> None:
+    from django.conf import settings as django_settings
+
+    if (
+        getattr(django_settings, "configured", False)
+        and str(getattr(django_settings, "HARNESS_GUEST_DRIVER", "")).strip().lower()
+        == "fake"
+    ):
+        return
+
     from simulate.temporal import client as _temporal_client
+
+    if getattr(_temporal_client, "_e2e_fake_guest_routing_installed", False):
+        return
 
     _orig_start_harness_wf = _temporal_client.start_hosted_harness_gateway_workflow
     _orig_cancel_harness_wf = _temporal_client.cancel_hosted_harness_gateway_workflow
     _orig_running_harness_wf = _temporal_client.hosted_harness_gateway_workflow_running
     _orig_start_fix_issue_wf = _temporal_client.start_agent_fix_issue_workflow
-
-    def _job_uses_e2e_fake_guest(job_id: str) -> bool:
-        from simulate.models import HostedHarnessJob
-
-        job = (
-            HostedHarnessJob.no_workspace_objects.filter(id=job_id)
-            .values("environment_id", "payload")
-            .first()
-        )
-        if not job:
-            return False
-        metadata = (job.get("payload") or {}).get("metadata") or {}
-        if metadata.get("fake_guest_script") or metadata.get(
-            "fake_guest_dispatch_faults"
-        ):
-            return True
-        env_id = job.get("environment_id")
-        if env_id is None:
-            return False
-        parent_payload = (
-            HostedHarnessJob.no_workspace_objects.filter(id=env_id)
-            .values_list("payload", flat=True)
-            .first()
-        )
-        parent_meta = (
-            (parent_payload or {}).get("metadata") or {}
-            if isinstance(parent_payload, dict)
-            else {}
-        )
-        return bool(
-            parent_meta.get("fake_guest_script")
-            or parent_meta.get("fake_guest_dispatch_faults")
-        )
-
-    def _issue_job_uses_e2e_fake_guest(issue_job_id: str) -> bool:
-        from simulate.models import AgentFixIssueJob
-
-        env_id = (
-            AgentFixIssueJob.no_workspace_objects.filter(id=issue_job_id)
-            .values_list("environment_id", flat=True)
-            .first()
-        )
-        return bool(env_id and _job_uses_e2e_fake_guest(str(env_id)))
 
     def _e2e_start_harness_wf(
         job_id: str,
@@ -253,6 +267,19 @@ if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
     _temporal_client.cancel_hosted_harness_gateway_workflow = _e2e_cancel_harness_wf
     _temporal_client.hosted_harness_gateway_workflow_running = _e2e_running_harness_wf
     _temporal_client.start_agent_fix_issue_workflow = _e2e_start_fix_issue_wf
+    _temporal_client._e2e_fake_guest_routing_installed = True
+
+
+class E2EFakeGuestRoutingConfig(AppConfig):
+    name = __name__
+    label = "e2e_fake_guest_routing"
+
+    def ready(self) -> None:
+        _install_e2e_fake_guest_routing()
+
+
+if str(os.environ.get("HARNESS_GUEST_DRIVER", "")).strip().lower() != "fake":
+    INSTALLED_APPS.append(f"{__name__}.E2EFakeGuestRoutingConfig")
 
 # Per-run Live View E2E log capture for T17 leak audits (configured by stack launcher).
 LIVE_VIEW_BACKEND_LOG_PATH = os.environ.get("LIVE_VIEW_BACKEND_LOG_PATH", "").strip()

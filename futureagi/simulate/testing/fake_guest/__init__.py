@@ -24,12 +24,15 @@ from simulate.testing.fake_guest.constants import (
     TurnRole,
 )
 from simulate.testing.fake_guest.driver import (
+    FAKE_GUEST_LISTEN_URL_CACHE_KEY_PREFIX,
     FakeGuestDriverForbiddenError,
     configured_guest_driver,
     dispatch_fake_guest_workflow,
     ensure_fake_guest_allowed,
+    fake_guest_listen_url_cache_key,
     is_fake_guest_driver_active,
     is_fake_guest_workflow_running,
+    set_fake_guest_listen_url_override,
     signal_fake_guest_cancel,
     wait_for_fake_guest_workflow,
 )
@@ -66,6 +69,7 @@ __all__ = [
     "ExpectedCancelStatus",
     "ExpectedJobState",
     "FailureDomain",
+    "FAKE_GUEST_LISTEN_URL_CACHE_KEY_PREFIX",
     "FakeGuestDriverForbiddenError",
     "FakeGuestReplayError",
     "FakeGuestReplayer",
@@ -91,6 +95,7 @@ __all__ = [
     "configured_guest_driver",
     "dispatch_fake_guest_workflow",
     "ensure_fake_guest_allowed",
+    "fake_guest_listen_url_cache_key",
     "is_fake_guest_driver_active",
     "is_fake_guest_workflow_running",
     "list_scripts",
@@ -98,6 +103,7 @@ __all__ = [
     "parse_script_dict",
     "replay_fake_guest",
     "resolve_script_path",
+    "set_fake_guest_listen_url_override",
     "signal_fake_guest_cancel",
     "wait_for_fake_guest_workflow",
 ]

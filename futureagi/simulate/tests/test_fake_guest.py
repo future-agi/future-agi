@@ -1811,3 +1811,96 @@ class TestSimulateFakeGuestCommand:
         assert len(records) == 3
         assert all(record["action"] == "text_call" for record in records)
         assert all(record["amount"] == 1000.0 for record in records)
+
+    def test_listen_url_override_resolves_from_cache_without_job_metadata(
+        self, organization, workspace, storage
+    ):
+        from django.core.cache import cache
+
+        from simulate.testing.fake_guest import (
+            fake_guest_listen_url_cache_key,
+            set_fake_guest_listen_url_override,
+        )
+        from simulate.testing.fake_guest.driver import (
+            _resolve_listen_url_override,
+            dispatch_fake_guest_workflow,
+        )
+
+        script = load_script("voice_provider_429")
+        run_job = _create_run_for_script(
+            organization, workspace, script, key_prefix="cache-listen-url"
+        )
+        assert run_job.environment_id is not None
+        parent_env = HostedHarnessJob.no_workspace_objects.get(
+            id=run_job.environment_id
+        )
+        env_sentinel = "wss://monitor.vapi.example/listen/cache-env-sentinel"
+        job_sentinel = "wss://monitor.vapi.example/listen/cache-job-sentinel"
+
+        try:
+            set_fake_guest_listen_url_override(parent_env.id, env_sentinel)
+            assert (
+                cache.get(fake_guest_listen_url_cache_key(parent_env.id))
+                == env_sentinel
+            )
+            assert _resolve_listen_url_override(run_job) == env_sentinel
+
+            # Public job metadata must never contain fake_guest_listen_url or the sentinel.
+            assert env_sentinel not in json.dumps(parent_env.payload or {})
+            assert env_sentinel not in json.dumps(run_job.payload or {})
+            assert "fake_guest_listen_url" not in (
+                (parent_env.payload or {}).get("metadata") or {}
+            )
+            assert "fake_guest_listen_url" not in (
+                (run_job.payload or {}).get("metadata") or {}
+            )
+
+            # Direct job_id override takes precedence over parent environment_id.
+            set_fake_guest_listen_url_override(run_job.id, job_sentinel)
+            assert _resolve_listen_url_override(run_job) == job_sentinel
+            set_fake_guest_listen_url_override(run_job.id, None)
+            assert _resolve_listen_url_override(run_job) == env_sentinel
+
+            # Dispatch passes the cache-backed override to replay_fake_guest.
+            captured: dict[str, Any] = {}
+
+            def _capture_replay(*args, **kwargs):
+                captured["listen_url_override"] = kwargs.get("listen_url_override")
+                return replay_fake_guest(*args, **kwargs)
+
+            with (
+                override_settings(
+                    ENV_TYPE="test",
+                    HARNESS_GUEST_DRIVER="fake",
+                    HARNESS_FAKE_GUEST_SCRIPT="voice_provider_429",
+                    HARNESS_FAKE_GUEST_SYNC=True,
+                    HARNESS_FAKE_GUEST_BASE_URL="",
+                ),
+                patch(
+                    "simulate.testing.fake_guest.driver.replay_fake_guest",
+                    side_effect=_capture_replay,
+                ),
+            ):
+                dispatch_fake_guest_workflow(
+                    str(run_job.id),
+                    endpoint_base_url=BASE_URL,
+                )
+
+            assert captured["listen_url_override"] == env_sentinel
+            monitor_payloads = list(
+                HostedHarnessEvent.objects.filter(
+                    attempt__job=run_job, event_type="call_monitor"
+                ).values_list("payload", flat=True)
+            )
+            assert monitor_payloads
+            assert all(
+                env_sentinel not in json.dumps(payload) for payload in monitor_payloads
+            )
+
+            # Fail closed outside test/local environments.
+            with override_settings(ENV_TYPE="prod"):
+                with pytest.raises(FakeGuestDriverForbiddenError):
+                    set_fake_guest_listen_url_override(parent_env.id, env_sentinel)
+        finally:
+            cache.delete(fake_guest_listen_url_cache_key(parent_env.id))
+            cache.delete(fake_guest_listen_url_cache_key(run_job.id))

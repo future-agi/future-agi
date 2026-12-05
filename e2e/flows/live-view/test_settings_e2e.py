@@ -197,10 +197,75 @@ def _load_settings_e2e(
     return loaded, calls
 
 
+def test_settings_e2e_import_does_not_touch_simulate_before_apps_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.core.exceptions import AppRegistryNotReady
+
+    class _ForbidSimulateImport:
+        def find_spec(self, fullname: str, path: Any = None, target: Any = None):
+            if fullname == "simulate" or fullname.startswith("simulate."):
+                raise AppRegistryNotReady(
+                    f"settings_e2e must not import {fullname} before apps are ready"
+                )
+
+    for key in (
+        "E2E_SKILLS_FIXTURES",
+        "HARNESS_GUEST_DRIVER",
+        "LIVE_VIEW_BACKEND_LOG_PATH",
+        "LIVE_VIEW_WORKER_LOG_PATH",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    for mod_name in list(sys.modules):
+        if mod_name == "simulate" or mod_name.startswith("simulate."):
+            monkeypatch.delitem(sys.modules, mod_name, raising=False)
+
+    tfc_mod = types.ModuleType("tfc")
+    tfc_cap_mod = types.ModuleType("tfc.capabilities")
+    tfc_reg_mod = types.ModuleType("tfc.capabilities.registry")
+    tfc_reg_mod.FEATURE_REGISTRY = {"error_feed": _FakeFeature(id="error_feed")}
+    tfc_svc_mod = types.ModuleType("tfc.capabilities.service")
+    tfc_svc_mod._check_self_hosted_ee = lambda feature, org_id: None
+    tfc_settings_pkg = types.ModuleType("tfc.settings")
+    tfc_prod_settings = types.ModuleType("tfc.settings.settings")
+    orig_apps = ["simulate"]
+    tfc_prod_settings.INSTALLED_APPS = orig_apps
+    tfc_prod_settings.SIMULATE_LIVE_VIEW_ENABLED = False
+    tfc_prod_settings.SIMULATE_LIVE_VIEW_ORG_IDS = frozenset()
+    tfc_prod_settings.LOGGING = {"version": 1, "handlers": {}, "loggers": {}}
+    tfc_settings_pkg.settings = tfc_prod_settings
+    for mod_name, mod_obj in {
+        "tfc": tfc_mod,
+        "tfc.capabilities": tfc_cap_mod,
+        "tfc.capabilities.registry": tfc_reg_mod,
+        "tfc.capabilities.service": tfc_svc_mod,
+        "tfc.settings": tfc_settings_pkg,
+        "tfc.settings.settings": tfc_prod_settings,
+    }.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod_obj)
+
+    monkeypatch.setattr(sys, "meta_path", [_ForbidSimulateImport(), *sys.meta_path])
+
+    for driver_value, expect_app in (("", True), ("sandbox", True), ("fake", False)):
+        if driver_value:
+            monkeypatch.setenv("HARNESS_GUEST_DRIVER", driver_value)
+        else:
+            monkeypatch.delenv("HARNESS_GUEST_DRIVER", raising=False)
+        spec = importlib.util.spec_from_file_location(
+            "test_loaded_settings_e2e_lazy", SETTINGS_E2E_PATH
+        )
+        assert spec is not None and spec.loader is not None
+        loaded = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(loaded)
+        expected_entry = f"{loaded.__name__}.E2EFakeGuestRoutingConfig"
+        assert (expected_entry in loaded.INSTALLED_APPS) is expect_app
+        assert orig_apps == ["simulate"]
+
+
 def test_e2e_workflow_wrapper_accepts_positional_args_for_non_fake_and_fake_callers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _loaded, calls = _load_settings_e2e(
+    loaded, calls = _load_settings_e2e(
         monkeypatch,
         env={},
         job_payloads={
@@ -208,6 +273,10 @@ def test_e2e_workflow_wrapper_accepts_positional_args_for_non_fake_and_fake_call
             "job-fake": {"metadata": {"fake_guest_script": "voice_vapi_happy.yaml"}},
         },
     )
+    app_config = loaded.E2EFakeGuestRoutingConfig(loaded.__name__, loaded)
+    app_config.ready()
+    # Calling ready() again must remain idempotent and never double-wrap.
+    app_config.ready()
     client = sys.modules["simulate.temporal.client"]
 
     # Positional 5-arg call (matching public_benchmarks.py / harness_submit.py / run_groups.py).

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import close_old_connections, transaction
 
 from simulate.models import HostedHarnessJob
@@ -133,11 +134,37 @@ def _resolve_float_metadata(
     return default
 
 
-def _resolve_str_metadata(job: HostedHarnessJob, key: str) -> str | None:
-    metadata = _merged_job_metadata(job)
-    override = metadata.get(key)
-    if isinstance(override, str) and override.strip():
-        return override.strip()
+FAKE_GUEST_LISTEN_URL_CACHE_KEY_PREFIX = "live_view:fake_guest_listen_url:"
+FAKE_GUEST_LISTEN_URL_TTL_SECONDS = 3600
+
+
+def fake_guest_listen_url_cache_key(job_id: str | uuid.UUID) -> str:
+    return f"{FAKE_GUEST_LISTEN_URL_CACHE_KEY_PREFIX}{job_id}"
+
+
+def set_fake_guest_listen_url_override(
+    job_id: str | uuid.UUID,
+    listen_url: str | None,
+    *,
+    ttl_seconds: int = FAKE_GUEST_LISTEN_URL_TTL_SECONDS,
+) -> None:
+    ensure_fake_guest_allowed(require_explicit_test_flag=True)
+    cache_key = fake_guest_listen_url_cache_key(job_id)
+    cleaned = listen_url.strip() if isinstance(listen_url, str) else ""
+    if not cleaned:
+        cache.delete(cache_key)
+        return
+    cache.set(cache_key, cleaned, timeout=ttl_seconds)
+
+
+def _resolve_listen_url_override(job: HostedHarnessJob) -> str | None:
+    candidate_ids: list[uuid.UUID] = [job.id]
+    if job.environment_id is not None and job.environment_id != job.id:
+        candidate_ids.append(job.environment_id)
+    for candidate_id in candidate_ids:
+        cached_value = cache.get(fake_guest_listen_url_cache_key(candidate_id))
+        if isinstance(cached_value, str) and cached_value.strip():
+            return cached_value.strip()
     return None
 
 
@@ -235,7 +262,7 @@ def dispatch_fake_guest_workflow(
         post_cancel_delay_s = _resolve_float_metadata(
             job, "fake_guest_post_cancel_delay_s"
         )
-        listen_url_override = _resolve_str_metadata(job, "fake_guest_listen_url")
+        listen_url_override = _resolve_listen_url_override(job)
         trial_active_delay_s = _resolve_float_metadata(
             job, "fake_guest_trial_active_delay_s"
         )

@@ -377,6 +377,8 @@ export function auditBrowserT17Capture(capture, options) {
           if (sanitized.listen && typeof sanitized.listen === 'object') {
             const listenObj = { ...sanitized.listen };
             delete listenObj.url;
+            delete listenObj.livekit_url;
+            delete listenObj.livekit_token;
             delete listenObj.token;
             sanitized.listen = listenObj;
           }
@@ -410,6 +412,50 @@ export function auditBrowserT17Capture(capture, options) {
       isStaticFrontendAssetPath(pathname) &&
       !contentType.includes('json') &&
       !pathname.toLowerCase().endsWith('.json');
+
+    // Authenticated RunTest detail embeds AgentDefinitionResponseSerializer, which always
+    // emits an empty livekitApiKey schema field for non-LiveKit agents. Strip only that
+    // empty/null field on authenticated pages while still rejecting any populated key or secret.
+    if (
+      allowAuthorizedTrialPath &&
+      contentType.includes('json') &&
+      /^\/simulate\/run-tests\/[^/]+\/$/.test(pathname)
+    ) {
+      let parsed;
+      try {
+        parsed = JSON.parse(bodyText);
+      } catch {
+        parsed = null;
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const sanitized = { ...parsed };
+        for (const detailKey of ['agentDefinitionDetail', 'agent_definition_detail']) {
+          const detail = sanitized[detailKey];
+          if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+            const detailCopy = { ...detail };
+            for (const apiKeyField of ['livekitApiKey', 'livekit_api_key']) {
+              if (detailCopy[apiKeyField] === '' || detailCopy[apiKeyField] === null) {
+                delete detailCopy[apiKeyField];
+              }
+            }
+            sanitized[detailKey] = detailCopy;
+          }
+        }
+        validateNoCapabilityLeakInText(
+          JSON.stringify(sanitized),
+          `${label}:http-text:${pathname}`,
+          [sentinel],
+          {
+            checkJwt: true,
+            checkCapabilityKeys: true,
+            checkCapabilityUrls: true,
+            exemptJwtValues,
+          },
+        );
+        validateNoListenUrlLeaked(sanitized, `${label}:http:${pathname}`, [sentinel]);
+        continue;
+      }
+    }
 
     validateNoCapabilityLeakInText(bodyText, `${label}:http-text:${pathname}`, [sentinel], {
       checkJwt: !isAuthTokenEndpoint,
