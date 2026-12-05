@@ -47,7 +47,8 @@ logger = structlog.get_logger(__name__)
 # 40: restore add-one smoothing for answers of four or more tokens.
 # 41: CodeBLEU scores on BLEU alone when the reference has no code keywords;
 #     GLEU pools n-gram matches across orders instead of a geometric mean.
-SYSTEM_EVALS_VERSION = 41
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+SYSTEM_EVALS_VERSION = 44
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
