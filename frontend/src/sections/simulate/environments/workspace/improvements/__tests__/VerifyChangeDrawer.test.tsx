@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 
 import { render } from "src/utils/test-utils";
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import type { AgentFixCandidateApi } from "src/generated/api-contracts/api.schemas";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -157,13 +158,14 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
 
   it("formats verify title, candidate cost (X6), and hides patch download on Ship drawer", () => {
     const base = structuredClone(
-      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github"),
+      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github")!,
     );
     const verifyFix = {
       ...base,
-      mode: "verify",
+      mode: "verify" as const,
       baseline_run: {
         id: RUN_ID,
+        run_id: null,
         number: 2,
         agent_version_id: V1_ID,
         agent_version_label: "v1",
@@ -185,7 +187,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
           number: 1,
         },
       },
-      candidates: base.candidates.map((c: Record<string, unknown>) => ({
+      candidates: base.candidates.map((c: AgentFixCandidateApi) => ({
         ...c,
         cost_credits: c.outcome === "winner" ? 125 : 90,
       })),
@@ -229,7 +231,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
 
   it("populates verify baseline check run for Scenarios diff and preserves earlier chain winners", () => {
     const base = structuredClone(
-      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github"),
+      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github")!,
     );
     const verifyChainWithEarlierWinner = {
       ...base,
