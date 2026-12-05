@@ -239,7 +239,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
 
   // Draft management
   const [draftId, setDraftId] = useState(null);
-  const updateDraft = useUpdateEval(draftId);
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
   const draftCreating = useRef(false);
 
   // Test state
@@ -599,7 +600,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     }
     setIsSaving(true);
     try {
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildPayload(),
         description: description || null,
@@ -649,7 +650,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     description,
     tags,
     buildPayload,
-    updateDraft,
+    publishDraft,
     onSave,
     model,
     sourceMapping,
@@ -1285,6 +1286,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     sourceColumns={
                       source === "workbench" ? sourceColumns : null
                     }
@@ -1304,6 +1306,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRowType={sourceRowType}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
                   />
@@ -1321,6 +1324,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onRowTypeChange={handleSourceRowTypeChange}
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1338,6 +1342,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     initialRunTestId={testId}
                     initialExecutionId={executionId}
                     compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={!isComposite}
                   />
                 )}
                 {/* Fallback: no source context (standalone composite create page) */}

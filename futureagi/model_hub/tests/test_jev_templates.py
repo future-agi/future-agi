@@ -1,5 +1,6 @@
 """R-02..R-04, R-10, R-14: save/readback contracts (C19, C20)."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -160,11 +161,15 @@ def test_r02_c19_update_existing_jev_allowed_after_capability_loss():
         },
     )
     with (
-        patch.object(EvalTemplate.objects, "select_related") as query,
+        patch("model_hub.views.separate_evals.transaction.atomic", nullcontext),
+        patch.object(EvalTemplate.objects, "filter") as visible,
+        patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
+        patch.object(EvalTemplateVersion.objects, "get_default", return_value=None),
         patch.object(template, "save") as save,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
     ):
-        query.return_value.get.return_value = template
+        visible.return_value.exists.return_value = True
+        locked.return_value.get.return_value = template
         result = invoke(
             EvalTemplateUpdateView,
             {"description": "edited", "jev_mapping": {}},
@@ -185,11 +190,14 @@ def test_r14_model_change_denied_without_save():
         config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
     )
     with (
-        patch.object(EvalTemplate.objects, "select_related") as query,
+        patch("model_hub.views.separate_evals.transaction.atomic", nullcontext),
+        patch.object(EvalTemplate.objects, "filter") as visible,
+        patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
         patch.object(template, "save") as save,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
     ):
-        query.return_value.get.return_value = template
+        visible.return_value.exists.return_value = True
+        locked.return_value.get.return_value = template
         result = invoke(
             EvalTemplateUpdateView,
             {"model": "jev-latest"},
@@ -213,12 +221,21 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         },
     )
     with (
-        patch.object(EvalTemplate.objects, "get", return_value=template),
+        patch("model_hub.views.separate_evals.transaction.atomic", nullcontext),
+        patch.object(EvalTemplate.objects, "filter") as visible,
+        patch.object(EvalTemplate.no_workspace_objects, "select_for_update") as locked,
         patch.object(EvalTemplateVersion.objects, "create_version") as create,
-        patch.object(EvalTemplateVersion.objects, "filter"),
+        patch.object(template, "save") as save,
     ):
-        create.return_value = SimpleNamespace(
-            id=uuid4(), version_number=2, is_default=False
+        visible.return_value.exists.return_value = True
+        locked.return_value.get.return_value = template
+        create.side_effect = lambda **kwargs: EvalTemplateVersion(
+            id=uuid4(),
+            version_number=2,
+            is_default=True,
+            config_snapshot=kwargs["config_snapshot"],
+            criteria=kwargs["criteria"],
+            model=kwargs["model"],
         )
         result = invoke(
             EvalTemplateVersionCreateView,
@@ -230,6 +247,7 @@ def test_r03_version_omitted_mapping_defaults_from_template():
         create.call_args.kwargs["config_snapshot"]["jev_mapping"]["revision"]
         == "jev-map-v1"
     )
+    save.assert_called_once()
 
 
 @pytest.mark.django_db

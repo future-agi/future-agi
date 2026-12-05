@@ -51,7 +51,9 @@ except ImportError:
     log_and_deduct_cost_for_api_request = None
 
 
-def _canonical_playground_output(value, response, template, api_call_log_row):
+def _canonical_playground_output(
+    value, response, template, api_call_log_row, *, ran_working_copy=False
+):
     from model_hub.types import PlaygroundEvalResponse
 
     payload = PlaygroundEvalResponse(
@@ -63,6 +65,7 @@ def _canonical_playground_output(value, response, template, api_call_log_row):
         log_id=(str(api_call_log_row.log_id) if api_call_log_row is not None else None),
         ground_truth_examples=response.get("ground_truth_examples"),
         warnings=response.get("warnings") or None,
+        ran_working_copy=bool(ran_working_copy),
     ).model_dump()
     if payload.get("warnings") is None:
         payload.pop("warnings", None)
@@ -80,6 +83,9 @@ def run_eval_func(
     *args,
     **kwargs,
 ):
+    use_working_copy = bool(kwargs.get("use_working_copy", False))
+    if use_working_copy and kwargs.get("resolved_version") is not None:
+        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
     api_call_log_row = None
     try:
         # Agent-type evals need the ee/ AgentEvaluator. Gate via the
@@ -175,6 +181,7 @@ def run_eval_func(
             protect=protect,
             organization_id=org.id,
             workspace_id=workspace.id if workspace else None,
+            use_working_copy=use_working_copy,
         )
         # Ground-truth and feedback examples join the evaluator's message. A caller
         # that measured that message before sending passes ``with_examples=False``,
@@ -284,22 +291,27 @@ def run_eval_func(
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
 
-        # Stamp which eval version produced this result so the Usage tab can
-        # show it per row. Callers that already resolved a version (e.g. a
-        # pinned composite child) pass it in; otherwise the template default.
-        tracked_version = kwargs.get("resolved_version")
-        if not tracked_version:
-            try:
-                tracked_version = EvalTemplateVersion.objects.get_default(template)
-            except Exception:
-                logger.warning(
-                    "version_tracking_failed",
-                    template_id=str(template.id),
-                    exc_info=True,
-                )
-        if tracked_version:
-            source_config["version_id"] = str(tracked_version.id)
-            source_config["version_number"] = tracked_version.version_number
+        if use_working_copy:
+            source_config["working_copy"] = True
+            source_config["version_id"] = None
+            source_config["version_number"] = None
+        else:
+            # Stamp which eval version produced this result so the Usage tab can
+            # show it per row. Callers that already resolved a version (e.g. a
+            # pinned composite child) pass it in; otherwise the template default.
+            tracked_version = kwargs.get("resolved_version")
+            if not tracked_version:
+                try:
+                    tracked_version = EvalTemplateVersion.objects.get_default(template)
+                except Exception:
+                    logger.warning(
+                        "version_tracking_failed",
+                        template_id=str(template.id),
+                        exc_info=True,
+                    )
+            if tracked_version:
+                source_config["version_id"] = str(tracked_version.id)
+                source_config["version_number"] = tracked_version.version_number
 
         try:
             from ee.usage.schemas.event_types import BillingEventType
@@ -444,7 +456,9 @@ def run_eval_func(
                 metadata = {}
 
         if api_call_log_row is None:
-            return _canonical_playground_output(value, response, template, None)
+            return _canonical_playground_output(
+                value, response, template, None, ran_working_copy=use_working_copy
+            )
         config_dict = json.loads(api_call_log_row.config)
         output_payload = {"output": value, "reason": response["reason"]}
         # Mirror the dataset path: propagate partial-input warnings into
@@ -587,7 +601,11 @@ def run_eval_func(
             pass  # Metering failure must not break the action
 
         output = _canonical_playground_output(
-            value, response, template, api_call_log_row
+            value,
+            response,
+            template,
+            api_call_log_row,
+            ran_working_copy=use_working_copy,
         )
 
         if error_localizer:

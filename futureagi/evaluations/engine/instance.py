@@ -647,6 +647,7 @@ def create_eval_instance(
     workspace_id=None,
     version_number=None,
     is_futureagi=False,
+    use_working_copy=False,
 ):
     """
     Create an evaluator instance ready to call .run().
@@ -667,6 +668,9 @@ def create_eval_instance(
         normalize_eval_runtime_config,
     )
 
+    if use_working_copy and version_number is not None:
+        raise ValueError("Cannot specify version_number when use_working_copy=True.")
+
     if config is None:
         config = {}
 
@@ -679,7 +683,11 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    resolved_version = resolve_version(eval_template, version_number, org)
+    resolved_version = (
+        None
+        if use_working_copy
+        else resolve_version(eval_template, version_number, org)
+    )
 
     from tfc.ee_gates import is_jev_model
 

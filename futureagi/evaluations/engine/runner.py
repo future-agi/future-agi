@@ -40,6 +40,9 @@ class EvalRequest:
     organization_id: str | None = None
     workspace_id: str | None = None
     version_number: int | None = None  # Specific template version
+    use_working_copy: bool = (
+        False  # Grade from live template row without resolving a version
+    )
 
     # Advanced options
     config_overrides: dict = field(default_factory=dict)  # Extra config for instance
@@ -54,6 +57,12 @@ class EvalRequest:
     # Both paths use Protect models and call_type, so those cannot distinguish
     # runtime verdicts from evaluation grades.
     protect_runtime: bool = False
+
+    def __post_init__(self) -> None:
+        if self.use_working_copy and self.version_number is not None:
+            raise ValueError(
+                "Cannot specify version_number when use_working_copy=True."
+            )
 
 
 @dataclass
@@ -133,6 +142,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         workspace_id=request.workspace_id,
         version_number=request.version_number,
         is_futureagi=is_futureagi,
+        use_working_copy=request.use_working_copy,
     )
 
     # Use criteria from request if provided, else from instance creation
