@@ -71,6 +71,8 @@ export const toVersion = (v) => ({
         message: v.check_failure.message ?? "",
         retryable: !!v.check_failure.retryable,
         missing: v.check_failure.missing ?? [],
+        invalid: v.check_failure.invalid ?? [],
+        files: v.check_failure.files ?? [],
       }
     : null,
   environmentsCount: v.environments_count ?? 0,
@@ -218,7 +220,11 @@ export function useAgentRuns(agentId, { limit = 5 } = {}) {
   });
 }
 
-export function useAgentVersion(agentId, versionId) {
+export function useAgentVersion(
+  agentId,
+  versionId,
+  { pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: ["agents", "version", agentId, versionId],
     queryFn: async () =>
@@ -231,6 +237,12 @@ export function useAgentVersion(agentId, versionId) {
       ),
     select: mapVersionDetail,
     enabled: !!agentId && !!versionId,
+    refetchInterval: pollCheck
+      ? (query) =>
+          !query.state.data || query.state.data.preflight_status === "pending"
+            ? CHECK_POLL_MS
+            : false
+      : false,
   });
 }
 
@@ -346,16 +358,36 @@ const invalidateVersions = (queryClient, agentId) =>
 export function useDeleteAgent(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: () =>
       axios.delete(endpoints.agentDefinitions.deleteOne(agentId)),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+    onSuccess: () => {
+      [
+        agentDetailQueryKey(agentId),
+        ["agents", "version", agentId],
+        ["agents", "environments", agentId],
+        ["agents", "runs", agentId],
+        ["agents", "stored-agent", agentId],
+        ["agents", "build-preflight", agentId],
+        ["agent-definition-versions", agentId],
+      ].forEach((queryKey) => queryClient.removeQueries({ queryKey }));
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) =>
+          queryKey[0] === "agents" &&
+          queryKey[1] === "code" &&
+          queryKey[3] === agentId,
+      });
+      return queryClient.invalidateQueries({
+        queryKey: ["agents", "connected"],
+      });
+    },
   });
 }
 
 export function useEditVoiceCredentials(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (body) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () => invalidateVersions(queryClient, agentId),
@@ -477,6 +509,7 @@ export function useObserveSetupCode() {
 export function useChangeVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (body) =>
       (
         await axios.post(
@@ -499,6 +532,7 @@ export function useChangeVersion(agentId) {
 export function useSetProduction(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async ({ versionId }) =>
       (
         await axios.post(
@@ -519,6 +553,7 @@ export function useSetProduction(agentId) {
 export function useRetryVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.retryVersion(agentId, versionId),
@@ -531,6 +566,7 @@ export function useRetryVersion(agentId) {
 export function useDiscardVersion(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ versionId }) =>
       axios.post(
         endpoints.agentDefinitions.discardVersion(agentId, versionId),
@@ -544,6 +580,7 @@ export function useDiscardVersion(agentId) {
 export function useSetEnvironmentPolicy(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ environmentId, policy, versionId }) =>
       axios.post(
         endpoints.agentDefinitions.environmentAgentPolicy(environmentId),
@@ -573,6 +610,8 @@ export function useBuildPreflight(agentId, versionId, { enabled = true } = {}) {
         })
       ).data,
     enabled: !!agentId && enabled,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

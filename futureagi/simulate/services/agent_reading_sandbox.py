@@ -579,7 +579,7 @@ def _pinned_profile(runtime: HarnessAgentVersionRuntime) -> bytes | None:
         ensure_configured_document(version.id)
         return None
     if not _has_document(version.id):
-        profile = profile_for_version(version)
+        profile = profile_for_version(version, raise_unreadable=True)
         if profile is None:
             return None
         try:
@@ -652,7 +652,15 @@ def read_version_contract(
     files: dict[str, bytes] = {}
     args = READ_ARGS
     if hosted:
-        profile = _pinned_profile(runtime)
+        try:
+            profile = _pinned_profile(runtime)
+        except HostedHarnessError as exc:
+            return ReadOutcome(
+                "failed",
+                code=exc.code,
+                message=exc.message,
+                retryable=exc.retryable,
+            )
         if runtime.source_kind == SourceKind.PROVIDER:
             if profile is None:
                 return ReadOutcome(

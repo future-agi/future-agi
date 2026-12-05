@@ -173,6 +173,37 @@ describe("the stopped build's words", () => {
     );
   });
 
+  it("says why the agent couldn't be read", () => {
+    const failed = (failure) => ({
+      stage: "failed",
+      failure: { stage: "understanding_agent", ...failure },
+    });
+    const told = failed({
+      person_message: "Vapi refused this API key; check the key and try again",
+      message: "provider_key_rejected",
+    });
+    expect(stopCase(told, stoppedStep(told))).toBe("agent");
+    expect(stopSentence(told, stoppedStep(told))).toBe(
+      "Vapi refused this API key; check the key and try again",
+    );
+    const raw = failed({ message: "Retell has no agent with this ID" });
+    expect(stopSentence(raw, stoppedStep(raw))).toBe(
+      "Retell has no agent with this ID",
+    );
+    const bare = failed({});
+    expect(stopSentence(bare, stoppedStep(bare))).toBe(
+      "Couldn't read the agent.",
+    );
+  });
+
+  it("still blames us for an infrastructure stop while reading the agent", () => {
+    const status = {
+      stage: "failed",
+      failure: { stage: "understanding_agent", domain: "infrastructure" },
+    };
+    expect(stopCase(status, stoppedStep(status))).toBe("ours");
+  });
+
   it("tells an unreachable agent from another release-check stop", () => {
     const connecting = stepOfStage("connecting_agent");
     const grading = stepOfStage("grading");

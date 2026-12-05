@@ -55281,6 +55281,9 @@ export const SimulateAgentDefinitionsBuildPreflightListResponse = zod.object({
       }),
     )
     .optional(),
+  invalid: zod.array(zod.string().min(1)).optional(),
+  missing: zod.array(zod.string().min(1)).optional(),
+  credential_files: zod.array(zod.string().min(1)).optional(),
 });
 
 /**
@@ -55768,6 +55771,8 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
           message: zod.string(),
           retryable: zod.boolean(),
           missing: zod.array(zod.string().min(1)).optional(),
+          invalid: zod.array(zod.string().min(1)).optional(),
+          files: zod.array(zod.string().min(1)).optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -55820,6 +55825,12 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemMax 
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemRegExp =
   new RegExp("^[A-Za-z_][A-Za-z0-9_]*$");
 export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax = 200;
+
+export const simulateAgentDefinitionsVersionsChangeCreateBodyFilesItemKeyMax = 255;
+
+export const simulateAgentDefinitionsVersionsChangeCreateBodyFilesItemVersionMax = 255;
+
+export const simulateAgentDefinitionsVersionsChangeCreateBodyFilesMax = 10;
 
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
   kind: zod.enum(["sync", "upload", "credentials", "manual", "move"]),
@@ -55879,6 +55890,31 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
     )
     .max(simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax)
     .optional(),
+  files: zod
+    .array(
+      zod.object({
+        manager: zod.enum(["platform-vault", "platform-config"]),
+        key: zod
+          .string()
+          .min(1)
+          .max(simulateAgentDefinitionsVersionsChangeCreateBodyFilesItemKeyMax),
+        version: zod
+          .string()
+          .min(1)
+          .max(
+            simulateAgentDefinitionsVersionsChangeCreateBodyFilesItemVersionMax,
+          )
+          .optional(),
+        purpose: zod.enum([
+          "target_provider",
+          "simulator_provider",
+          "source_checkout",
+        ]),
+      }),
+    )
+    .max(simulateAgentDefinitionsVersionsChangeCreateBodyFilesMax)
+    .optional()
+    .describe("Credential files staged through secret-files/, by their refs."),
 });
 
 export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
@@ -55989,6 +56025,8 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
               message: zod.string(),
               retryable: zod.boolean(),
               missing: zod.array(zod.string().min(1)).optional(),
+              invalid: zod.array(zod.string().min(1)).optional(),
+              files: zod.array(zod.string().min(1)).optional(),
             })
             .describe(
               "Why a failed check failed, when the version carries a reason.",
@@ -56201,6 +56239,8 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
           message: zod.string(),
           retryable: zod.boolean(),
           missing: zod.array(zod.string().min(1)).optional(),
+          invalid: zod.array(zod.string().min(1)).optional(),
+          files: zod.array(zod.string().min(1)).optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -56371,6 +56411,8 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
                 message: zod.string(),
                 retryable: zod.boolean(),
                 missing: zod.array(zod.string().min(1)).optional(),
+                invalid: zod.array(zod.string().min(1)).optional(),
+                files: zod.array(zod.string().min(1)).optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -57205,6 +57247,8 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
                 message: zod.string(),
                 retryable: zod.boolean(),
                 missing: zod.array(zod.string().min(1)).optional(),
+                invalid: zod.array(zod.string().min(1)).optional(),
+                files: zod.array(zod.string().min(1)).optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -57354,6 +57398,8 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
                 message: zod.string(),
                 retryable: zod.boolean(),
                 missing: zod.array(zod.string().min(1)).optional(),
+                invalid: zod.array(zod.string().min(1)).optional(),
+                files: zod.array(zod.string().min(1)).optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -90722,6 +90768,9 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
   effective_parallelism: zod.number(),
   resource_profile: zod.object({}).passthrough(),
   snapshot: zod.object({}).passthrough(),
+  rejected: zod.array(zod.string().min(1)),
+  credential_files: zod.array(zod.string().min(1)),
+  agent_definition_id: zod.string().min(1).optional(),
 });
 
 /**
