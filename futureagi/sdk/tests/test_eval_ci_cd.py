@@ -288,6 +288,87 @@ class TestCICDEvaluationsPostAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestCICDEvaluationsStartAfterCommit:
+    """The workflow must start only once the pipeline's rows are committed."""
+
+    def _post(self, auth_client, observe_project, eval_template):
+        return auth_client.post(
+            "/sdk/api/v1/evaluate-pipeline/",
+            {
+                "project_name": observe_project.name,
+                "version": "v1.0.0",
+                "eval_data": [
+                    {
+                        "eval_template": eval_template.name,
+                        "inputs": {"input": ["a", "b"], "output": ["c", "d"]},
+                    }
+                ],
+            },
+            format="json",
+        )
+
+    def test_start_runs_only_after_commit(
+        self,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation
+
+        with (
+            patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start,
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+            assert response.status_code == status.HTTP_200_OK, response.content
+            # Rows exist, but nothing has been started before the commit.
+            assert Evaluation.objects.filter(eval_template=eval_template).count() == 2
+            mock_start.assert_not_called()
+
+        assert len(callbacks) == 2
+        assert mock_start.call_count == 2
+        started = {c.kwargs["evaluation_id"] for c in mock_start.call_args_list}
+        assert started == {
+            str(pk)
+            for pk in Evaluation.objects.filter(eval_template=eval_template).values_list(
+                "id", flat=True
+            )
+        }
+
+    def test_start_failure_marks_rows_failed_and_request_succeeds(
+        self,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from sdk.utils.async_evaluations import START_FAILURE_MESSAGE
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_workflow",
+                side_effect=RuntimeError("temporal down"),
+            ),
+            patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        rows = list(Evaluation.objects.filter(eval_template=eval_template))
+        assert len(rows) == 2
+        assert all(r.status == StatusChoices.FAILED for r in rows)
+        assert all(r.error_message == START_FAILURE_MESSAGE for r in rows)
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestCICDEvaluationsGetAPI:
     """Tests for GET /sdk/api/v1/evaluate-pipeline/ endpoint."""
 

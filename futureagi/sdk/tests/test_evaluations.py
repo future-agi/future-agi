@@ -659,11 +659,17 @@ class TestStandaloneEvalV2API:
         assert not Evaluation.objects.filter(eval_template=eval_template).exists()
 
     def test_new_eval_post_async_persists_function_params(
-        self, auth_client, function_param_eval_template
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
     ):
         from model_hub.models.evaluation import Evaluation
 
-        with patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start:
+        with (
+            patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = auth_client.post(
                 "/sdk/api/v1/new-eval/",
                 {
@@ -705,7 +711,10 @@ class TestStandaloneEvalV2API:
         )
 
     def test_new_eval_post_async_start_failure_marks_failed(
-        self, auth_client, function_param_eval_template
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
     ):
         from model_hub.models.evaluation import Evaluation, StatusChoices
         from sdk.utils.async_evaluations import START_FAILURE_MESSAGE
@@ -716,6 +725,7 @@ class TestStandaloneEvalV2API:
                 side_effect=RuntimeError("temporal down: secret-host:7233"),
             ),
             patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post_async_eval(auth_client, function_param_eval_template)
 
@@ -737,7 +747,10 @@ class TestStandaloneEvalV2API:
         assert body["result"]["error_message"] == START_FAILURE_MESSAGE
 
     def test_new_eval_post_async_start_failure_keeps_non_pending_row(
-        self, auth_client, function_param_eval_template
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
     ):
         from model_hub.models.evaluation import Evaluation, StatusChoices
 
@@ -755,6 +768,7 @@ class TestStandaloneEvalV2API:
                 side_effect=start_then_fail,
             ),
             patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post_async_eval(auth_client, function_param_eval_template)
 
@@ -764,11 +778,19 @@ class TestStandaloneEvalV2API:
         assert evaluation.status == StatusChoices.PROCESSING
         assert not evaluation.error_message
 
-    @pytest.mark.parametrize("state", ["running", "unknown"])
-    def test_new_eval_post_async_start_failure_unconfirmed_stays_pending(
-        self, auth_client, function_param_eval_template, state
+    @pytest.mark.parametrize(
+        "state,expected",
+        [("running", "pending"), ("unknown", "pending"), ("absent", "failed")],
+    )
+    def test_new_eval_post_async_start_failure_depends_on_workflow_state(
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
+        state,
+        expected,
     ):
-        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from model_hub.models.evaluation import Evaluation
 
         with (
             patch(
@@ -776,28 +798,73 @@ class TestStandaloneEvalV2API:
                 side_effect=TimeoutError("start timed out after acceptance"),
             ),
             patch("sdk.utils.async_evaluations.workflow_state", return_value=state),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post_async_eval(auth_client, function_param_eval_template)
 
         assert response.status_code == status.HTTP_200_OK
         eval_id = response.json()["result"][0]["evaluations"][0]["eval_id"]
-        evaluation = Evaluation.objects.get(id=eval_id)
-        assert evaluation.status == StatusChoices.PENDING
-        assert not evaluation.error_message
+        assert Evaluation.objects.get(id=eval_id).status == expected
 
-    def test_new_eval_post_async_start_success_stays_pending(
-        self, auth_client, function_param_eval_template
+    def test_ambiguous_start_runs_once_and_completes(
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
     ):
-        from model_hub.models.evaluation import Evaluation, StatusChoices
+        """Start raises but the workflow is running: the row stays PENDING (a
+        client has no reason to retry), the activity then runs the evaluation
+        exactly once and the row ends COMPLETED with no error message.
 
-        with patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start:
+        The charge happens inside sdk.utils.evaluations._run_eval, so a single
+        call to a spy there is the one-charge assertion.
+        """
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_workflow",
+                side_effect=TimeoutError("start timed out after acceptance"),
+            ),
+            patch(
+                "sdk.utils.async_evaluations.workflow_state", return_value="running"
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             response = self._post_async_eval(auth_client, function_param_eval_template)
 
         assert response.status_code == status.HTTP_200_OK
         eval_id = response.json()["result"][0]["evaluations"][0]["eval_id"]
-        mock_start.assert_called_once()
+        assert eval_id is not None
+
+        get_response = auth_client.get(f"/sdk/api/v1/new-eval/?eval_id={eval_id}")
+        assert get_response.json()["result"]["eval_status"] == StatusChoices.PENDING
+
+        eval_result = {
+            "data": {"score": 1},
+            "reason": "ok",
+            "runtime": 1,
+            "model": "test-model",
+            "metrics": [],
+            "metadata": {},
+            "output": "score",
+            "value": 1,
+        }
+        with (
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+            patch(
+                "sdk.utils.evaluations._run_eval", return_value=eval_result
+            ) as charged,
+            patch("tracer.utils.inline_evals.trigger_inline_eval"),
+        ):
+            result = _run_single_evaluation_sync(eval_id)
+
+        assert result["status"] == StatusChoices.COMPLETED
+        charged.assert_called_once()
+        assert Evaluation.objects.filter(eval_template=function_param_eval_template).count() == 1
         evaluation = Evaluation.objects.get(id=eval_id)
-        assert evaluation.status == StatusChoices.PENDING
+        assert evaluation.status == StatusChoices.COMPLETED
         assert not evaluation.error_message
 
     def _make_row(self, user, template, **fields):
@@ -867,6 +934,65 @@ class TestStandaloneEvalV2API:
         row.refresh_from_db()
         assert row.status == StatusChoices.FAILED
         assert row.error_message == message
+
+    def test_start_failure_marks_row_in_other_workspace(
+        self, user, organization, function_param_eval_template
+    ):
+        """The FAILED update must not depend on the current workspace context."""
+        from accounts.models.workspace import Workspace
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from sdk.utils.async_evaluations import _start_evaluation_workflow_safely
+
+        row_ws = Workspace.objects.create(
+            name="row-ws", organization=organization, is_default=False
+        )
+        other_ws = Workspace.objects.create(
+            name="ctx-ws", organization=organization, is_default=False
+        )
+        evaluation = Evaluation.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            workspace=row_ws,
+            eval_template=function_param_eval_template,
+            input_data={},
+        )
+        with (
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_workflow",
+                side_effect=RuntimeError("down"),
+            ),
+            patch("sdk.utils.async_evaluations.workflow_state", return_value="absent"),
+            patch(
+                "tfc.utils.base_model.get_current_workspace", return_value=other_ws
+            ),
+        ):
+            _start_evaluation_workflow_safely(str(evaluation.id))
+
+        assert (
+            Evaluation.no_workspace_objects.get(id=evaluation.id).status
+            == StatusChoices.FAILED
+        )
+
+    def test_new_eval_post_async_start_success_stays_pending(
+        self,
+        auth_client,
+        function_param_eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+
+        with (
+            patch("tfc.temporal.evaluations.start_evaluation_workflow") as mock_start,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post_async_eval(auth_client, function_param_eval_template)
+
+        assert response.status_code == status.HTTP_200_OK
+        eval_id = response.json()["result"][0]["evaluations"][0]["eval_id"]
+        mock_start.assert_called_once()
+        evaluation = Evaluation.objects.get(id=eval_id)
+        assert evaluation.status == StatusChoices.PENDING
+        assert not evaluation.error_message
 
 
 @pytest.mark.integration
