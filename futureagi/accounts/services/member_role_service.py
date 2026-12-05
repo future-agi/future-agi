@@ -13,6 +13,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_tokens import invalidate_pending_invite_links
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -82,7 +83,7 @@ def update_member_role(
         User.objects.select_for_update(no_key=True).filter(id=target_user_id).first()
 
         # Checked before anything below is written.
-        rewritten_invite_ids = _check_workspace_scope(
+        _check_workspace_scope(
             organization=organization,
             actor=actor,
             target_user_id=target_user_id,
@@ -90,6 +91,12 @@ def update_member_role(
             ws_level=ws_level,
             workspace_id=workspace_id,
             workspace_access=workspace_access or [],
+        )
+        invitee = User.objects.filter(id=target_user_id).first()
+        grants_before = (
+            pending_invite_grants(organization, invitee)
+            if invitee is not None
+            else None
         )
 
         if org_level is not None:
@@ -123,14 +130,146 @@ def update_member_role(
                     organization, target_user, workspace_id, ws_level
                 )
 
-        if rewritten_invite_ids:
-            # The pending invite now holds this actor's choices, so it names
-            # them as the inviter.
-            OrganizationInvite.objects.filter(pk__in=rewritten_invite_ids).update(
-                invited_by=actor
+        rewrote_invites = org_level is not None or (
+            ws_level is not None and workspace_id is not None
+        )
+        if rewrote_invites:
+            # A pending invite changed above now holds this actor's choices,
+            # so it names them as the inviter, whatever their rank.
+            target_user = User.objects.filter(id=target_user_id).first()
+            if target_user is not None:
+                record_invite_editor(
+                    organization=organization, target_user=target_user, actor=actor
+                )
+
+        if invitee is not None:
+            # A raise makes accept links sent before it unusable.
+            invalidate_invite_links_after_raise(
+                organization=organization, target_user=invitee, before=grants_before
             )
 
     return changes
+
+
+def pending_invite_grants(
+    organization: Organization, target_user: User
+) -> Optional[tuple[int, dict[str, int]]]:
+    """What ``target_user``'s pending invites in ``organization`` grant on
+    accept: the org level and the level in each workspace, keyed by workspace
+    id. ``None`` without a pending invite."""
+    invites = list(
+        OrganizationInvite.objects.filter(
+            organization=organization,
+            target_email__iexact=target_user.email,
+            status=InviteStatus.PENDING,
+        )
+    )
+    if not invites:
+        return None
+    org_level = max(invite.level or 0 for invite in invites)
+    ws_levels: dict[str, int] = {}
+    for invite in invites:
+        for entry in invite.workspace_access or []:
+            if not entry.get("workspace_id"):
+                continue
+            key = str(entry["workspace_id"])
+            level = entry.get("level", Level.WORKSPACE_VIEWER)
+            ws_levels[key] = max(ws_levels.get(key, 0), level)
+    return org_level, ws_levels
+
+
+def _invite_grants_raised(
+    before: Optional[tuple[int, dict[str, int]]],
+    after: Optional[tuple[int, dict[str, int]]],
+) -> bool:
+    """Whether ``after`` grants a higher org level, or a higher level in any
+    workspace (a new workspace included), than ``before``."""
+    if before is None or after is None:
+        return False
+    before_org, before_ws = before
+    after_org, after_ws = after
+    if after_org > before_org:
+        return True
+    return any(level > before_ws.get(ws_id, 0) for ws_id, level in after_ws.items())
+
+
+def invalidate_invite_links_after_raise(
+    *,
+    organization: Organization,
+    target_user: User,
+    before: Optional[tuple[int, dict[str, int]]],
+) -> bool:
+    """Make ``target_user``'s earlier accept links unusable when their pending
+    invites in ``organization`` now grant more than ``before`` (read with
+    ``pending_invite_grants`` ahead of the change). Call inside the
+    transaction that made the change. Returns whether links were reset."""
+    after = pending_invite_grants(organization, target_user)
+    if not _invite_grants_raised(before, after):
+        return False
+    return invalidate_pending_invite_links(target_user)
+
+
+def record_invite_editor(
+    *, organization: Organization, target_user: User, actor: User
+) -> None:
+    """Name ``actor`` as the inviter on ``target_user``'s pending invites in
+    ``organization``, after a change that rewrote them. Call inside the
+    transaction that made the change."""
+    OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    ).update(invited_by=actor)
+
+
+def actor_may_rewrite_pending_invites(
+    *, organization: Organization, actor: User, target_user: User
+) -> bool:
+    """Whether ``actor`` may change ``target_user``'s pending invites in
+    ``organization``. An org Admin or Owner may; below org Admin, each
+    pending invite must pass ``_actor_may_replace_invite``. Without a pending
+    invite there is nothing to refuse."""
+    scope = _revocable_workspace_ids(organization, actor)
+    if scope is None:
+        return True
+    pending_invites = OrganizationInvite.objects.select_for_update().filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+    managed = {str(ws_id) for ws_id in scope}
+    actor_membership = get_org_membership(actor, organization=organization)
+    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    return all(
+        _actor_may_replace_invite(
+            organization=organization,
+            actor=actor,
+            actor_level=actor_level,
+            managed=managed,
+            invite=invite,
+        )
+        for invite in pending_invites
+    )
+
+
+def actor_outranks_pending_invites(
+    *, organization: Organization, actor_level: int, target_user: User
+) -> bool:
+    """Whether an actor at org ``actor_level`` ranks above each of
+    ``target_user``'s pending invites in ``organization``, as
+    ``CanManageTargetUser`` requires on the members role endpoint: strictly
+    above the invite's level, or an Owner. Without a pending invite there is
+    nothing to refuse."""
+    if actor_level >= Level.OWNER:
+        return True
+    pending_invites = OrganizationInvite.objects.select_for_update().filter(
+        organization=organization,
+        target_email__iexact=target_user.email,
+        status=InviteStatus.PENDING,
+    )
+    return all(
+        can_manage_level(actor_level, invite.level or 0) for invite in pending_invites
+    )
 
 
 def _check_workspace_scope(

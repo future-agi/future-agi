@@ -30,18 +30,25 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateResponseSerializer,
 )
 from accounts.services.member_role_service import (
+    actor_may_rewrite_pending_invites,
+    actor_outranks_pending_invites,
     assign_pending_workspace_seat,
     pending_workspace_invitees,
+    record_invite_editor,
     set_member_workspace_role,
 )
 from accounts.services.workspace_membership import (
     create_workspace_membership,
     is_legacy_org_account,
 )
-from accounts.utils import generate_password, resolve_org, resolve_org_role
+from accounts.utils import (
+    generate_password,
+    resolve_org,
+    resolve_org_role,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.permissions.utils import can_assign_workspace_level
+from tfc.permissions.utils import can_assign_workspace_level, can_invite_at_level
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -49,6 +56,14 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _name_from_email(email):
+    """A display name from the part of ``email`` before the ``@``: digits,
+    dots, underscores and dashes become spaces, and each word is
+    capitalized."""
+    name = re.sub(r"[0-9._-]+", " ", email.split("@")[0])
+    return " ".join(word.capitalize() for word in name.split())
 
 
 class WorkspaceManagementView(APIView):
@@ -713,6 +728,37 @@ class WorkspaceMembershipView(APIView):
             OrganizationRoles.MEMBER,
             OrganizationRoles.MEMBER_VIEW_ONLY,
         ]
+
+        # Every role is checked before any account or membership is written.
+        # Organization roles are for organization owners and admins only, up
+        # to their own level, as in the invite and role-update views.
+        for user_data in users_data:
+            requested_role = user_data.get("role", OrganizationRoles.WORKSPACE_MEMBER)
+            if requested_role not in OrganizationRoles.values:
+                return self._gm.bad_request(
+                    "Invalid role. Must be one of: "
+                    + ", ".join(OrganizationRoles.values)
+                )
+            if requested_role not in organization_level_roles:
+                continue
+            if not has_org_permission:
+                logger.info(
+                    "workspace_member_add_refused_organization_role",
+                    workspace_id=str(workspace.id),
+                    user_id=str(user.id),
+                )
+                return self._gm.forbidden_response(
+                    "Only organization owners or admins can assign "
+                    "organization-level roles (owner, admin, member, "
+                    "member_view_only)"
+                )
+            if not can_invite_at_level(
+                Level.from_string(org_role), Level.from_string(requested_role)
+            ):
+                return self._gm.forbidden_response(
+                    get_error_message("INVITE_LEVEL_FORBIDDEN")
+                )
+
         added_users = []
         errors = []
         assignments = []
@@ -735,6 +781,16 @@ class WorkspaceMembershipView(APIView):
         pending = pending_workspace_invitees(organization, emails)
         if any(row.user.is_deactivated for row in pending.values()):
             return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
+        # An account of another organization that was turned off comes back
+        # only through Reactivate, as on the invite endpoints. Checked before
+        # any write.
+        turned_off = (
+            User.objects.annotate(email_lower=Lower("email"))
+            .filter(email_lower__in=emails, is_active=False)
+            .exclude(organization=organization)
+        )
+        if any(account.is_deactivated for account in turned_off):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
         seats = (
             WorkspaceMembership._base_manager.select_for_update(of=("self",))
             .annotate(email_lower=Lower("user__email"))
@@ -755,6 +811,27 @@ class WorkspaceMembershipView(APIView):
             return self._gm.forbidden_response(
                 get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
             )
+        # A pending invite is extended or changed only by an actor who could
+        # change it on the members role endpoint: below org Admin, one they
+        # could have sent; an org Admin, one ranked below them.
+        named_accounts = User.objects.annotate(email_lower=Lower("email")).filter(
+            email_lower__in=emails
+        )
+        for account in named_accounts.order_by("pk"):
+            if has_org_permission:
+                allowed = actor_outranks_pending_invites(
+                    organization=organization,
+                    actor_level=Level.from_string(org_role),
+                    target_user=account,
+                )
+            else:
+                allowed = actor_may_rewrite_pending_invites(
+                    organization=organization, actor=user, target_user=account
+                )
+            if not allowed:
+                return self._gm.forbidden_response(
+                    get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                )
 
         for user_email, user_role, ws_level in assignments:
             ws_role = Level.to_ws_role(ws_level)
@@ -766,18 +843,14 @@ class WorkspaceMembershipView(APIView):
                     waiting_membership.user
                     if waiting_membership is not None
                     else User.objects.filter(
-                        email=user_email, organization=organization
+                        email__iexact=user_email, organization=organization
                     ).first()
                 )
 
                 if not target_user:
                     # Check if user is invited to organization
-                    from accounts.models.organization_membership import (
-                        OrganizationMembership,
-                    )
-
                     org_membership = OrganizationMembership.objects.filter(
-                        user__email=user_email,
+                        user__email__iexact=user_email,
                         organization=organization,
                         is_active=True,
                     ).first()
@@ -785,9 +858,11 @@ class WorkspaceMembershipView(APIView):
                     if org_membership:
                         target_user = org_membership.user
                     else:
-                        # Check if user exists in another organization
+                        # Check if user exists in another organization, an
+                        # account still to be activated there included. One
+                        # turned off was refused above.
                         user_in_other_org = (
-                            User.objects.filter(email=user_email, is_active=True)
+                            User.objects.filter(email__iexact=user_email)
                             .exclude(organization=organization)
                             .first()
                         )
@@ -851,13 +926,7 @@ class WorkspaceMembershipView(APIView):
                         else:
                             # Create new user for this organization
                             try:
-                                # Extract name from email (username part)
-                                username = user_email.split("@")[0]
-                                # Remove numbers and special characters, capitalize first letter of each word
-                                name = re.sub(r"[0-9._-]+", " ", username)
-                                name = " ".join(
-                                    word.capitalize() for word in name.split()
-                                )
+                                name = _name_from_email(user_email)
 
                                 # Generate password for new user
                                 password = generate_password()
@@ -942,6 +1011,11 @@ class WorkspaceMembershipView(APIView):
                         level=ws_level,
                         actor=user,
                     )
+                    # The pending invite now holds this actor's choices, so it
+                    # names them as the inviter, whatever their rank.
+                    record_invite_editor(
+                        organization=organization, target_user=target_user, actor=user
+                    )
                 elif existing_membership is None:
                     link = {}
                     if not account_created and is_legacy_org_account(
@@ -960,12 +1034,16 @@ class WorkspaceMembershipView(APIView):
                         **link,
                     )
                 elif action == "role_updated":
+                    # A pending invite's entry for this workspace changes too.
                     set_member_workspace_role(
                         organization=organization,
                         target_user=target_user,
                         membership=existing_membership,
                         role=ws_role,
                         level=ws_level,
+                    )
+                    record_invite_editor(
+                        organization=organization, target_user=target_user, actor=user
                     )
                 added_users.append(
                     {

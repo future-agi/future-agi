@@ -516,6 +516,24 @@ class WorkspaceInviteAPIView(APIView):
                 return self._gm.forbidden_response(
                     get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                 )
+            # A pending invite is extended or changed only by an actor who
+            # could change it on the members role endpoint: below org Admin,
+            # one they could have sent; an org Admin, one ranked below them.
+            for account in accounts.filter(email_lower__in=lowered).order_by("pk"):
+                if has_org_permission:
+                    allowed = member_role_service.actor_outranks_pending_invites(
+                        organization=organization,
+                        actor_level=Level.from_string(org_role),
+                        target_user=account,
+                    )
+                else:
+                    allowed = member_role_service.actor_may_rewrite_pending_invites(
+                        organization=organization, actor=user, target_user=account
+                    )
+                if not allowed:
+                    return self._gm.forbidden_response(
+                        get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                    )
 
             results = []
             errors = []
@@ -529,10 +547,15 @@ class WorkspaceInviteAPIView(APIView):
                     target_user = (
                         waiting_membership.user
                         if waiting_membership is not None
-                        else User.objects.get(email=email, organization=organization)
+                        else User.objects.filter(
+                            email__iexact=email, organization=organization
+                        ).first()
                     )
+                    if target_user is None:
+                        raise User.DoesNotExist
 
                     # Add user to workspaces
+                    rewrote_invite = waiting_membership is not None
                     for workspace in workspaces:
                         key = (target_user.pk, workspace.pk)
                         membership = seats.get(key)
@@ -564,6 +587,8 @@ class WorkspaceInviteAPIView(APIView):
                                 membership.deleted_at = None
                                 membership.is_active = True
                                 membership.invited_by = user
+                            # A pending invite's entry for this workspace
+                            # changes too.
                             member_role_service.set_member_workspace_role(
                                 organization=organization,
                                 target_user=target_user,
@@ -571,6 +596,16 @@ class WorkspaceInviteAPIView(APIView):
                                 role=workspace_role,
                                 level=workspace_level,
                             )
+                            rewrote_invite = True
+                    if rewrote_invite:
+                        # A pending invite changed above now holds this
+                        # actor's choices, so it names them as the inviter,
+                        # whatever their rank.
+                        member_role_service.record_invite_editor(
+                            organization=organization,
+                            target_user=target_user,
+                            actor=user,
+                        )
 
                     results.append(
                         {
@@ -584,9 +619,11 @@ class WorkspaceInviteAPIView(APIView):
 
                 except User.DoesNotExist:
                     # User doesn't exist in organization
-                    # Check if user exists in another organization
+                    # Check if user exists in another organization, an
+                    # account still to be activated there included. One
+                    # turned off was refused above.
                     user_in_other_org = (
-                        User.objects.filter(email=email, is_active=True)
+                        User.objects.filter(email__iexact=email)
                         .exclude(organization=organization)
                         .first()
                     )
@@ -1305,6 +1342,9 @@ class UserRoleUpdateAPIView(APIView):
                 new_level = Level.from_string(new_role)
                 try:
                     with transaction.atomic():
+                        grants_before = member_role_service.pending_invite_grants(
+                            organization, target_user
+                        )
                         # The membership role and level change together. Role
                         # rank (a pending invite's level included), the
                         # last-owner rule, the pending invite's level and the
@@ -1340,6 +1380,19 @@ class UserRoleUpdateAPIView(APIView):
                                 actor=user,
                                 target_is_active=target_is_active,
                             )
+                        # A pending invite changed above names this actor as
+                        # the inviter.
+                        member_role_service.record_invite_editor(
+                            organization=organization,
+                            target_user=target_user,
+                            actor=user,
+                        )
+                        # A raise makes accept links sent before it unusable.
+                        member_role_service.invalidate_invite_links_after_raise(
+                            organization=organization,
+                            target_user=target_user,
+                            before=grants_before,
+                        )
                 except member_role_service.MemberRoleUpdateError as exc:
                     if exc.status_code == 403:
                         return self._gm.forbidden_response(get_error_message(exc.code))
@@ -1422,8 +1475,32 @@ class UserRoleUpdateAPIView(APIView):
                     )
 
                 # The membership and a pending invite's entry for this workspace
-                # take the new role together.
+                # take the new role together. A pending invite is changed only
+                # by an actor who could change it on the members role
+                # endpoint: below org Admin, one they could have sent; an org
+                # Admin, one ranked below them. It then names the actor as the
+                # inviter. The actor's rank is the one read above, which counts
+                # the legacy user fields.
                 with transaction.atomic():
+                    if actor_level >= Level.ADMIN:
+                        allowed = member_role_service.actor_outranks_pending_invites(
+                            organization=organization,
+                            actor_level=actor_level,
+                            target_user=target_user,
+                        )
+                    else:
+                        allowed = member_role_service.actor_may_rewrite_pending_invites(
+                            organization=organization,
+                            actor=user,
+                            target_user=target_user,
+                        )
+                    if not allowed:
+                        return self._gm.forbidden_response(
+                            get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                        )
+                    grants_before = member_role_service.pending_invite_grants(
+                        organization, target_user
+                    )
                     self._write_workspace_role(
                         organization=organization,
                         workspace=current_workspace,
@@ -1432,6 +1509,15 @@ class UserRoleUpdateAPIView(APIView):
                         level=workspace_level,
                         actor=user,
                         target_is_active=target_is_active,
+                    )
+                    member_role_service.record_invite_editor(
+                        organization=organization, target_user=target_user, actor=user
+                    )
+                    # A raise makes accept links sent before it unusable.
+                    member_role_service.invalidate_invite_links_after_raise(
+                        organization=organization,
+                        target_user=target_user,
+                        before=grants_before,
                     )
 
                 return self._gm.success_response(

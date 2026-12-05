@@ -2105,10 +2105,261 @@ class TestWorkspaceMembershipAssignments:
         assert _ws_membership(target, workspace).level == Level.WORKSPACE_MEMBER
         assert _org_membership(target, organization).level == Level.VIEWER
 
+    @pytest.mark.parametrize("role", ["Owner", "Admin", "Member", "Viewer"])
+    def test_workspace_admin_cannot_add_with_an_organization_role(
+        self, organization, workspace, monkeypatch, role
+    ):
+        import accounts.views.workspace as workspace_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        client = self._admin_client(organization, workspace)
+        email = "org-role-add@example.com"
+
+        response = client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {"users": [{"email": email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "organization-level roles" in str(response.json())
+        assert not User.objects.filter(email=email).exists()
+
+    def test_org_admin_cannot_add_with_a_role_above_their_own(
+        self, organization, workspace, monkeypatch
+    ):
+        import accounts.views.workspace as workspace_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        client = self._admin_client(organization, workspace, org_role="Admin")
+        email = "owner-role-add@example.com"
+
+        response = client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {"users": [{"email": email, "role": OrganizationRoles.OWNER}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("INVITE_LEVEL_FORBIDDEN") in str(response.json())
+        assert not User.objects.filter(email=email).exists()
+
+    @pytest.mark.parametrize("bad_role", ["superuser", "Workspace Admin"])
+    def test_unknown_role_refuses_the_request_before_any_write(
+        self, auth_client, organization, workspace, monkeypatch, bad_role
+    ):
+        import accounts.views.workspace as workspace_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        valid_email = "valid-role-add@example.com"
+
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {
+                "users": [
+                    {"email": valid_email, "role": "workspace_member"},
+                    {"email": "bad-role-add@example.com", "role": bad_role},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        # The valid entry is not written either.
+        assert not User.objects.filter(email=valid_email).exists()
+
+    @pytest.mark.parametrize("operation", ["add", "invite"])
+    @pytest.mark.parametrize("activated", [True, False])
+    def test_account_in_another_org_gets_the_explicit_error(
+        self, organization, workspace, monkeypatch, operation, activated
+    ):
+        import accounts.views.workspace as workspace_views
+        import accounts.views.workspace_management as management_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        monkeypatch.setattr(management_views, "email_helper", lambda *a, **k: None)
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        inviter = User.objects.create_user(
+            email="inviter@elsewhere.example",
+            password="memberpassword123",
+            name="Inviter Elsewhere",
+            organization=other_org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        # Active there, or invited there and never activated.
+        account = User.objects.create_user(
+            email="probe@elsewhere.example",
+            password="memberpassword123",
+            name="Someone Elsewhere",
+            organization=other_org,
+            organization_role=OrganizationRoles.MEMBER,
+            invited_by=inviter,
+            is_active=activated,
+        )
+        if activated:
+            OrganizationMembership.no_workspace_objects.create(
+                user=account,
+                organization=other_org,
+                role=OrganizationRoles.MEMBER,
+                level=Level.MEMBER,
+                is_active=True,
+            )
+        assert not account.is_deactivated
+        client = self._admin_client(organization, workspace)
+
+        if operation == "add":
+            response = client.post(
+                f"/accounts/workspaces/{workspace.id}/members/",
+                {"users": [{"email": account.email, "role": "workspace_member"}]},
+                format="json",
+            )
+        else:
+            response = client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [account.email],
+                    "role": "workspace_member",
+                    "workspace_ids": [str(workspace.pk)],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "User already exists in another organization" in str(response.json())
+        # Nothing is written here, and the account's own organization is
+        # untouched.
+        account.refresh_from_db()
+        assert account.organization_id == other_org.id
+        assert account.is_active is activated
+        assert not OrganizationMembership._base_manager.filter(
+            user=account, organization=organization
+        ).exists()
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email__iexact=account.email
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=workspace, user=account
+        ).exists()
+
+    @pytest.mark.parametrize("operation", ["add", "invite"])
+    @pytest.mark.parametrize("actor_role", ["owner", "workspace_admin"])
+    @pytest.mark.parametrize("variant", ["legacy_org_elsewhere", "email_case"])
+    def test_assignment_never_ends_or_lowers_an_active_member_of_this_org(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        monkeypatch,
+        operation,
+        actor_role,
+        variant,
+    ):
+        import accounts.views.workspace as workspace_views
+        import accounts.views.workspace_management as management_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        monkeypatch.setattr(management_views, "email_helper", lambda *a, **k: None)
+        stored_email = (
+            "Active.Member@example.com"
+            if variant == "email_case"
+            else "active-member@example.com"
+        )
+        target = _org_member(organization, workspace, stored_email, "Member")
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace=workspace, user=target
+        ).update(role="workspace_viewer", level=Level.WORKSPACE_VIEWER)
+        if variant == "legacy_org_elsewhere":
+            # The legacy organization field names another organization; the
+            # membership here is active.
+            other_org = Organization.objects.create(name="Elsewhere Org")
+            User.objects.filter(pk=target.pk).update(organization=other_org)
+        requested_email = stored_email.lower()
+        client = (
+            auth_client
+            if actor_role == "owner"
+            else self._admin_client(organization, workspace)
+        )
+
+        if operation == "add":
+            response = client.post(
+                f"/accounts/workspaces/{workspace.id}/members/",
+                {"users": [{"email": requested_email, "role": "workspace_member"}]},
+                format="json",
+            )
+        else:
+            response = client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [requested_email],
+                    "role": "workspace_member",
+                    "workspace_ids": [str(workspace.pk)],
+                },
+                format="json",
+            )
+
+        membership = OrganizationMembership._base_manager.get(
+            user=target, organization=organization
+        )
+        assert membership.is_active is True
+        assert membership.deleted is False
+        assert (membership.role, membership.level) == (
+            OrganizationRoles.MEMBER,
+            Level.MEMBER,
+        )
+        assert User.objects.filter(email__iexact=stored_email).count() == 1
+        seat = _ws_membership(target, workspace)
+        assert seat.is_active is True
+        assert seat.deleted is False
+        if operation == "invite" and variant == "legacy_org_elsewhere":
+            # This endpoint finds accounts by their legacy organization field,
+            # so it refuses the address; nothing changes.
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert seat.level == Level.WORKSPACE_VIEWER
+        else:
+            assert response.status_code == (201 if operation == "add" else 200)
+            assert seat.level == Level.WORKSPACE_MEMBER
+
+    def test_account_turned_off_in_another_org_is_refused_before_any_write(
+        self, organization, workspace, monkeypatch
+    ):
+        import accounts.views.workspace as workspace_views
+
+        monkeypatch.setattr(workspace_views, "email_helper", lambda *a, **k: None)
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        turned_off = User.objects.create_user(
+            email="off@elsewhere.example",
+            password="memberpassword123",
+            name="Someone Elsewhere",
+            organization=other_org,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        turned_off.is_active = False
+        turned_off.save()
+        assert turned_off.is_deactivated
+        valid_email = "valid-next-to-off@unused.example"
+
+        response = self._admin_client(organization, workspace).post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {
+                "users": [
+                    {"email": valid_email, "role": "workspace_member"},
+                    {"email": turned_off.email, "role": "workspace_member"},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not User.objects.filter(email=valid_email).exists()
+        assert not OrganizationMembership._base_manager.filter(
+            user=turned_off, organization=organization
+        ).exists()
+
     @pytest.mark.parametrize("operation", ["invite", "add"])
     @pytest.mark.parametrize("actor_role", ["owner", "workspace_admin"])
     def test_workspace_assignment_extends_pending_org_invite(
         self,
+        user,
         auth_client,
         organization,
         workspace,
@@ -2139,32 +2390,37 @@ class TestWorkspaceMembershipAssignments:
             organization=organization, target_email=email
         )
         assert not membership.is_active
-        client = (
-            auth_client
-            if actor_role == "owner"
-            else self._admin_client(organization, second_workspace)
-        )
+        assert invite.invited_by_id == user.id
+
+        if actor_role == "workspace_admin":
+            # Below org Admin, the Owner's invite lists a workspace the actor
+            # does not administer, so it is not theirs to extend.
+            client = self._admin_client(organization, second_workspace)
+            response = self._assign(
+                client, operation, email, "workspace_viewer", second_workspace
+            )
+
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+            membership.refresh_from_db()
+            invite.refresh_from_db()
+            assert not membership.is_active
+            assert invite.status == InviteStatus.PENDING
+            assert invite.workspace_access == [original_access]
+            assert invite.invited_by_id == user.id
+            assert not WorkspaceMembership._base_manager.filter(
+                user=target, workspace=second_workspace
+            ).exists()
+            return
 
         for level in (Level.WORKSPACE_VIEWER, Level.WORKSPACE_MEMBER):
             role = Level.to_ws_role(level)
-            if operation == "invite":
-                response = client.post(
-                    "/accounts/workspace/invite/",
-                    {
-                        "emails": [email],
-                        "role": role,
-                        "workspace_ids": [str(second_workspace.pk)],
-                    },
-                    format="json",
-                )
-                assert response.status_code == status.HTTP_200_OK
-            else:
-                response = client.post(
-                    f"/accounts/workspaces/{second_workspace.pk}/members/",
-                    {"users": [{"email": email, "role": role}]},
-                    format="json",
-                )
-                assert response.status_code == status.HTTP_201_CREATED
+            response = self._assign(
+                auth_client, operation, email, role, second_workspace
+            )
+            assert response.status_code == (
+                status.HTTP_200_OK if operation == "invite" else status.HTTP_201_CREATED
+            )
 
             membership.refresh_from_db()
             invite.refresh_from_db()
@@ -2175,6 +2431,8 @@ class TestWorkspaceMembershipAssignments:
                 original_access,
                 {"workspace_id": str(second_workspace.pk), "level": level},
             ]
+            # The change is recorded as the actor's.
+            assert invite.invited_by_id == user.id
             seat = WorkspaceMembership.no_workspace_objects.get(
                 user=target, workspace=second_workspace
             )
@@ -2186,6 +2444,158 @@ class TestWorkspaceMembershipAssignments:
         seat.refresh_from_db()
         assert seat.is_active
         assert seat.level == Level.WORKSPACE_MEMBER
+
+    def _assign(self, client, operation, email, role, workspace):
+        """Assign ``email`` ``role`` in ``workspace`` through the workspace
+        invite endpoint or the workspace members endpoint."""
+        if operation == "invite":
+            return client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [email],
+                    "role": role,
+                    "workspace_ids": [str(workspace.pk)],
+                },
+                format="json",
+            )
+        return client.post(
+            f"/accounts/workspaces/{workspace.pk}/members/",
+            {"users": [{"email": email, "role": role}]},
+            format="json",
+        )
+
+    @pytest.mark.parametrize("operation", ["invite", "add"])
+    def test_workspace_admin_change_of_an_invite_in_reach_records_the_actor(
+        self, user, auth_client, organization, workspace, monkeypatch, operation
+    ):
+        monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", Mock())
+        email = "awaiting-in-reach@example.com"
+        # An Owner's invite listing only the workspace the actor administers,
+        # below the actor's level there and below their org level.
+        response = auth_client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": [email],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.pk),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        target = User.objects.get(email=email)
+        invite = OrganizationInvite.objects.get(
+            organization=organization, target_email=email
+        )
+        assert invite.invited_by_id == user.id
+        client = self._admin_client(organization, workspace)
+        actor = User.objects.get(email="manager@example.com")
+
+        response = self._assign(client, operation, email, "workspace_member", workspace)
+
+        assert response.status_code == (
+            status.HTTP_200_OK if operation == "invite" else status.HTTP_201_CREATED
+        )
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.pk), "level": Level.WORKSPACE_MEMBER}
+        ]
+        assert invite.invited_by_id == actor.id
+        seat = WorkspaceMembership._base_manager.get(user=target, workspace=workspace)
+        assert not seat.is_active
+        assert seat.level == Level.WORKSPACE_MEMBER
+
+        invite.accept(target)
+        seat.refresh_from_db()
+        assert seat.is_active
+        assert seat.level == Level.WORKSPACE_MEMBER
+
+    @pytest.mark.parametrize("operation", ["invite", "add", "role_update"])
+    @pytest.mark.parametrize(
+        "invite_level,allowed",
+        [(Level.OWNER, False), (Level.ADMIN, False), (Level.MEMBER, True)],
+    )
+    def test_org_admin_changes_only_a_pending_invite_ranked_below_them(
+        self,
+        user,
+        auth_client,
+        organization,
+        workspace,
+        second_workspace,
+        monkeypatch,
+        operation,
+        invite_level,
+        allowed,
+    ):
+        monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", Mock())
+        email = "awaiting-ranked@example.com"
+        response = auth_client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": [email],
+                "org_level": invite_level,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.pk),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        target = User.objects.get(email=email)
+        invite = OrganizationInvite.objects.get(
+            organization=organization, target_email=email
+        )
+        assert invite.invited_by_id == user.id
+        access_before = invite.workspace_access
+
+        def seats():
+            return list(
+                WorkspaceMembership._base_manager.filter(
+                    user=target, workspace=second_workspace
+                ).values_list("level", "is_active", "deleted")
+            )
+
+        seats_before = seats()
+        client = self._admin_client(organization, workspace, org_role="Admin")
+        actor = User.objects.get(email="manager@example.com")
+
+        if operation == "role_update":
+            response = client.post(
+                "/accounts/user/role/update/",
+                {
+                    "user_id": str(target.id),
+                    "new_role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "workspace_id": str(second_workspace.pk),
+                },
+                format="json",
+            )
+        else:
+            response = self._assign(
+                client, operation, email, "workspace_member", second_workspace
+            )
+
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == invite_level
+        if allowed:
+            assert response.status_code == (
+                status.HTTP_201_CREATED if operation == "add" else status.HTTP_200_OK
+            )
+            assert invite.invited_by_id == actor.id
+            return
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert invite.invited_by_id == user.id
+        assert invite.workspace_access == access_before
+        assert seats() == seats_before
 
     def test_accept_grants_a_seat_recorded_after_the_invite_was_loaded(
         self, auth_client, organization, workspace, second_workspace, monkeypatch
@@ -2765,6 +3175,138 @@ class TestUserRoleUpdateMembershipSync:
         assert invite.workspace_access == [
             {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}
         ]
+
+    @staticmethod
+    def _workspace_admin(organization, workspace, email):
+        """An org Member who is an admin of ``workspace`` only."""
+        actor = _org_member(organization, workspace, email, "Member")
+        WorkspaceMembership.no_workspace_objects.filter(
+            workspace=workspace, user=actor
+        ).update(role=OrganizationRoles.WORKSPACE_ADMIN, level=Level.WORKSPACE_ADMIN)
+        return actor
+
+    @pytest.mark.parametrize("pending", [False, True])
+    def test_workspace_admin_cannot_promote_to_workspace_admin(
+        self, user, organization, workspace, pending
+    ):
+        ws_admin = self._workspace_admin(
+            organization, workspace, "promote-peer-actor@futureagi.com"
+        )
+        email = "promote-peer-target@futureagi.com"
+        invite = None
+        if pending:
+            target, invite = self._pending_invitee(
+                organization, workspace, user, email, "Viewer", Level.WORKSPACE_VIEWER
+            )
+        else:
+            target = _org_member(organization, workspace, email, "Viewer")
+
+        response = self._post(
+            _client_for(ws_admin, workspace),
+            target,
+            OrganizationRoles.WORKSPACE_ADMIN,
+            workspace,
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        seat = WorkspaceMembership._base_manager.get(workspace=workspace, user=target)
+        assert seat.level == Level.WORKSPACE_VIEWER
+        if invite is not None:
+            invite.refresh_from_db()
+            assert invite.workspace_access == [
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            ]
+            assert invite.invited_by_id == user.id
+
+    @pytest.mark.parametrize("case", ["unmanaged_workspace", "invite_at_actor_level"])
+    def test_workspace_admin_cannot_change_a_pending_invite_out_of_reach(
+        self, user, organization, workspace, second_workspace, case
+    ):
+        ws_admin = self._workspace_admin(
+            organization, workspace, "invite-reach-actor@futureagi.com"
+        )
+        target, invite = self._pending_invitee(
+            organization,
+            workspace,
+            user,
+            "invite-reach-target@futureagi.com",
+            "Member" if case == "invite_at_actor_level" else "Viewer",
+            Level.WORKSPACE_VIEWER,
+        )
+        if case == "unmanaged_workspace":
+            # The invite also lists a workspace the actor does not administer.
+            invite.workspace_access = [
+                *invite.workspace_access,
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_VIEWER,
+                },
+            ]
+            invite.save(update_fields=["workspace_access"])
+        original_access = list(invite.workspace_access)
+
+        # The requested role alone is one the actor may assign here.
+        response = self._post(
+            _client_for(ws_admin, workspace),
+            target,
+            OrganizationRoles.WORKSPACE_MEMBER,
+            workspace,
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        seat = WorkspaceMembership._base_manager.get(workspace=workspace, user=target)
+        assert seat.level == Level.WORKSPACE_VIEWER
+        invite.refresh_from_db()
+        assert invite.workspace_access == original_access
+        assert invite.invited_by_id == user.id
+
+    @pytest.mark.parametrize(
+        "actor_role", ["org_admin", "workspace_admin", "owner_without_membership_row"]
+    )
+    def test_pending_invite_edit_records_actor_as_inviter(
+        self, user, organization, workspace, actor_role
+    ):
+        if actor_role == "org_admin":
+            actor = _org_member(
+                organization, workspace, "invite-editor@futureagi.com", "Admin"
+            )
+        elif actor_role == "owner_without_membership_row":
+            # An Owner read from the legacy user fields only.
+            actor = User.objects.create_user(
+                email="invite-editor@futureagi.com",
+                password="memberpassword123",
+                name="invite-editor",
+                organization=organization,
+                organization_role=OrganizationRoles.OWNER,
+            )
+        else:
+            actor = self._workspace_admin(
+                organization, workspace, "invite-editor@futureagi.com"
+            )
+        target, invite = self._pending_invitee(
+            organization,
+            workspace,
+            user,
+            "invite-edited@futureagi.com",
+            "Viewer",
+            Level.WORKSPACE_VIEWER,
+        )
+
+        response = self._post(
+            _client_for(actor, workspace),
+            target,
+            OrganizationRoles.WORKSPACE_MEMBER,
+            workspace,
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        invite.refresh_from_db()
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+        ]
+        assert invite.invited_by_id == actor.id
 
     def test_pending_invitee_promoted_to_admin_gets_every_workspace_on_invite(
         self, auth_client, user, organization, workspace, second_workspace

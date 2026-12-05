@@ -11,6 +11,7 @@ Covers:
 """
 
 import pytest
+from django.contrib.auth.tokens import default_token_generator
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -2027,37 +2028,55 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
         assert seat.is_active is True
         assert seat.level == Level.WORKSPACE_ADMIN
 
-    def test_org_admin_edit_keeps_pending_inviter(
-        self, user, organization, workspace, second_workspace
+    @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
+    def test_org_admin_edit_of_ws_admin_invite_records_admin_as_inviter(
+        self, ws_admin, organization, workspace, second_workspace, form
     ):
         admin = _make_user(
             organization, "scope-org-admin-2@futureagi.com", "Admin", Level.ADMIN
         )
+        # An invite a workspace admin sent, below their own level.
         target, invite = self._pending_target(
             organization,
             "scope-pending-2@futureagi.com",
-            user,
+            ws_admin,
             Level.VIEWER,
-            [(second_workspace, Level.WORKSPACE_ADMIN)],
+            [(workspace, Level.WORKSPACE_VIEWER)],
         )
-
-        resp = self._update_role(
-            _make_client(admin, workspace),
-            {
+        if form == "workspace_access":
+            payload = {
                 "user_id": str(target.id),
                 "org_level": Level.VIEWER,
                 "workspace_access": [
-                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_ADMIN,
+                    }
                 ],
-            },
-        )
+            }
+            expected_access = [
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_ADMIN,
+                }
+            ]
+        else:
+            payload = {
+                "user_id": str(target.id),
+                "ws_level": Level.WORKSPACE_MEMBER,
+                "workspace_id": str(workspace.id),
+            }
+            expected_access = [
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+            ]
+
+        resp = self._update_role(_make_client(admin, workspace), payload)
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         invite.refresh_from_db()
-        assert invite.workspace_access == [
-            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
-        ]
-        assert invite.invited_by_id == user.id
+        assert invite.workspace_access == expected_access
+        # The invite now grants what the Admin chose, so it names the Admin.
+        assert invite.invited_by_id == admin.id
 
     def test_ws_admin_cannot_edit_admin_invite_listing_unmanaged_workspace(
         self, user, ws_admin_client, organization, workspace, second_workspace
@@ -2165,3 +2184,336 @@ class TestOrgRoleUpdateWorkspaceGrantScope:
             {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
         ]
         assert invite.invited_by_id == ws_admin.id
+
+    @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
+    def test_ws_admin_edit_of_org_admin_invite_stays_within_actor_rank(
+        self, ws_admin, ws_admin_client, organization, workspace, form
+    ):
+        org_admin = _make_user(
+            organization, "scope-org-admin-3@futureagi.com", "Admin", Level.ADMIN
+        )
+        target, invite = self._pending_target(
+            organization,
+            "scope-pending-6@futureagi.com",
+            org_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        if form == "workspace_access":
+            payload = {
+                "user_id": str(target.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            }
+        else:
+            payload = {
+                "user_id": str(target.id),
+                "ws_level": Level.WORKSPACE_MEMBER,
+                "workspace_id": str(workspace.id),
+            }
+
+        resp = self._update_role(ws_admin_client, payload)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        actor_org_level = OrganizationMembership.objects.get(
+            user=ws_admin, organization=organization
+        ).level
+        actor_ws_level = self._seat(ws_admin, workspace).level
+        # Every entry, and the invite's org level, is below the actor's rank.
+        assert invite.level < actor_org_level
+        assert invite.workspace_access
+        for entry in invite.workspace_access:
+            assert entry["workspace_id"] == str(workspace.id)
+            assert entry["level"] < actor_ws_level
+        assert invite.invited_by_id == ws_admin.id
+
+
+# ===================================================================
+# TestPendingInviteRaise
+# ===================================================================
+
+LEGACY_ROLE_URL = "/accounts/user/role/update/"
+
+
+def _never_activated_invitee(organization, email, inviter, invite_level, entries):
+    """An account invited to ``organization`` that has never signed in: no
+    usable password, an inactive account, an inactive org row and seats, and a
+    pending invite from ``inviter`` listing ``entries``
+    (``[(workspace, level)]``)."""
+    set_workspace_context(organization=organization)
+    invitee = User.objects.create_user(
+        email=email,
+        password=None,
+        name="Invitee",
+        organization=organization,
+        organization_role=Level.to_org_string(invite_level),
+        invited_by=inviter,
+        is_active=False,
+    )
+    org_row = OrganizationMembership.no_workspace_objects.create(
+        user=invitee,
+        organization=organization,
+        role=Level.to_org_string(invite_level),
+        level=invite_level,
+        invited_by=inviter,
+        is_active=False,
+    )
+    for ws, level in entries:
+        WorkspaceMembership._base_manager.create(
+            workspace=ws,
+            user=invitee,
+            role=Level.to_ws_role(level),
+            level=level,
+            organization_membership=org_row,
+            is_active=False,
+        )
+    invite = OrganizationInvite.objects.create(
+        organization=organization,
+        target_email=invitee.email,
+        status=InviteStatus.PENDING,
+        level=invite_level,
+        workspace_access=[
+            {"workspace_id": str(ws.id), "level": level} for ws, level in entries
+        ],
+        invited_by=inviter,
+    )
+    return invitee, invite
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPendingInviteRaise:
+    """An Owner's change to a pending invite on the members role endpoint and
+    on the legacy role endpoint: the invite names the Owner, accept grants what
+    the Owner chose, and a raise makes earlier accept links unusable."""
+
+    @pytest.fixture
+    def second_workspace(self, organization, user):
+        return Workspace.objects.create(
+            name="Raise Second",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    @pytest.fixture
+    def ws_admin(self, organization, workspace):
+        """Org Member who is workspace admin of ``workspace``."""
+        actor = _make_user(
+            organization, "raise-ws-admin@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_ADMIN)
+        return actor
+
+    def _change(self, client, route, invitee, workspace, *, org_level=None, ws=None):
+        """Change ``invitee``'s org level or their level in ``workspace``
+        through the members role endpoint or the legacy role endpoint."""
+        if route == "members_role":
+            payload = {"user_id": str(invitee.id)}
+            if org_level is not None:
+                payload["org_level"] = org_level
+            else:
+                payload["ws_level"] = ws
+                payload["workspace_id"] = str(workspace.id)
+            return client.post(ORG_ROLE_URL, payload, format="json")
+        new_role = (
+            Level.to_org_string(org_level)
+            if org_level is not None
+            else Level.to_ws_role(ws)
+        )
+        return client.post(
+            LEGACY_ROLE_URL,
+            {
+                "user_id": str(invitee.id),
+                "new_role": new_role,
+                "workspace_id": str(workspace.id),
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize("route", ["members_role", "legacy_role_update"])
+    @pytest.mark.parametrize("kind", ["org", "workspace"])
+    def test_raise_refuses_an_accept_link_minted_before_it(
+        self, auth_client, ws_admin, organization, workspace, route, kind
+    ):
+        invitee, invite = _never_activated_invitee(
+            organization,
+            "raise-link@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        token = default_token_generator.make_token(invitee)
+        assert default_token_generator.check_token(invitee, token)
+
+        if kind == "org":
+            resp = self._change(
+                auth_client, route, invitee, workspace, org_level=Level.MEMBER
+            )
+        else:
+            resp = self._change(
+                auth_client, route, invitee, workspace, ws=Level.WORKSPACE_MEMBER
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invitee = User.objects.get(pk=invitee.pk)
+        assert not invitee.is_active
+        assert not invitee.has_usable_password()
+        assert not default_token_generator.check_token(invitee, token)
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+
+    @pytest.mark.parametrize("route", ["members_role", "legacy_role_update"])
+    def test_change_that_does_not_raise_keeps_the_accept_link(
+        self, auth_client, ws_admin, organization, workspace, route
+    ):
+        invitee, _ = _never_activated_invitee(
+            organization,
+            "lower-link@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_MEMBER)],
+        )
+        token = default_token_generator.make_token(invitee)
+
+        resp = self._change(
+            auth_client, route, invitee, workspace, ws=Level.WORKSPACE_VIEWER
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invitee = User.objects.get(pk=invitee.pk)
+        assert default_token_generator.check_token(invitee, token)
+
+    @pytest.mark.parametrize("form", ["workspace_access", "ws_level"])
+    def test_owner_seat_grant_to_a_pending_invitee_survives_accept(
+        self,
+        user,
+        auth_client,
+        ws_admin,
+        organization,
+        workspace,
+        second_workspace,
+        form,
+    ):
+        invitee, invite = _never_activated_invitee(
+            organization,
+            "raise-seats@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        if form == "workspace_access":
+            payload = {
+                "user_id": str(invitee.id),
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_MEMBER,
+                    },
+                ],
+            }
+        else:
+            payload = {
+                "user_id": str(invitee.id),
+                "ws_level": Level.WORKSPACE_MEMBER,
+                "workspace_id": str(second_workspace.id),
+            }
+
+        resp = auth_client.post(ORG_ROLE_URL, payload, format="json")
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.invited_by_id == user.id
+        assert {
+            "workspace_id": str(second_workspace.id),
+            "level": Level.WORKSPACE_MEMBER,
+        } in invite.workspace_access
+
+        invite.accept(invitee)
+
+        for ws, level in (
+            (workspace, Level.WORKSPACE_VIEWER),
+            (second_workspace, Level.WORKSPACE_MEMBER),
+        ):
+            seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=ws)
+            assert seat.is_active is True
+            assert seat.deleted is False
+            assert seat.level == level
+        assert OrganizationMembership.no_workspace_objects.get(
+            user=invitee, organization=organization
+        ).is_active
+
+    def test_owner_raise_of_an_admin_invite_to_owner_accepts_as_owner(
+        self, user, auth_client, organization, workspace
+    ):
+        org_admin = _make_user(
+            organization, "raise-org-admin@futureagi.com", "Admin", Level.ADMIN
+        )
+        invitee, invite = _never_activated_invitee(
+            organization,
+            "raise-to-owner@futureagi.com",
+            org_admin,
+            Level.ADMIN,
+            [(workspace, Level.WORKSPACE_ADMIN)],
+        )
+
+        resp = auth_client.post(
+            ORG_ROLE_URL,
+            {"user_id": str(invitee.id), "org_level": Level.OWNER},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.invited_by_id == user.id
+        assert invite.level == Level.OWNER
+
+        invite.accept(invitee)
+
+        org_row = OrganizationMembership.no_workspace_objects.get(
+            user=invitee, organization=organization
+        )
+        assert org_row.is_active is True
+        assert org_row.level == Level.OWNER
+        assert org_row.role == Level.to_org_string(Level.OWNER)
+
+    @pytest.mark.parametrize("route", ["members_role", "legacy_role_update"])
+    def test_owner_promotion_of_a_workspace_admin_invite_holds_after_accept(
+        self, user, auth_client, ws_admin, organization, workspace, route
+    ):
+        invitee, invite = _never_activated_invitee(
+            organization,
+            "promote-then-accept@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        assert invite.invited_by_id == ws_admin.id
+
+        resp = self._change(
+            auth_client, route, invitee, workspace, org_level=Level.ADMIN
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.invited_by_id == user.id
+        assert invite.level == Level.ADMIN
+
+        invite.accept(invitee)
+
+        org_row = OrganizationMembership.no_workspace_objects.get(
+            user=invitee, organization=organization
+        )
+        assert org_row.is_active is True
+        assert org_row.level == Level.ADMIN
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=workspace)
+        assert seat.is_active is True
+        assert seat.level == Level.WORKSPACE_ADMIN
