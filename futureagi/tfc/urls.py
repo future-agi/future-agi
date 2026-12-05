@@ -96,7 +96,6 @@ urlpatterns = [
     # ===========================================
     # Application Routes
     # ===========================================
-    path("admin/", admin.site.urls),
     path("accounts/", include("accounts.urls")),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
@@ -187,6 +186,9 @@ urlpatterns = [
         name="setup-checks",
     ),
 ]
+
+if settings.DJANGO_ADMIN_ENABLED:
+    urlpatterns.insert(0, path(settings.DJANGO_ADMIN_PATH, admin.site.urls))
 
 if has_ee("ee.usage"):
     urlpatterns += [path("usage/", include("ee.usage.urls"))]
