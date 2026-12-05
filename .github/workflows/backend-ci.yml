@@ -622,9 +622,9 @@ jobs:
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
-          # Responses are recorded on direct runs only: the merge queue and
-          # Retarget proof never upload or read them. Without the option the
-          # contract_record plugin records nothing.
+          # Responses are recorded on dev pushes only (the report-only drift
+          # job's input); PRs, the merge queue and Retarget proof record
+          # nothing. Without the option the contract_record plugin is inert.
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
@@ -632,7 +632,7 @@ jobs:
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
             -p contract_record \
-            ${{ github.workflow == 'Backend CI' && '--ci-contract-record="$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl"' || '' }} \
+            ${{ github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--ci-contract-record="$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl"' || '' }} \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
             --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
             --splitting-algorithm least_duration \
@@ -667,10 +667,10 @@ jobs:
         # .ci/contract_record.py's JSON test-client responses, for "API
         # response drift (report)". Kept out of shard-receipt, which the
         # required collection jobs download whole. Bodies can hold fixture
-        # data: short retention, direct runs only (not the merge queue or
+        # data: short retention, dev pushes only (not PRs, the merge queue or
         # Retarget proof). A missing file is ignored; the step carries no
         # error override, which test_db_dump.py forbids in the shard job.
-        if: ${{ !cancelled() && github.workflow == 'Backend CI' && steps.run-shard.conclusion != 'skipped' }}
+        if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: contract-responses-${{ matrix.suite }}-${{ matrix.group }}
@@ -1285,11 +1285,11 @@ jobs:
     # annotation while the job's check run still ends success. A job-level
     # continue-on-error would leave the check run failed, which the batch
     # train reads as red (statusCheckRollup) and the base-health breaker
-    # counts. Direct runs only: the merge queue requires its called run to
-    # succeed as a whole.
+    # counts. Dev pushes only: a pending report on every PR would delay
+    # batch-train admission, and the baseline only needs dev.
     name: API response drift (report)
     needs: [changes, test]
-    if: ${{ !cancelled() && github.workflow == 'Backend CI' && needs.test.result != 'skipped' }}
+    if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     # Step budgets sum to 22 minutes; the rest covers job setup and post steps
     # (setup-node's cache save). The job holds the head's check rollup

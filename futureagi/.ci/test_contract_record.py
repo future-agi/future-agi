@@ -409,10 +409,11 @@ class WorkflowTest(unittest.TestCase):
         )[0]
         command = shard.split("      - name:", 1)[0]
         self.assertIn(" -p contract_record ", command)
-        # Direct runs only: the merge queue's called run neither uploads nor
-        # reads the records, so its shards must not spend time writing them.
+        # Dev pushes only: PRs, the merge queue and Retarget proof neither
+        # upload nor read the records, so their shards must not write them.
         self.assertIn(
-            "${{ github.workflow == 'Backend CI' && "
+            "${{ github.workflow == 'Backend CI' && github.event_name == 'push'"
+            " && github.ref == 'refs/heads/dev' && "
             "'--ci-contract-record=\"$RUNNER_TEMP/contract-record/"
             "contract-responses-$SUITE-$GROUP.jsonl\"' || '' }} \\\n",
             command,
@@ -427,7 +428,8 @@ class WorkflowTest(unittest.TestCase):
         # (test_db_dump.py); a missing record file is ignored instead.
         self.assertNotIn("continue-on-error", shard)
         for line in (
-            "github.workflow == 'Backend CI'",
+            "github.workflow == 'Backend CI' && github.event_name == 'push'"
+            " && github.ref == 'refs/heads/dev'",
             "name: contract-responses-${{ matrix.suite }}-${{ matrix.group }}\n",
             "path: ${{ runner.temp }}/contract-record\n",
             "retention-days: 3\n",
@@ -457,6 +459,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertGreater(job_timeout, step_timeouts)
         self.assertIn(
             "    if: ${{ !cancelled() && github.workflow == 'Backend CI'"
+            " && github.event_name == 'push' && github.ref == 'refs/heads/dev'"
             " && needs.test.result != 'skipped' }}\n",
             drift,
         )
