@@ -371,9 +371,12 @@ def test_usage_and_comparison_exclude_denied_via(
     project,
     live_service,
     settings,
+    monkeypatch,
 ):
     from accounts.models.workspace import Workspace
 
+    # This test checks filtering, not how quickly ClickHouse serves each request.
+    monkeypatch.setattr(runtime_api.ReadDeadline, "elapsed_ms", lambda self: 0.0)
     v1 = publish_skill(hub_skill).version
     v2 = publish_skill(
         hub_skill,
