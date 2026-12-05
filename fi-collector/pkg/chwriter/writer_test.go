@@ -529,7 +529,8 @@ func observeAttempt(t *testing.T, r *http.Request, maxDuration time.Duration) re
 // Otherwise giving up on the first attempt timeout could pass as budget expiry.
 var errHungAttempt = errors.New("transport stopped by attempt context")
 
-func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err error) {
+// start is taken just before InsertBestEffort and returned just after it.
+func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err error, start, returned time.Time) {
 	t.Helper()
 	maxAttempts := cfg.MaxRetries + 1
 	if len(attempts) < 1 || len(attempts) > maxAttempts {
@@ -540,6 +541,14 @@ func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err 
 		// A scheduler pause can exhaust the budget during any attempt or backoff.
 		// Stopping before the retry limit must be due to the budget itself.
 		want = context.DeadlineExceeded
+		// The budget is made after start, so it cannot end before
+		// start + RequestTimeout. Returning earlier with retries left means the
+		// writer gave up when one attempt's own slice ran out. Load only delays
+		// the return, so this cannot fail spuriously.
+		if returned.Before(start.Add(cfg.RequestTimeout)) {
+			t.Errorf("returned %v after start with %d of %d attempts, before the shared budget (%v) could end",
+				returned.Sub(start), len(attempts), maxAttempts, cfg.RequestTimeout)
+		}
 	}
 	if !errors.Is(err, want) {
 		t.Errorf("err=%v after %d attempts, want %v", err, len(attempts), want)
@@ -580,8 +589,9 @@ func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
 		<-r.Context().Done()
 		return nil, errHungAttempt
 	})
+	start := time.Now()
 	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
-	checkSharedBudget(t, attempts, cfg, err)
+	checkSharedBudget(t, attempts, cfg, err, start, time.Now())
 	// The fourth attempt context is made at least one backoff after the third
 	// deadline, so its own slice would end at or after third + backoff + slice.
 	// The budget ends earlier: the third attempt started two backoffs into it.
@@ -620,8 +630,9 @@ func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 		<-r.Context().Done()
 		return nil, errHungAttempt
 	})
+	start := time.Now()
 	err = w.InsertBestEffort(context.Background(), "traces", []map[string]any{{"id": "tr-1"}})
-	checkSharedBudget(t, attempts, cfg, err)
+	checkSharedBudget(t, attempts, cfg, err, start, time.Now())
 	// The budget can end in an earlier backoff. If a third send is reached,
 	// two timeouts plus positive backoffs leave strictly less than a third.
 	// The second deadline precedes the final send, so this is stronger than
