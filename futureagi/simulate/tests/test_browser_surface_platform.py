@@ -252,14 +252,16 @@ def test_hosted_visual_artifacts_load_by_scenario_and_keep_text_modality() -> No
 
 def test_e2b_provider_routes_desktop_needs_to_desktop_template() -> None:
     """P1-7: E2B provider routes desktop environment_needs to desktop_template_reference."""
+    import re
+
     e2b_file = (
         Path(__file__).resolve().parents[1] / "services" / "hosted_sandbox" / "e2b.py"
     )
     src = e2b_file.read_text(encoding="utf-8")
     assert "def template_reference_for_needs(" in src
-    assert (
-        'self.template_reference_for_needs((spec.labels or {}).get("environment_needs"))'
-        in src
+    assert re.search(
+        r'self\.template_reference_for_needs\(\s*\(spec\.labels or \{\}\)\.get\("environment_needs"\)\s*\)',
+        src,
     )
 
 
