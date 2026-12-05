@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1444,
+  endpointCount: 1447,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -867,8 +867,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
-      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
-        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -931,9 +929,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
-      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
-        "delete",
-      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -1874,6 +1869,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/v1/internal/licenses/{grant_id}/status": ["post"],
       "/v1/self-hosted/activations": ["post"],
     },
+    "workspace-config": {
+      "/workspace-config/plans/": ["get", "post"],
+      "/workspace-config/plans/{ref}/": ["get"],
+      "/workspace-config/plans/{ref}/apply/": ["post"],
+      "/workspace-config/plans/{ref}/rollback/": ["post"],
+      "/workspace-config/state/": ["get"],
+    },
   },
 });
 
@@ -2682,8 +2684,6 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
-  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
-    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2741,9 +2741,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
-  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
-    "delete",
-  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -3635,4 +3632,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/v1/internal/licenses/{grant_id}/issue": ["post"],
   "/v1/internal/licenses/{grant_id}/status": ["post"],
   "/v1/self-hosted/activations": ["post"],
+  "/workspace-config/plans/": ["get", "post"],
+  "/workspace-config/plans/{ref}/": ["get"],
+  "/workspace-config/plans/{ref}/apply/": ["post"],
+  "/workspace-config/plans/{ref}/rollback/": ["post"],
+  "/workspace-config/state/": ["get"],
 });
