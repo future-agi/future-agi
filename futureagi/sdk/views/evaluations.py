@@ -40,6 +40,18 @@ from sdk.serializers.contracts import (
 from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
 from sdk.utils.api_errors import sdk_validation_error_response
 from sdk.utils.async_evaluations import _handle_async_eval
+from sdk.utils.eval_idempotency import (
+    IDEMPOTENCY_HEADER_PARAMETER,
+    EvalIdempotencyClaim,
+    IdempotencyUnavailable,
+    InvalidIdempotencyKey,
+    expected_item_count,
+    read_idempotency_key,
+    replay_response,
+    request_body_hash,
+    unavailable_response,
+    workspace_scope_id,
+)
 from sdk.utils.evaluations import (
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
@@ -399,12 +411,92 @@ class StandaloneEvalView_v2(APIView):
                 "For partial batches, retry only from failed_index.",
                 SDKEvaluationDenialResponseSerializer,
             ),
+            409: openapi.Response(
+                "Idempotency-Key conflict: idempotency_in_progress (the first "
+                "request is still running; retry later with the same key), "
+                "idempotency_stale (the first request never finished; use a "
+                "new key), idempotency_original_failed (the first request "
+                "failed with a server error and will not run again under "
+                "this key; use a new key), idempotency_key_reused (the key "
+                "was used with a different body) or "
+                "idempotency_replay_unavailable.",
+                SDKErrorResponseSerializer,
+            ),
             500: SDKErrorResponseSerializer,
+            503: openapi.Response(
+                "idempotency_unavailable: the Idempotency-Key could not be "
+                "checked, so nothing ran. Retry later with the same key; if "
+                "that reports in progress or stale, a new key will work.",
+                SDKErrorResponseSerializer,
+            ),
         },
         reject_unknown_fields=True,
         validation_error_response=sdk_validation_error_response,
+        manual_parameters=[IDEMPOTENCY_HEADER_PARAMETER],
     )
     def post(self, request, *args, **kwargs):
+        try:
+            idempotency_key = read_idempotency_key(request)
+        except InvalidIdempotencyKey as exc:
+            return self._gm.custom_error_response(
+                exc.status, exc.message, code=exc.code
+            )
+        if idempotency_key is None:
+            return self._run_new_eval(request)
+
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        organization_id = getattr(organization, "id", None)
+        if organization_id is None:
+            return unavailable_response(self._gm)
+
+        # The key is scoped to the workspace too: a caller in another workspace
+        # of the same org gets its own claim, never this workspace's results.
+        workspace = getattr(request, "workspace", None)
+        workspace_id = workspace_scope_id(workspace)
+        validated = request.validated_data
+        claim = EvalIdempotencyClaim(
+            organization_id=str(organization_id),
+            workspace_id=workspace_id,
+            key=idempotency_key,
+            body_hash=request_body_hash(validated, workspace_id),
+            is_async=bool(validated.get("is_async", False)),
+            expected_items=expected_item_count(validated.get("inputs") or {}),
+        )
+        # Claimed before any metering row or eval run.
+        try:
+            stored = claim.acquire()
+        except IdempotencyUnavailable as exc:
+            logger.warning("sdk_eval_idempotency_unavailable", reason=str(exc))
+            return unavailable_response(self._gm)
+        if stored is not None:
+            # A replay never runs, meters or emits usage.
+            try:
+                return replay_response(
+                    self._gm, claim, stored, organization, workspace
+                )
+            except Exception as e:
+                logger.exception(f"Error in replaying standalone eval: {str(e)}")
+                return self._gm.internal_server_error_response(
+                    get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
+                )
+
+        response = None
+        try:
+            response = self._run_new_eval(request, claim)
+        finally:
+            claim.finish(response)
+        return response
+
+    def _run_new_eval(self, request, claim=None):
+        # The hooks are only passed when an Idempotency-Key is present, so the
+        # no-key path makes the same calls as before.
+        async_hook: dict[str, Any] = {}
+        sync_hook: dict[str, Any] = {}
+        if claim is not None:
+            async_hook = {"on_evaluation_created": claim.record_created}
+            sync_hook = {**async_hook, "on_charged": claim.record_charged}
         try:
             eval_name = request.validated_data["eval_name"]
             inputs = request.validated_data.get("inputs", {})
@@ -469,6 +561,7 @@ class StandaloneEvalView_v2(APIView):
                     is_batched=is_batched,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
+                    **async_hook,
                 )
                 return self._gm.success_response(result)
 
@@ -484,6 +577,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    **sync_hook,
                 )
                 output_entries = [{"evaluations": results}]
 
@@ -510,6 +604,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    **sync_hook,
                 )
                 output_entries = [{"evaluations": [result]}]
 

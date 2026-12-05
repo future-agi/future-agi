@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** `POST /sdk/api/v1/new-eval/` accepts an optional `Idempotency-Key` header: any key of 1 to 255 printable ASCII characters, case-sensitive and scoped to the organization and workspace. Repeating a request with the same key and body within 24 hours returns the original result without running or charging the evaluation again; a repeat while the first request is still running returns 409, as does the same key with a different body, and a key whose first request never finished within 15 minutes returns 409 and will not run again, so a new key is needed. If the key store is unavailable, a request with a key is refused with 503 rather than risk a second charge. Requests without the header, or with an empty one, are unchanged.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
