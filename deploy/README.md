@@ -524,8 +524,9 @@ remove them later, use a dedicated override that replaces the `ports` list
 `AGENTCC_GATEWAY_INTERNAL_URL` set to `https://agentcc-gateway:8443` to the
 `x-gateway-urls` environment, so every service above calls the gateway over
 HTTPS (they all set the HTTP URLs through `x-backend-env`). Mount a CA bundle directory and set
-`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
-trust; it replaces the image's trust store, so include the public roots
+`SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` to the bundle file for in-cluster
+trust (`SSL_CERT_FILE` is required: clients that pin the checked address,
+such as integration host URLs, read only it or `SSL_CERT_DIR`); it replaces the image's trust store, so include the public roots
 (e.g. append the issuing CA to the system bundle) when the backend also
 calls public providers;
 the gateway certificate needs the `agentcc-gateway` DNS name. For an HTTPS-only
