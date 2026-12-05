@@ -1,15 +1,17 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   Alert,
   Box,
   Button,
+  ButtonBase,
+  Collapse,
   MenuItem,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import SectionCard from "../../components/SectionCard";
+import Iconify from "src/components/iconify";
 import { refusalText } from "../evals/refusalText";
 import { ACTORS_COPY } from "./actors.constants";
 import { words } from "./actorUtils";
@@ -29,6 +31,53 @@ const asLimit = (typed) => {
   return Number.isFinite(number) ? number : typed;
 };
 
+const INPUT_WIDTH = 200;
+
+// One setting as a key-value row: what it limits on the left, its input on the right.
+// A select is a div, which a <label> can't name, so it points at the label's id instead.
+function LimitRow({ id, label, help, labelsSelect = false, children }) {
+  return (
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: `minmax(0, 1fr) ${INPUT_WIDTH}px`,
+        alignItems: "start",
+        columnGap: 2,
+        px: 1.5,
+        py: 0.75,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      {/* pt centres one line of label on the 32px input beside it. */}
+      <Box sx={{ minWidth: 0, pt: "7px" }}>
+        <Typography
+          id={`${id}-label`}
+          component={labelsSelect ? "div" : "label"}
+          htmlFor={labelsSelect ? undefined : id}
+          sx={{ display: "block", typography: "s1", color: "text.primary" }}
+        >
+          {label}
+        </Typography>
+        {help && (
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+            {help}
+          </Typography>
+        )}
+      </Box>
+      {children}
+    </Box>
+  );
+}
+
+LimitRow.propTypes = {
+  id: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  help: PropTypes.string,
+  labelsSelect: PropTypes.bool,
+  children: PropTypes.node,
+};
+
 export default function ActorLimits({
   limits,
   fields: limitFields,
@@ -37,7 +86,10 @@ export default function ActorLimits({
   busy,
   error,
   onSave,
+  defaultOpen = false,
 }) {
+  const baseId = useId();
+  const [open, setOpen] = useState(defaultOpen);
   const [fields, setFields] = useState({});
   const numbers = limitFields.filter((one) => one.kind !== "model");
   const hasModel = limitFields.some((one) => one.kind === "model");
@@ -64,66 +116,170 @@ export default function ActorLimits({
       .join(" ");
   const keys = new Set(limitFields.map((one) => one.key));
   const unplaced = problems.filter((one) => !keys.has(one.field));
+  const stored = limitFields.filter(({ key }) =>
+    key === "model" ? Boolean(limits.model) : key in limits,
+  ).length;
+  const idOf = (key) => `${baseId}-${key}`;
+  const showModel = hasModel && models.length > 0;
+
   return (
-    <SectionCard title={L.title} subtitle={L.subtitle}>
-      <Stack spacing={1.5} sx={{ maxWidth: 520, px: 1.5, py: 1.25 }}>
-        {numbers.map(({ key, kind, default_label: defaultLabel }) => (
-          <TextField
-            key={key}
-            size="small"
-            label={L.labels[key] || words(key)}
-            value={value(key)}
-            onChange={put(key)}
-            disabled={locked}
-            placeholder={defaultLabel || undefined}
-            error={Boolean(problemOf(key))}
-            helperText={problemOf(key) || undefined}
-            inputProps={{ inputMode: kind === "whole" ? "numeric" : "decimal" }}
-          />
-        ))}
-        {hasModel && models.length > 0 && (
-          <TextField
-            select
-            size="small"
-            label={L.model}
-            value={value("model")}
-            onChange={put("model")}
-            disabled={locked}
-            SelectProps={{ displayEmpty: true }}
-            error={Boolean(problemOf("model"))}
-            helperText={problemOf("model") || L.modelHelp}
+    <Box
+      sx={{
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
+        overflow: "hidden",
+      }}
+    >
+      <ButtonBase
+        onClick={() => setOpen((current) => !current)}
+        aria-expanded={open}
+        aria-label={L.title}
+        sx={{
+          width: "100%",
+          justifyContent: "flex-start",
+          alignItems: "center",
+          gap: 1,
+          px: 1.5,
+          py: 0.75,
+          minHeight: 36,
+          textAlign: "left",
+          "&:hover": { bgcolor: "action.hover" },
+        }}
+      >
+        <Iconify
+          icon="solar:alt-arrow-right-linear"
+          width={16}
+          sx={{
+            flexShrink: 0,
+            color: "text.tertiary",
+            transition: "transform .15s ease",
+            transform: open ? "rotate(90deg)" : "none",
+          }}
+        />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography
+            component="div"
+            sx={{ typography: "s1_2", fontWeight: 500 }}
           >
-            <MenuItem value="">{L.callerModel}</MenuItem>
-            {models.map((one) => (
-              <MenuItem key={one} value={one}>
-                {one}
-              </MenuItem>
-            ))}
-          </TextField>
-        )}
-        {error && problems.length === 0 && (
-          <Alert severity="error">{refusalText(error, L.saveFailed)}</Alert>
-        )}
-        {unplaced.length > 0 && (
-          <Alert severity="error">
-            {unplaced.map((one) => one.message).join(" ")}
-          </Alert>
-        )}
-        <Box>
-          <Button
-            size="small"
-            variant="outlined"
-            disabled={locked || busy || !changed}
-            onClick={() => onSave(parsed, () => setFields({}))}
+            {L.title}
+          </Typography>
+          <Typography
+            component="div"
+            sx={{ typography: "s3", color: "text.secondary" }}
           >
-            {L.save}
-          </Button>
+            {L.subtitle}
+          </Typography>
         </Box>
-        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-          {L.scenarioOverride}
+        <Typography
+          component="span"
+          sx={{
+            flexShrink: 0,
+            typography: "s3",
+            color: "text.tertiary",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {L.summary(stored)}
         </Typography>
-      </Stack>
-    </SectionCard>
+      </ButtonBase>
+      <Collapse in={open} unmountOnExit>
+        <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+          {numbers.map(({ key, kind, default_label: defaultLabel }) => (
+            <LimitRow
+              key={key}
+              id={idOf(key)}
+              label={L.labels[key] || words(key)}
+            >
+              <TextField
+                id={idOf(key)}
+                size="small"
+                fullWidth
+                value={value(key)}
+                onChange={put(key)}
+                disabled={locked}
+                placeholder={defaultLabel || L.channelDefault}
+                error={Boolean(problemOf(key))}
+                helperText={problemOf(key) || undefined}
+                inputProps={{
+                  inputMode: kind === "whole" ? "numeric" : "decimal",
+                }}
+              />
+            </LimitRow>
+          ))}
+          {showModel && (
+            <LimitRow
+              id={idOf("model")}
+              label={L.model}
+              help={L.modelHelp}
+              labelsSelect
+            >
+              <TextField
+                id={idOf("model")}
+                select
+                size="small"
+                fullWidth
+                value={value("model")}
+                onChange={put("model")}
+                disabled={locked}
+                SelectProps={{
+                  displayEmpty: true,
+                  SelectDisplayProps: {
+                    "aria-labelledby": `${idOf("model")}-label`,
+                  },
+                }}
+                error={Boolean(problemOf("model"))}
+                helperText={problemOf("model") || undefined}
+              >
+                <MenuItem value="">{L.callerModel}</MenuItem>
+                {models.map((one) => (
+                  <MenuItem key={one} value={one}>
+                    {one}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </LimitRow>
+          )}
+          {(error && problems.length === 0) || unplaced.length > 0 ? (
+            <Box
+              sx={{
+                px: 1.5,
+                py: 1,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Alert severity="error">
+                {unplaced.length > 0
+                  ? unplaced.map((one) => one.message).join(" ")
+                  : refusalText(error, L.saveFailed)}
+              </Alert>
+            </Box>
+          ) : null}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={2}
+            sx={{ px: 1.5, py: 1 }}
+          >
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {L.scenarioOverride}
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              sx={{ flexShrink: 0 }}
+              disabled={locked || busy || !changed}
+              onClick={() => onSave(parsed, () => setFields({}))}
+            >
+              {L.save}
+            </Button>
+          </Stack>
+        </Box>
+      </Collapse>
+    </Box>
   );
 }
 
@@ -142,4 +298,6 @@ ActorLimits.propTypes = {
   busy: PropTypes.bool,
   error: PropTypes.object,
   onSave: PropTypes.func.isRequired,
+  // Tests and stories open it straight away; the Actors tab starts it closed.
+  defaultOpen: PropTypes.bool,
 };
