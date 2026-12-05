@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Upgrade Notes
+
+- **self-hosted:** Retained production installs need one explicit native ClickHouse step for the (still disabled) trajectory store: stop the collector and trace-ingesting services, run `clickhouse-native-bootstrap --phase native --apply`, then start the stack. Until then the native check reports `pending_upgrades: ["native:040_trajectory_store"]` and blocks boot. See "Upgrading an existing install: the trajectory store columns" in `deploy/README.md`.
+
 ### Bug Fixes
 
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
