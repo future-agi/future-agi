@@ -64,7 +64,8 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
-  const canRename = backed && !locked;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const canRename = backed && !locked && !benchmarkLocked;
   const nameChanged = displayName.trim() !== currentName;
 
   const saveName = () => {
@@ -161,9 +162,22 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                     </Typography>
                   </>
                 ) : (
-                  <Typography sx={{ typography: "s1" }}>
-                    {currentName || "-"}
-                  </Typography>
+                  <>
+                    <Typography sx={{ typography: "s1" }}>
+                      {currentName || "-"}
+                    </Typography>
+                    {benchmarkLocked && (
+                      <Typography
+                        sx={{
+                          typography: "s3",
+                          color: "text.subtitle",
+                          mt: 0.625,
+                        }}
+                      >
+                        Locked public benchmark releases cannot be renamed.
+                      </Typography>
+                    )}
+                  </>
                 )}
               </Box>
               <Box sx={{ maxWidth: 460 }}>

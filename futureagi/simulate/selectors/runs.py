@@ -62,6 +62,22 @@ def user_runs(path: str = "") -> Q:
         )
         & ordinary_simulation_jobs(path)
         & ~validation_jobs(path)
+        & ~benchmark_worker_jobs(path)
+    )
+
+
+def benchmark_worker_jobs(path: str = "") -> Q:
+    """Internal public-benchmark parity/seal worker jobs are never user runs."""
+    return Q(
+        **{
+            f"{path}payload__contains": {
+                "metadata": {
+                    "benchmark_job": {
+                        "schema_version": "futureagi.benchmark-job.v1",
+                    }
+                }
+            }
+        }
     )
 
 

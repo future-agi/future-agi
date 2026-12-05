@@ -26,6 +26,13 @@ from .evidence_import import (
     EvidenceReproduceRun,
     HarnessScenarioLabel,
 )
+from .harness_benchmark import (
+    BenchmarkAccessStatus,
+    BenchmarkImportStatus,
+    BenchmarkTaskSelectionMode,
+    HarnessBenchmarkImport,
+    HarnessPrivateBenchmarkListing,
+)
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -115,7 +122,12 @@ __all__ = [
     "AgentBehaviourUnit",
     "AgentTool",
     "AgentTelephony",
+    "BenchmarkAccessStatus",
+    "BenchmarkImportStatus",
+    "BenchmarkTaskSelectionMode",
     "ComponentEvaluation",
+    "HarnessBenchmarkImport",
+    "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
     "HarnessAgentBinding",
