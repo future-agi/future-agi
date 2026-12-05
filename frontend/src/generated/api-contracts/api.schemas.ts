@@ -389,6 +389,7 @@ export type CreateSecretKeyApiType =
 export const CreateSecretKeyApiType = {
   user: "user",
   coding_agent: "coding_agent",
+  rl_trainer: "rl_trainer",
 } as const;
 
 export interface CreateSecretKeyApi {
@@ -38034,6 +38035,64 @@ export interface HarnessLockPreviewApi {
   test_target: number | null;
 }
 
+export type HarnessSplitBoardTaskApiSplit =
+  (typeof HarnessSplitBoardTaskApiSplit)[keyof typeof HarnessSplitBoardTaskApiSplit];
+
+export const HarnessSplitBoardTaskApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+/**
+ * fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.
+ */
+export type HarnessSplitBoardTaskApiSource =
+  (typeof HarnessSplitBoardTaskApiSource)[keyof typeof HarnessSplitBoardTaskApiSource];
+
+export const HarnessSplitBoardTaskApiSource = {
+  fixed: "fixed",
+  chosen: "chosen",
+  planned: "planned",
+} as const;
+
+export interface HarnessSplitBoardTaskApi {
+  scenario_id: string;
+  /** @minLength 1 */
+  key: string;
+  name: string;
+  category: string;
+  split: HarnessSplitBoardTaskApiSplit;
+  /** fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable. */
+  source: HarnessSplitBoardTaskApiSource;
+}
+
+export interface HarnessSplitBoardApi {
+  /**
+   * The lock label once this pair is locked.
+   * @minLength 1
+   */
+  locked_version: string;
+  tasks: HarnessSplitBoardTaskApi[];
+  preview: HarnessLockPreviewApi;
+}
+
+/**
+ * null gives the task back to the lock's own pick.
+ */
+export type HarnessChooseSplitApiSplit =
+  (typeof HarnessChooseSplitApiSplit)[keyof typeof HarnessChooseSplitApiSplit];
+
+export const HarnessChooseSplitApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+export interface HarnessChooseSplitApi {
+  scenario_id: string;
+  /** null gives the task back to the lock's own pick. */
+  split: HarnessChooseSplitApiSplit;
+}
+
 export interface HarnessLockVersionApi {
   /** The default environment version the caller saw. */
   environment_version_id: string;
@@ -39809,6 +39868,13 @@ export interface HarnessCallApi {
   target_metrics?: HarnessTargetMetricsApi;
   /** @minimum 0 */
   duplicate_commits?: number;
+  /** @minimum 0 */
+  policy_calls?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  reward_definition?: string;
 }
 
 export type HarnessFailureApiDomain =
@@ -41151,6 +41217,107 @@ export interface PersonaFieldOptionsApi {
   readonly slang_usage_choices?: string;
   readonly typos_frequency_choices?: string;
   readonly regional_mix_choices?: string;
+}
+
+export interface RlPolicyApi {
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+}
+
+export interface RlRunRequestApi {
+  env_name?: string;
+  task_specs?: string[];
+  trials?: number;
+  policy: RlPolicyApi;
+}
+
+export interface RlPolicyViewApi {
+  /** @minLength 1 */
+  base_url: string;
+}
+
+export interface RlRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: number;
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
+}
+
+export interface RlReleaseRefApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface RlProvenanceApi {
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
+  /** @minLength 1 */
+  task: string;
+  /** @minLength 1 */
+  split: string;
+}
+
+export type RlObservationsApiSubGoals = { [key: string]: boolean };
+
+export interface RlObservationsApi {
+  sub_goals: RlObservationsApiSubGoals;
+}
+
+export interface RlEpisodeGradingApi {
+  graded: boolean;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  detail: string;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlProvenanceApi;
+  observations: RlObservationsApi;
+}
+
+export interface RlTranscriptLineApi {
+  /** @minLength 1 */
+  role: string;
+  content: string;
+}
+
+export interface RlEpisodeApi {
+  episode_id: string;
+  /** @minLength 1 */
+  task_spec: string;
+  trial_index: number;
+  finished: boolean;
+  reward: number;
+  grading: RlEpisodeGradingApi;
+  transcript: RlTranscriptLineApi[];
+  policy_calls: number;
+}
+
+export interface RlRunEpisodesApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: RlEpisodeApi[];
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
 }
 
 export type RunTestResponseApiAgentVersion = { [key: string]: unknown };
