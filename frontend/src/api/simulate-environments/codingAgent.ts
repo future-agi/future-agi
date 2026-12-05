@@ -37,7 +37,7 @@ export function useCodingAgentAttemptsEnabled(): boolean {
 // An Epoch a coding agent's submitted change started. The first attempt has no
 // attempt_of_id, so the request's outside candidate is the mark.
 export const isOutsideAttempt = (
-  fix: Pick<AgentFixRunApi, "request"> | null | undefined,
+  fix: Partial<Pick<AgentFixRunApi, "request">> | null | undefined,
 ): boolean => fix?.request?.outside_candidate?.number != null;
 
 export async function getCodingAgentBrief(
