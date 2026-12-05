@@ -546,6 +546,13 @@ class InviteResendAPIView(APIView):
             if not actor_membership:
                 return gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
             actor_level = actor_membership.level_or_legacy
+            # Changing the invite's org level needs org Admin or above, as on
+            # the members role endpoint. Below org Admin the invite may be
+            # resent at its current level only.
+            if new_org_level != invite.level and actor_level < Level.ADMIN:
+                return gm.forbidden_response(
+                    get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
+                )
             if not can_invite_at_level(actor_level, new_org_level):
                 return gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")

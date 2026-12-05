@@ -25,6 +25,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.utils.error_codes import get_error_message
 
 # =====================================================================
 # Fixtures
@@ -843,6 +844,101 @@ class TestInviteLifecycle:
             assert resp.status_code == status.HTTP_403_FORBIDDEN
         finally:
             admin_client.stop_workspace_injection()
+
+    # Changing a pending invite's org level on resend is limited to org Admins
+    # and above, as on the members role endpoint. A workspace admin who is only
+    # an org Member may resend the invite at its current level.
+
+    def _pending_viewer_invite(self, organization, workspace, inviter, email):
+        return OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=email,
+            level=Level.VIEWER,
+            workspace_access=[
+                {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_VIEWER}
+            ],
+            invited_by=inviter,
+            status=InviteStatus.PENDING,
+        )
+
+    def _workspace_admin_org_member(self, organization, workspace, email):
+        return _make_ws_user(
+            organization,
+            workspace,
+            email,
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+
+    def test_resend_workspace_admin_member_cannot_change_org_level(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "resend-wsadmin1@futureagi.com"
+        )
+        invite = self._pending_viewer_invite(
+            organization, workspace, user, "resend-lvl1@example.com"
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                RESEND_URL,
+                {"invite_id": str(invite.id), "org_level": Level.MEMBER},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+            assert get_error_message("INVITE_LEVEL_SET_FORBIDDEN") in str(resp.json())
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+        assert invite.status == InviteStatus.PENDING
+
+    def test_resend_workspace_admin_member_unchanged_level_allowed(
+        self, user, organization, workspace
+    ):
+        ws_admin = self._workspace_admin_org_member(
+            organization, workspace, "resend-wsadmin2@futureagi.com"
+        )
+        invite = self._pending_viewer_invite(
+            organization, workspace, user, "resend-lvl2@example.com"
+        )
+        ws_admin_client = _make_client(ws_admin, workspace)
+        try:
+            resp = ws_admin_client.post(
+                RESEND_URL,
+                {"invite_id": str(invite.id), "org_level": Level.VIEWER},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+        finally:
+            ws_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.VIEWER
+
+    def test_resend_org_admin_can_change_org_level(self, user, organization, workspace):
+        org_admin = _make_user_with_role(
+            organization, "resend-orgadmin@futureagi.com", "Admin", Level.ADMIN
+        )
+        invite = self._pending_viewer_invite(
+            organization, workspace, user, "resend-lvl3@example.com"
+        )
+        org_admin_client = _make_client(org_admin, workspace)
+        try:
+            resp = org_admin_client.post(
+                RESEND_URL,
+                {"invite_id": str(invite.id), "org_level": Level.MEMBER},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK, resp.json()
+        finally:
+            org_admin_client.stop_workspace_injection()
+
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
 
     def test_cancel_invite_deletes_from_db(self, auth_client, workspace, organization):
         """Cancelling an invite hard-deletes it from the database."""
