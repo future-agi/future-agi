@@ -1489,21 +1489,43 @@ export default function CallPlayer({
                   {timeline.turns
                     .filter((turn) => turn.laneId === lane.id)
                     .map((turn) => {
-                      const bars = buildTurnBars(turn);
                       const startX = toX(turn.start);
-                      const endX = toX(turn.displayEnd);
-                      const turnWidth = Math.max(4, endX - startX);
-                      const barWidth = Math.min(
-                        3,
-                        Math.max(1.6, (turnWidth / bars.length) * 0.62),
+                      const endX = Math.min(
+                        CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH,
+                        toX(turn.displayEnd),
                       );
+                      const turnWidth = Math.max(
+                        CALL_TIMELINE_LAYOUT.MIN_TURN_WIDTH,
+                        endX - startX,
+                      );
+                      const clampedStartX = Math.max(
+                        0,
+                        Math.min(
+                          startX,
+                          CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH - turnWidth,
+                        ),
+                      );
+                      const bars = buildTurnBars(turn, { turnWidth });
+                      const slotWidth = turnWidth / bars.length;
+                      const barWidth = Math.min(
+                        slotWidth,
+                        CALL_TIMELINE_LAYOUT.MAX_WAVEFORM_BAR_WIDTH,
+                        Math.max(
+                          CALL_TIMELINE_LAYOUT.MIN_WAVEFORM_BAR_WIDTH,
+                          slotWidth *
+                            CALL_TIMELINE_LAYOUT.WAVEFORM_BAR_WIDTH_RATIO,
+                        ),
+                      );
+                      const slotInset = (slotWidth - barWidth) / 2;
                       return bars.map((barHeightRatio, barIndex) => {
                         const barX =
-                          startX + (turnWidth * barIndex) / bars.length;
+                          clampedStartX + barIndex * slotWidth + slotInset;
                         const barHeight = barHeightRatio * (lane.height - 8);
                         return (
                           <rect
                             key={`${turn.id}-${barIndex}`}
+                            data-waveform-bar="true"
+                            data-turn-id={turn.id}
                             x={barX}
                             y={lane.cy - barHeight / 2}
                             width={barWidth}

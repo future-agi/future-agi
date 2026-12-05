@@ -65,16 +65,45 @@ const toSafeSeconds = (milliseconds) => {
 
 export const buildTurnBars = (
   turn,
-  barsPerSecond = CALL_TIMELINE_LAYOUT.BARS_PER_SECOND,
+  optionsOrBarsPerSecond = CALL_TIMELINE_LAYOUT.BARS_PER_SECOND,
 ) => {
-  const durationSeconds = Math.max(
-    CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
-    (turn?.end ?? 0) - (turn?.start ?? 0),
-  );
-  const barCount = Math.max(
-    CALL_TIMELINE_LAYOUT.MIN_BARS_PER_TURN,
-    Math.round(durationSeconds * barsPerSecond),
-  );
+  const isOptionsObject =
+    optionsOrBarsPerSecond !== null &&
+    typeof optionsOrBarsPerSecond === "object";
+  const renderedTurnWidth = isOptionsObject
+    ? optionsOrBarsPerSecond.turnWidth
+    : null;
+  const barPitch =
+    isOptionsObject &&
+    Number.isFinite(optionsOrBarsPerSecond.barPitch) &&
+    optionsOrBarsPerSecond.barPitch > 0
+      ? optionsOrBarsPerSecond.barPitch
+      : CALL_TIMELINE_LAYOUT.WAVEFORM_BAR_PITCH;
+
+  let barCount;
+  if (
+    typeof renderedTurnWidth === "number" &&
+    Number.isFinite(renderedTurnWidth) &&
+    renderedTurnWidth > 0
+  ) {
+    barCount = Math.max(1, Math.round(renderedTurnWidth / barPitch));
+  } else {
+    const barsPerSecond =
+      typeof optionsOrBarsPerSecond === "number" &&
+      Number.isFinite(optionsOrBarsPerSecond) &&
+      optionsOrBarsPerSecond > 0
+        ? optionsOrBarsPerSecond
+        : CALL_TIMELINE_LAYOUT.BARS_PER_SECOND;
+    const durationSeconds = Math.max(
+      CALL_TIMELINE_LAYOUT.MIN_TURN_DISPLAY_SECONDS,
+      (turn?.end ?? 0) - (turn?.start ?? 0),
+    );
+    barCount = Math.max(
+      CALL_TIMELINE_LAYOUT.MIN_BARS_PER_TURN,
+      Math.round(durationSeconds * barsPerSecond),
+    );
+  }
+
   const turnKey = turn?.id ?? `${turn?.turn ?? 0}:${turn?.role ?? ""}`;
 
   return Array.from({ length: barCount }, (_, barIndex) => {
