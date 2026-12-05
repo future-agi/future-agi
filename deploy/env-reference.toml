@@ -450,6 +450,30 @@ which Standalone's app image leaves out; see
     text = "Makes Google GenAI clients inside hosted agent sandboxes use Vertex AI."
 
     [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"]
+    default = "the `GOOGLE_APPLICATION_CREDENTIALS` file (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Google credential for the simulated caller of hosted simulation runs. The simulation runner never copies its own `GOOGLE_*` values into the SDK process it starts; it sets that process's `GOOGLE_APPLICATION_CREDENTIALS` from this name only. Needed when the simulator uses Vertex AI (`SIMULATOR_LLM_PROVIDER=vertex`), Gemini voices without `GEMINI_API_KEY` or `GOOGLE_API_KEY`, or Google speech. Distributed: absolute host path of a service-account JSON, mounted read-only into `worker-simulation-runner` at `/app/backend/Hosted_Simulator_Creds.json`. By default the Compose file falls back to the runner's own Google settings: unset, the `GOOGLE_APPLICATION_CREDENTIALS` file is mounted there, so the simulated caller and the runner share one credential. To separate them, set this name, and `HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT`, to a different credential. Until then the runner logs the warning `hosted_simulator_google_credentials_shared` once per process, at its first hosted run after it starts, naming the shared settings only. Helm has no fallback: set a path inside the runner pod in the `extraEnv` of the `simulation_runner` entry of `worker.queues`, with the Secret mounted through `worker.extraVolumes` and `worker.extraVolumeMounts`. A relative path is made absolute."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"]
+    default = "`GOOGLE_CLOUD_PROJECT` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "GCP project the simulated caller of hosted simulation runs uses for Vertex AI, passed to the runner's SDK process as `GOOGLE_CLOUD_PROJECT`. Vertex needs both this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS`. By default the Compose file falls back to the runner's own `GOOGLE_CLOUD_PROJECT`. To separate the simulated caller from the runner, set this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS` to a different credential; until then the `hosted_simulator_google_credentials_shared` warning names the shared settings."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"]
+    default = "`global` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Vertex AI region for the simulated caller of hosted simulation runs, passed to the runner's SDK process as `GOOGLE_CLOUD_LOCATION`. Unset, the SDK uses `global` for Gemini 3 models and `us-central1` otherwise."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Passed to the hosted simulation runner's SDK process as `GOOGLE_GENAI_USE_VERTEXAI`, for Google GenAI clients there that read it."
+
+    [[part.section.row]]
     keys = ["CLOUD_ML_REGION"]
     default = "`us-east5` (dev overlay: `global`)"
     setups = ["S", "D", "H", "dev"]

@@ -392,13 +392,42 @@ class TestConnectLock:
         ],
         ids=["github", "archive"],
     )
-    def test_each_entry_in_one_source_has_its_own_lock(self, source):
+    def test_every_entry_in_one_source_shares_its_lock(self, source):
         names = {
             connect_lock_name("org", "ws", {**source, "entry": entry})
-            for entry in ("support/agent.py", "billing/agent.py")
+            for entry in (None, "support/agent.py", "billing/agent.py")
         }
 
-        assert len(names) == 2
+        assert len(names) == 1
+
+    def test_a_blank_branch_and_a_named_one_share_the_lock(self):
+        names = {
+            connect_lock_name(
+                "org",
+                "ws",
+                {"kind": "github", "repository": "acme/agent", **fields},
+            )
+            for fields in (
+                {},
+                {"ref": "main", "entry": "agent.py"},
+                {"ref": "dev"},
+                {"subfolder": "/"},
+            )
+        }
+
+        assert len(names) == 1
+
+    def test_one_folder_written_three_ways_has_one_lock(self):
+        names = {
+            connect_lock_name(
+                "org",
+                "ws",
+                {"kind": "github", "repository": "acme/agent", "subfolder": folder},
+            )
+            for folder in ("agent", "agent/", "/agent", "./agent")
+        }
+
+        assert len(names) == 1
 
     def test_another_workspace_has_its_own_lock(self):
         source = {"kind": "github", "repository": "acme/agent"}

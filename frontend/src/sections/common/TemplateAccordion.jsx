@@ -4,8 +4,8 @@ import { Badge, Box, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "src/components/snackbar";
-import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
+import Markdown from "src/utils/safe-markdown";
 import { grey } from "@mui/material/colors";
 
 const TemplateRow = ({ template, idx, count, isOutlined }) => {
@@ -84,9 +84,6 @@ const TemplateRow = ({ template, idx, count, isOutlined }) => {
                   components={{
                     p: ({ node, ...props }) => (
                       <span style={{ display: "inline" }} {...props} />
-                    ),
-                    a: ({ node, ...props }) => (
-                      <a target="_blank" rel="noopener noreferrer" {...props} />
                     ),
                   }}
                 >

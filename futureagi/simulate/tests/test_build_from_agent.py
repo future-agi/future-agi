@@ -405,6 +405,32 @@ def test_an_environment_reaches_its_agent_only_in_the_agents_scope(
     assert reached == ([environment.id] if found else [])
 
 
+@pytest.mark.parametrize(("agent_in", "found"), [("default", True), ("other", False)])
+def test_an_environment_with_no_workspace_reaches_an_agent_only_in_the_default_workspace(
+    client,
+    user,
+    workspace,
+    other_workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_in,
+    found,
+):
+    environment = _job(_post(client, workspace, _creation(agent)))
+    if agent_in == "other":
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            workspace=other_workspace
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        workspace=None
+    )
+
+    reached = [one.id for one in bound_environments(agent.id)]
+
+    assert reached == ([environment.id] if found else [])
+
+
 def test_an_agent_that_is_gone_reaches_no_environments():
     with patch(
         "simulate.services.harness_agent_versions.environment_jobs"
@@ -875,6 +901,28 @@ def test_a_provider_agent_is_not_found_from_a_workspace_that_does_not_exist(
     assert key is not None
 
     assert provider_agent(user.organization_id, None, key, lock=False) == definition
+    assert provider_agent(user.organization_id, uuid.uuid4(), key, lock=False) is None
+
+
+@pytest.mark.parametrize(("agent_in", "found"), [("default", True), ("other", False)])
+def test_a_provider_agent_is_found_with_no_workspace_only_in_the_default_workspace(
+    user,
+    other_workspace,
+    hosted,  # noqa: F811
+    agent_in,
+    found,
+):
+    definition = hosted.agent_definition
+    if agent_in == "other":
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            workspace=other_workspace
+        )
+    key = provider_agent_key("vapi", "asst-1", definition.agent_type, "")
+    assert key is not None
+
+    shared = provider_agent(user.organization_id, None, key, lock=False)
+
+    assert (shared is not None and shared.id == definition.id) is found
     assert provider_agent(user.organization_id, uuid.uuid4(), key, lock=False) is None
 
 

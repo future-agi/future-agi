@@ -27,6 +27,8 @@ from simulate.serializers.requests.agent_definition import (
     AgentDefinitionFilterSerializer,
     AgentRunsQuerySerializer,
     FetchAssistantRequestSerializer,
+    configured_connector,
+    connect_prompt,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
@@ -68,11 +70,13 @@ from simulate.services.agent_versions import (
     connect_kind,
     connected_payload,
     document_prompt,
+    manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
+    configured_prompt,
     connected_agent,
     create_agent_version,
     environment_owned,
@@ -177,14 +181,70 @@ def _provider_key(validated):
     )
 
 
-def _already_connected(agent) -> Response:
+def _already_connected(agent, message="This agent is already connected") -> Response:
     return Response(
         {
-            "message": "This agent is already connected",
+            "message": message,
             "agent": AgentDefinitionResponseSerializer(agent).data,
             "exists": True,
         },
         status=status.HTTP_200_OK,
+    )
+
+
+def _stored_prompt(agent) -> str:
+    versions = [
+        v for v in (agent.active_version, agent.latest_version) if v is not None
+    ]
+    runtimes = {
+        row.agent_version_id: row
+        for row in HarnessAgentVersionRuntime.no_workspace_objects.defer(
+            "credential_blob", "diff"
+        ).filter(agent_version_id__in=[v.id for v in versions])
+    }
+    saw_configured_runtime = False
+    for version in versions:
+        runtime = runtimes.get(version.id)
+        if runtime is None:
+            continue
+        if runtime.source_kind in (
+            HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+            HarnessAgentVersionRuntime.SourceKind.PHONE,
+        ):
+            saw_configured_runtime = True
+            target_prompt = configured_prompt({"agent": runtime.agent_payload or {}})
+            if target_prompt:
+                return target_prompt
+    if saw_configured_runtime:
+        return ""
+    prompts = [agent.description, *(getattr(v, "description", "") for v in versions)]
+    return next((_text(p) for p in prompts if _text(p)), "")
+
+
+def _reconnected(agent, validated, user) -> Response:
+    prompt = _text(connect_prompt(validated))
+    if not prompt or configured_connector(validated) is None:
+        return _already_connected(agent)
+    stored = _stored_prompt(agent)
+    if stored == prompt:
+        return _already_connected(agent)
+    if stored:
+        return _already_connected(
+            agent,
+            "This agent is already connected; its system prompt was left unchanged",
+        )
+    try:
+        version = manual_version(agent, prompt=prompt, user=user)
+    except HostedHarnessError as exc:
+        if exc.code == "prompt_in_source":
+            return _already_connected(
+                agent,
+                "This agent is already connected; its system prompt was left unchanged",
+            )
+        raise
+    return _already_connected(
+        agent,
+        f"This agent is already connected; its system prompt was saved as v{version.version_number}. Set it as production once its check passes to build with it",
     )
 
 
@@ -211,7 +271,7 @@ def _connect_target(connector: str, validated) -> str:
 
 
 def _connect_version(request, agent, validated, connector, creds_input, document):
-    description = validated.get("description") or ""
+    description = connect_prompt(validated)
     source: dict = {}
     if connector in CONNECTOR_PROVIDERS:
         source = {"kind": "provider"}
@@ -516,7 +576,7 @@ class CreateAgentDefinitionView(APIView):
                         agent=found,
                         organization=organization,
                     )
-                return _already_connected(found)
+                return _reconnected(found, validated, request.user)
 
             document = None
             if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
@@ -556,7 +616,7 @@ class CreateAgentDefinitionView(APIView):
                         agent=found,
                         organization=organization,
                     )
-                return _already_connected(found)
+                return _reconnected(found, validated, request.user)
 
             if document is not None:
                 try:
@@ -618,7 +678,7 @@ class CreateAgentDefinitionView(APIView):
         project_selection=None,
         document=None,
     ):
-        description = validated.get("description", "")
+        description = connect_prompt(validated)
         provider = validated.get("provider")
         api_key = validated.get("api_key")
         assistant_id = validated.get("assistant_id")
