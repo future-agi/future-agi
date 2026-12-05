@@ -2,6 +2,8 @@ package pricing
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"sync/atomic"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
@@ -43,8 +45,7 @@ func (p *Pricer) TokenCost(
 // whose model is an OpenRouter slug ("anthropic/claude-haiku-4.5"). After the
 // exact table key and the org's own price miss, OpenRouter's rate for the
 // slug (the table's "openrouter/<slug>" entry) is tried before the bare
-// provider entry, so a slug like anthropic/claude-haiku-4.5, which has no
-// same-provider bare key, is still priced.
+// provider entry. A dashed catalogue version can price a dotted slug.
 func (p *Pricer) OpenRouterTokenCost(
 	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, projectID string,
 ) (float64, bool) {
@@ -71,10 +72,47 @@ func (p *Pricer) tokenCost(
 			return c, true
 		}
 	}
+	// Exhaust the original spelling (including reseller-specific rates) before
+	// retrying the catalogue. Never rewrite the model used for custom pricing.
+	if c, ok := table.prefixedCost(model, promptTokens, completionTokens, viaOpenRouter, false); ok {
+		return c, true
+	}
+	if dashed := dashedPriceModel(model); dashed != model {
+		if c, ok := table.Cost(dashed, promptTokens, completionTokens); ok {
+			return c, true
+		}
+		// Only this dotted-to-dashed retry unwraps a leading "openrouter/", so
+		// the original spelling of an undotted name is priced as before.
+		return table.prefixedCost(dashed, promptTokens, completionTokens, viaOpenRouter, true)
+	}
+	return 0, false
+}
+
+func (t *Table) prefixedCost(model string, prompt, completion int32, viaOpenRouter, unwrapOpenRouter bool) (float64, bool) {
 	if viaOpenRouter {
-		if c, ok := table.OpenRouterCost(model, promptTokens, completionTokens); ok {
+		if c, ok := t.OpenRouterCost(model, prompt, completion); ok {
 			return c, true
 		}
 	}
-	return table.ProviderPrefixedCost(model, promptTokens, completionTokens)
+	if c, ok := t.ProviderPrefixedCost(model, prompt, completion); ok {
+		return c, true
+	}
+	if slug, ok := strings.CutPrefix(model, openRouterPrefix); viaOpenRouter && unwrapOpenRouter && ok {
+		return t.ProviderPrefixedCost(slug, prompt, completion)
+	}
+	return 0, false
+}
+
+var dottedPriceVersion = regexp.MustCompile(`(^|-)[0-9]+(\.[0-9]+)+(-|$)`)
+
+// dashedPriceModel changes a numeric version segment, never a provider namespace.
+func dashedPriceModel(model string) string {
+	start := strings.LastIndexByte(model, '/') + 1
+	name := model[start:]
+	if !strings.Contains(name, ".") {
+		return model
+	}
+	return model[:start] + dottedPriceVersion.ReplaceAllStringFunc(name, func(version string) string {
+		return strings.ReplaceAll(version, ".", "-")
+	})
 }

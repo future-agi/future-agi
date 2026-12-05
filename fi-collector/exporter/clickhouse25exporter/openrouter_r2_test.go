@@ -229,11 +229,11 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 			wantType: "unknown",
 		},
 		{
-			name: "OpenRouter-style slug without an OpenRouter signal: unpriced as before",
+			name: "OpenRouter-only slug without an OpenRouter signal: unpriced",
 			td: app(func(m pcommon.Map) {
 				m.PutStr("fi.span.kind", "LLM")
 				m.PutStr("gen_ai.provider.name", "anthropic")
-				m.PutStr("gen_ai.request.model", "anthropic/claude-haiku-4.5")
+				m.PutStr("gen_ai.request.model", "anthropic/claude-3.5-sonnet")
 				m.PutInt("gen_ai.usage.input_tokens", 14)
 				m.PutInt("gen_ai.usage.output_tokens", 9)
 			}),

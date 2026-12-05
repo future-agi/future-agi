@@ -133,7 +133,99 @@ func TestOpenRouterTokenCostEmbeddedSlugs(t *testing.T) {
 			t.Errorf("%s = %v ok=%v, want %v", tc.slug, got, ok, tc.want)
 		}
 	}
-	if c, ok := p.TokenCost(context.Background(), "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); ok {
-		t.Errorf("non-OpenRouter TokenCost of anthropic/claude-haiku-4.5 = %v, want unpriced as before", c)
+	if c, ok := p.TokenCost(context.Background(), "org", "anthropic/claude-haiku-4.5", 14, 9, "project"); !ok || !nearCost(c, 5.9e-5) {
+		t.Errorf("direct Haiku price = %v ok=%v, want the dashed Anthropic entry", c, ok)
+	}
+}
+
+func TestVersionPriceKeepsProviderRates(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"claude-sonnet-5-5": {"input_cost_per_token": 1, "litellm_provider": "anthropic"},
+		"openrouter/anthropic/claude-sonnet-5-5": {"input_cost_per_token": 2},
+		"openrouter/anthropic/claude-opus-5.5": {"input_cost_per_token": 0},
+		"openrouter/anthropic/claude-opus-5-5": {"input_cost_per_token": 3},
+		"proxy-1-2/chat-5-5": {"input_cost_per_token": 4}
+	}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(tbl, nil)
+	for _, tc := range []struct {
+		model string
+		want  float64
+	}{
+		{"anthropic/claude-sonnet-5.5", 2}, // reseller's dashed rate before the vendor's
+		{"anthropic/claude-opus-5.5", 0},   // exact free rate before the dashed one
+	} {
+		got, ok := p.OpenRouterTokenCost(context.Background(), "org", tc.model, 1, 0, "project")
+		if !ok || got != tc.want {
+			t.Errorf("%s = %v ok=%v, want %v", tc.model, got, ok, tc.want)
+		}
+	}
+	if _, ok := p.TokenCost(context.Background(), "org", "proxy-1.2/chat-5.5", 1, 0, "project"); ok {
+		t.Error("normalized a provider namespace as if it were a model version")
+	}
+}
+
+func TestClaudeVersionPrices(t *testing.T) {
+	tbl, err := LoadTable("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(tbl, nil)
+	for _, tc := range []struct {
+		name string
+		want float64 // 1,000 input tokens and 500 output tokens
+	}{
+		{"claude-sonnet-5-5", 0.007},
+		{"claude-sonnet-5.5", 0.007},
+		{"anthropic/claude-sonnet-5.5", 0.007},
+		{"anthropic/claude-opus-5-5", 0.014},
+		{"anthropic/claude-opus-5.5", 0.014},
+	} {
+		direct, directOK := p.TokenCost(context.Background(), "org", tc.name, 1000, 500, "project")
+		if !directOK || !nearCost(direct, tc.want) {
+			t.Errorf("direct %s = %v ok=%v, want %v", tc.name, direct, directOK, tc.want)
+		}
+		routed, routedOK := p.OpenRouterTokenCost(context.Background(), "org", tc.name, 1000, 500, "project")
+		if !routedOK || !nearCost(routed, tc.want) {
+			t.Errorf("OpenRouter %s = %v ok=%v, want %v", tc.name, routed, routedOK, tc.want)
+		}
+	}
+	got, ok := p.OpenRouterTokenCost(context.Background(), "org", "openrouter/anthropic/claude-opus-5.5", 1000, 500, "project")
+	if !ok || !nearCost(got, 0.014) {
+		t.Errorf("fully qualified Opus price = %v ok=%v, want 0.014", got, ok)
+	}
+	if _, ok := p.OpenRouterTokenCost(context.Background(), "org", "reseller/claude-sonnet-5.5", 1, 1, "project"); ok {
+		t.Error("a reseller slug must not borrow the bare Anthropic rate")
+	}
+}
+
+// Only the dashed retry looks past a leading "openrouter/", and only to the
+// vendor's own entry. An undotted name is priced as it was before.
+func TestVersionPriceOpenRouterNamespace(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"claude-opus-5-5": {"input_cost_per_token": 1, "litellm_provider": "anthropic"},
+		"o4-mini-deep-research": {"input_cost_per_token": 2, "litellm_provider": "openai"}
+	}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(tbl, nil)
+	for _, tc := range []struct {
+		model  string
+		want   float64
+		priced bool
+	}{
+		{"openai/o4-mini-deep-research", 2, true},
+		{"openrouter/anthropic/claude-opus-5.5", 1, true},
+		{"reseller/claude-opus-5.5", 0, false},
+		{"openrouter/reseller/claude-opus-5.5", 0, false},
+		{"openrouter/openai/o4-mini-deep-research", 0, false},
+	} {
+		got, ok := p.OpenRouterTokenCost(context.Background(), "org", tc.model, 1, 0, "project")
+		if ok != tc.priced || got != tc.want {
+			t.Errorf("%s = %v ok=%v, want %v ok=%v", tc.model, got, ok, tc.want, tc.priced)
+		}
 	}
 }

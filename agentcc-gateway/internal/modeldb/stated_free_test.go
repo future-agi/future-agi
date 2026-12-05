@@ -114,6 +114,75 @@ func TestExactFreeDeclaration(t *testing.T) {
 	}
 }
 
+func TestVersionPriceKeepsProviderDeclarations(t *testing.T) {
+	data := []byte(`{
+		"claude-opus-5-5":{"input_cost_per_token":1,"litellm_provider":"anthropic"},
+		"router/anthropic/claude-opus-5-5":{"input_cost_per_token":2},
+		"free/anthropic/claude-opus-5.5":{"input_cost_per_token":0,"output_cost_per_token":0},
+		"unknown/anthropic/claude-opus-5.5":{"mode":"chat"}
+	}`)
+	declared := emptyDeclarations(bundledZero)
+	models, err := loadLiteLLM(data, false, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := newWithZero(models, nil, declared)
+	const slug = "anthropic/claude-opus-5.5"
+	for _, tc := range []struct {
+		provider string
+		want     float64
+		priced   bool
+	}{
+		{"router", 2, true},
+		{"free", 0, false},    // the cost plugin consults StatedFree after monetary lookup
+		{"unknown", 0, false}, // an explicit entry without token rates also blocks the alias
+	} {
+		key := db.PriceKey(slug, tc.provider, "")
+		if cost, ok := db.CalculateCost(key, 1, 0, CostOptions{}); cost != tc.want || ok != tc.priced {
+			t.Errorf("%s: %s cost = %v ok=%v, want %v ok=%v", tc.provider, key, cost, ok, tc.want, tc.priced)
+		}
+	}
+	if !db.StatedFree(slug, "free", "") || db.StatedFree(slug, "unknown", "") {
+		t.Error("a dashed alias changed an exact provider declaration")
+	}
+}
+
+// Without a reseller entry, the dashed alias prices only its own vendor's
+// slug, including one under "openrouter/". An undotted name keeps its key and
+// its existing price lookup: the last row locks that this change leaves an
+// undotted OpenRouter slug exactly as it was priced before.
+func TestVersionPriceVendorMatch(t *testing.T) {
+	data := []byte(`{
+		"claude-opus-5-5":{"input_cost_per_token":1,"litellm_provider":"anthropic"},
+		"o4-mini-deep-research":{"input_cost_per_token":2,"litellm_provider":"openai"}
+	}`)
+	declared := emptyDeclarations(bundledZero)
+	models, err := loadLiteLLM(data, false, declared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := newWithZero(models, nil, declared)
+	for _, tc := range []struct {
+		model, provider, key string
+		want                 float64
+		priced               bool
+	}{
+		{"anthropic/claude-opus-5.5", "anthropic", "claude-opus-5-5", 1, true},
+		{"openrouter/anthropic/claude-opus-5.5", "openrouter", "claude-opus-5-5", 1, true},
+		{"reseller/claude-opus-5.5", "reseller", "reseller/claude-opus-5.5", 0, false},
+		{"openrouter/reseller/claude-opus-5.5", "openrouter", "openrouter/reseller/claude-opus-5.5", 0, false},
+		{"openrouter/openai/o4-mini-deep-research", "openrouter", "openrouter/openai/o4-mini-deep-research", 2, true},
+	} {
+		key := db.PriceKey(tc.model, tc.provider, "")
+		if key != tc.key {
+			t.Errorf("%s: price key = %q, want %q", tc.model, key, tc.key)
+		}
+		if cost, ok := db.CalculateCost(key, 1, 0, CostOptions{}); cost != tc.want || ok != tc.priced {
+			t.Errorf("%s: cost = %v ok=%v, want %v ok=%v", tc.model, cost, ok, tc.want, tc.priced)
+		}
+	}
+}
+
 func TestFreeDeclarationWithOverride(t *testing.T) {
 	zero, one, limit := 0.0, 1.0, 1024
 	for _, tc := range []struct {

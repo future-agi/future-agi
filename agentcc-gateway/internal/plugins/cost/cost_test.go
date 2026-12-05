@@ -68,6 +68,31 @@ func testDB() *modeldb.ModelDB {
 	}, nil)
 }
 
+func TestProcessResponseClaudeVersionPrices(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	p := New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct {
+		provider, requested, resolved, want string
+	}{
+		{"anthropic", "claude-sonnet-5-5", "", "0.007000"},
+		{"anthropic", "claude-sonnet-5.5", "", "0.007000"},
+		{"openrouter", "alias", "anthropic/claude-sonnet-5.5", "0.007000"},
+		{"anthropic", "anthropic/claude-opus-5.5", "", "0.014000"},
+		{"openrouter", "anthropic/claude-opus-5.5", "unlisted", "0.014000"},
+	} {
+		rc := newRC(tc.requested, 1000, 500)
+		rc.Provider, rc.ResolvedModel = tc.provider, tc.resolved
+		p.ProcessResponse(context.Background(), rc)
+		if rc.Metadata["cost_source"] != CostSourceCatalogue || rc.Metadata["cost"] != tc.want {
+			t.Errorf("%s/%s (%s): got %q from %q, want %s from catalogue", tc.provider,
+				tc.requested, tc.resolved, rc.Metadata["cost"], rc.Metadata["cost_source"], tc.want)
+		}
+		if rc.Model != tc.requested || rc.ResolvedModel != tc.resolved {
+			t.Error("price lookup changed the model recorded on the request")
+		}
+	}
+}
+
 func testPlugin() *Plugin {
 	db := testDB()
 	return New(true, func() *modeldb.ModelDB { return db }, nil, nil)

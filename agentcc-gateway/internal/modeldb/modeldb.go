@@ -3,6 +3,7 @@ package modeldb
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,7 +143,7 @@ func (db *ModelDB) Get(id string) (*ModelInfo, bool) {
 // bare key. Never strip a namespace or use a different entry's final segment.
 func (db *ModelDB) StatedFree(model, provider, table string) bool {
 	// Do not look past an exact key already selected in the monetary table.
-	if key := db.PriceKey(model, provider, table); db.models[key] != nil {
+	if key, _ := db.cataloguePriceKey(model, provider, table); db.models[key] != nil {
 		return db.free[key]
 	}
 	for _, name := range []string{provider, table, tableProviderNames[provider]} {
@@ -172,21 +173,54 @@ func (db *ModelDB) StatedFree(model, provider, table string) bool {
 // match: the table lists new Gemini models only under "gemini/" and
 // "vertex_ai/", and a Gemini provider may be named "vertex_ai_global".
 func (db *ModelDB) PriceKey(model, provider, table string) string {
-	if provider == "" || model == "" {
+	key, listed := db.cataloguePriceKey(model, provider, table)
+	if listed || !strings.Contains(model, ".") {
+		return key
+	}
+	if _, found := db.Get(model); found {
+		return model // an existing prefix fallback knows the original spelling
+	}
+	dashed := dashedPriceModel(model)
+	if dashed == model {
 		return model
 	}
-	if _, ok := db.Get(model); ok && !strings.Contains(model, "/") {
+	if key, listed := db.cataloguePriceKey(dashed, provider, table); listed {
+		if db.models[key] != nil {
+			return key
+		}
 		return model
+	}
+	// No reseller entry: only use the bare alias for its own vendor's slug.
+	prefix, bare, ok := strings.Cut(dashed, "/")
+	if prefix == "openrouter" && strings.Contains(bare, "/") {
+		prefix, bare, ok = strings.Cut(bare, "/")
+	}
+	if m := db.models[bare]; ok && prefix != "" && m != nil && m.Provider == prefix {
+		return bare
+	}
+	return model
+}
+
+// cataloguePriceKey preserves the existing bare/provider precedence. A zero or
+// unsupported declaration also counts as listed: don't borrow an alias's rate.
+func (db *ModelDB) cataloguePriceKey(model, provider, table string) (string, bool) {
+	_, declared := db.free[model]
+	if model == "" || provider == "" || (db.models[model] != nil && !strings.Contains(model, "/")) {
+		return model, declared || db.models[model] != nil
 	}
 	for _, name := range []string{provider, table, tableProviderNames[provider]} {
 		if name == "" {
 			continue
 		}
-		if prefixed := name + "/" + model; db.listsExactly(prefixed) {
-			return prefixed
+		prefixed := name + "/" + model
+		if db.models[prefixed] != nil {
+			return prefixed, true
+		}
+		if _, exists := db.free[prefixed]; exists {
+			declared = true
 		}
 	}
-	return model
+	return model, declared || db.models[model] != nil
 }
 
 // tableProviderNames spells a provider the way the price table keys it, where
@@ -196,11 +230,18 @@ var tableProviderNames = map[string]string{
 	"together":  "together_ai",
 }
 
-// listsExactly says whether the table has an entry under id itself, not
-// under id with its prefix stripped.
-func (db *ModelDB) listsExactly(id string) bool {
-	m, ok := db.Get(id)
-	return ok && m.ID == id
+var dottedPriceVersion = regexp.MustCompile(`(^|-)[0-9]+(\.[0-9]+)+(-|$)`)
+
+// dashedPriceModel changes a numeric version segment, never a provider namespace.
+func dashedPriceModel(model string) string {
+	start := strings.LastIndexByte(model, '/') + 1
+	name := model[start:]
+	if !strings.Contains(name, ".") {
+		return model
+	}
+	return model[:start] + dottedPriceVersion.ReplaceAllStringFunc(name, func(version string) string {
+		return strings.ReplaceAll(version, ".", "-")
+	})
 }
 
 // GetPricing returns pricing info for a model.
