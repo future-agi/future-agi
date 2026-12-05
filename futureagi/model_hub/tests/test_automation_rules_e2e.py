@@ -2101,7 +2101,7 @@ class TestAutomationRulesE2E:
             return_value=ResolveResult(
                 ids=[match.id], total_matching=1, truncated=False
             ),
-        ):
+        ) as resolver:
             resp = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
             )
@@ -2110,6 +2110,13 @@ class TestAutomationRulesE2E:
         assert result["matched"] == 1
         assert result["added"] == 1
         assert QueueItem.objects.get(queue_id=queue_id).observation_span_id == match.id
+        # A rule cannot resume a span walk that stops short, so it must resolve
+        # with the resolver defaults: no ``resumable``/``client_resumable``,
+        # hence no TH-8459 status seed and the complete whole-window schedule.
+        assert resolver.call_args_list
+        for call in resolver.call_args_list:
+            assert not call.kwargs.get("resumable", False)
+            assert not call.kwargs.get("client_resumable", False)
 
     # -----------------------------------------------------------------------
     # 23. Filter-mode scope without explicit filter rows

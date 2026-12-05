@@ -521,6 +521,10 @@ def _span_ids_for_filtered_select_all(
                 cap=_FILTERED_SELECT_ALL_PAGE_SIZE,
                 user=request.user,
                 cursor=cursor,
+                # Pages inside this one request only: no cursor reaches the
+                # client, and the loop is capped by pages and one wall. So it
+                # never passes ``client_resumable`` and a span selection keeps
+                # the complete pre-TH-8459 status schedule.
                 resumable=True,
                 deadline=deadline,
             )

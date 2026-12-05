@@ -350,6 +350,18 @@ class LatestFilterPredicate:
     # This is not a raw-population witness; native/grouped/structured plans
     # deliberately leave it unset. Raw acquisition metadata stays independent.
     post_final_scalar_seed_predicate: str | None = None
+    # Native ``status`` equality/IN only (TH-8459): this plan's own
+    # ``seed_predicate`` may join an ORDINARY CH25 span seed, where it is
+    # evaluated in the post-collapse outer WHERE over the latest-state winner,
+    # even though it names no indexed column. The marker only says the shape
+    # is admissible; the builder admits it only for a read whose client can
+    # resume it, built with ``bounded_resumable_read``. A separate marker
+    # rather than ``post_final_scalar_seed_predicate`` so the emitted seed text
+    # stays the base ``raw_witness_predicate or seed_predicate`` (status
+    # combined with an indexed anchor is byte-identical) and no raw population,
+    # discovery or collapse scope ever carries it. See
+    # ``_status_post_collapse_seed_admissible``.
+    post_collapse_seed_admissible: bool = False
     # What a statement that ALREADY carries this plan's exact comparison may
     # add to discover the raw population it must replay - the primary-key
     # prefixes holding a raw match. Set only where that would be a SECOND copy
@@ -2390,16 +2402,19 @@ def compile_span_filter_plans(
             plans.append(plan)
         elif key in _SPAN_COLUMNS:
             column, value_type, nullable = _SPAN_COLUMNS[key]
-            plans.append(
-                _column_plan(
-                    item,
-                    index=index,
-                    column=column,
-                    value_type=value_type,
-                    nullable=nullable,
-                    scope="span",
-                )
+            plan = _column_plan(
+                item,
+                index=index,
+                column=column,
+                value_type=value_type,
+                nullable=nullable,
+                scope="span",
             )
+            if not group_attribute_nulls and _status_post_collapse_seed_admissible(
+                item, plan, column=column, index=index
+            ):
+                plan = replace(plan, post_collapse_seed_admissible=True)
+            plans.append(plan)
         elif key in {
             *ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
             *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
@@ -2410,6 +2425,77 @@ def compile_span_filter_plans(
         else:
             raise UnsupportedFilterShapeError(f"unsupported span filter {key!r}")
     return plans
+
+
+# The only native span columns and operations whose exact latest-state
+# comparison an ordinary CH25 span seed may evaluate after its collapse
+# (TH-8459). Every other operation - ``not_equals``, ``not_in``, ``is_null``,
+# ``is_not_null``, substring and range forms - stays out of the seed, as do
+# every other native column (``observation_type``/``service_name`` are collapse
+# key columns; ``model``/``provider`` and the numeric columns were never
+# measured on this lane).
+POST_COLLAPSE_SEED_COLUMNS = frozenset({"status"})
+POST_COLLAPSE_SEED_OPS = frozenset({"equals", "in"})
+
+
+def _status_post_collapse_seed_admissible(
+    item: dict[str, Any],
+    plan: LatestFilterPredicate,
+    *,
+    column: str,
+    index: int,
+) -> bool:
+    """Whether a native ``status`` plan may join the post-collapse span seed.
+
+    The seed applies ``plan.seed_predicate`` to the winner of the same
+    ``argMax(tuple(...), _version)`` election the classifier replays, so the
+    comparison is the classifier's own (``lowerUTF8(toString(...))`` on the
+    latest value) and a stale version can neither add nor hide a span, as
+    long as both statements elect the same row. Rows that tie on
+    ``_version`` (two inserts stamped in the same nanosecond) can make the
+    two statements elect different rows, so the seed may then omit a span the
+    classifier would publish; the post-collapse ``is_deleted`` filter already
+    has the same exposure.
+
+    ``status`` maps nullable (``argMax(tuple(status), ...).1`` in the
+    classifier) and the CH25 column is ``DEFAULT ''``. Equality/IN can never
+    reach either sentinel: ``_normalize_value`` refuses a ``None`` or ``''``
+    operand for ``equals`` and every ``in`` member, and a NULL or empty status
+    fails the comparison identically in the seed and in the classifier. This
+    re-checks that defensively and also declines a blank (whitespace-only)
+    operand, so any value that could be read as empty/null keeps today's
+    unadmitted seed instead of relying on that argument.
+
+    The predicate must be exactly the case-folded comparison the compiler
+    emits for these operations; any other shape is declined.
+    """
+
+    if column not in POST_COLLAPSE_SEED_COLUMNS:
+        return False
+    _, config = _parts(item)
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    if operation not in POST_COLLAPSE_SEED_OPS:
+        return False
+    if plan.raw_key_witness_predicate is not None:
+        return False
+    if plan.post_final_scalar_seed_predicate is not None:
+        return False
+    param = f"latest_filter_param_{index}"
+    if set(plan.params) != {param}:
+        return False
+    bound = plan.params[param]
+    values: tuple[object, ...] = bound if isinstance(bound, tuple) else (bound,)
+    if not values or not all(
+        isinstance(value, str) and value.strip() for value in values
+    ):
+        return False
+    operator = "=" if operation == "equals" else "IN"
+    expected = f"lowerUTF8(toString({column})) {operator} %({param})s"
+    return bool(
+        plan.seed_predicate == expected and plan.raw_witness_predicate == expected
+    )
 
 
 _CANDIDATE_RESIDUAL_KEYS = {

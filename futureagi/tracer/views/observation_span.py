@@ -2644,6 +2644,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             annotation_label_ids_by_project=annotation_label_ids_by_project,
             eval_count_mode=True,
             bounded_internal_scan=cursor_enabled,
+            # Only a cursor page can resume a walk that stops short, so only
+            # it may take resumable-only acquisition (the TH-8459 status
+            # seed). An export runs in cursor mode but takes no cursor and
+            # returns none (it writes a truncation marker), so it keeps the
+            # pre-TH-8459 schedule although ``bounded_continuation`` is on.
+            bounded_resumable_read=cursor_enabled and not bounded_export,
         )
         requires_cursor = builder.requires_cursor_for_long_filtered_read()
         if requires_cursor and not cursor_supported:
@@ -2680,6 +2686,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
             cursor_enabled = False
             builder._bounded_internal_scan = False
+            builder._bounded_resumable_read = False
         # Freeze the finite request window and keyset, not mutable physical
         # versions. ReplacingMergeTree merges can discard the old version a
         # ceiling needs, so each page resolves current latest state instead.
@@ -3496,6 +3503,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         annotation_label_ids = [str(lbl.id) for lbl in annotation_labels]
         label_types = {str(lbl.id): lbl.type for lbl in annotation_labels}
 
+        # Numbered pages only: no cursor to resume from, so no
+        # ``bounded_resumable_read`` and the complete whole-window schedule.
         builder = SpanListQueryBuilderV2(
             project_id=project_id,
             filters=filters,
