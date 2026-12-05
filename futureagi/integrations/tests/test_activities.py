@@ -29,6 +29,7 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.utils import langfuse_upsert, pii_scrubber
+from tracer.utils.langfuse_upsert import upsert_langfuse_trace
 
 # ---------------------------------------------------------------------------
 # poll_active_integrations
