@@ -24620,6 +24620,11 @@ export interface AgentDefinitionCreateRequestApi {
   inbound?: boolean;
   target_speaks_first?: boolean;
   description?: string;
+  /**
+   * The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.
+   * @maxLength 65536
+   */
+  system_prompt?: string;
   provider?: string;
   api_key?: string;
   assistant_id?: string;
@@ -62831,6 +62836,10 @@ export type SimulateApiAgentFixRunsListParams = {
    * The environment whose epochs to list; left out, the epochs of every environment in the workspace.
    */
   environment_id?: string;
+  /**
+   * The agent whose epochs to list; left out, the epochs of every agent in the workspace.
+   */
+  agent_definition_id?: string;
   /**
    * Only the epochs whose environment's name or agent's name holds it.
    * @minLength 1
