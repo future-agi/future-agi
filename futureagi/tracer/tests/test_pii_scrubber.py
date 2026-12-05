@@ -1836,8 +1836,7 @@ class TestMediaDataUris:
         assert _is_media_data_uri(f"data:image/png;base64,{payload}") is True
         assert _is_media_data_uri(f"data:image/png;base64,{payload}A") is False
         assert (
-            _is_media_data_uri(f"data:image/png;base64,{payload} {self.EMAIL}")
-            is False
+            _is_media_data_uri(f"data:image/png;base64,{payload} {self.EMAIL}") is False
         )
         # Many parameters and no payload: no ";base64," to find.
         params = ";a=b" * 20_000
