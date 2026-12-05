@@ -28,6 +28,8 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionMask allows the request but masks sensitive data in logs/metadata.
+	ActionMask
 )
 
 // TrajectoryContext is the request-scoped correlation snapshot available to

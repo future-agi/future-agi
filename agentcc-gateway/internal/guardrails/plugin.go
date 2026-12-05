@@ -28,6 +28,7 @@ type GuardrailPlugin struct {
 	policyStore    *policy.Store
 	tenantStore    *tenant.Store // nil-safe; per-org guardrail overrides
 	defaultTimeout time.Duration
+	failOpen       bool
 
 	// Cache for dynamically created guardrails (e.g., FI Eval with per-org API keys).
 	dynamicMu    sync.RWMutex
@@ -37,8 +38,10 @@ type GuardrailPlugin struct {
 // NewPlugin creates a new guardrail pipeline plugin.
 func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory DynamicFactory, policyStore *policy.Store, tenantStore *tenant.Store) *GuardrailPlugin {
 	timeout := 30 * time.Second
+	failOpen := false
 	if engine != nil {
 		timeout = engine.DefaultTimeout()
+		failOpen = engine.FailOpen()
 	}
 	return &GuardrailPlugin{
 		engine:         engine,
@@ -46,6 +49,7 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 		dynamicFactory: dynamicFactory,
 		policyStore:    policyStore,
 		tenantStore:    tenantStore,
+		failOpen:       failOpen,
 		defaultTimeout: timeout,
 		dynamicCache:   make(map[string]map[string]Guardrail),
 	}
@@ -225,25 +229,26 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	}
 
 	if blockIdx >= 0 {
-		blocker := checks[blockIdx].name
-		result.Blocked = true
-		storeGuardrailResults(rc, result)
-		if len(result.Warnings) > 0 {
-			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
+			blocker := checks[blockIdx].name
+			result.Blocked = true
+			storeGuardrailResults(rc, result)
+			if len(result.Warnings) > 0 {
+				rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
+			}
+			rc.Flags.GuardrailTriggered = true
+			rc.Metadata["guardrail_name"] = blocker
+			rc.Metadata["guardrail_action"] = "blocked"
+			if stage == StagePost && rc.Response != nil {
+				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
+			}
+			if outcomes[blockIdx].Err != nil {
+				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			}
+			return pipeline.ResultError(models.ErrGuardrailBlocked(
+				"content_blocked",
+				p.buildBlockMessage(result),
+			))
 		}
-		rc.Flags.GuardrailTriggered = true
-		rc.Metadata["guardrail_name"] = blocker
-		rc.Metadata["guardrail_action"] = "blocked"
-		if stage == StagePost && rc.Response != nil {
-			rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
-		}
-		if outcomes[blockIdx].Err != nil {
-			return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
-		}
-		return pipeline.ResultError(models.ErrGuardrailBlocked(
-			"content_blocked",
-			p.buildBlockMessage(result),
-		))
 	}
 
 	// Apply metadata for non-blocking triggers.
@@ -398,6 +403,22 @@ func (p *GuardrailPlugin) recordOrgOutcome(result *PipelineResult, orgID string,
 			"threshold", threshold,
 			"message", cr.Message,
 		)
+	case ActionMask:
+		// ActionMask: allow request but log masked data
+		redactedMsg := "***"
+		slog.Info("guardrail triggered (mask mode)",
+			"guardrail", c.name,
+			"org_id", orgID,
+			"score", cr.Score,
+			"threshold", threshold,
+			"message", redactedMsg,
+		)
+		// Overwrite the TriggeredGuardrail message with redacted version
+		if len(result.Triggered) > 0 {
+			tg := result.Triggered[len(result.Triggered)-1]
+			tg.Message = redactedMsg
+			result.Triggered[len(result.Triggered)-1] = tg
+		}
 	}
 }
 
@@ -464,7 +485,6 @@ func (p *GuardrailPlugin) getGuardrailScoped(orgID, name, cacheKey string, check
 	if g == nil {
 		return nil
 	}
-
 	return g
 }
 
@@ -477,7 +497,6 @@ func (p *GuardrailPlugin) getCachedDynamicGuardrail(orgID, name string) Guardrai
 			return g
 		}
 	}
-
 	return nil
 }
 
@@ -507,7 +526,6 @@ func (p *GuardrailPlugin) createDynamicGuardrailScoped(orgID, name, cacheKey str
 		"name", name,
 		"org_id", orgID,
 	)
-
 	return g
 }
 
@@ -718,6 +736,8 @@ func actionString(a Action) string {
 		return "warn"
 	case ActionLog:
 		return "log"
+	case ActionMask:
+		return "mask"
 	default:
 		return "unknown"
 	}
