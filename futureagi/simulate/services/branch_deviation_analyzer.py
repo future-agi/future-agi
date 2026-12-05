@@ -744,12 +744,13 @@ class BranchDeviationAnalyzer:
     ) -> BranchAnalysis:
         """Use LLM to analyze transcripts against branches and identify deviations"""
         try:
-            # Extract current path from transcript using robust logic
-            current_path = self._extract_current_path_from_transcript(transcripts)
+            # Keyword stage guess. Its names are not graph nodes, so it only
+            # picks the closest branch and never stands in for the call's path.
+            keyword_path = self._extract_current_path_from_transcript(transcripts)
 
             # Find most aligned expected path from available branches
             expected_path = self._find_most_aligned_expected_path(
-                current_path, branches
+                keyword_path, branches
             )
 
             # Prepare transcript text
@@ -771,7 +772,7 @@ class BranchDeviationAnalyzer:
                 persona_data,
                 situation_data,
                 outcome_data,
-                current_path,
+                None,
                 expected_path,
             )
 
@@ -783,11 +784,22 @@ class BranchDeviationAnalyzer:
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)
 
-            # Override with our robust path extraction if LLM didn't provide good paths
-            if not analysis_result.current_path or len(
-                analysis_result.current_path
-            ) < len(current_path):
-                analysis_result.current_path = current_path
+            # Keep only scenario graph node names. With none left there is no
+            # reliable path, so report the analysis as unavailable rather than
+            # as every step missed.
+            node_names = self._graph_node_names(branches, scenario_graph)
+            model_path = analysis_result.current_path
+            current_path = [
+                name
+                for name in (model_path if isinstance(model_path, list) else [])
+                if isinstance(name, str) and name in node_names
+            ]
+            if not current_path:
+                return self._create_empty_analysis(
+                    "Path analysis unavailable: no path through the scenario "
+                    "graph could be identified for this call."
+                )
+            analysis_result.current_path = current_path
 
             # The heuristic branch only fills in when the model gave no expected
             # path; a longer heuristic path is not a better answer.
@@ -800,6 +812,28 @@ class BranchDeviationAnalyzer:
             print(f"Error in LLM analysis: {e}")
             traceback.print_exc()
             return self._create_empty_analysis(f"LLM analysis failed: {str(e)}")
+
+    def _graph_node_names(
+        self, branches: list[dict[str, Any]], scenario_graph: ScenarioGraph
+    ) -> set[str]:
+        """Node names of the scenario graph, from its branches and graph data."""
+        names = {
+            name
+            for branch in branches
+            for name in branch.get("path") or []
+            if isinstance(name, str)
+        }
+        graph_config = getattr(scenario_graph, "graph_config", None)
+        graph_data = (
+            graph_config.get("graph_data") if isinstance(graph_config, dict) else None
+        )
+        if isinstance(graph_data, dict):
+            names.update(
+                node["name"]
+                for node in graph_data.get("nodes") or []
+                if isinstance(node, dict) and isinstance(node.get("name"), str)
+            )
+        return names
 
     def _format_transcripts_for_llm(self, transcripts: list[dict[str, Any]]) -> str:
         """Format transcripts for LLM analysis"""
@@ -969,9 +1003,9 @@ AVAILABLE BRANCHES:
 
 ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 1. **Path Validation**:
-   - Verify the PRE-EXTRACTED CURRENT PATH accurately represents the actual conversation flow
+   - Identify the graph nodes from AVAILABLE BRANCHES the conversation actually went through, in order
    - Verify the PRE-EXTRACTED EXPECTED PATH is the most aligned branch from available branches
-   - Use these paths as your primary reference unless you find significant issues
+   - Use the PRE-EXTRACTED EXPECTED PATH as your primary reference unless you find significant issues
 2. **New Node Generation**: Create new conversation nodes for:
    - Deviations from expected path
    - Agent performance issues that need correction
@@ -983,7 +1017,7 @@ ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 4. **Agent Performance Analysis**: Evaluate how well the agent adapted to customer context
 
 PERFORMANCE ANALYSIS REQUIREMENTS:
-- **currentPath**: Use the PRE-EXTRACTED CURRENT PATH as your primary reference, only modify if you find significant issues
+- **currentPath**: Use ONLY node names from AVAILABLE BRANCHES, in the order the conversation reached them. Do NOT include new nodes or invented stage names in currentPath.
 - **expectedPath**: Use ONLY existing graph branches from AVAILABLE BRANCHES. Do NOT include new nodes in expectedPath. This should represent the ideal path through existing graph structure.
 - **newNodes**: Generate conversation nodes for:
   * Missing conversation stages that should have occurred
