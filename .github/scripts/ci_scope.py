@@ -471,6 +471,26 @@ def plan(
     }
 
 
+def merge_queue_only_e2e(flags, event, base_ref, opt_in, standalone):
+    """Leave E2E to the merge queue on a pull request into dev.
+
+    Every merge group runs E2E (flags["any"] is forced on for merge_group), and
+    a pull request into dev can only land through the queue, so the pull
+    request's own run would repeat it. The repository variable
+    E2E_ON_PULL_REQUESTS=on, or the e2e-standalone label, keeps it on the pull
+    request. Other bases (main, release and stacked branches) are unchanged.
+    """
+    if (
+        event == "pull_request"
+        and base_ref == "dev"
+        and opt_in != "on"
+        and not standalone
+    ):
+        flags["any"] = False
+        return True
+    return False
+
+
 def main():
     p = plan(
         os.environ["GITHUB_EVENT_NAME"],
@@ -481,6 +501,13 @@ def main():
         os.environ.get("STANDALONE_LABEL") == "true",
         os.environ.get("LANDED_BASE_SHA", ""),
         os.environ.get("MERGE_GROUP_SCOPE") == "on",
+    )
+    p["e2e_in_merge_queue_only"] = merge_queue_only_e2e(
+        p["flags"],
+        os.environ["GITHUB_EVENT_NAME"],
+        os.environ.get("GITHUB_BASE_REF", ""),
+        os.environ.get("E2E_ON_PULL_REQUESTS", ""),
+        os.environ.get("STANDALONE_LABEL") == "true",
     )
     print(json.dumps(p, sort_keys=True))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

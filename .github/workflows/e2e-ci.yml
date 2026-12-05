@@ -179,6 +179,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           CI_SCOPE_MODE: ${{ vars.CI_SCOPE_MODE }}
           STANDALONE_LABEL: ${{ steps.labels.outputs.standalone }}
+          # Unset: a pull request into dev leaves E2E to the merge queue
+          # (ci_scope.merge_queue_only_e2e). "on" runs it on the pull request too.
+          E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -2421,7 +2424,11 @@ jobs:
           if [ "$E2E_NEEDED" = true ] && [ "$E2E" = success ] && [ "$REPORT" = success ]; then
             echo "Every shard passed and the report job proved they ran the whole suite."
           elif [ "$E2E_NEEDED" = false ] && [ "$E2E" = skipped ] && [ "$REPORT" = skipped ]; then
-            echo "No path that the E2E suite covers changed, so it was not needed."
+            if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = dev ]; then
+              echo "::notice title=E2E::Not run on this pull request: the merge queue runs E2E for every entry before it lands on dev (or no covered path changed)."
+            else
+              echo "No path that the E2E suite covers changed, so it was not needed."
+            fi
           else
             echo "::error::E2E did not pass (e2e: $E2E, report: $REPORT, e2e needed: ${E2E_NEEDED:-<none>})."
             exit 1
