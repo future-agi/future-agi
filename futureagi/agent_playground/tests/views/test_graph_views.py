@@ -2270,3 +2270,238 @@ class TestGraphNodeCount:
             g for g in response.data["result"]["graphs"] if g["id"] == str(graph.id)
         )
         assert graph_data["node_count"] == 0
+
+
+# ==================== Template Graph Access Tests ====================
+
+
+def _with_template_flag(url):
+    return f"{url}?is_template=true"
+
+
+def _live_version_count(graph):
+    return GraphVersion.no_workspace_objects.filter(graph=graph, deleted=False).count()
+
+
+class TestTemplateGraphReadAccess:
+    """Template graphs stay readable through the is_template query flag."""
+
+    def test_list_with_template_flag_returns_templates(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(reverse("graph-list"))
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = [g["id"] for g in response.data["result"]["graphs"]]
+        assert str(template_graph.id) in graph_ids
+
+    def test_retrieve_with_template_flag_returns_template(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["id"] == str(template_graph.id)
+        assert response.data["result"]["name"] == template_graph.name
+
+    def test_list_versions_with_template_flag_returns_versions(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-versions", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        version_ids = [v["id"] for v in response.data["result"]["versions"]]
+        assert str(active_template_graph_version.id) in version_ids
+
+    def test_retrieve_version_with_template_flag_returns_version(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={
+                    "pk": str(template_graph.id),
+                    "version_id": str(active_template_graph_version.id),
+                },
+            )
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["id"] == str(active_template_graph_version.id)
+
+
+class TestTemplateGraphReadOnly:
+    """Organization members cannot modify template graphs."""
+
+    def test_patch_template_returns_404_and_keeps_name(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.patch(
+            url, data={"name": "Renamed Template"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"
+
+    def test_put_template_returns_404_and_keeps_metadata(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.put(
+            url,
+            data={"name": "Replaced Template", "description": "Replaced"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"
+        assert template_graph.description == "A system template graph"
+
+    def test_delete_template_returns_404_and_keeps_graph(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+        active_template_graph_version.refresh_from_db()
+        assert active_template_graph_version.deleted is False
+
+    def test_bulk_delete_select_all_with_template_flag_deletes_nothing(
+        self, authenticated_client, graph, template_graph
+    ):
+        url = _with_template_flag(reverse("graph-bulk-delete"))
+        response = authenticated_client.post(
+            url, data={"select_all": True}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+        graph.refresh_from_db()
+        assert graph.deleted is False
+
+    def test_bulk_delete_ids_with_template_flag_deletes_nothing(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(reverse("graph-bulk-delete"))
+        response = authenticated_client.post(
+            url, data={"ids": [str(template_graph.id)]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+
+    def test_create_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-versions", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.post(url, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert _live_version_count(template_graph) == 1
+
+    def test_update_version_on_template_returns_404(
+        self, authenticated_client, template_graph
+    ):
+        draft = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=1,
+            status=GraphVersionStatus.DRAFT,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(draft.id)},
+            )
+        )
+        response = authenticated_client.patch(
+            url, data={"commit_message": "Changed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        draft.refresh_from_db()
+        assert draft.commit_message != "Changed"
+        assert draft.status == GraphVersionStatus.DRAFT
+
+    def test_delete_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        extra = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(extra.id)},
+            )
+        )
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        extra.refresh_from_db()
+        assert extra.deleted is False
+        assert _live_version_count(template_graph) == 2
+
+    def test_activate_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-activate",
+                kwargs={
+                    "pk": str(template_graph.id),
+                    "version_id": str(inactive.id),
+                },
+            )
+        )
+        response = authenticated_client.post(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        inactive.refresh_from_db()
+        assert inactive.status == GraphVersionStatus.INACTIVE
+        active_template_graph_version.refresh_from_db()
+        assert active_template_graph_version.status == GraphVersionStatus.ACTIVE
+
+    def test_own_graph_still_editable_alongside_templates(
+        self, authenticated_client, graph, template_graph
+    ):
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"name": "Own Graph Renamed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        graph.refresh_from_db()
+        assert graph.name == "Own Graph Renamed"
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"

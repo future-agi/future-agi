@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import { Alert, Box, Collapse, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "react-markdown";
 import ChatMessageView, { isOpenAIMessages } from "./ChatMessageView";
 import { getLlmData } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import {
@@ -397,7 +396,7 @@ const ToolPreview = ({
           sx={{ color: "status.warning.fg" }}
         />
         <Typography
-          sx={{ fontSize: 13, fontWeight: 600, color: "status.warning.fg" }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "status.warning.fg" }}
         >
           {name || "Tool"}
         </Typography>
@@ -468,7 +467,7 @@ const RetrieverPreview = ({
         <Box>
           <Typography
             data-search-skip="true"
-            sx={{ fontSize: 13, fontWeight: 500, mb: 0.75 }}
+            sx={{ fontSize: 12, fontWeight: 500, mb: 0.75 }}
           >
             Retrieved Documents ({docs.length})
           </Typography>

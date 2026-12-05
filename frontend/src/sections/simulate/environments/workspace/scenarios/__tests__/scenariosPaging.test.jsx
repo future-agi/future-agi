@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
-import { screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { screen, fireEvent, waitFor, within } from "src/utils/test-utils";
 
 // Heavy ScenariosStep render — give async utils headroom so page-range/count
 // findByText assertions stay load-stable under full-suite parallelism.
@@ -17,10 +17,16 @@ import {
   pickView,
 } from "./scenariosTestUtils";
 
-const { mockSnack } = vi.hoisted(() => ({ mockSnack: { calls: [], close: () => {} } }));
-vi.mock("notistack", () => ({
+const { mockSnack } = vi.hoisted(() => ({
+  mockSnack: { calls: [], close: () => {} },
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
-    enqueueSnackbar: (message, options) => { mockSnack.calls.push({ message, options }); return "snack-key"; },
+    enqueueSnackbar: (message, options) => {
+      mockSnack.calls.push({ message, options });
+      return "snack-key";
+    },
     closeSnackbar: (...args) => mockSnack.close(...args),
   }),
 }));
@@ -28,41 +34,51 @@ vi.mock("notistack", () => ({
 // The list reads the server (fixtures) source through listScenarios; serve a
 // controlled 60-row suite so the pager engages at PAGE_SIZE 25.
 vi.mock("src/api/simulate-environments/scenarios", async () => {
-  const actual = await vi.importActual("src/api/simulate-environments/scenarios");
+  const actual = await vi.importActual(
+    "src/api/simulate-environments/scenarios",
+  );
   return {
     ...actual,
     listScenarios: vi.fn(),
     amendScenarios: vi.fn(),
     // Mock coverage too so CoverageMatrix does not fire a real (failing) request
     // that spams the axios auth-redirect interceptor on every render.
-    scenarioCoverage: vi.fn(async () => ({ axes: [], per_axis: [], rows: [], columns: [], cells: [] })),
+    scenarioCoverage: vi.fn(async () => ({
+      axes: [],
+      per_axis: [],
+      rows: [],
+      columns: [],
+      cells: [],
+    })),
   };
 });
-const { listScenarios, amendScenarios } = await import("src/api/simulate-environments/scenarios");
+const { listScenarios, amendScenarios } = await import(
+  "src/api/simulate-environments/scenarios"
+);
 const { queryScenarioFixture, resetScenarioFixture } = await import(
   "src/api/simulate-environments/_fixtures/scenariosFixtures"
 );
 
 // 60 rows (> two pages at PAGE_SIZE 25). envState is seeded from the SAME rows
-// so the selection predicate and the bulk-delete patch line up by id.
+// so the selection predicate and the bulk-delete drop line up by id.
 const PAGING_ROWS = makeServerRows(60);
 
 const renderStep = (scenarios = PAGING_ROWS) => {
-  const patch = vi.fn();
   const onStartRun = vi.fn();
   renderWithClient(
     <ScenariosStep
       env={TEST_ENV}
       envState={envStateFor(scenarios)}
-      patch={patch}
       canRun
       onStartRun={onStartRun}
     />,
   );
-  return { patch, onStartRun };
+  return { onStartRun };
 };
 
-const headerCheckbox = () => screen.getAllByRole("checkbox")[0];
+const tableCheckboxes = () =>
+  within(screen.getByRole("table")).getAllByRole("checkbox");
+const headerCheckbox = () => tableCheckboxes()[0];
 
 beforeEach(() => {
   mockSnack.calls = [];
@@ -80,7 +96,7 @@ describe("ScenariosStep — pagination", () => {
     renderStep();
     expect(await screen.findByText(/Showing 1–25 of 60/)).toBeInTheDocument();
     // header + PAGE_SIZE row checkboxes on the page
-    expect(screen.getAllByRole("checkbox")).toHaveLength(PAGE_SIZE + 1);
+    expect(tableCheckboxes()).toHaveLength(PAGE_SIZE + 1);
     expect(screen.getByLabelText("Go to page 2")).toBeInTheDocument();
   });
 
@@ -93,7 +109,9 @@ describe("ScenariosStep — pagination", () => {
   it("shows an error state, not the empty placeholder, when the list request fails", async () => {
     listScenarios.mockRejectedValue(new Error("boom"));
     renderStep();
-    expect(await screen.findByText(/Couldn't load scenarios/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Couldn't load scenarios/i),
+    ).toBeInTheDocument();
     // Not the "no scenarios yet" empty placeholder.
     expect(screen.queryByText(/no scenarios/i)).toBeNull();
   });
@@ -132,7 +150,10 @@ describe("ScenariosStep — pagination", () => {
 
     // Delete a row on the (now non-existent after shrink) last page.
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Remove from this environment" })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Remove from environment" }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
@@ -149,37 +170,53 @@ describe("ScenariosStep — select all matching", () => {
     fireEvent.click(headerCheckbox());
 
     // Page selected → the banner offers the escalation to every match.
-    expect(screen.getByRole("button", { name: /Select all 60 matching/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
-    expect(screen.getByText(/All 60 matching scenarios selected/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Select all 60 matching/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Clear selection" })).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
+    expect(
+      screen.getByText(/All 60 matching scenarios selected/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Select all 60 matching/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: "Clear selection" }),
+    ).toHaveLength(1);
   });
 
   it("keeps the whole-match selection across a page change without loading every row", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
     fireEvent.click(headerCheckbox());
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
 
     fireEvent.click(screen.getByLabelText("Go to page 2"));
     expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
     // Every checkbox on the new page is checked — the predicate covers rows the
     // client never loaded on page 1.
-    screen.getAllByRole("checkbox").forEach((c) => expect(c).toBeChecked());
+    tableCheckboxes().forEach((c) => expect(c).toBeChecked());
   });
 
   it("bulk-deletes the whole match by enumerating names, then one amend drop", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
     fireEvent.click(headerCheckbox());
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete selected scenarios" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete selected scenarios" }),
+    );
 
     // Confirm, then all 60 matches are enumerated (paged server-side) and dropped
     // in a single amend naming every one.
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete · 60" }));
     await waitFor(() => expect(amendScenarios).toHaveBeenCalledTimes(1));
     const body = amendScenarios.mock.calls[0][1];
     expect(body.changes).toHaveLength(1);
@@ -191,10 +228,14 @@ describe("ScenariosStep — select all matching", () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
     fireEvent.click(headerCheckbox());
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
     // Uncheck the first row checkbox (index 1; 0 is the header).
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
-    expect(screen.getByText(/All 59 matching scenarios selected/)).toBeInTheDocument();
+    fireEvent.click(tableCheckboxes()[1]);
+    expect(
+      screen.getByText(/All 59 matching scenarios selected/),
+    ).toBeInTheDocument();
   });
 });
 
@@ -202,48 +243,52 @@ describe("ScenariosStep — keyboard and drawer", () => {
   it("clears the selection on Escape", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    const box = screen.getAllByRole("checkbox")[1];
+    const box = tableCheckboxes()[1];
     fireEvent.click(box);
     box.focus();
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
     // The just-ticked checkbox still has focus; Escape clears anyway.
     fireEvent.keyDown(box, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByText("scenario selected")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText("1 scenario selected")).toBeNull(),
+    );
   });
 
   it("keeps Escape for the search box while typing", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     const search = screen.getByPlaceholderText(/Search scenarios/);
     fireEvent.keyDown(search, { key: "Escape" });
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("keeps the selection when Escape is meant for an open drawer", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(tableCheckboxes()[1]);
     const first = PAGING_ROWS.find((r) => screen.queryAllByText(r.name).length);
     fireEvent.click(screen.getAllByText(first.name)[0]);
-    await screen.findByRole("button", { name: "Edit" });
+    await screen.findByRole("button", { name: /^Edit( scenario)?$/ });
     // Sent to the page, not into the drawer, so only this screen's own guard
     // stands between the key and the selection.
     fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("lets Escape close a popover without clearing the selection", async () => {
     renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    fireEvent.click(tableCheckboxes()[1]);
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
     // The selection bar's Repeats control (its tooltip names the button).
     fireEvent.click(screen.getByText(/^Repeats: \d/).closest("button"));
     const popoverHeading = await screen.findByText("Repeats per scenario");
     fireEvent.keyDown(popoverHeading, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByText("Repeats per scenario")).toBeNull());
-    expect(screen.getByText("scenario selected")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByText("Repeats per scenario")).toBeNull(),
+    );
+    expect(screen.getByText("1 scenario selected")).toBeInTheDocument();
   });
 
   it("opens a row in a drawer with its detail", async () => {
@@ -253,19 +298,22 @@ describe("ScenariosStep — keyboard and drawer", () => {
     fireEvent.click(screen.getAllByText(first.name)[0]);
     // The drawer's header carries the name and Edit; the table's own edit
     // buttons are labelled "Edit scenario".
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /^Edit( scenario)?$/ }),
+    ).toBeInTheDocument();
     expect(screen.getAllByText(first.name).length).toBeGreaterThan(1);
   });
 });
 
 describe("ScenariosStep — run a selection", () => {
-  const runButton = () => screen.getByRole("button", { name: /scenarios? × \d+ repeat/ });
+  const runButton = () =>
+    screen.getByRole("button", { name: /scenarios? × \d+ repeat/ });
 
   it("runs the ticked rows by scenario key, not row id", async () => {
     const { onStartRun } = renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
-    fireEvent.click(screen.getAllByRole("checkbox")[2]);
+    fireEvent.click(tableCheckboxes()[1]);
+    fireEvent.click(tableCheckboxes()[2]);
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
@@ -281,8 +329,10 @@ describe("ScenariosStep — run a selection", () => {
     const { onStartRun } = renderStep();
     await screen.findByText(/Showing 1–25 of 60/);
     fireEvent.click(headerCheckbox());
-    fireEvent.click(screen.getByRole("button", { name: /Select all 60 matching/ }));
-    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Select all 60 matching/ }),
+    );
+    fireEvent.click(tableCheckboxes()[1]);
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
@@ -291,7 +341,9 @@ describe("ScenariosStep — run a selection", () => {
     expect(new Set(keys).size).toBe(59);
     keys.forEach((k) => expect(k).toMatch(/^key-\d+$/));
     // Exactly the one un-ticked scenario is left out.
-    const missing = PAGING_ROWS.map((r) => r.scenario_key).filter((k) => !keys.includes(k));
+    const missing = PAGING_ROWS.map((r) => r.scenario_key).filter(
+      (k) => !keys.includes(k),
+    );
     expect(missing).toHaveLength(1);
   });
 
@@ -311,12 +363,16 @@ describe("ScenariosStep — run a selection", () => {
     });
     await screen.findByText(new RegExp(`of ${expected.length}\\b`));
     fireEvent.click(headerCheckbox());
-    const escalate = screen.queryByRole("button", { name: /Select all \d+ matching/ });
+    const escalate = screen.queryByRole("button", {
+      name: /Select all \d+ matching/,
+    });
     if (escalate) fireEvent.click(escalate);
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
-    expect([...onStartRun.mock.calls[0][0]].sort()).toEqual([...expected].sort());
+    expect([...onStartRun.mock.calls[0][0]].sort()).toEqual(
+      [...expected].sort(),
+    );
   });
 });
 
@@ -327,12 +383,18 @@ describe("ScenariosStep — background refetch failure", () => {
     listScenarios.mockRejectedValue(new Error("boom"));
     fireEvent.click(screen.getByLabelText("Go to page 2"));
 
-    expect(await screen.findByText(/Couldn't refresh the scenarios/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Couldn't refresh the scenarios/),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load scenarios/)).toBeNull();
 
-    listScenarios.mockImplementation((jobId, params) => queryScenarioFixture(params, PAGING_ROWS));
+    listScenarios.mockImplementation((jobId, params) =>
+      queryScenarioFixture(params, PAGING_ROWS),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.queryByText(/Couldn't refresh the scenarios/)).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByText(/Couldn't refresh the scenarios/)).toBeNull(),
+    );
   });
 });
 
@@ -342,7 +404,9 @@ describe("ScenariosStep — list view has checkboxes", () => {
     await screen.findByText(/Showing 1–25 of 60/);
     pickView("List");
     await waitFor(() =>
-      expect(screen.getAllByLabelText(/^Select group/).length).toBeGreaterThan(0),
+      expect(screen.getAllByLabelText(/^Select group/).length).toBeGreaterThan(
+        0,
+      ),
     );
     const rowBoxes = screen.getAllByLabelText(/^Select (?!group)/);
     expect(rowBoxes.length).toBeGreaterThan(0);

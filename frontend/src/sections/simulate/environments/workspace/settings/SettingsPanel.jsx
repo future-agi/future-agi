@@ -8,6 +8,9 @@ import SectionCard from "../../components/SectionCard";
 import CopyField from "../../components/CopyField";
 import { validateEnvName, MAX_ENV_NAME } from "../renameEnvironment";
 import { envVarGroups } from "./envVarGroups";
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 
@@ -30,7 +33,9 @@ const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 export default function SettingsPanel({ env, backed = false, locked = false }) {
   // §6 detail is the source of truth for a backed env's settings. Shares the
   // ["harness-environment", id] cache the Evals tab already populates.
-  const detailQuery = useQuery(harnessEnvironmentQuery(env.id, { enabled: backed }));
+  const detailQuery = useQuery(
+    harnessEnvironmentQuery(env.id, { enabled: backed }),
+  );
   const detail = detailQuery.data;
   const groups = envVarGroups(detail?.settings?.agent);
 
@@ -40,10 +45,12 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   // the input follows the detail until then (§6 may resolve after first render).
   const currentName = detail?.overview?.name ?? env?.name ?? "";
   const rename = useRenameEnvironment();
+  const { canEdit } = useSimulationAccess();
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
-  const canRename = backed && !locked;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const canRename = backed && !locked && !benchmarkLocked;
   const nameChanged = displayName.trim() !== currentName;
 
   const saveName = () => {
@@ -57,14 +64,14 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
       { id: env.id, name: check.value },
       {
         onSuccess: () => setNameDraft(null),
-        onError: (e) => setNameError(e?.message || "Couldn't rename the environment."),
+        onError: (e) =>
+          setNameError(e?.message || "Couldn't rename the environment."),
       },
     );
   };
 
   return (
     <Box sx={{ p: 2 }}>
-
       {!backed ? (
         <SectionCard title="Settings">
           <Box sx={{ p: 1.5 }}>
@@ -83,7 +90,9 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
           >
             <Stack spacing={2} sx={{ p: 1.5 }}>
               <Box>
-                <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.625 }}>
+                <Typography
+                  sx={{ typography: "s1", fontWeight: 500, mb: 0.625 }}
+                >
                   Environment name
                 </Typography>
                 {canRename ? (
@@ -99,31 +108,67 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                         value={displayName}
                         onChange={(e) => setNameDraft(e.target.value)}
                         error={Boolean(nameError)}
-                        helperText={nameError || `1–${MAX_ENV_NAME} characters.`}
-                        inputProps={{ maxLength: MAX_ENV_NAME + 1 }}
+                        helperText={
+                          nameError || `1–${MAX_ENV_NAME} characters.`
+                        }
+                        inputProps={{
+                          maxLength: MAX_ENV_NAME + 1,
+                          readOnly: !canEdit,
+                        }}
                         sx={{ flex: 1, maxWidth: 460 }}
                       />
-                      <Button
-                        variant="outlined"
-                        size="small"
-                        onClick={saveName}
-                        disabled={!nameChanged || rename.isPending}
-                        color="inherit"
-                        sx={{ mt: { sm: 0.25 } }}
+                      <ViewerLock
+                        locked={!canEdit}
+                        title={WORKSPACE_COPY.viewer.rename}
                       >
-                        {rename.isPending ? "Renaming…" : "Rename"}
-                      </Button>
+                        <Button
+                          variant="outlined"
+                          size="small"
+                          onClick={saveName}
+                          disabled={
+                            !canEdit || !nameChanged || rename.isPending
+                          }
+                          color="inherit"
+                          sx={{ mt: { sm: 0.25 } }}
+                        >
+                          {rename.isPending ? "Renaming…" : "Rename"}
+                        </Button>
+                      </ViewerLock>
                     </Stack>
-                    <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.625 }}>
-                      Renaming changes the identifier used by runs and SDK clients.
+                    <Typography
+                      sx={{
+                        typography: "s3",
+                        color: "text.subtitle",
+                        mt: 0.625,
+                      }}
+                    >
+                      Renaming changes the identifier used by runs and SDK
+                      clients.
                     </Typography>
                   </>
                 ) : (
-                  <Typography sx={{ typography: "s1" }}>{currentName || "-"}</Typography>
+                  <>
+                    <Typography sx={{ typography: "s1" }}>
+                      {currentName || "-"}
+                    </Typography>
+                    {benchmarkLocked && (
+                      <Typography
+                        sx={{
+                          typography: "s3",
+                          color: "text.subtitle",
+                          mt: 0.625,
+                        }}
+                      >
+                        Locked public benchmark releases cannot be renamed.
+                      </Typography>
+                    )}
+                  </>
                 )}
               </Box>
               <Box sx={{ maxWidth: 460 }}>
-                <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}>
+                <Typography
+                  sx={{ typography: "s3", color: "text.subtitle", mb: 0.5 }}
+                >
                   Environment ID
                 </Typography>
                 <CopyField value={env.id} />
@@ -145,7 +190,13 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
               title="Credential files"
               subtitle="Mounted into the environment by name. Contents and the original filename are not stored."
             >
-              <Stack divider={<Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />}>
+              <Stack
+                divider={
+                  <Box
+                    sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+                  />
+                }
+              >
                 {groups.credentialFiles.map((f) => (
                   <Stack
                     key={f.environment_name}
@@ -226,14 +277,28 @@ KindTag.propTypes = { label: PropTypes.string };
  */
 function envVarRows(groups) {
   return [
-    ...groups.secrets.map((name) => ({ key: name, kind: "Secret", masked: true })),
+    ...groups.secrets.map((name) => ({
+      key: name,
+      kind: "Secret",
+      masked: true,
+    })),
     ...Object.entries(groups.config).map(([key, value]) => ({
       key,
-      value: String(value),
+      value: configText(value),
       kind: "Config",
       masked: false,
     })),
   ];
+}
+
+// A code agent's config holds its declared tools: list them by name, and show any other
+// structured value as JSON rather than "[object Object]".
+function configText(value) {
+  if (Array.isArray(value) && value.every((item) => item?.name)) {
+    return value.map((item) => item.name).join(", ");
+  }
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  return String(value);
 }
 
 /**
@@ -247,7 +312,9 @@ function EnvVarsBody({ loading, groups }) {
   if (loading) {
     return (
       <Box sx={{ p: 1.5 }}>
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>Loading…</Typography>
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          Loading…
+        </Typography>
       </Box>
     );
   }
@@ -261,7 +328,11 @@ function EnvVarsBody({ loading, groups }) {
     );
   }
   return (
-    <Stack divider={<Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />}>
+    <Stack
+      divider={
+        <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
+      }
+    >
       {rows.map((v) => (
         <Stack
           key={`${v.kind}:${v.key}`}
@@ -288,7 +359,13 @@ function EnvVarsBody({ loading, groups }) {
           </Typography>
           <Typography
             noWrap
-            sx={{ flex: 1, minWidth: 0, typography: "s1", fontFamily: MONO, color: "text.subtitle" }}
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              typography: "s1",
+              fontFamily: MONO,
+              color: "text.subtitle",
+            }}
           >
             {v.masked ? MASK : v.value}
           </Typography>

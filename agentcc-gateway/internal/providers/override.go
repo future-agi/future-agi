@@ -12,6 +12,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -147,6 +148,9 @@ func (c *OrgProviderCache) baseConfig(providerID string, tenantCfg *tenant.Provi
 		DefaultTimeout: 60 * time.Second,
 		MaxConcurrent:  100,
 		ConnPoolSize:   100,
+		// The operator's switch for this provider ID holds for every org's
+		// instance of it. It only ever makes the gateway trust less.
+		IgnoreProviderCost: ok && baseCfg.IgnoreProviderCost,
 	}, true
 }
 
@@ -170,6 +174,24 @@ func (c *OrgProviderCache) APIFormat(providerID string, tenantCfg *tenant.Provid
 	return baseCfg.APIFormat, true
 }
 
+// PriceTableName returns the PriceTableName of the provider
+// GetOrCreateWithTenantConfig would build for the org, without building it,
+// so the answer is the same before and after the org's first request. Only
+// Gemini states a name; "" for every other format, and when nothing would be
+// built.
+func (c *OrgProviderCache) PriceTableName(providerID string, tenantCfg *tenant.ProviderConfig) string {
+	format, ok := c.APIFormat(providerID, tenantCfg)
+	if !ok {
+		return ""
+	}
+	switch format {
+	case "gemini", "google":
+		base, _ := c.baseConfig(providerID, tenantCfg)
+		return gemini.PriceTableNameFor(base.BaseURL)
+	}
+	return ""
+}
+
 // resolveOrgConfig clones a base provider config for one org. The upstream it
 // names (base_url, api_format, headers, TLS) stays; everything the org states
 // about itself wins over the rest, including a path prefix stated as empty.
@@ -181,6 +203,7 @@ func resolveOrgConfig(baseCfg config.ProviderConfig, apiKey string, tenantCfg *t
 	orgCfg.AWSAccessKeyID = ""
 	orgCfg.AWSSecretAccessKey = ""
 	orgCfg.AWSSessionToken = ""
+	orgCfg.AllowAmbientGoogleAuth = false
 	orgCfg.CredentialsFile = ""
 	orgCfg.ServiceAccountJSON = ""
 	if tenantCfg == nil {

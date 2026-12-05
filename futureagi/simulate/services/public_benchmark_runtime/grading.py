@@ -1,0 +1,503 @@
+"""Pure-Django benchmark verdict validation and storage for locked public benchmarks.
+
+Platform is a thin control plane: all benchmark world replay and grading runs
+exclusively inside E2B sandboxes via ALK. This module validates authenticated
+E2B ``benchmark_verdict`` payloads against locked release metadata, enforces
+non-deterministic NL assertion honesty, and fails closed whenever a trusted E2B
+verdict is missing or mismatched.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping
+from typing import Any
+
+import structlog
+from django.utils import timezone
+
+from simulate.models import HostedHarnessJob
+from simulate.services.hosted_harness_validation import validate_jsonb_strings
+
+logger = structlog.get_logger(__name__)
+
+BENCHMARK_VERDICT_SCHEMA = "futureagi.benchmark-verdict.v1"
+
+VERIFICATION_MODE_LIVE_WORLD_REPLAY = "live_upstream_world_replay"
+VALID_VERIFICATION_MODES = frozenset({VERIFICATION_MODE_LIVE_WORLD_REPLAY})
+SOURCE_MODE_UPSTREAM_CHECKOUT = "upstream_checkout"
+SOURCE_MODE_PINNED_ARCHIVE = "pinned_archive"
+WORLD_RUNTIME_TAU_BENCH = "tau_bench_world"
+WORLD_RUNTIME_TAU2_BENCH = "tau2_bench_world"
+DB_HASH_ALGO_TAU_BENCH = "tau_bench_consistent_hash"
+DB_HASH_ALGO_TAU2 = "tau2_dict_hash"
+DB_HASH_ALGO_CANONICAL_JSON = "canonical_json"
+BENCHMARK_GRADER_PROOF_ENGINE = "benchmark_grader"
+
+FIX_ACTION_RAISE_LIMIT = "raise_limit_to_match"
+FIX_ACTION_MATCH_UPSTREAM = "match_upstream_config"
+SUPPORTED_PARITY_FIX_ACTIONS = frozenset(
+    {FIX_ACTION_RAISE_LIMIT, FIX_ACTION_MATCH_UPSTREAM}
+)
+REFERENCE_AGENT_NAME = "pinned-reference-agent"
+
+TRUSTED_VERDICT_REQUIRED_REASON = (
+    "Trusted E2B benchmark verdict is required; Platform never runs ALK graders "
+    "in-process."
+)
+
+ALLOWED_RUNTIME_OBSERVATION_KEYS = frozenset(
+    {
+        "final_db",
+        "final_db_hash",
+        "final_user_db",
+        "user_db_hash",
+        "db_hash_algorithm",
+        "executed_actions",
+        "actions_taken",
+        "user_actions_taken",
+        "tool_calls",
+        "outputs",
+        "assertion_results",
+        "env_assertion_results",
+        "nl_assertions_ungraded",
+        "grading_status",
+        "turns_used",
+        "turns",
+        "max_turns",
+        "terminated",
+        "task_id",
+        "domain",
+        "world_runtime",
+        "upstream_revision",
+        "pytest_exit_code",
+        "failed_tests",
+        "duration_seconds",
+        "errored",
+        "error_reason",
+    }
+)
+
+_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,96}$")
+_HEX_RE = re.compile(r"^[0-9a-f]{7,}$")
+_SENSITIVE_VERDICT_DETAIL_KEYS = frozenset(
+    {
+        "output_checks",
+        "missing_actions",
+        "failed_assertions",
+        "env_assertion_checks",
+        "expected_outputs",
+        "gold_actions",
+        "nl_assertions",
+        "required_actions",
+        "required_assertions",
+    }
+)
+
+
+def _revisions_match(expected: str, actual: str) -> bool:
+    """Compare pinned revision against verdict revision with prefix-safe hex SHA matching."""
+    exp = str(expected or "").strip().lower()
+    act = str(actual or "").strip().lower()
+    if not exp or not act:
+        return False
+    if exp == act:
+        return True
+    if _HEX_RE.fullmatch(exp) and _HEX_RE.fullmatch(act):
+        return exp.startswith(act) or act.startswith(exp)
+    return False
+
+
+def _sanitize_verdict_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return _sanitize_verdict_details(value)
+    if isinstance(value, list):
+        return [_sanitize_verdict_value(item) for item in value]
+    return value
+
+
+def _sanitize_verdict_details(details: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip held-out ground-truth keys recursively from E2B verdict details before storage."""
+    cleaned: dict[str, Any] = {}
+    for key, value in details.items():
+        if str(key) in _SENSITIVE_VERDICT_DETAIL_KEYS:
+            continue
+        cleaned[str(key)] = _sanitize_verdict_value(value)
+    return cleaned
+
+
+def safe_task_slug(task_id: str) -> str:
+    """Convert any upstream task ID into a collision-free, filesystem-safe slug."""
+    if _SAFE_SLUG_RE.match(task_id) and task_id not in (".", ".."):
+        return task_id
+    prefix = re.sub(r"[^A-Za-z0-9._-]+", "_", task_id).strip("._-")[:48] or "task"
+    digest = hashlib.sha256(task_id.encode("utf-8")).hexdigest()[:12]
+    return f"{prefix}__{digest}"
+
+
+def _fail_closed_verdict(
+    *,
+    meta: Mapping[str, Any],
+    reason: str,
+    now_iso: str,
+    scenario_key: str | None = None,
+) -> dict[str, Any]:
+    stored: dict[str, Any] = {
+        "grader_kind": str(meta["grader_kind"]),
+        "benchmark_id": str(meta["benchmark_id"]),
+        "release_id": str(meta["release_id"]),
+        "upstream_revision": str(meta["upstream_revision"]),
+        "passed": False,
+        "reward": 0.0,
+        "timed_out": False,
+        "errored": False,
+        "grading_status": "ungraded",
+        "reason": reason,
+        "graded_at": now_iso,
+    }
+    if scenario_key:
+        stored["task_id"] = str(scenario_key)
+    return stored
+
+
+def _validate_e2b_verdict(
+    verdict: Mapping[str, Any],
+    *,
+    meta: Mapping[str, Any],
+    now_iso: str,
+    scenario_key: str | None = None,
+) -> dict[str, Any]:
+    """Validate an authenticated E2B controller verdict against locked release metadata."""
+    expected_grader_kind = str(meta["grader_kind"])
+    expected_benchmark_id = str(meta["benchmark_id"])
+    expected_upstream_revision = str(meta["upstream_revision"])
+    expected_release_id = str(meta["release_id"])
+
+    try:
+        validate_jsonb_strings(dict(verdict), field="benchmark_verdict")
+    except Exception as exc:  # noqa: BLE001
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=f"Malformed E2B benchmark verdict: {exc}",
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    schema_version = verdict.get("schema_version")
+    if schema_version is not None and str(schema_version) != BENCHMARK_VERDICT_SCHEMA:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                f"Unexpected benchmark verdict schema_version {schema_version!r} "
+                f"(expected {BENCHMARK_VERDICT_SCHEMA!r})."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    actual_grader_kind = str(verdict.get("grader_kind") or "").strip()
+    if actual_grader_kind != expected_grader_kind:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                f"Benchmark verdict grader_kind {actual_grader_kind!r} does not match "
+                f"locked release grader_kind {expected_grader_kind!r}."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    actual_benchmark_id = str(verdict.get("benchmark_id") or "").strip()
+    if actual_benchmark_id != expected_benchmark_id:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                f"Benchmark verdict benchmark_id {actual_benchmark_id!r} is missing or "
+                f"does not match locked release benchmark_id {expected_benchmark_id!r}."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    actual_revision = str(verdict.get("upstream_revision") or "").strip()
+    if not _revisions_match(expected_upstream_revision, actual_revision):
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=(
+                f"Benchmark verdict upstream_revision {actual_revision!r} is missing or "
+                f"does not match locked release upstream_revision "
+                f"{expected_upstream_revision!r}."
+            ),
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    raw_passed = verdict.get("passed")
+    if not isinstance(raw_passed, bool):
+        return _fail_closed_verdict(
+            meta=meta,
+            reason="Benchmark verdict 'passed' must be a boolean.",
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    raw_errored = verdict.get("errored", False)
+    raw_timed_out = verdict.get("timed_out", False)
+    raw_nl_ungraded = verdict.get("nl_assertions_ungraded", False)
+    if (
+        not isinstance(raw_errored, bool)
+        or not isinstance(raw_timed_out, bool)
+        or not isinstance(raw_nl_ungraded, bool)
+    ):
+        return _fail_closed_verdict(
+            meta=meta,
+            reason="Benchmark verdict boolean flags are malformed.",
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    raw_status = str(verdict.get("grading_status") or "").strip().lower()
+    if raw_status and raw_status not in {"graded", "partial", "ungraded"}:
+        return _fail_closed_verdict(
+            meta=meta,
+            reason=f"Benchmark verdict grading_status {raw_status!r} is invalid.",
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+
+    passed = raw_passed
+    errored = raw_errored
+    timed_out = raw_timed_out
+    nl_ungraded = raw_nl_ungraded
+    grading_status = raw_status or "graded"
+
+    # Non-deterministic NL assertion honesty: ungraded NL rubric can NEVER pass.
+    if nl_ungraded or grading_status == "ungraded":
+        passed = False
+        grading_status = "ungraded"
+
+    if errored:
+        passed = False
+
+    raw_reward = verdict.get("reward")
+    if (
+        passed
+        and isinstance(raw_reward, (int, float))
+        and not isinstance(raw_reward, bool)
+    ):
+        reward = max(0.0, min(1.0, float(raw_reward)))
+    else:
+        reward = 1.0 if passed else 0.0
+
+    reason = str(verdict.get("reason") or "").strip()
+    if nl_ungraded and not reason:
+        reason = "nl_assertions_ungraded: pinned LLM judge not configured"
+
+    stored: dict[str, Any] = {
+        "grader_kind": expected_grader_kind,
+        "benchmark_id": expected_benchmark_id,
+        "release_id": expected_release_id,
+        "upstream_revision": expected_upstream_revision,
+        "passed": passed,
+        "reward": reward,
+        "timed_out": timed_out,
+        "errored": errored,
+        "reason": reason,
+        "grading_status": grading_status,
+        "graded_at": str(verdict.get("graded_at") or now_iso),
+    }
+    if nl_ungraded:
+        stored["nl_assertions_ungraded"] = True
+
+    task_id = str(verdict.get("task_id") or scenario_key or "").strip()
+    if task_id:
+        stored["task_id"] = task_id
+
+    for optional_key in (
+        "world_runtime",
+        "verification_mode",
+        "db_hash_algorithm",
+        "final_db_hash",
+        "expected_db_hash",
+        "user_db_hash",
+        "expected_user_db_hash",
+        "judge_model_id",
+        "judge_prompt_digest",
+    ):
+        val = verdict.get(optional_key)
+        if val is not None and str(val).strip():
+            stored[optional_key] = str(val).strip()
+
+    for bool_key in (
+        "db_hash_match",
+        "actions_matched",
+        "outputs_matched",
+        "env_assertions_matched",
+        "nl_assertions_matched",
+    ):
+        if isinstance(verdict.get(bool_key), bool):
+            stored[bool_key] = verdict[bool_key]
+
+    for int_key in ("turns_used", "max_turns"):
+        raw_int = verdict.get(int_key)
+        if isinstance(raw_int, int) and not isinstance(raw_int, bool):
+            stored[int_key] = raw_int
+
+    if isinstance(verdict.get("reward_basis"), list):
+        stored["reward_basis"] = [
+            str(item) for item in verdict["reward_basis"] if str(item).strip()
+        ]
+
+    details = verdict.get("details")
+    if isinstance(details, Mapping):
+        sanitized_details = _sanitize_verdict_details(details)
+        if sanitized_details:
+            stored["details"] = sanitized_details
+
+    return stored
+
+
+def record_hosted_benchmark_verdict(
+    environment_job: HostedHarnessJob | None,
+    call_entry: Any,
+    *,
+    verdict: Mapping[str, Any] | None = None,
+    artifacts: Mapping[str, Any] | None = None,
+    scenario_key: str | None = None,
+    save: bool = True,
+    trusted_runner_receipt: bool = False,
+    meta: Mapping[str, Any] | None = None,
+    spec: Any | None = None,
+) -> dict[str, Any] | None:
+    """Validate and persist a hosted benchmark trial verdict onto ``call_metadata['benchmark_grader']``.
+
+    Platform NEVER runs ALK graders or spawns subprocesses in-process:
+    - Trusted E2B receipts with ``benchmark_verdict`` are validated against the locked
+      release's ``grader_kind``, ``benchmark_id``, and ``upstream_revision``.
+    - Missing trusted verdicts (or any untrusted SDK submission attempting to supply
+      ``verdict`` or ``artifacts``) fail closed as
+      ``errored=False, passed=False, grading_status="ungraded"`` (tracked in
+      ``ungraded_trials`` rather than deflating ``pass^k`` as an agent failure).
+    """
+    if environment_job is None or call_entry is None:
+        return None
+
+    if meta is None:
+        from simulate.services.public_benchmarks import benchmark_release_metadata
+
+        meta = benchmark_release_metadata(environment_job)
+    if meta is None:
+        return None
+
+    if spec is None:
+        from simulate.services.public_benchmarks import get_benchmark_spec
+
+        try:
+            spec = get_benchmark_spec(
+                str(meta["benchmark_id"]),
+                organization=getattr(environment_job, "organization", None),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "benchmark_spec_lookup_failed",
+                benchmark_id=str(meta.get("benchmark_id") or ""),
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            spec = None
+
+    call_metadata = dict(getattr(call_entry, "call_metadata", None) or {})
+    trial_artifacts: Mapping[str, Any] | None = artifacts
+    if trial_artifacts is None:
+        receipt_body = call_metadata.get("hosted_harness_receipt")
+        if isinstance(receipt_body, Mapping):
+            candidate = receipt_body.get("benchmark_artifacts")
+            if isinstance(candidate, Mapping):
+                trial_artifacts = candidate
+
+    trusted_verdict: Mapping[str, Any] | None = (
+        verdict if trusted_runner_receipt and isinstance(verdict, Mapping) else None
+    )
+    if trusted_verdict is None and trusted_runner_receipt:
+        receipt_body = call_metadata.get("hosted_harness_receipt")
+        if isinstance(receipt_body, Mapping) and isinstance(
+            receipt_body.get("benchmark_verdict"), Mapping
+        ):
+            trusted_verdict = receipt_body["benchmark_verdict"]
+
+    now_iso = timezone.now().isoformat()
+
+    stored: dict[str, Any]
+    if trusted_verdict is not None:
+        stored = _validate_e2b_verdict(
+            trusted_verdict,
+            meta=meta,
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+    elif isinstance(trial_artifacts, Mapping) and (
+        bool(trial_artifacts.get("errored"))
+        or bool(str(trial_artifacts.get("error_reason") or "").strip())
+    ):
+        # Missing trusted verdict on a sandbox/world-boot fault stays ungraded
+        # (errored=False, grading_status="ungraded") so platform/world faults
+        # never penalize the agent; only an explicit ALK benchmark_verdict with
+        # errored=True counts as an agent trial error.
+        error_reason = (
+            str(trial_artifacts.get("error_reason") or "").strip() or "sandbox error"
+        )
+        stored = _fail_closed_verdict(
+            meta=meta,
+            reason=error_reason,
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+    elif (
+        verdict is not None
+        or (isinstance(trial_artifacts, Mapping) and bool(trial_artifacts))
+        or trusted_runner_receipt
+    ):
+        stored = _fail_closed_verdict(
+            meta=meta,
+            reason=TRUSTED_VERDICT_REQUIRED_REASON,
+            now_iso=now_iso,
+            scenario_key=scenario_key,
+        )
+    else:
+        return None
+
+    call_metadata["benchmark_grader"] = stored
+    call_entry.call_metadata = call_metadata
+    if save and getattr(call_entry, "pk", None) is not None:
+        update_fields = ["call_metadata"]
+        if hasattr(call_entry, "updated_at"):
+            update_fields.append("updated_at")
+        call_entry.save(update_fields=update_fields)
+    return stored
+
+
+def grade_benchmark_trial_impl(
+    environment_job: HostedHarnessJob | None,
+    call_entry: Any,
+    *,
+    meta: Mapping[str, Any] | None,
+    spec: Any | None,
+    verdict: Mapping[str, Any] | None = None,
+    artifacts: Mapping[str, Any] | None = None,
+    scenario_key: str | None = None,
+    save: bool = True,
+    trusted_runner_receipt: bool = False,
+) -> dict[str, Any] | None:
+    """Thin wrapper delegating to :func:`record_hosted_benchmark_verdict`."""
+    return record_hosted_benchmark_verdict(
+        environment_job,
+        call_entry,
+        verdict=verdict,
+        artifacts=artifacts,
+        scenario_key=scenario_key,
+        save=save,
+        trusted_runner_receipt=trusted_runner_receipt,
+        meta=meta,
+        spec=spec,
+    )

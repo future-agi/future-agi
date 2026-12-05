@@ -390,7 +390,15 @@ class FilterEngine:
             tuple: (column_id, filter_config)
         """
         normalized = normalize_filter_item(filter_item)
-        return normalized["column_id"], normalized["filter_config"]
+        config = normalized["filter_config"]
+        if config.get("col_type") in {"METRIC_FIELD", "metric"} or str(
+            normalized["column_id"] or ""
+        ).startswith("metric_field:"):
+            raise ValueError(
+                "METRIC_FIELD filters require the committed ClickHouse list planner; "
+                "the Python FilterEngine does not support metric fields."
+            )
+        return normalized["column_id"], config
 
     def apply_filters(self, filters):
         filtered_objects = self.objects
@@ -1035,11 +1043,14 @@ class FilterEngine:
 
         :param filters: List of filter conditions in the expected format.
         :param query: Base SQL query to which filter conditions should be applied.
-        :return: Modified SQL query with appended WHERE conditions.
+        :return: Tuple of (modified SQL query with appended WHERE conditions,
+            list of parameters). Filter values are passed as parameters
+            (``%s`` placeholders) in the order they appear in the appended
+            conditions; columns and operators come only from the fixed maps.
         """
 
         if not filters:
-            return query
+            return query, []
 
         # Map filter operations to SQL syntax
         operator_map = {
@@ -1067,6 +1078,7 @@ class FilterEngine:
         }
 
         conditions = []
+        params = []
         for filter_item in filters:
             column_id, filter_config = FilterEngine._normalize_filter_params(
                 filter_item
@@ -1096,7 +1108,8 @@ class FilterEngine:
             if not sql_operator:
                 continue
 
-            # Handle different filter operations
+            # Values are passed as parameters. They are bound as text so the
+            # database sees the same quoted literal it received before.
             if filter_op in [
                 "equals",
                 "greater_than",
@@ -1105,22 +1118,23 @@ class FilterEngine:
                 "less_than_or_equal",
                 "not_equals",
             ]:
-                conditions.append(f"{sql_column} {sql_operator} '{filter_value}'")
+                conditions.append(f"{sql_column} {sql_operator} %s")
+                params.append(str(filter_value))
             elif (
                 filter_op in ["between", "not_between"]
                 and isinstance(filter_value, list)
                 and len(filter_value) == 2
             ):
-                conditions.append(
-                    f"{sql_column} {sql_operator} '{filter_value[0]}' AND '{filter_value[1]}'"
-                )
+                conditions.append(f"{sql_column} {sql_operator} %s AND %s")
+                params.extend([str(filter_value[0]), str(filter_value[1])])
             elif filter_op == "contains":
-                conditions.append(f"{sql_column} {sql_operator} '%{filter_value}%'")
+                conditions.append(f"{sql_column} {sql_operator} %s")
+                params.append(f"%{filter_value}%")
 
         if conditions:
             query += " AND " + " AND ".join(conditions)
 
-        return query
+        return query, params
 
     @staticmethod
     def get_sql_filter_conditions_for_cte_system_metrics(filters):
@@ -1386,11 +1400,54 @@ class FilterEngine:
         return None, []
 
     @staticmethod
-    def get_sql_filter_conditions_for_eval_metrics(filters, query):
-        conditions = []
-        having = None
+    def _is_canonical_uuid(value):
+        """Return True when ``value`` is a hyphenated UUID string."""
+        if not isinstance(value, str):
+            return False
+        try:
+            return str(uuid.UUID(value)) == value.lower()
+        except ValueError:
+            return False
 
-        for filter_item in filters:
+    @staticmethod
+    def _numeric_filter_operands(filter_op, filter_value):
+        """Return the numeric operands of a number filter, or None if refused."""
+        try:
+            if filter_op in ("between", "not_between"):
+                if isinstance(filter_value, list | tuple) and len(filter_value) == 2:
+                    return [float(filter_value[0]), float(filter_value[1])]
+                return None
+            return [float(filter_value)]
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def get_sql_filter_conditions_for_eval_metrics(filters, query):
+        """
+        Append eval metric WHERE conditions to ``query`` and build HAVING.
+
+        :return: Tuple of (query, params, having, having_params). ``params``
+            match the ``%s`` placeholders appended to ``query``; ``having_params``
+            match the placeholders in ``having``, which callers append after
+            GROUP BY. Every filter value is passed as a parameter, operators
+            come from a fixed map, and a metric column name is only built from
+            a canonical UUID column id.
+        """
+        number_operator_map = {
+            "greater_than": ">",
+            "less_than": "<",
+            "equals": "=",
+            "not_equals": "<>",
+            "between": "BETWEEN",
+            "not_between": "NOT BETWEEN",
+        }
+
+        conditions = []
+        params = []
+        having = None
+        having_params = []
+
+        for filter_item in filters or []:
             column_id, filter_config = FilterEngine._normalize_filter_params(
                 filter_item
             )
@@ -1419,12 +1476,27 @@ class FilterEngine:
             filter_value = filter_config.get("filter_value")
 
             if filter_type == "number":
+                sql_operator = number_operator_map.get(filter_op)
+                operands = FilterEngine._numeric_filter_operands(
+                    filter_op, filter_value
+                )
+                if not sql_operator or operands is None:
+                    continue
+                if filter_op in ("between", "not_between"):
+                    comparison = f"{sql_operator} %s AND %s"
+                else:
+                    comparison = f"{sql_operator} %s"
+
                 metric_val = None
                 avg_filter = column_id.split("_")
                 if len(avg_filter) > 1:
                     column_id = avg_filter[0]
                     metric_val = avg_filter[1]
-                    having = f"""having COALESCE(
+
+                if metric_val:
+                    # The metric key, choice name and comparison values are
+                    # passed as parameters, in placeholder order.
+                    having = """having COALESCE(
                                 (jsonb_extract_path_text(jsonb_object_agg(
                                     'metric_' || COALESCE(em.custom_eval_config_id, sls.custom_eval_config_id),
                                     COALESCE(
@@ -1436,73 +1508,30 @@ class FilterEngine:
                                         END,
                                         jsonb_build_object('score', 0.0)
                                     )
-                                ), 'metric_{column_id}', '{metric_val}', 'score'))::numeric, 0.0
+                                ), %s, %s, 'score'))::numeric, 0.0
                             )"""
-
-                metric_column_id = f"metric_{column_id}->>'score'"
-                if filter_op == "greater_than":
-                    if metric_val and having:
-                        having += f" > {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric > {filter_value}"
-                        )
-                elif filter_op == "less_than":
-                    if metric_val and having:
-                        having += f" < {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric < {filter_value}"
-                        )
-                elif filter_op == "equals":
-                    if metric_val and having:
-                        having += f" = {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric = {filter_value}"
-                        )
-                elif filter_op == "not_equals":
-                    if metric_val and having:
-                        having += f" <> {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric <> {filter_value}"
-                        )
-                elif (
-                    filter_op == "between"
-                    and isinstance(filter_value, list | tuple)
-                    and len(filter_value) == 2
-                ):
-                    if metric_val and having:
-                        having += f"BETWEEN {filter_value[0]} AND {filter_value[1]};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric BETWEEN {filter_value[0]} AND {filter_value[1]}"
-                        )
-                elif (
-                    filter_op == "not_between"
-                    and isinstance(filter_value, list | tuple)
-                    and len(filter_value) == 2
-                ):
-                    if metric_val and having:
-                        having += (
-                            f" NOT BETWEEN {filter_value[0]} AND {filter_value[1]};"
-                        )
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric NOT BETWEEN {filter_value[0]} AND {filter_value[1]}"
-                        )
+                    having += f" {comparison};"
+                    having_params = [f"metric_{column_id}", metric_val, *operands]
+                elif FilterEngine._is_canonical_uuid(column_id):
+                    # Column names cannot be bound; only a canonical UUID
+                    # (hex digits and hyphens) is accepted here.
+                    conditions.append(
+                        f"(metric_{column_id}->>'score')::numeric {comparison}"
+                    )
+                    params.extend(operands)
 
             elif filter_type == "boolean":
-                conditions.append(f"bool_pass_rate = {filter_value}")
+                conditions.append("bool_pass_rate = %s")
+                params.append(filter_value)
 
             elif filter_type == "array":
-                conditions.append(f"str_list_values::text ILIKE '%{filter_value}%'")
+                conditions.append("str_list_values::text ILIKE %s")
+                params.append(f"%{filter_value}%")
 
         if conditions:
             query += " AND " + " AND ".join(conditions)
 
-        return query, having
+        return query, params, having, having_params
 
     @staticmethod
     def get_filter_conditions_for_non_system_metrics(filters):

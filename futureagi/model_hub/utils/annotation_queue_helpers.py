@@ -14,6 +14,7 @@ from model_hub.models.choices import (
     AutomationRuleTriggerFrequency,
     QueueItemSourceType,
 )
+from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 
@@ -105,8 +106,10 @@ def _call_transcript_turns(call: Any) -> list[dict[str, Any]]:
         rows = getattr(call, "_displayable_transcripts", None)
         if rows is None:
             rows = list(
-                call.transcripts.filter(
-                    speaker_role__in=get_displayable_transcript_roles()
+                with_speakers(
+                    call.transcripts.filter(
+                        speaker_role__in=get_displayable_transcript_roles()
+                    )
                 ).order_by("start_time_ms")
             )
         return list(CallTranscriptSerializer(rows, many=True).data)
@@ -690,10 +693,13 @@ def _resolve_ch_source_object(
 
     if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
         from tracer.services.clickhouse.v2 import get_reader
+        from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
         try:
             with get_reader() as reader:
                 span = reader.get(str(source_id), project_ids=project_ids)
+        except UnscopedSpanReadError:
+            raise  # a missing tenant scope is a bug, never a missing span
         except Exception as exc:  # narrow: any CH read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
@@ -811,10 +817,13 @@ def _ch_span_for_item(span_id, *, project_ids=None):
     if not span_id:
         return None
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
             return reader.get(str(span_id), project_ids=project_ids)
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         logger.warning("ch_span_render_error", span_id=str(span_id), error=str(exc))
         return None
@@ -848,6 +857,7 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
     if not trace_id:
         return None
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
@@ -866,6 +876,8 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
                 dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
                 project_id=project_id,
             )
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         logger.warning("ch_trace_render_error", trace_id=str(trace_id), error=str(exc))
         return None
@@ -934,6 +946,7 @@ def _batch_ch_spans(
     if not span_ids:
         return {}
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     try:
         with get_reader() as reader:
@@ -943,6 +956,8 @@ def _batch_ch_spans(
                 include_heavy=include_heavy,
                 dedup_via_limit_by=True,  # see _batch_ch_trace_roots (TH-7226)
             )
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         _ch_batch_read_failed(
             exc,
@@ -1010,6 +1025,7 @@ def _batch_ch_trace_roots(
     if not trace_ids:
         return {}
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
 
     ids = [str(t) for t in trace_ids]
     roots_by_trace: dict[str, list] = {}
@@ -1027,6 +1043,8 @@ def _batch_ch_trace_roots(
                     dedup_via_limit_by=True,
                 ):
                     roots_by_trace.setdefault(str(span.trace_id), []).append(span)
+    except UnscopedSpanReadError:
+        raise  # a missing tenant scope is a bug, never a missing span
     except Exception as exc:
         _ch_batch_read_failed(
             exc,
@@ -1531,6 +1549,12 @@ def _get_source_workspace(obj):
     return None
 
 
+def source_belongs_to_item_organization(item, source):
+    """Whether *source* is owned by the queue item's organization."""
+    source_org = _get_source_organization(source)
+    return source_org is not None and source_org.pk == item.organization_id
+
+
 def _trace_preview_payload(root_span):
     """Grid payload for a trace, from its CH root span."""
     return {
@@ -1664,7 +1688,7 @@ def resolve_source_preview(item, *, ch_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             return {
                 "type": "call_execution",
@@ -1834,7 +1858,7 @@ def resolve_source_content(item, *, ch_cache=None, cell_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             call_meta = getattr(call, "call_metadata", {}) or {}
             provider = getattr(call, "provider_call_data", {}) or {}
@@ -3312,6 +3336,56 @@ def evaluate_rule(
         return _evaluate_rule_inner(rule, dry_run, user, cap)
 
 
+def _source_organization_q(source_type, model, organization):
+    """A filter that keeps only ``organization``'s rows of a source, or None.
+
+    Call executions have no organization, project or dataset of their own.
+    They belong to the organization of their test execution's run test, the
+    same owner the per-item check and the filtered selection use.
+    """
+    if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        return Q(test_execution__run_test__organization=organization)
+    if hasattr(model, "organization"):
+        return Q(organization=organization)
+    if hasattr(model, "project"):
+        return Q(project__organization=organization)
+    if hasattr(model, "dataset"):
+        return Q(dataset__organization=organization)
+    return None
+
+
+# The links :func:`_get_source_workspace` reads a call execution's workspace
+# from, in the same order.
+_CALL_EXECUTION_WORKSPACE_PATHS = (
+    "test_execution__run_test__workspace",
+    "test_execution__agent_definition__workspace",
+    "test_execution__agent_version__workspace",
+    "test_execution__simulator_agent__workspace",
+    "scenario__workspace",
+)
+
+
+def _filter_call_executions_to_workspace(qs, workspace):
+    """Keep the call executions the per-item add would accept for ``workspace``.
+
+    A call's workspace is the first one set along
+    ``_CALL_EXECUTION_WORKSPACE_PATHS``. It must equal ``workspace``; a call
+    with no workspace is kept only when ``workspace`` is the default one.
+    """
+    from django.db.models import UUIDField
+    from django.db.models.functions import Coalesce
+
+    qs = qs.alias(
+        _source_workspace_id=Coalesce(
+            *_CALL_EXECUTION_WORKSPACE_PATHS, output_field=UUIDField()
+        )
+    )
+    workspace_q = Q(_source_workspace_id=workspace.pk)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(_source_workspace_id__isnull=True)
+    return qs.filter(workspace_q)
+
+
 def _evaluate_rule_inner(rule, dry_run, user, cap):
     from model_hub.models.annotation_queues import QueueItem
 
@@ -3328,15 +3402,18 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
     if not fk_field:
         return {"matched": 0, "added": 0, "duplicates": 0, "error": "Invalid FK field"}
 
-    # Build Django queryset filters from conditions, scoped to the rule's org
+    # Build Django queryset filters from conditions, scoped to the rule's org.
+    # A source type with no known path to its organization matches nothing.
+    tenant = _source_organization_q(rule.source_type, model, rule.organization)
+    if tenant is None:
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": "Invalid source_type",
+        }
     qs = model.objects.all()
-    qs = qs.filter(deleted=False)
-    if hasattr(model, "organization"):
-        qs = qs.filter(organization=rule.organization)
-    elif hasattr(model, "project"):
-        qs = qs.filter(project__organization=rule.organization)
-    elif hasattr(model, "dataset"):
-        qs = qs.filter(dataset__organization=rule.organization)
+    qs = qs.filter(tenant, deleted=False)
 
     # Scope to the queue's project/dataset/agent_definition if set.
     queue = rule.queue
@@ -3354,6 +3431,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             qs = qs.filter(
                 test_execution__agent_definition_id=queue.agent_definition_id
             )
+    if queue.workspace_id and rule.source_type == "call_execution":
+        qs = _filter_call_executions_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +
@@ -3719,6 +3798,7 @@ def send_rule_completion_email(
     back.
     """
     from tfc.utils.email import email_helper
+    from tfc.utils.email_unsubscribe import AUTOMATION_RULE_RUNS
 
     recipients = _rule_completion_recipients(
         rule, triggered_by_user_id=triggered_by_user_id
@@ -3741,7 +3821,7 @@ def send_rule_completion_email(
 
         try:
             user = get_user_model().objects.get(pk=triggered_by_user_id)
-            triggered_by_name = user.get_full_name() or user.email or triggered_by_name
+            triggered_by_name = user.name or user.email or triggered_by_name
         except Exception:
             pass
 
@@ -3769,6 +3849,7 @@ def send_rule_completion_email(
                 "error_message": error_message or "",
             },
             to_email_list=recipients,
+            notification_category=AUTOMATION_RULE_RUNS,
         )
     except Exception as exc:
         logger.warning(

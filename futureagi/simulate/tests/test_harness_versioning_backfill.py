@@ -53,7 +53,13 @@ _CERTIFIED = {
     ),
 }
 
-KEYED = "harness-authoring/org/env/" + "a" * 64 + ".tar.gz"
+
+def _own_key(environment, name):
+    """A key under the environment's own prefix, as the platform writes them."""
+    return (
+        f"harness-authoring/{environment.organization_id}/{environment.id}/"
+        f"{name}.tar.gz"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -307,7 +313,8 @@ class TestWithoutTheArchive:
         self, user, workspace, storage
     ):
         environment = _legacy(user, workspace, "bf-key-only", storage, body=False)
-        _with_metadata(environment, authoring_object_key=KEYED, authoring_revision=None)
+        keyed = _own_key(environment, "keyed/" + "a" * 64)
+        _with_metadata(environment, authoring_object_key=keyed, authoring_revision=None)
 
         backfill_environment(environment.id)
 
@@ -628,7 +635,7 @@ class TestReRuns:
         environment.refresh_from_db()
         s1 = environment.suite_version
         changed = _authoring(names=NAMES[:1])
-        key = "harness-authoring/drift/" + archives.sha256_hex(changed) + ".tar.gz"
+        key = _own_key(environment, "drift/" + archives.sha256_hex(changed))
         storage.objects[key] = changed
         _with_metadata(
             environment,
@@ -643,8 +650,9 @@ class TestReRuns:
         s2 = environment.suite_version
         assert (s2.version_number, s2.origin, s2.parent_id) == (2, "backfill", s1.id)
         assert environment.environment_version.version_number == 1
-        assert authoring_content_digest(changed) in (
-            environment.environment_version.documents["authoring_revisions"]
+        assert (
+            authoring_content_digest(changed)
+            in (environment.environment_version.documents["authoring_revisions"])
         )
 
 
@@ -770,7 +778,7 @@ class TestReviewFindings:
         environment = _legacy(user, workspace, "bf-drift-diff", storage)
         backfill_environment(environment.id)
         changed = _authoring(names=NAMES[:1])
-        key = "harness-authoring/drift/" + archives.sha256_hex(changed) + ".tar.gz"
+        key = _own_key(environment, "drift/" + archives.sha256_hex(changed))
         storage.objects[key] = changed
         _with_metadata(
             environment,
@@ -1410,7 +1418,7 @@ class TestProductionShapes:
     ):
         environment = _legacy(user, workspace, "prod-in-place", storage)
         stale_digest = archives.sha256_hex(b"what the key was first written with")
-        key = f"harness-authoring/org/{environment.id}/{stale_digest}.tar.gz"
+        key = _own_key(environment, stale_digest)
         storage.objects[key] = _authoring()
         _with_metadata(environment, authoring_object_key=key)
 
@@ -1718,7 +1726,7 @@ class TestUnreadableArchives:
         backfill_environment(environment.id)
         environment.refresh_from_db()
         defaults = (environment.environment_version_id, environment.suite_version_id)
-        key = "harness-authoring/bad/" + "f" * 64 + ".tar.gz"
+        key = _own_key(environment, "bad/" + "f" * 64)
         storage.objects[key] = _garbage_archive()
         _with_metadata(
             environment,
@@ -1845,7 +1853,7 @@ class TestOutcomes:
         defaults = (environment.environment_version_id, environment.suite_version_id)
         # Same tree, plus a log the split drops but the revision counts.
         body = _authoring(**{"harness-events.jsonl": '{"event": 1}'})
-        key = "harness-authoring/noted/" + archives.sha256_hex(body) + ".tar.gz"
+        key = _own_key(environment, "noted/" + archives.sha256_hex(body))
         storage.objects[key] = body
         _with_metadata(
             environment,
@@ -1861,8 +1869,9 @@ class TestOutcomes:
             environment.environment_version_id,
             environment.suite_version_id,
         ) == defaults
-        assert authoring_content_digest(body) in (
-            environment.suite_version.documents["authoring_revisions"]
+        assert (
+            authoring_content_digest(body)
+            in (environment.suite_version.documents["authoring_revisions"])
         )
 
     def test_an_archive_back_to_older_content_moves_the_default_back(
@@ -1879,7 +1888,7 @@ class TestOutcomes:
         environment.refresh_from_db()
         assert environment.suite_version_id != first[1]
         body = _authoring(**{"harness-events.jsonl": '{"event": 2}'})
-        key = "harness-authoring/moved/" + archives.sha256_hex(body) + ".tar.gz"
+        key = _own_key(environment, "moved/" + archives.sha256_hex(body))
         storage.objects[key] = body
         _with_metadata(
             environment,
@@ -2106,8 +2115,32 @@ class TestAgentResolution:
             "provider",
             {"provider": "retell", "assistant_id": "ag_1"},
         ),
+        (
+            {
+                "source": {
+                    "kind": "github",
+                    "repository": "acme/agent",
+                    "ref": "main",
+                    "commit_sha": "a" * 40,
+                    "subfolder": "agents/support",
+                    "installation_id": "i-1",
+                }
+            },
+            "github",
+            {
+                "repository": "acme/agent",
+                "ref": "main",
+                "commit_sha": "a" * 40,
+                "subfolder": "agents/support",
+            },
+        ),
+        (
+            {"source": {"kind": "github", "repository": "acme/agent", "subfolder": ""}},
+            "github",
+            {"repository": "acme/agent"},
+        ),
     ],
-    ids=["archive", "phone", "livekit", "remote", "vapi", "retell"],
+    ids=["archive", "phone", "livekit", "remote", "vapi", "retell", "github", "root"],
 )
 def test_legacy_source_by_kind(payload, kind, source):
     assert legacy_source(payload) == (kind, source)
@@ -2204,7 +2237,7 @@ class TestReReviewFindings:
         backfill_environment(environment.id)
         assert backfill_environment(environment.id).outcome == "current"
         changed = _authoring(names=NAMES)
-        key = "harness-authoring/moved/" + archives.sha256_hex(changed) + ".tar.gz"
+        key = _own_key(environment, "moved/" + archives.sha256_hex(changed))
         storage.objects[key] = changed
         # Saved out of band: a new archive, but the same stale label.
         _with_metadata(environment, authoring_object_key=key)
@@ -2213,8 +2246,9 @@ class TestReReviewFindings:
 
         environment.refresh_from_db()
         assert result.outcome == "appended"
-        assert authoring_content_digest(changed) in (
-            environment.suite_version.documents["authoring_revisions"]
+        assert (
+            authoring_content_digest(changed)
+            in (environment.suite_version.documents["authoring_revisions"])
         )
 
     def test_the_agent_fill_skips_versions_that_are_not_active(

@@ -121,7 +121,7 @@ function EnumValuePicker({
         }}
       >
         {value.length === 0 ? (
-          <Typography sx={{ fontSize: 13, color: "text.disabled", flex: 1 }}>
+          <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
             Select values...
           </Typography>
         ) : (
@@ -240,7 +240,7 @@ function EnumValuePicker({
                 sx={{ p: 0, flexShrink: 0 }}
               />
               <Typography
-                sx={{ fontSize: 13, color: "text.primary", fontWeight: 500 }}
+                sx={{ fontSize: 12, color: "text.primary", fontWeight: 500 }}
               >
                 Select all matching in list ({filtered.length})
               </Typography>
@@ -401,7 +401,7 @@ function FilterRow({
             value: newField?.type === "enum" ? [] : "",
           });
         }}
-        sx={{ minWidth: 100, fontSize: 13, height: 30 }}
+        sx={{ minWidth: 100, fontSize: 12, height: 30 }}
       >
         {filterFields.map((f) => (
           <MenuItem
@@ -422,7 +422,7 @@ function FilterRow({
         onChange={(e) =>
           onChange(index, { ...filter, operator: e.target.value })
         }
-        sx={{ minWidth: 110, fontSize: 13, height: 30 }}
+        sx={{ minWidth: 110, fontSize: 12, height: 30 }}
       >
         {operators.map((op) => (
           <MenuItem key={op.value} value={op.value}>
@@ -455,7 +455,7 @@ function FilterRow({
           }
           sx={{
             minWidth: 100,
-            "& .MuiInputBase-root": { fontSize: 13, height: 30 },
+            "& .MuiInputBase-root": { fontSize: 12, height: 30 },
           }}
         />
       )}
@@ -1196,32 +1196,49 @@ const QueryInput = forwardRef(function QueryInput(
         : false;
 
   // Shared chip/prefix render — used by both the Autocomplete renderInput
-  // startAdornment and the range-phase Box below.
+  // startAdornment and the range-phase Box below. Query filters are always
+  // combined with AND on the server, so a static AND sits between chips.
   const tokenChips = tokens.map((token, idx) => (
-    <Chip
-      key={idx}
-      label={`${fieldMap[token.field]?.label || token.field} ${opDefFor(token.field, token.operator)?.label || token.operator} ${Array.isArray(token.value) ? token.value.join(" – ") : token.value}`}
-      size="small"
-      onClick={() => editToken(idx)}
-      onDelete={() => handleDeleteToken(idx)}
-      deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
-      sx={{
-        mr: 0.25,
-        bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
-        color: "primary.main",
-        border: "1px solid",
-        borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
-        cursor: "pointer",
-        "&:hover": {
-          bgcolor: (theme) => alpha(theme.palette.primary.main, 0.16),
-          borderColor: (theme) => alpha(theme.palette.primary.main, 0.4),
-        },
-        "& .MuiChip-deleteIcon": {
+    <React.Fragment key={idx}>
+      {idx > 0 && (
+        <Typography
+          component="span"
+          variant="s3"
+          sx={{
+            color: "text.secondary",
+            fontWeight: 500,
+            mx: 0.5,
+            whiteSpace: "nowrap",
+            userSelect: "none",
+          }}
+        >
+          AND
+        </Typography>
+      )}
+      <Chip
+        label={`${fieldMap[token.field]?.label || token.field} ${opDefFor(token.field, token.operator)?.label || token.operator} ${Array.isArray(token.value) ? token.value.join(" – ") : token.value}`}
+        size="small"
+        onClick={() => editToken(idx)}
+        onDelete={() => handleDeleteToken(idx)}
+        deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+        sx={{
+          mr: 0.25,
+          bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
           color: "primary.main",
-          "&:hover": { color: "primary.dark" },
-        },
-      }}
-    />
+          border: "1px solid",
+          borderColor: (theme) => alpha(theme.palette.primary.main, 0.2),
+          cursor: "pointer",
+          "&:hover": {
+            bgcolor: (theme) => alpha(theme.palette.primary.main, 0.16),
+            borderColor: (theme) => alpha(theme.palette.primary.main, 0.4),
+          },
+          "& .MuiChip-deleteIcon": {
+            color: "primary.main",
+            "&:hover": { color: "primary.dark" },
+          },
+        }}
+      />
+    </React.Fragment>
   ));
 
   const prefixChips = inlinePrefix.map((p, i) => (
@@ -1229,7 +1246,7 @@ const QueryInput = forwardRef(function QueryInput(
       key={i}
       component="span"
       sx={{
-        fontSize: 13,
+        fontSize: 12,
         fontWeight: 600,
         color: p.color,
         mr: 0.5,
@@ -1369,7 +1386,7 @@ const QueryInput = forwardRef(function QueryInput(
         popper: { sx: { zIndex: 1500 } },
         paper: {
           sx: {
-            fontSize: 13,
+            fontSize: 12,
             mt: 0.5,
             borderRadius: "8px",
           },
@@ -1388,7 +1405,7 @@ const QueryInput = forwardRef(function QueryInput(
             {...rest}
             sx={{
               ...rest.sx,
-              fontSize: 13,
+              fontSize: 12,
               py: 0.5,
               px: 1.5,
               display: "flex",
@@ -1501,7 +1518,7 @@ const QueryInput = forwardRef(function QueryInput(
             ),
             sx: {
               ...params.InputProps.sx,
-              fontSize: 13,
+              fontSize: 12,
               fontFamily: "monospace",
               flexWrap: "wrap",
               gap: 0.25,

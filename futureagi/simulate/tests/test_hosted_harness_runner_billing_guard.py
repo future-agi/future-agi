@@ -21,6 +21,7 @@ from simulate.models import (
     HostedHarnessAttempt,
     HostedHarnessCleanupReceipt,
     HostedHarnessJob,
+    HostedHarnessScenario,
 )
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import (
@@ -219,6 +220,40 @@ def test_cleanup_finalizes_without_any_billing_import(
 
 
 @pytest.mark.django_db
+def test_cleanup_keeps_a_durable_reviewed_source_build_completed(
+    cleanup_ready, seal_requests, django_capture_on_commit_callbacks
+):
+    attempt = cleanup_ready
+    job = _job(attempt)
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **job.payload["metadata"],
+            "build_source_selection": {"document_ids": [str(uuid4())]},
+            "authoring_object_key": "harness-authoring/reviewed.tar.gz",
+        },
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    HostedHarnessScenario.objects.bulk_create(
+        [
+            HostedHarnessScenario(
+                job=job,
+                scenario_key=f"reviewed-{index}",
+            )
+            for index in range(job.scenario_count)
+        ]
+    )
+    attempt.terminal_stage = "completed"
+    attempt.save(update_fields=["terminal_stage", "updated_at"])
+
+    with django_capture_on_commit_callbacks(execute=True):
+        record_cleanup(attempt.id, provider_ref="", verified_absent=True)
+
+    assert _job(attempt).state == HostedHarnessJob.State.COMPLETED
+    assert [args for args, _ in seal_requests] == [[str(attempt.id)]]
+
+
+@pytest.mark.django_db
 @pytest.mark.requires_ee
 def test_cleanup_finalizes_when_billing_config_is_unavailable(
     cleanup_ready, seal_requests, monkeypatch, django_capture_on_commit_callbacks
@@ -394,19 +429,24 @@ def test_receipt_ingest_can_skip_the_usage_replay(
     )
     body = _skipped_receipt(attempt)
 
-    with django_capture_on_commit_callbacks() as silent:
-        _, created = ingest_result_receipt(attempt, body, replay_usage=False)
-    assert created is True
-    assert silent == []
+    # Other after-commit work (the worker read) may run; only the usage replay is what charges.
+    with (
+        patch("simulate.services.harness_usage.replay_harness_usage") as replay,
+        patch("simulate.services.hosted_harness_ingestion.dispatch_worker_read"),
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            _, created = ingest_result_receipt(attempt, body, replay_usage=False)
+        assert created is True
+        replay.assert_not_called()
 
-    with django_capture_on_commit_callbacks() as silent_again:
-        _, created = ingest_result_receipt(attempt, body, replay_usage=False)
-    assert created is False
-    assert silent_again == []
+        with django_capture_on_commit_callbacks(execute=True):
+            _, created = ingest_result_receipt(attempt, body, replay_usage=False)
+        assert created is False
+        replay.assert_not_called()
 
-    with django_capture_on_commit_callbacks() as replayed:
-        ingest_result_receipt(attempt, body)
-    assert len(replayed) == 1
+        with django_capture_on_commit_callbacks(execute=True):
+            ingest_result_receipt(attempt, body)
+        replay.assert_called_once()
 
 
 def test_offline_recovery_ingests_receipts_without_replaying_usage(monkeypatch):
@@ -501,8 +541,9 @@ def _poll_with_complete_priced_authoring(attempt, monkeypatch):
 
     job.refresh_from_db()
     attempt.refresh_from_db()
-    assert job.payload["metadata"]["harness_spend"]["attempts"]["1"]["stages"] == (
-        PRICED_SPEND["stages"]
+    assert (
+        job.payload["metadata"]["harness_spend"]["attempts"]["1"]["stages"]
+        == (PRICED_SPEND["stages"])
     )
     assert attempt.authoring_usage_report is None
     priced = [

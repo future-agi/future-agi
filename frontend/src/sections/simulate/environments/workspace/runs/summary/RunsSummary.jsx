@@ -1,12 +1,22 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
-  Box, Stack, Typography, Button, TextField, MenuItem, Checkbox, ListItemText, CircularProgress,
+  Box,
+  Stack,
+  Typography,
+  Button,
+  TextField,
+  MenuItem,
+  Checkbox,
+  ListItemText,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { RUNS_PAGE_SIZE } from "src/api/simulate-environments/runs";
+import { MAX_COMPARE_RUNS } from "src/api/simulate-environments/compareRuns";
+import { paths } from "src/routes/paths";
 import SectionCard from "../../../components/SectionCard";
 import { useRunsSummary } from "./useRunsSummary";
 import SummaryGraph from "./SummaryGraph";
@@ -14,14 +24,14 @@ import SummaryLegend from "./SummaryLegend";
 import SummaryTable from "./SummaryTable";
 import { dataColor } from "../runs.constants";
 import { countCoveredScenarios } from "./summaryData";
-import RunCompare from "./RunCompare";
 import { COMPARE_COPY } from "../../workspace.constants";
-
-const RUN_COMPARE_ENABLED = false;
+import { LoadingScreen } from "src/components/loading-screen";
+import ErrorState from "src/components/error-state";
+import { MIN_COMPARE_RUNS } from "../compare/compare.constants";
 
 // The Runs tab: every run of the environment as one summary — the eval-score
-// trend graph over the runs table. With versioning on, two finished runs can
-// be ticked and compared. Choosing a winner is a later phase,
+// trend graph over the runs table. Two to eight finished runs can be ticked
+// and compared on their own page. Choosing a winner is a later phase,
 // surfaced as "coming soon" so the shell matches the design without faking the
 // behaviour.
 // Title, legend, graph and the runs bar (~440px) plus ~320px of table rows.
@@ -43,12 +53,12 @@ export default function RunsSummary({
   const [graphRuns, setGraphRuns] = useState(DEFAULT_GRAPH_RUNS);
   // The selected rows themselves, so a selection survives paging.
   const [selected, setSelected] = useState([]);
-  const [comparing, setComparing] = useState(false);
-  // TODO: compare is hidden until its place in the product is decided.
-  const canCompare = RUN_COMPARE_ENABLED && !!env?.versioning?.enabled;
+  const navigate = useNavigate();
   const selectedIds = selected.map((r) => r.executionId);
   const canSelect = (row) =>
-    selected.length < 2 && !!row.executionId && row.runState === "finished";
+    selected.length < MAX_COMPARE_RUNS &&
+    !!row.executionId &&
+    row.runState === "finished";
   const toggleSelect = (row) =>
     setSelected((prev) =>
       prev.some((r) => r.executionId === row.executionId)
@@ -63,6 +73,8 @@ export default function RunsSummary({
     count,
     coveredScenarioCount,
     isLoading,
+    error,
+    refetch,
   } = useRunsSummary(env, envState, { page, pageSize }, graphRuns);
   // A ticked run on this page reads its latest state: one no longer finished
   // (re-graded, say) can't be compared.
@@ -70,14 +82,24 @@ export default function RunsSummary({
     (s) => rows.find((r) => r.executionId === s.executionId) ?? s,
   );
   const comparable =
-    live.length === 2 && live.every((r) => r.runState === "finished");
-  // The newer run is the one compared; the older is what it is compared with.
-  const [current, against] = [...live].sort((a, b) => b.ordinal - a.ordinal);
+    live.length >= MIN_COMPARE_RUNS &&
+    live.every((r) => r.runState === "finished");
+  // The first run picked is the baseline the others are compared with.
+  const compare = () =>
+    navigate(
+      paths.dashboard.simulate.environments.compare(
+        env.id,
+        live.map((r) => r.executionId),
+      ),
+    );
   // The server counts over every run of the environment; the page-local
   // fallback only serves mock runs and environments with no run-test.
   const scenarioCount =
     coveredScenarioCount ??
-    countCoveredScenarios(rows, scenarioCountProp ?? envState.scenarios?.length ?? 0);
+    countCoveredScenarios(
+      rows,
+      scenarioCountProp ?? envState.scenarios?.length ?? 0,
+    );
 
   // Which eval lines to draw. Until the user picks, the first five; the last
   // one cannot be unticked (an empty chart reads as a bug, not a choice).
@@ -99,12 +121,11 @@ export default function RunsSummary({
 
   // A deep link to ?tab=runs keeps the tab while the runs load; show that
   // they are loading rather than an empty summary.
+  if (error && rows.length === 0) {
+    return <ErrorState title="Couldn't load run history" onRetry={() => refetch()} />;
+  }
   if (isLoading && rows.length === 0) {
-    return (
-      <Stack alignItems="center" sx={{ py: 6 }}>
-        <CircularProgress size={20} />
-      </Stack>
-    );
+    return <LoadingScreen compact />;
   }
 
   return (
@@ -123,12 +144,24 @@ export default function RunsSummary({
       {/* The graph's tooltip grows down past the chart; a clipping card
           would cut it off. */}
       <SectionCard
-        sx={{ overflow: "visible", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+        sx={{
+          overflow: "visible",
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
       >
         {/* eval filter + legend */}
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ px: 2.5, pt: 1.5, pb: 0.5, flexShrink: 0 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={2}
+          sx={{ px: 2.5, pt: 1.5, pb: 0.5, flexShrink: 0 }}
+        >
           <TextField
-            select size="small"
+            select
+            size="small"
             value={graphRuns}
             onChange={(e) => setGraphRuns(Number(e.target.value))}
             inputProps={{ "aria-label": "Runs in graph" }}
@@ -142,7 +175,8 @@ export default function RunsSummary({
           </TextField>
           {evals.length > 0 && (
             <TextField
-              select size="small"
+              select
+              size="small"
               value={shown.map((e) => e.id)}
               onChange={(e) => toggleEval(e.target.value)}
               SelectProps={{
@@ -158,8 +192,22 @@ export default function RunsSummary({
                 const on = shown.some((x) => x.id === e.id);
                 return (
                   <MenuItem key={e.id} value={e.id}>
-                    <Checkbox size="small" checked={on} disabled={on && shown.length === 1} sx={{ p: 0.5, mr: 0.75 }} />
-                    <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: (t) => dataColor(t, e.colorIndex), mr: 1, flexShrink: 0 }} />
+                    <Checkbox
+                      size="small"
+                      checked={on}
+                      disabled={on && shown.length === 1}
+                      sx={{ p: 0.5, mr: 0.75 }}
+                    />
+                    <Box
+                      sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        bgcolor: (t) => dataColor(t, e.colorIndex),
+                        mr: 1,
+                        flexShrink: 0,
+                      }}
+                    />
                     <ListItemText primary={e.name} />
                   </MenuItem>
                 );
@@ -169,48 +217,87 @@ export default function RunsSummary({
           <SummaryLegend evals={shown} onHighlight={setHighlightedId} />
         </Stack>
 
-        <SummaryGraph categories={categories} series={shownSeries} highlightedId={highlightedId} />
+        <SummaryGraph
+          categories={categories}
+          series={shownSeries}
+          highlightedId={highlightedId}
+        />
 
         <Stack
-          direction="row" alignItems="center" spacing={1}
-          sx={{ px: 2.5, py: 1, borderTop: "1px solid", borderColor: "divider", flexShrink: 0 }}
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2.5,
+            py: 1,
+            borderTop: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
         >
           <Typography sx={{ typography: "s1", fontWeight: 500 }}>
             Runs ({count})
           </Typography>
-          <Typography sx={{ typography: "s2", color: "text.secondary", flex: 1, minWidth: 0 }}>
-            across {scenarioCount} {scenarioCount === 1 ? "scenario" : "scenarios"}
+          <Typography
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            across {scenarioCount}{" "}
+            {scenarioCount === 1 ? "scenario" : "scenarios"}
           </Typography>
-          {canCompare && (
-            <>
-              <Typography sx={{ typography: "s2", color: "text.secondary", flexShrink: 0 }}>
-                {selected.length ? COMPARE_COPY.picked(selected.length) : COMPARE_COPY.pick}
-              </Typography>
-              {selected.length > 0 && (
-                <Button size="small" onClick={() => setSelected([])} sx={{ flexShrink: 0 }}>
-                  {COMPARE_COPY.clear}
-                </Button>
-              )}
-              <Button
-                variant="outlined" size="small" disabled={!comparable}
-                onClick={() => setComparing(true)}
-                sx={{ flexShrink: 0 }}
-              >
-                {COMPARE_COPY.compare}
-              </Button>
-            </>
+          <Typography
+            sx={{
+              typography: "s2",
+              color: "text.secondary",
+              flexShrink: 0,
+            }}
+          >
+            {selected.length
+              ? COMPARE_COPY.picked(selected.length)
+              : COMPARE_COPY.pick}
+          </Typography>
+          {selected.length > 0 && (
+            <Button
+              size="small"
+              onClick={() => setSelected([])}
+              sx={{ flexShrink: 0 }}
+            >
+              {COMPARE_COPY.clear}
+            </Button>
           )}
           <Button
-            variant="outlined" size="small" onClick={() => onGo?.("evals")}
+            variant="outlined"
+            size="small"
+            disabled={!comparable}
+            onClick={compare}
+            sx={{ flexShrink: 0 }}
+          >
+            {COMPARE_COPY.compare}
+          </Button>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => onGo?.("evals")}
             startIcon={<Iconify icon="solar:add-circle-linear" width={15} />}
             sx={{ flexShrink: 0 }}
           >
             Add evals
           </Button>
-          <CustomTooltip show arrow size="small" title="Choosing a winner is coming soon">
+          <CustomTooltip
+            show
+            arrow
+            size="small"
+            title="Choosing a winner is coming soon"
+          >
             <span>
               <Button
-                variant="outlined" size="small" disabled
+                variant="outlined"
+                size="small"
+                disabled
                 startIcon={<Iconify icon="solar:cup-star-linear" width={15} />}
               >
                 Choose winner
@@ -220,11 +307,21 @@ export default function RunsSummary({
         </Stack>
 
         <SummaryTable
-          rows={rows} evals={evals} onOpenRun={onOpenRun}
-          {...(canCompare && { selectedIds, canSelect, onToggleSelect: toggleSelect })}
+          rows={rows}
+          evals={evals}
+          onOpenRun={onOpenRun}
+          selectedIds={selectedIds}
+          canSelect={canSelect}
+          onToggleSelect={toggleSelect}
         />
         {count > RUNS_PAGE_SIZE && (
-          <Box sx={{ flexShrink: 0, borderTop: "1px solid", borderColor: "divider" }}>
+          <Box
+            sx={{
+              flexShrink: 0,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            }}
+          >
             <DataTablePagination
               page={page}
               pageSize={pageSize}
@@ -238,18 +335,13 @@ export default function RunsSummary({
           </Box>
         )}
       </SectionCard>
-      {selected.length === 2 && (
-        <RunCompare
-          open={comparing} onClose={() => setComparing(false)}
-          env={env} current={current} against={against}
-        />
-      )}
     </Box>
   );
 }
 
 RunsSummary.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string, name: PropTypes.string, versioning: PropTypes.object }).isRequired,
+  env: PropTypes.shape({ id: PropTypes.string, name: PropTypes.string })
+    .isRequired,
   envState: PropTypes.shape({ scenarios: PropTypes.array }).isRequired,
   scenarioCount: PropTypes.number,
   onOpenRun: PropTypes.func,

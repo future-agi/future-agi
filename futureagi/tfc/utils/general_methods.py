@@ -25,6 +25,7 @@ from rest_framework.status import (
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
 
+from tfc.utils import client_ip
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.contants import (
     RESULT_KEY_NAME,
@@ -157,6 +158,8 @@ class GeneralMethods:
         :return:
         """
         try:
+            if client_ip.trusted_proxies_configured():
+                return client_ip.get_client_ip(request)[0]
             x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
             if x_forwarded_for:
                 ip = x_forwarded_for.split(",")[0]
@@ -260,9 +263,7 @@ class GeneralMethods:
         :param result:
         :return:
         """
-        response = self._error_response_body(
-            result, status_code=HTTP_400_BAD_REQUEST
-        )
+        response = self._error_response_body(result, status_code=HTTP_400_BAD_REQUEST)
         return Response(response, status=HTTP_400_BAD_REQUEST)
 
     def usage_limit_response(self, check_result):
@@ -362,9 +363,7 @@ class GeneralMethods:
         :param result:
         :return:
         """
-        message = (
-            "The request requires authentication. Please login to continue."
-        )
+        message = "The request requires authentication. Please login to continue."
         response = self._error_response_body(
             message,
             status_code=HTTP_401_UNAUTHORIZED,
@@ -386,9 +385,7 @@ class GeneralMethods:
         :param result:
         :return:
         """
-        response = self._error_response_body(
-            result, status_code=status_code, code=code
-        )
+        response = self._error_response_body(result, status_code=status_code, code=code)
         return Response(response, status=status_code)
 
     def detect_delimiter(self, file):

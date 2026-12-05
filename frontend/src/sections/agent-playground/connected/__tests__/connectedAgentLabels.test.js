@@ -1,9 +1,19 @@
 import { describe, it, expect } from "vitest";
 import {
+  CONNECTED_AGENT_FILTER_FIELDS,
+  agentNames,
+  deleteBlockedReason,
+  deleteConfirmText,
+  deleteResultMessage,
+  filtersToRows,
+  isPlatformSource,
+  isProviderSource,
   modalityIcon,
   humanize,
   modalityLabel,
+  rowsToFilters,
   sourceLabel,
+  tracingProjectLabel,
   usedInLabel,
   versionsParts,
 } from "../connectedAgentLabels";
@@ -59,6 +69,25 @@ describe("modalityIcon", () => {
   it("has no icon when the modality is unknown or missing", () => {
     expect(modalityIcon({ modality: null })).toBeNull();
     expect(modalityIcon({ modality: "video" })).toBeNull();
+  });
+});
+
+describe("isPlatformSource", () => {
+  it("covers agents whose setup the platform reads or keeps", () => {
+    ["vapi", "retell", "phone", "livekit"].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(true),
+    );
+  });
+
+  it("leaves code agents and unknown sources out", () => {
+    ["github", "archive", "bland", null, undefined].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(false),
+    );
+  });
+
+  it("keeps Sync's provider wording to Vapi and Retell", () => {
+    expect(isProviderSource("phone")).toBe(false);
+    expect(isProviderSource("livekit")).toBe(false);
   });
 });
 
@@ -131,5 +160,154 @@ describe("versionsParts", () => {
       version: "",
       rest: "—",
     });
+  });
+});
+
+describe("deleteResultMessage", () => {
+  it("says how many were deleted", () => {
+    expect(deleteResultMessage(1)).toBe("1 agent deleted.");
+    expect(deleteResultMessage(3)).toBe("3 agents deleted.");
+  });
+
+  it("names the agents it kept because an environment still uses them", () => {
+    expect(deleteResultMessage(1, [{ name: "Clinic" }])).toBe(
+      "1 agent deleted. Clinic is still used in an environment, so it was kept.",
+    );
+    expect(
+      deleteResultMessage(0, [{ name: "Clinic" }, { name: "Billing" }]),
+    ).toBe(
+      "0 agents deleted. Clinic and Billing are still used in environments, so they were kept.",
+    );
+  });
+});
+
+describe("agentNames", () => {
+  const agents = (...names) => names.map((name) => ({ name }));
+
+  it("lists up to three names and counts the rest", () => {
+    expect(agentNames(agents("Clinic"))).toBe("Clinic");
+    expect(agentNames(agents("Clinic", "Billing"))).toBe("Clinic and Billing");
+    expect(agentNames(agents("Clinic", "Billing", "Returns"))).toBe(
+      "Clinic, Billing and Returns",
+    );
+    expect(agentNames(agents("Clinic", "Billing", "Returns", "Refunds"))).toBe(
+      "Clinic, Billing and 2 more",
+    );
+  });
+
+  it("names the agents a delete removes", () => {
+    expect(deleteConfirmText(agents("Clinic"))).toBe(
+      "This deletes Clinic with all its versions.",
+    );
+    expect(deleteConfirmText(agents("Clinic", "Billing"))).toBe(
+      "This deletes Clinic and Billing with all their versions.",
+    );
+    expect(deleteConfirmText(agents("Clinic"), agents("Billing"))).toBe(
+      "This deletes Clinic with all its versions. Billing is still used in an environment and stays.",
+    );
+  });
+
+  it("names the agents that block a delete", () => {
+    expect(deleteBlockedReason([{ name: "Clinic", environmentCount: 1 }])).toBe(
+      "Clinic is still used in an environment. Delete those environments first.",
+    );
+    expect(
+      deleteBlockedReason([
+        { name: "Clinic", environmentCount: 1 },
+        { name: "Billing", environmentCount: 2 },
+      ]),
+    ).toBe(
+      "Clinic and Billing are still used in environments. Delete those environments first.",
+    );
+  });
+
+  it("asks for no deletes when the page lists none of what holds an agent", () => {
+    const held = {
+      name: "Clinic",
+      environmentCount: 0,
+      testedByEnvironment: true,
+    };
+    expect(deleteBlockedReason([held])).toBe(
+      "Clinic is still used in an environment, so it can't be deleted.",
+    );
+    expect(
+      deleteBlockedReason([held, { name: "Billing", environmentCount: 2 }]),
+    ).toBe(
+      "Clinic and Billing are still used in environments, so they can't be deleted.",
+    );
+    expect(deleteConfirmText([{ name: "Billing" }], [held])).toBe(
+      "This deletes Billing with all its versions. Clinic is still used in an environment and stays.",
+    );
+  });
+});
+
+describe("filter panel rows", () => {
+  it("turns panel rows into the list's query filters", () => {
+    expect(
+      rowsToFilters([
+        { field: "source", operator: "in", value: ["vapi", "retell"] },
+        { field: "source", operator: "in", value: ["vapi", "bland"] },
+        { field: "environments", operator: "in", value: "without" },
+        { field: "observe", operator: "in", value: [] },
+        { field: "owner", operator: "in", value: ["me"] },
+      ]),
+    ).toEqual({
+      source: ["vapi", "retell", "bland"],
+      environments: ["without"],
+    });
+    expect(rowsToFilters(null)).toBeNull();
+    expect(rowsToFilters([{ field: "source", value: [""] }])).toBeNull();
+  });
+
+  it("shows the query filters back as panel rows", () => {
+    expect(
+      filtersToRows({ agent_type: ["voice"], source: [], observe: ["linked"] }),
+    ).toEqual([
+      {
+        field: "agent_type",
+        fieldType: "string",
+        operator: "in",
+        value: ["voice"],
+      },
+      {
+        field: "observe",
+        fieldType: "string",
+        operator: "in",
+        value: ["linked"],
+      },
+    ]);
+    expect(filtersToRows(null)).toEqual([]);
+  });
+});
+
+describe("tracingProjectLabel", () => {
+  it("shows the linked project name and id when linked", () => {
+    expect(
+      tracingProjectLabel({
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual({ text: "billing-prod", id: "proj-1", empty: false });
+  });
+
+  it("shows Not linked for legacy agents with no tracing project or missing id", () => {
+    expect(tracingProjectLabel({ observeProject: null })).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+    expect(
+      tracingProjectLabel({ observeProject: { id: null, name: "orphan" } }),
+    ).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+  });
+
+  it("labels the observe filter field as Tracing project", () => {
+    const observeField = CONNECTED_AGENT_FILTER_FIELDS.find(
+      (f) => f.id === "observe",
+    );
+    expect(observeField?.label).toBe("Tracing project");
   });
 });
