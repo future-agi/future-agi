@@ -1159,31 +1159,6 @@ def auth_client(user, workspace):
     client.stop_workspace_injection()
 
 
-@pytest.fixture
-def signed_in_client(user, workspace):
-    """API client carrying the user's own sign-in: a password login, then the
-    access token as a bearer header, as the web app sends it.
-
-    ``auth_client`` forces the user in with no token, the way a connected
-    app's call reaches the API, so endpoints that need the user's own sign-in
-    refuse it. Request this fixture before any fixture that turns on a second
-    factor: with one on file, a password login answers with a challenge.
-    """
-    client = APIClient()
-    response = client.post(
-        "/accounts/token/",
-        {"email": user.email, "password": "testpassword123"},
-        format="json",
-    )
-    assert response.status_code == 200, response.content
-    client.credentials(
-        HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}",
-        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
-        HTTP_X_WORKSPACE_ID=str(workspace.id),
-    )
-    return client
-
-
 def create_categorical_label(auth_client, name="Default Queue Label"):
     """Create a categorical annotation label via the API and return its id.
 
