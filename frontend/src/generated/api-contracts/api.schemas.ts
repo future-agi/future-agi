@@ -12352,6 +12352,56 @@ export interface GroundTruthUploadResponseApi {
   result: GroundTruthUploadResponseResultApi;
 }
 
+export interface JudgeAgreementSkippedApi {
+  no_cell: number;
+  errored_cell: number;
+  unparseable: number;
+  post: number;
+}
+
+export interface JudgeAgreementOverallApi {
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+  categories: string[];
+  confusion: number[][];
+}
+
+export interface JudgeAgreementSliceApi {
+  /** @minLength 1 */
+  key: string;
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+}
+
+export interface JudgeAgreementSlicesApi {
+  by_metric: JudgeAgreementSliceApi[];
+  by_source: JudgeAgreementSliceApi[];
+  by_timing: JudgeAgreementSliceApi[];
+}
+
+export interface JudgeAgreementResultApi {
+  /** @minLength 1 */
+  template_id: string;
+  /** @minLength 1 */
+  output_type: string;
+  comparable: boolean;
+  /** @minLength 1 */
+  reason_if_not: string;
+  n_feedback: number;
+  n_pairs: number;
+  n_skipped: JudgeAgreementSkippedApi;
+  truncated: boolean;
+  overall: JudgeAgreementOverallApi;
+  slices: JudgeAgreementSlicesApi;
+}
+
+export interface JudgeAgreementResponseApi {
+  status: boolean;
+  result: JudgeAgreementResultApi;
+}
+
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -61876,6 +61926,25 @@ export type ModelHubEvalGroupsList200 = {
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
+
+export type ModelHubEvalTemplatesJudgeAgreementListParams = {
+  user_eval_metric_id?: string;
+  source?: ModelHubEvalTemplatesJudgeAgreementListSource;
+  include_post?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
+export type ModelHubEvalTemplatesJudgeAgreementListSource =
+  (typeof ModelHubEvalTemplatesJudgeAgreementListSource)[keyof typeof ModelHubEvalTemplatesJudgeAgreementListSource];
+
+export const ModelHubEvalTemplatesJudgeAgreementListSource = {
+  dataset: "dataset",
+  experiment: "experiment",
+} as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {
   /**

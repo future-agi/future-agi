@@ -910,6 +910,7 @@ import type {
   InviteCreateResponseApi,
   InviteResendApi,
   IssuedLicenseResponseApi,
+  JudgeAgreementResponseApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
@@ -1044,6 +1045,7 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
   ModelHubExperimentDetailList200,
   ModelHubExperimentDetailListParams,
@@ -40405,6 +40407,104 @@ export const modelHubEvalTemplatesGroundTruthUploadCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(groundTruthUploadRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse200 = {
+  data: JudgeAgreementResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponseSuccess =
+  modelHubEvalTemplatesJudgeAgreementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesJudgeAgreementListResponseError = (
+  | modelHubEvalTemplatesJudgeAgreementListResponse400
+  | modelHubEvalTemplatesJudgeAgreementListResponse403
+  | modelHubEvalTemplatesJudgeAgreementListResponse404
+  | modelHubEvalTemplatesJudgeAgreementListResponse409
+  | modelHubEvalTemplatesJudgeAgreementListResponse500
+  | modelHubEvalTemplatesJudgeAgreementListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse =
+  | modelHubEvalTemplatesJudgeAgreementListResponseSuccess
+  | modelHubEvalTemplatesJudgeAgreementListResponseError;
+
+export const getModelHubEvalTemplatesJudgeAgreementListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesJudgeAgreementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/judge-agreement/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/judge-agreement/`;
+};
+
+/**
+ * Read-only agreement between judge results (dataset/experiment eval cells)
+and human feedback. Only rows people chose to review are compared, so this
+is not overall judge accuracy. The headline uses "pre" pairs: the judge
+result was written at or before the feedback.
+ * @summary GET /model-hub/eval-templates/<id>/judge-agreement/
+ */
+export const modelHubEvalTemplatesJudgeAgreementList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesJudgeAgreementListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesJudgeAgreementListResponse> => {
+  return apiMutator<modelHubEvalTemplatesJudgeAgreementListResponse>(
+    getModelHubEvalTemplatesJudgeAgreementListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

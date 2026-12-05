@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1455,
+  endpointCount: 1456,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -564,6 +564,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/eval-templates/{template_id}/feedback-list/": ["get"],
       "/model-hub/eval-templates/{template_id}/ground-truth/": ["get"],
       "/model-hub/eval-templates/{template_id}/ground-truth/upload/": ["post"],
+      "/model-hub/eval-templates/{template_id}/judge-agreement/": ["get"],
       "/model-hub/eval-templates/{template_id}/update/": ["put"],
       "/model-hub/eval-templates/{template_id}/usage/": ["get"],
       "/model-hub/eval-templates/{template_id}/versions/": ["get"],
@@ -2410,6 +2411,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/eval-templates/{template_id}/feedback-list/": ["get"],
   "/model-hub/eval-templates/{template_id}/ground-truth/": ["get"],
   "/model-hub/eval-templates/{template_id}/ground-truth/upload/": ["post"],
+  "/model-hub/eval-templates/{template_id}/judge-agreement/": ["get"],
   "/model-hub/eval-templates/{template_id}/update/": ["put"],
   "/model-hub/eval-templates/{template_id}/usage/": ["get"],
   "/model-hub/eval-templates/{template_id}/versions/": ["get"],
