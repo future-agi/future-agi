@@ -98,7 +98,7 @@
 #                        `docker compose ...` and the real docker for anything
 #                        else, so bin/install, bin/update, the backup hook and
 #                        this script all use it, whichever way they probe
-#   COSIGN_IMAGE CRANE_IMAGE                      (pinned cosign; crane:latest)
+#   COSIGN_IMAGE CRANE_IMAGE                      (digest-pinned defaults)
 #
 # Output: $REHEARSAL_BASE/runs/<UTC stamp>-<pid>/ holds one log per command,
 # results.tsv (PASS/FAIL per check) and summary.txt (with the Compose version
@@ -132,7 +132,7 @@ ADMIN_EMAIL="${REHEARSAL_ADMIN_EMAIL:-admin@example.com}"
 ADMIN_NAME="Rehearsal Admin"
 COMPOSE_BINARY="${REHEARSAL_COMPOSE:-}"
 COSIGN_IMAGE="${COSIGN_IMAGE:-ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8}"
-CRANE_IMAGE="${CRANE_IMAGE:-gcr.io/go-containerregistry/crane:latest}"
+CRANE_IMAGE="${CRANE_IMAGE:-gcr.io/go-containerregistry/crane@sha256:9f0aac085eddac0efccf4e75ad52602aa625b61def1117b727c58c2875633d1b}"
 HELM_CHART="oci://ghcr.io/future-agi/charts/futureagi"
 
 # VAR=value pairs bin/install's port preflight checks for the Standalone stack.
