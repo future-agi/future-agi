@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   attachSnapshotSampleMonitor,
@@ -91,11 +91,16 @@ test(
         const unconfirmedSnapshot = await pollLiveSnapshot(
           actor.api,
           testExecutionId,
-          (snapshot) => snapshot.run.stop?.status === StopStatus.UNCONFIRMED,
+          (snapshot) =>
+            snapshot.run.status === LiveRunStatus.STOP_UNCONFIRMED &&
+            snapshot.run.stop?.status === StopStatus.UNCONFIRMED,
         );
-        expect(unconfirmedSnapshot.run.status).not.toBe(LiveRunStatus.STOPPED);
+        expect(unconfirmedSnapshot.run.status).toBe(LiveRunStatus.STOP_UNCONFIRMED);
+        expect(unconfirmedSnapshot.run.stop?.status).toBe(StopStatus.UNCONFIRMED);
 
-        await expect(page.getByText(LIVE_VIEW_COPY.chipStopUnconfirmed).first()).toBeVisible({
+        const statusChip = page.getByTestId('run-results-status-chip');
+        await expect(statusChip).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+        await expect(statusChip).toHaveText(LIVE_VIEW_COPY.chipStopUnconfirmed, {
           timeout: UI_READY_TIMEOUT_MS,
         });
         await expect(page.getByText(LIVE_VIEW_COPY.stopNotConfirmedLine).first()).toBeVisible({
@@ -103,6 +108,9 @@ test(
         });
         await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
         await waitForTerminalResultsLoaded(page, { expectedScenarioKeys: ['case-001'] });
+        await expect(page.getByText('Cancelling the run')).toHaveCount(0, {
+          timeout: UI_READY_TIMEOUT_MS,
+        });
         await captureUiReviewScreenshot(page, testInfo, 'voice-stop-unconfirmed');
         await monitor.assertClean({ minSamples: 1 });
       } finally {
@@ -185,7 +193,11 @@ test(
     await page.getByRole('button', { name: LIVE_VIEW_COPY.stopButton }).click({ timeout: UI_READY_TIMEOUT_MS });
     await page.getByRole('button', { name: LIVE_VIEW_COPY.stopConfirmAction, exact: true }).click();
 
-    await expect(page.getByText(LIVE_VIEW_COPY.chipStopUnconfirmed)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    const mockStatusChip = page.getByTestId('run-results-status-chip');
+    await expect(mockStatusChip).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await expect(mockStatusChip).toHaveText(LIVE_VIEW_COPY.chipStopUnconfirmed, {
+      timeout: UI_READY_TIMEOUT_MS,
+    });
     await expect(page.getByText(LIVE_VIEW_COPY.stopNotConfirmedLine)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.chipStopped, { exact: true })).toHaveCount(0);
     await captureUiReviewScreenshot(page, testInfo, 'voice-stop-unconfirmed');

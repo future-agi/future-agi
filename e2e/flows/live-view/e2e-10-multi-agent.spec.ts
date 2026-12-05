@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   assertSnapshotInvariants,
@@ -146,6 +146,8 @@ test(
         await expect(page.getByTestId('live-participants-sequence-panel')).toBeVisible({
           timeout: UI_READY_TIMEOUT_MS,
         });
+        await page.mouse.move(0, 0);
+        await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 5_000 });
         await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
 
         const terminalSnapshot = await pollLiveSnapshot(
@@ -301,6 +303,8 @@ test(
     await expect(page.getByText('Shipping Worker').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText('Billing Worker').first()).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
     await expect(page.getByText(LIVE_VIEW_COPY.moments)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole('tooltip')).toHaveCount(0, { timeout: 5_000 });
     await captureUiReviewScreenshot(page, testInfo, 'multi-agent-worker-lanes');
     await monitor.assertClean({ minSamples: 1 });
     monitor.dispose();

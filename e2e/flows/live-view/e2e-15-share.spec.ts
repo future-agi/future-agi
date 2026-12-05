@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   assertLiveCountsInvariant,
   assertNoListenUrlLeaked,
+  attachLiveT17BrowserAudit,
   captureUiReviewScreenshot,
   configureLiveViewViewport,
   FakeGuestScript,
@@ -80,12 +81,14 @@ test(
     const shareToken = `shr_liveview_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
     if (mode === LiveViewExecutionMode.STACK) {
-      const listenSentinel = `wss://monitor.vapi.example/listen/e2e-t17-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+      const listenSentinel = `wss://monitor.vapi.ai/listen/e2e-t17-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
       const seeded = seedLiveViewEnvironment({
         organizationId: actor.organizationId,
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_PROVIDER_429,
         speed: 0.15,
+        trialActiveDelaySeconds: 15,
+        trialActiveDelayRef: 0,
         listenUrlSentinel: listenSentinel,
       });
       environmentId = seeded.environmentId;
@@ -93,146 +96,198 @@ test(
       runTestId = created.run_test_id;
       testExecutionId = created.test_execution_id;
 
-      // Wait until the live Vapi call has an active listen capability URL.
-      let activeTrialId = '';
-      await expect
-        .poll(
-          async () => {
-            const snapshot = await actor.api.get<{
-              run: { status: string; listen_live: { available: boolean } };
-              trials: Array<{ call_execution_id: string; state: string }>;
-            }>(LIVE_VIEW_PATHS.liveSnapshot(testExecutionId));
-            const runningTrial =
-              snapshot.trials.find((trial) => trial.state === LiveTrialState.RUNNING) ??
-              snapshot.trials[0];
-            if (!runningTrial) return false;
-            const evidence = await actor.api.get<LiveTrialEvidenceResponse>(
-              LIVE_VIEW_PATHS.liveTrial(testExecutionId, runningTrial.call_execution_id),
-            );
-            if (evidence.listen.available && evidence.listen.url === listenSentinel) {
-              activeTrialId = runningTrial.call_execution_id;
-              return true;
+      const liveBrowserAudit = attachLiveT17BrowserAudit(page, {
+        executionId: testExecutionId,
+        sentinel: listenSentinel,
+        allowAuthorizedTrialPath: true,
+      });
+      try {
+        // Wait until the live Vapi call has an active listen capability URL.
+        let activeTrialId = '';
+        await expect
+          .poll(
+            async () => {
+              const snapshot = await actor.api.get<{
+                run: { status: string; listen_live: { available: boolean } };
+                trials: Array<{ call_execution_id: string; state: string }>;
+              }>(LIVE_VIEW_PATHS.liveSnapshot(testExecutionId));
+              const runningTrial =
+                snapshot.trials.find((trial) => trial.state === LiveTrialState.RUNNING) ??
+                snapshot.trials[0];
+              if (!runningTrial) return false;
+              const evidence = await actor.api.get<LiveTrialEvidenceResponse>(
+                LIVE_VIEW_PATHS.liveTrial(testExecutionId, runningTrial.call_execution_id),
+              );
+              if (evidence.listen.available && evidence.listen.url === listenSentinel) {
+                activeTrialId = runningTrial.call_execution_id;
+                return true;
+              }
+              return false;
+            },
+            { timeout: 60_000, intervals: [250, 500] },
+          )
+          .toBe(true);
+
+        // Open the live page WHILE the call is actively live and audit live DOM, console, storage, and HTTP response bodies.
+        await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+        await expect(page.getByTestId('live-call-player')).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const liveDomAudit = await liveBrowserAudit.assertNoBrowserLeaks('actively-live-run-page');
+        expect(liveDomAudit.domBytes).toBeGreaterThan(0);
+        expect(liveDomAudit.responsesChecked).toBeGreaterThan(0);
+
+        // T17 active audit: authorized member got sentinel; anonymous & cross-org nonmember MUST be denied; DB & logs MUST have zero leaks.
+        const liveAudit = inspectT17Leaks({
+          executionId: testExecutionId,
+          trialId: activeTrialId,
+          sentinel: listenSentinel,
+          requireWorkerLog: false,
+        });
+        expect(liveAudit.anonymousStatus).toBe(401);
+        expect(liveAudit.anonymousContainsSentinel).toBe(false);
+        expect([403, 404]).toContain(liveAudit.crossOrgStatus);
+        expect(liveAudit.crossOrgContainsSentinel).toBe(false);
+        expect(liveAudit.persistedEventsCount).toBeGreaterThan(0);
+        expect(liveAudit.leakedEventIds).toEqual([]);
+        expect(liveAudit.eventFindings).toEqual([]);
+        expect(liveAudit.logFileChecked).toBe(true);
+        expect(liveAudit.logBytes).toBeGreaterThan(0);
+        expect(liveAudit.logLeaks).toBe(0);
+        expect(liveAudit.logFindings).toEqual([]);
+        if (liveAudit.workerLogChecked) {
+          expect(liveAudit.workerLogBytes).toBeGreaterThan(0);
+          expect(liveAudit.workerLogLeaks).toBe(0);
+          expect(liveAudit.workerLogFindings).toEqual([]);
+        }
+
+        // Wait for completion, then inspect every page of GET /live/events/ for T17 compliance.
+        await pollLiveSnapshot(
+          actor.api,
+          testExecutionId,
+          (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
+          120_000,
+        );
+
+        let cursor: string | null = null;
+        let eventPagesChecked = 0;
+        while (eventPagesChecked < 20) {
+          const eventsUrl: string = cursor
+            ? `${LIVE_VIEW_PATHS.liveEvents(testExecutionId)}?after=${encodeURIComponent(cursor)}`
+            : LIVE_VIEW_PATHS.liveEvents(testExecutionId);
+          const eventsPage: LiveRunEventsResponse =
+            await actor.api.get<LiveRunEventsResponse>(eventsUrl);
+          assertNoListenUrlLeaked(eventsPage, `live-events-page-${eventPagesChecked + 1}`, [
+            listenSentinel,
+          ]);
+          eventPagesChecked += 1;
+          if (!eventsPage.has_more || !eventsPage.cursor || eventsPage.cursor === cursor) {
+            break;
+          }
+          cursor = eventsPage.cursor;
+        }
+        expect(eventPagesChecked).toBeGreaterThanOrEqual(1);
+
+        const requireWorkerLog = Boolean(
+          process.env.LIVE_VIEW_WORKER_LOG_PATH || !process.env.LIVE_VIEW_BACKEND_PYTHON,
+        );
+        const postAudit = inspectT17Leaks({
+          executionId: testExecutionId,
+          trialId: activeTrialId,
+          sentinel: listenSentinel,
+          requireWorkerLog,
+        });
+        expect(postAudit.leakedEventIds).toEqual([]);
+        expect(postAudit.eventFindings).toEqual([]);
+        expect(postAudit.logFileChecked).toBe(true);
+        expect(postAudit.logBytes).toBeGreaterThan(0);
+        expect(postAudit.logLeaks).toBe(0);
+        expect(postAudit.logFindings).toEqual([]);
+        if (requireWorkerLog || postAudit.workerLogChecked) {
+          expect(postAudit.workerLogChecked).toBe(true);
+          expect(postAudit.workerLogBytes).toBeGreaterThan(0);
+          expect(postAudit.workerLogLeaks).toBe(0);
+          expect(postAudit.workerLogFindings).toEqual([]);
+        }
+
+        await liveBrowserAudit.assertNoBrowserLeaks('post-completion-run-page');
+        await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
+        await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const shareCreatedPromise = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === LIVE_VIEW_PATHS.share(testExecutionId) &&
+            response.request().method() === 'POST',
+          { timeout: UI_READY_TIMEOUT_MS },
+        );
+        await page.getByRole('button', { name: LIVE_VIEW_COPY.createShareLink }).click({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        const shareResponse = await shareCreatedPromise;
+        expect(shareResponse.status()).toBe(201);
+        const shareData = (await shareResponse.json()) as RunShareResponse;
+        await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.revokeShareLink })).toBeVisible({
+          timeout: UI_READY_TIMEOUT_MS,
+        });
+        await captureUiReviewScreenshot(page, testInfo, 'share-dialog-created');
+
+        const loggedOutTab = await openLoggedOutTab(context);
+        const publicBrowserAudit = attachLiveT17BrowserAudit(loggedOutTab, {
+          executionId: testExecutionId,
+          sentinel: listenSentinel,
+          allowAuthorizedTrialPath: false,
+        });
+        try {
+          let sawAuthHeaderOnPublicRead = false;
+          loggedOutTab.on('request', (outgoing) => {
+            if (new URL(outgoing.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token)) {
+              if (outgoing.headers()['authorization']) sawAuthHeaderOnPublicRead = true;
             }
-            return false;
-          },
-          { timeout: 60_000, intervals: [250, 500] },
-        )
-        .toBe(true);
+          });
+          const reportPromise = loggedOutTab.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token),
+            { timeout: UI_READY_TIMEOUT_MS },
+          );
+          const sharePath = shareData.url.startsWith('http')
+            ? new URL(shareData.url).pathname
+            : shareData.url;
+          await loggedOutTab.goto(sharePath);
+          const reportResponse = await reportPromise;
+          expect(reportResponse.status()).toBe(200);
+          expect(sawAuthHeaderOnPublicRead).toBe(false);
+          const reportBody = (await reportResponse.json()) as SharedRunReportResponse;
+          assertLiveCountsInvariant(reportBody.counts, 'shared-report');
+          assertNoListenUrlLeaked(reportBody, 'shared-report', [listenSentinel]);
 
-      // T17 active audit: authorized member got sentinel; anonymous & cross-org nonmember MUST be denied; DB & logs MUST have zero leaks.
-      const liveAudit = inspectT17Leaks({
-        executionId: testExecutionId,
-        trialId: activeTrialId,
-        sentinel: listenSentinel,
-      });
-      expect(liveAudit.anonymousStatus).toBe(401);
-      expect(liveAudit.anonymousContainsSentinel).toBe(false);
-      expect([403, 404]).toContain(liveAudit.crossOrgStatus);
-      expect(liveAudit.crossOrgContainsSentinel).toBe(false);
-      expect(liveAudit.persistedEventsCount).toBeGreaterThan(0);
-      expect(liveAudit.leakedEventIds).toEqual([]);
-      expect(liveAudit.eventFindings).toEqual([]);
-      expect(liveAudit.logFileChecked).toBe(true);
-      expect(liveAudit.logBytes).toBeGreaterThan(0);
-      expect(liveAudit.logLeaks).toBe(0);
-      expect(liveAudit.logFindings).toEqual([]);
+          await expect(loggedOutTab.getByText('Scenario 01', { exact: false }).first()).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+          await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.stopButton })).toHaveCount(0);
+          await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.runAgain })).toHaveCount(0);
+          await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.listenLive })).toHaveCount(0);
+          const publicDomAudit = await publicBrowserAudit.assertNoBrowserLeaks('public-shared-report');
+          expect(publicDomAudit.domBytes).toBeGreaterThan(0);
+          expect(publicDomAudit.responsesChecked).toBeGreaterThan(0);
+          await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-logged-out');
 
-      // Wait for completion, then inspect every page of GET /live/events/ for T17 compliance.
-      await pollLiveSnapshot(
-        actor.api,
-        testExecutionId,
-        (snapshot) => snapshot.run.status === LiveRunStatus.COMPLETED,
-        120_000,
-      );
+          await actor.api.delete(LIVE_VIEW_PATHS.share(testExecutionId));
 
-      let cursor: string | null = null;
-      let eventPagesChecked = 0;
-      while (eventPagesChecked < 20) {
-        const eventsUrl: string = cursor
-          ? `${LIVE_VIEW_PATHS.liveEvents(testExecutionId)}?after=${encodeURIComponent(cursor)}`
-          : LIVE_VIEW_PATHS.liveEvents(testExecutionId);
-        const eventsPage: LiveRunEventsResponse =
-          await actor.api.get<LiveRunEventsResponse>(eventsUrl);
-        assertNoListenUrlLeaked(eventsPage, `live-events-page-${eventPagesChecked + 1}`, [listenSentinel]);
-        eventPagesChecked += 1;
-        if (!eventsPage.has_more || !eventsPage.cursor || eventsPage.cursor === cursor) {
-          break;
+          const afterRevoke = await actor.api.request('get', LIVE_VIEW_PATHS.sharedRun(shareData.token));
+          expect(afterRevoke.status).toBe(404);
+          await loggedOutTab.reload({ waitUntil: 'domcontentloaded' });
+          await expect(loggedOutTab.getByText(LIVE_VIEW_COPY.sharedRunNotFound)).toBeVisible({
+            timeout: UI_READY_TIMEOUT_MS,
+          });
+          await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-revoked-404');
+        } finally {
+          publicBrowserAudit.dispose();
+          await loggedOutTab.close();
         }
-        cursor = eventsPage.cursor;
+      } finally {
+        liveBrowserAudit.dispose();
       }
-      expect(eventPagesChecked).toBeGreaterThanOrEqual(1);
-
-      const postAudit = inspectT17Leaks({
-        executionId: testExecutionId,
-        trialId: activeTrialId,
-        sentinel: listenSentinel,
-      });
-      expect(postAudit.leakedEventIds).toEqual([]);
-      expect(postAudit.eventFindings).toEqual([]);
-      expect(postAudit.logFileChecked).toBe(true);
-      expect(postAudit.logBytes).toBeGreaterThan(0);
-      expect(postAudit.logLeaks).toBe(0);
-      expect(postAudit.logFindings).toEqual([]);
-
-      await page.goto(runDetailPageUrl(environmentId, runTestId, testExecutionId));
-      await page.getByRole('button', { name: LIVE_VIEW_COPY.share }).click({
-        timeout: UI_READY_TIMEOUT_MS,
-      });
-      const shareCreatedPromise = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === LIVE_VIEW_PATHS.share(testExecutionId) &&
-          response.request().method() === 'POST',
-        { timeout: UI_READY_TIMEOUT_MS },
-      );
-      await page.getByRole('button', { name: LIVE_VIEW_COPY.createShareLink }).click({
-        timeout: UI_READY_TIMEOUT_MS,
-      });
-      const shareResponse = await shareCreatedPromise;
-      expect(shareResponse.status()).toBe(201);
-      const shareData = (await shareResponse.json()) as RunShareResponse;
-      await expect(page.getByRole('button', { name: LIVE_VIEW_COPY.revokeShareLink })).toBeVisible({
-        timeout: UI_READY_TIMEOUT_MS,
-      });
-      await captureUiReviewScreenshot(page, testInfo, 'share-dialog-created');
-
-      const loggedOutTab = await openLoggedOutTab(context);
-      let sawAuthHeaderOnPublicRead = false;
-      loggedOutTab.on('request', (outgoing) => {
-        if (new URL(outgoing.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token)) {
-          if (outgoing.headers()['authorization']) sawAuthHeaderOnPublicRead = true;
-        }
-      });
-      const reportPromise = loggedOutTab.waitForResponse(
-        (response) => new URL(response.url()).pathname === LIVE_VIEW_PATHS.sharedRun(shareData.token),
-        { timeout: UI_READY_TIMEOUT_MS },
-      );
-      const sharePath = shareData.url.startsWith('http') ? new URL(shareData.url).pathname : shareData.url;
-      await loggedOutTab.goto(sharePath);
-      const reportResponse = await reportPromise;
-      expect(reportResponse.status()).toBe(200);
-      expect(sawAuthHeaderOnPublicRead).toBe(false);
-      const reportBody = (await reportResponse.json()) as SharedRunReportResponse;
-      assertLiveCountsInvariant(reportBody.counts, 'shared-report');
-      assertNoListenUrlLeaked(reportBody, 'shared-report', [listenSentinel]);
-
-      await expect(loggedOutTab.getByText('Scenario 01', { exact: false }).first()).toBeVisible({
-        timeout: UI_READY_TIMEOUT_MS,
-      });
-      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.stopButton })).toHaveCount(0);
-      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.runAgain })).toHaveCount(0);
-      await expect(loggedOutTab.getByRole('button', { name: LIVE_VIEW_COPY.listenLive })).toHaveCount(0);
-      await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-logged-out');
-
-      await actor.api.delete(LIVE_VIEW_PATHS.share(testExecutionId));
-
-      const afterRevoke = await actor.api.request('get', LIVE_VIEW_PATHS.sharedRun(shareData.token));
-      expect(afterRevoke.status).toBe(404);
-      await loggedOutTab.reload({ waitUntil: 'domcontentloaded' });
-      await expect(loggedOutTab.getByText(LIVE_VIEW_COPY.sharedRunNotFound)).toBeVisible({
-        timeout: UI_READY_TIMEOUT_MS,
-      });
-      await captureUiReviewScreenshot(loggedOutTab, testInfo, 'shared-run-revoked-404');
-      await loggedOutTab.close();
       return;
     }
 

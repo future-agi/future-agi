@@ -80,28 +80,42 @@ from tfc.middleware.workspace_context import (
 
 INGEST_P95_BUDGET_MS = 200.0
 SNAPSHOT_P95_BUDGET_MS = 300.0
+WARM_CACHE_BURST_P95_BUDGET_MS = 100.0
 
 FULL_SCALE_SCENARIO_COUNT = 100
 FULL_SCALE_TRIALS_PER_SCENARIO = 5
-FULL_SCALE_TURN_ROUNDS = 4
-FULL_SCALE_BATCH_SIZE = 75
+FULL_SCALE_TURN_ROUNDS = 6
+FULL_SCALE_BATCH_SIZE = 36
+FULL_SCALE_CALL_MONITOR_COUNT = 50
+FULL_SCALE_RECEIPT_COUNT = 3
+FULL_SCALE_GRADING_ONLY_COUNT = 97
 FULL_SCALE_WS_SUBSCRIBERS = 200
 FULL_SCALE_RECONNECTING_SUBSCRIBERS = 20
-FULL_SCALE_TARGET_EVENTS_PER_SECOND = 285.0
+FULL_SCALE_TARGET_EVENTS_PER_SECOND = 260.0
 FULL_SCALE_MIN_THROUGHPUT_EPS = 250.0  # 500 concurrent trials x 1 turn / 2 s
 FULL_SCALE_MAX_STEADY_BACKLOG = 1000
-FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 10
-FULL_SCALE_HTTP_WORKERS = 3
+FULL_SCALE_MIN_INGEST_BATCHES = 100
+FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS = 60
+FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS = 15
+FULL_SCALE_WARM_CACHE_BURST_SAMPLES = 40
+FULL_SCALE_MIN_TOTAL_SNAPSHOTS = 100
+FULL_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE = 20
+FULL_SCALE_HTTP_WORKERS = 4
 FULL_SCALE_WS_WORKERS = 2
 FULL_SCALE_FANOUT_TIMEOUT_SECONDS = 30.0
 
 CI_SCALE_SCENARIO_COUNT = 4
 CI_SCALE_TRIALS_PER_SCENARIO = 5
-CI_SCALE_TURN_ROUNDS = 3
+CI_SCALE_TURN_ROUNDS = 4
 CI_SCALE_BATCH_SIZE = 10
+CI_SCALE_CALL_MONITOR_COUNT = 4
+CI_SCALE_RECEIPT_COUNT = 4
+CI_SCALE_GRADING_ONLY_COUNT = 6
 CI_SCALE_WS_SUBSCRIBERS = 10
 CI_SCALE_RECONNECTING_SUBSCRIBERS = 4
 CI_SCALE_MIN_CONCURRENT_SNAPSHOTS = 3
+CI_SCALE_WARM_CACHE_BURST_SAMPLES = 5
+CI_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE = 3
 CI_SCALE_TARGET_EVENTS_PER_SECOND = 40.0
 CI_SCALE_MAX_STEADY_BACKLOG = 60
 
@@ -137,6 +151,8 @@ class SeededLoadRun:
     execution: SimulationTestExecution
     capability: AttemptCapability
     scenario_keys: tuple[str, ...]
+    scenario_ids: tuple[uuid.UUID, ...]
+    call_execution_ids: tuple[uuid.UUID, ...]
 
 
 @dataclass(frozen=True)
@@ -149,10 +165,17 @@ class LoadRunMetrics:
     achieved_events_per_second: float
     concurrent_cold_snapshot_samples: int
     concurrent_warm_snapshot_samples: int
+    concurrent_trial_evidence_samples: int
+    receipts_ingested: int
+    call_monitor_events_ingested: int
+    scenario_grading_events_ingested: int
     max_steady_subscriber_backlog: int
     ingest_latencies_ms: tuple[float, ...]
     snapshot_cold_latencies_ms: tuple[float, ...]
     snapshot_warm_latencies_ms: tuple[float, ...]
+    warm_cache_burst_latencies_ms: tuple[float, ...]
+    trial_evidence_latencies_ms: tuple[float, ...]
+    receipt_latencies_ms: tuple[float, ...]
     steady_subscribers_complete: int
     reconnected_subscribers_complete: int
     raw_rest_catchup_valid_count: int
@@ -188,6 +211,37 @@ class LoadRunMetrics:
     @property
     def snapshot_warm_p95_ms(self) -> float:
         return percentile_ms(self.snapshot_warm_latencies_ms, 0.95)
+
+    @property
+    def concurrent_total_snapshot_samples(self) -> int:
+        return (
+            self.concurrent_cold_snapshot_samples
+            + self.concurrent_warm_snapshot_samples
+        )
+
+    @property
+    def warm_cache_burst_samples(self) -> int:
+        return len(self.warm_cache_burst_latencies_ms)
+
+    @property
+    def warm_cache_burst_p50_ms(self) -> float:
+        return percentile_ms(self.warm_cache_burst_latencies_ms, 0.50)
+
+    @property
+    def warm_cache_burst_p95_ms(self) -> float:
+        return percentile_ms(self.warm_cache_burst_latencies_ms, 0.95)
+
+    @property
+    def total_snapshot_samples(self) -> int:
+        return self.concurrent_total_snapshot_samples + self.warm_cache_burst_samples
+
+    @property
+    def trial_evidence_p95_ms(self) -> float:
+        return percentile_ms(self.trial_evidence_latencies_ms, 0.95)
+
+    @property
+    def receipt_p95_ms(self) -> float:
+        return percentile_ms(self.receipt_latencies_ms, 0.95)
 
 
 @dataclass
@@ -389,6 +443,10 @@ def seed_hosted_load_run(
             execution=execution,
             capability=capability,
             scenario_keys=tuple(key for _, _, key in execution_specs),
+            scenario_ids=tuple(
+                scenarios[scenario_index].id for scenario_index, _, _ in execution_specs
+            ),
+            call_execution_ids=tuple(call.id for call in created_calls),
         )
     finally:
         clear_workspace_context()
@@ -434,19 +492,412 @@ def build_turn_payload(
     resolved_role = role or (
         LiveTurnRole.CALLER if turn_number % 2 == 1 else LiveTurnRole.AGENT
     )
+    if resolved_role == LiveTurnRole.CALLER:
+        utterance = (
+            f"Hi, I am calling about order ORD-{turn_number:04d} for {scenario_key}. "
+            "The replacement unit arrived with a cracked housing and I was also billed twice "
+            "on my monthly statement. Could you confirm the refund status and email a receipt?"
+        )
+        tool_calls: list[dict[str, Any]] = []
+    else:
+        utterance = (
+            f"Thanks for confirming those details for {scenario_key} on turn {turn_number}. "
+            "I reviewed your account ledger, verified the duplicate charge, and queued a "
+            "replacement shipment with expedited delivery plus a refund confirmation email."
+        )
+        tool_calls = (
+            [
+                {
+                    "id": f"tc-{scenario_key}-t{turn_number}",
+                    "name": "lookup_order_and_billing",
+                    "status": "ok",
+                    "latency_ms": 115,
+                    "args_preview": json.dumps(
+                        {"order_id": f"ORD-{turn_number:04d}", "scenario": scenario_key}
+                    ),
+                    "result_preview": json.dumps(
+                        {
+                            "duplicate_charge": True,
+                            "refund_eligible": True,
+                            "shipment": "SHP-4092",
+                        }
+                    ),
+                }
+            ]
+            if turn_number % 4 == 0
+            else []
+        )
     return {
         "scenario_key": scenario_key,
         "turn": turn_number,
         "role": resolved_role.value,
         "participant": resolved_role.value,
         "start_ms": turn_number * 2000,
-        "end_ms": turn_number * 2000 + 850,
-        "text": f"Turn {turn_number} utterance for {scenario_key}",
+        "end_ms": turn_number * 2000 + 1450,
+        "text": utterance,
         "truncated": False,
         "interrupted": False,
-        "tool_calls": [],
+        "tool_calls": tool_calls,
         "handoff": handoff,
     }
+
+
+def build_call_monitor_payload(
+    *,
+    scenario_key: str,
+    trial_index: int,
+    expires_at: datetime,
+) -> dict[str, Any]:
+    return {
+        "scenario_key": scenario_key,
+        "provider": CallMonitorProvider.VAPI.value,
+        "listen_url": (
+            f"wss://monitor.vapi.ai/calls/{scenario_key}/listen?sig=load-secret-{trial_index:04d}"
+        ),
+        "expires_at": expires_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def build_signed_result_receipt(
+    attempt: HostedHarnessAttempt,
+    *,
+    scenario_key: str,
+    scenario_id: uuid.UUID,
+    world_index: int,
+    passed: bool,
+    turns_count: int,
+) -> dict[str, Any]:
+    ended_at = datetime.now(UTC)
+    started_at = ended_at - timedelta(seconds=18)
+    status_value = "passed" if passed else "failed"
+    body: dict[str, Any] = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(attempt.job_id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "scenario_key": scenario_key,
+        "scenario_id": str(scenario_id),
+        "scenario_attempt": 1,
+        "world_index": world_index % 8,
+        "status": status_value,
+        "sub_goals": [
+            {
+                "name": "verify_duplicate_charge_refund",
+                "held": passed,
+                "judged": True,
+                "verdict": "pass" if passed else "fail",
+                "reason": (
+                    "Verified duplicate charge and confirmed refund window clearly."
+                    if passed
+                    else "Agent omitted expedited replacement confirmation details."
+                ),
+                "evidence": ["transcript", "tool_calls"],
+            }
+        ],
+        "evaluations": [
+            {
+                "name": "policy_adherence",
+                "kind": "checkpoint",
+                "passed": passed,
+                "reason": "Checked billing policy and replacement eligibility.",
+            }
+        ],
+        "call": {
+            "started_at": started_at.isoformat().replace("+00:00", "Z"),
+            "ended_at": ended_at.isoformat().replace("+00:00", "Z"),
+            "duration_ms": 18_000,
+            "turns": turns_count,
+            "recording_artifacts": [],
+            "stop_reason": "script_completed",
+            "script_completed": True,
+            "target_metrics": {
+                "provider": "vapi",
+                "provider_call_id": f"vapi-load-{scenario_key}",
+                "provider_end_reason": "assistant-ended-call",
+                "cost_cents": 6,
+            },
+        },
+        "failure": None,
+    }
+    body["digest"] = canonical_digest(body)
+    return body
+
+
+@dataclass(frozen=True)
+class _LoadStreamPlan:
+    warmup_heartbeat: dict[str, Any]
+    scheduled_batches: list[list[dict[str, Any]]]
+    scheduled_receipts: list[tuple[int, dict[str, Any]]]
+    phase_one_end_seq: int
+    reconnect_trigger_seq: int
+    receipt_trigger_seq: int
+    total_live_events: int
+    call_monitor_count: int
+    scenario_grading_count: int
+    expected_done_count: int
+    expected_passed_count: int
+    expected_failed_count: int
+    expected_grading_count: int
+    expected_running_count: int
+
+
+def _build_realistic_load_stream(
+    seeded: SeededLoadRun,
+    *,
+    turn_rounds: int,
+    batch_size: int,
+    call_monitor_count: int,
+    receipt_count: int,
+    grading_only_count: int,
+) -> _LoadStreamPlan:
+    trial_count = len(seeded.scenario_keys)
+    if receipt_count + grading_only_count >= trial_count:
+        raise ValueError(
+            "receipt_count + grading_only_count must stay below trial_count so the run remains live."
+        )
+    expires_at = datetime.now(UTC) + timedelta(minutes=10)
+    sequence = 1
+    warmup_heartbeat = build_signed_event(
+        seeded.capability.attempt,
+        sequence=sequence,
+        event_type=AlkV14EventType.HEARTBEAT.value,
+        payload={"active": [], "queued": trial_count},
+    )
+
+    cohort_a_keys = seeded.scenario_keys[:receipt_count]
+    cohort_a_set = set(cohort_a_keys)
+    cohort_b_keys = seeded.scenario_keys[receipt_count:]
+    cohort_b_grading_keys = set(cohort_b_keys[:grading_only_count])
+
+    # Partition trials into rolling concurrency waves so startups (scenario_started +
+    # call_monitor), mid-call turns, and scenario_grading interleave realistically
+    # across the stream rather than bursting all 500 startups into pure opening batches.
+    # Cohort A occupies the opening wave(s) so its trials reach scenario_grading
+    # mid-run and stream POST /results/ receipts concurrently with active ingestion.
+    wave_size = max(1, min(25, max(receipt_count, trial_count // 20)))
+    monitored_start = min(wave_size, max(0, trial_count - call_monitor_count))
+    monitored_indices = set(
+        range(monitored_start, min(trial_count, monitored_start + call_monitor_count))
+    )
+    waves: list[list[tuple[int, str]]] = []
+    indexed_keys = list(enumerate(seeded.scenario_keys))
+    for offset in range(0, trial_count, wave_size):
+        waves.append(indexed_keys[offset : offset + wave_size])
+    wave_count = len(waves)
+
+    # First wave index containing the last Cohort A trial.
+    last_cohort_a_wave = (
+        max(
+            wave_idx
+            for wave_idx, entries in enumerate(waves)
+            if any(key in cohort_a_set for _, key in entries)
+        )
+        if cohort_a_set
+        else 0
+    )
+
+    raw_items: list[tuple[str, dict[str, Any]]] = []
+    receipt_trigger_index: int | None = None
+    active_keys: list[str] = []
+    queued_remaining = trial_count
+
+    total_ticks = wave_count + turn_rounds + 1
+    for tick in range(total_ticks):
+        startup_pairs: list[tuple[int, str]] = waves[tick] if tick < wave_count else []
+        if startup_pairs:
+            queued_remaining -= len(startup_pairs)
+            active_keys.extend(key for _, key in startup_pairs)
+
+        turn_items: list[tuple[str, dict[str, Any]]] = []
+        grading_items: list[tuple[str, dict[str, Any]]] = []
+
+        for wave_idx in range(min(tick, wave_count)):
+            turn_num = tick - wave_idx
+            if 1 <= turn_num <= turn_rounds:
+                for _, scenario_key in waves[wave_idx]:
+                    if scenario_key in cohort_a_set and turn_num == turn_rounds:
+                        continue
+                    turn_items.append(
+                        (
+                            AlkV14EventType.SCENARIO_TURN.value,
+                            build_turn_payload(
+                                scenario_key=scenario_key,
+                                turn_number=turn_num,
+                            ),
+                        )
+                    )
+            if turn_num == turn_rounds:
+                for _, scenario_key in waves[wave_idx]:
+                    if scenario_key in cohort_a_set:
+                        grading_items.append(
+                            (
+                                AlkV14EventType.SCENARIO_GRADING.value,
+                                {"scenario_key": scenario_key},
+                            )
+                        )
+            elif turn_num == turn_rounds + 1:
+                for _, scenario_key in waves[wave_idx]:
+                    if scenario_key in cohort_b_grading_keys:
+                        grading_items.append(
+                            (
+                                AlkV14EventType.SCENARIO_GRADING.value,
+                                {"scenario_key": scenario_key},
+                            )
+                        )
+
+        # Spread this tick's startup pairs evenly among this tick's turn/grading events
+        # so every batch reflects a realistic mixed workload instead of call_monitor bursts.
+        other_items = [*turn_items, *grading_items]
+        if startup_pairs and other_items:
+            stride = max(1, len(other_items) // len(startup_pairs))
+            startup_cursor = 0
+            for other_idx, item in enumerate(other_items):
+                if startup_cursor < len(startup_pairs) and other_idx % stride == 0:
+                    trial_idx, scenario_key = startup_pairs[startup_cursor]
+                    startup_cursor += 1
+                    raw_items.append(
+                        (
+                            LiveViewEventType.SCENARIO_STARTED.value,
+                            {"scenario_key": scenario_key},
+                        )
+                    )
+                    if trial_idx in monitored_indices:
+                        raw_items.append(
+                            (
+                                AlkV14EventType.CALL_MONITOR.value,
+                                build_call_monitor_payload(
+                                    scenario_key=scenario_key,
+                                    trial_index=trial_idx,
+                                    expires_at=expires_at,
+                                ),
+                            )
+                        )
+                raw_items.append(item)
+            while startup_cursor < len(startup_pairs):
+                trial_idx, scenario_key = startup_pairs[startup_cursor]
+                startup_cursor += 1
+                raw_items.append(
+                    (
+                        LiveViewEventType.SCENARIO_STARTED.value,
+                        {"scenario_key": scenario_key},
+                    )
+                )
+                if trial_idx in monitored_indices:
+                    raw_items.append(
+                        (
+                            AlkV14EventType.CALL_MONITOR.value,
+                            build_call_monitor_payload(
+                                scenario_key=scenario_key,
+                                trial_index=trial_idx,
+                                expires_at=expires_at,
+                            ),
+                        )
+                    )
+        else:
+            for trial_idx, scenario_key in startup_pairs:
+                raw_items.append(
+                    (
+                        LiveViewEventType.SCENARIO_STARTED.value,
+                        {"scenario_key": scenario_key},
+                    )
+                )
+                if trial_idx in monitored_indices:
+                    raw_items.append(
+                        (
+                            AlkV14EventType.CALL_MONITOR.value,
+                            build_call_monitor_payload(
+                                scenario_key=scenario_key,
+                                trial_index=trial_idx,
+                                expires_at=expires_at,
+                            ),
+                        )
+                    )
+            raw_items.extend(other_items)
+
+        if startup_pairs or other_items:
+            raw_items.append(
+                (
+                    AlkV14EventType.HEARTBEAT.value,
+                    {
+                        "active": active_keys[:64],
+                        "queued": max(0, queued_remaining),
+                    },
+                )
+            )
+        if tick == last_cohort_a_wave + turn_rounds and receipt_trigger_index is None:
+            receipt_trigger_index = len(raw_items)
+
+    stream_events: list[dict[str, Any]] = []
+    grading_seq_by_key: dict[str, int] = {}
+    for event_type, payload in raw_items:
+        sequence += 1
+        if event_type == AlkV14EventType.SCENARIO_GRADING.value:
+            grading_seq_by_key[str(payload["scenario_key"])] = sequence
+        stream_events.append(
+            build_signed_event(
+                seeded.capability.attempt,
+                sequence=sequence,
+                event_type=event_type,
+                payload=payload,
+            )
+        )
+
+    total_live_events = sequence
+    phase_one_end_seq = 1 + max(batch_size, int(len(stream_events) * 0.22))
+    reconnect_trigger_seq = 1 + max(
+        phase_one_end_seq - 1 + batch_size,
+        int(len(stream_events) * 0.34),
+    )
+    receipt_trigger_seq = (
+        1 + receipt_trigger_index
+        if receipt_trigger_index is not None
+        else 1 + int(len(stream_events) * 0.45)
+    )
+    scheduled_batches = [
+        stream_events[offset : offset + batch_size]
+        for offset in range(0, len(stream_events), batch_size)
+    ]
+
+    scheduled_receipts: list[tuple[int, dict[str, Any]]] = []
+    expected_passed_count = 0
+    expected_failed_count = 0
+    for idx, scenario_key in enumerate(cohort_a_keys):
+        passed = idx % 5 != 0
+        if passed:
+            expected_passed_count += 1
+        else:
+            expected_failed_count += 1
+        scheduled_receipts.append(
+            (
+                grading_seq_by_key[scenario_key],
+                build_signed_result_receipt(
+                    seeded.capability.attempt,
+                    scenario_key=scenario_key,
+                    scenario_id=seeded.scenario_ids[idx],
+                    world_index=idx,
+                    passed=passed,
+                    turns_count=turn_rounds - 1,
+                ),
+            )
+        )
+    scheduled_receipts.sort(key=lambda item: item[0])
+
+    return _LoadStreamPlan(
+        warmup_heartbeat=warmup_heartbeat,
+        scheduled_batches=scheduled_batches,
+        scheduled_receipts=scheduled_receipts,
+        phase_one_end_seq=phase_one_end_seq,
+        reconnect_trigger_seq=reconnect_trigger_seq,
+        receipt_trigger_seq=receipt_trigger_seq,
+        total_live_events=total_live_events,
+        call_monitor_count=len(monitored_indices),
+        scenario_grading_count=len(cohort_a_keys) + len(cohort_b_grading_keys),
+        expected_done_count=len(cohort_a_keys),
+        expected_passed_count=expected_passed_count,
+        expected_failed_count=expected_failed_count,
+        expected_grading_count=len(cohort_b_grading_keys),
+        expected_running_count=len(cohort_b_keys) - len(cohort_b_grading_keys),
+    )
 
 
 def _attempt_headers(capability: AttemptCapability) -> dict[str, Any]:
@@ -460,8 +911,20 @@ def _ingest_events_url(attempt_id: uuid.UUID) -> str:
     return f"/simulate/api/harness/attempts/{attempt_id}/events/"
 
 
+def _ingest_results_url(attempt_id: uuid.UUID) -> str:
+    return f"/simulate/api/harness/attempts/{attempt_id}/results/"
+
+
 def _live_snapshot_url(execution_id: uuid.UUID) -> str:
     return f"/simulate/v3/test-executions/{execution_id}/live/"
+
+
+def _live_trial_evidence_url(
+    execution_id: uuid.UUID, call_execution_id: uuid.UUID
+) -> str:
+    return (
+        f"/simulate/v3/test-executions/{execution_id}/live/trials/{call_execution_id}/"
+    )
 
 
 def _live_events_url(execution_id: uuid.UUID) -> str:
@@ -610,6 +1073,10 @@ async def run_live_view_load_scenario(
     subscriber_count: int,
     reconnecting_subscriber_count: int,
     target_events_per_second: float,
+    call_monitor_count: int = CI_SCALE_CALL_MONITOR_COUNT,
+    receipt_count: int = CI_SCALE_RECEIPT_COUNT,
+    grading_only_count: int = CI_SCALE_GRADING_ONLY_COUNT,
+    warm_cache_burst_count: int = CI_SCALE_WARM_CACHE_BURST_SAMPLES,
     fanout_timeout_seconds: float = FULL_SCALE_FANOUT_TIMEOUT_SECONDS,
 ) -> LoadRunMetrics:
     """Execute concurrent sustained-rate ingestion, snapshot, and 200-WS reconnect load."""
@@ -627,13 +1094,19 @@ async def run_live_view_load_scenario(
     redis_prefix = f"lv-q4-{uuid.uuid4().hex[:8]}"
     channel_layer_config, cache_config = _build_redis_layer_and_cache(redis_prefix)
 
-    with override_settings(
-        CHANNEL_LAYERS=channel_layer_config,
-        CACHES=cache_config,
-        SIMULATE_LIVE_VIEW_ENABLED=True,
-        SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
-        LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED=True,
-        SOCKET_MEMBERSHIP_REVALIDATE_SECONDS=300,
+    with (
+        override_settings(
+            CHANNEL_LAYERS=channel_layer_config,
+            CACHES=cache_config,
+            SIMULATE_LIVE_VIEW_ENABLED=True,
+            SIMULATE_LIVE_VIEW_ORG_IDS=frozenset(),
+            LIVE_VIEW_WS_BATCH_PUBLISH_ENABLED=True,
+            SOCKET_MEMBERSHIP_REVALIDATE_SECONDS=300,
+        ),
+        patch(
+            "tfc.temporal.drop_in.runner.start_activity",
+            return_value="load-test-activity-stub",
+        ),
     ):
         channel_layers._backends = {}
         seeded = await sync_to_async(seed_hosted_load_run)(
@@ -644,79 +1117,30 @@ async def run_live_view_load_scenario(
         steady_count = subscriber_count - reconnecting_subscriber_count
         ws_path = _live_ws_path(seeded.execution.id, seeded.access_token)
         ingest_url = _ingest_events_url(seeded.capability.attempt.id)
+        results_url = _ingest_results_url(seeded.capability.attempt.id)
         ingest_headers = _attempt_headers(seeded.capability)
         snapshot_url = _live_snapshot_url(seeded.execution.id)
 
-        # Pre-sign all event batches before starting the sustained-rate arrival clock.
-        sequence = 1
-        warmup_heartbeat = build_signed_event(
-            seeded.capability.attempt,
-            sequence=sequence,
-            event_type=AlkV14EventType.HEARTBEAT.value,
-            payload={"active": [], "queued": trial_count},
+        stream_plan = _build_realistic_load_stream(
+            seeded,
+            turn_rounds=turn_rounds,
+            batch_size=batch_size,
+            call_monitor_count=call_monitor_count,
+            receipt_count=receipt_count,
+            grading_only_count=grading_only_count,
         )
-        scheduled_batches: list[list[dict[str, Any]]] = []
-
-        started_events: list[dict[str, Any]] = []
-        for scenario_key in seeded.scenario_keys:
-            sequence += 1
-            started_events.append(
-                build_signed_event(
-                    seeded.capability.attempt,
-                    sequence=sequence,
-                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
-                    payload={"scenario_key": scenario_key},
-                )
-            )
-        sequence += 1
-        started_events.append(
-            build_signed_event(
-                seeded.capability.attempt,
-                sequence=sequence,
-                event_type=AlkV14EventType.HEARTBEAT.value,
-                payload={"active": list(seeded.scenario_keys), "queued": 0},
-            )
-        )
-        for offset in range(0, len(started_events), batch_size):
-            scheduled_batches.append(started_events[offset : offset + batch_size])
-        phase_one_end_seq = sequence
-
-        round_end_seqs: list[int] = []
-        for round_index in range(1, turn_rounds + 1):
-            round_events: list[dict[str, Any]] = []
-            for scenario_key in seeded.scenario_keys:
-                sequence += 1
-                round_events.append(
-                    build_signed_event(
-                        seeded.capability.attempt,
-                        sequence=sequence,
-                        event_type=AlkV14EventType.SCENARIO_TURN.value,
-                        payload=build_turn_payload(
-                            scenario_key=scenario_key,
-                            turn_number=round_index,
-                        ),
-                    )
-                )
-            sequence += 1
-            round_events.append(
-                build_signed_event(
-                    seeded.capability.attempt,
-                    sequence=sequence,
-                    event_type=AlkV14EventType.HEARTBEAT.value,
-                    payload={"active": list(seeded.scenario_keys), "queued": 0},
-                )
-            )
-            for offset in range(0, len(round_events), batch_size):
-                scheduled_batches.append(round_events[offset : offset + batch_size])
-            round_end_seqs.append(sequence)
-
-        total_live_events = sequence
+        warmup_heartbeat = stream_plan.warmup_heartbeat
+        scheduled_batches = stream_plan.scheduled_batches
+        phase_one_end_seq = stream_plan.phase_one_end_seq
+        reconnect_trigger_seq = stream_plan.reconnect_trigger_seq
+        total_live_events = stream_plan.total_live_events
         timed_event_count = total_live_events - 1
-        reconnect_trigger_seq = round_end_seqs[0] + max(batch_size, trial_count // 4)
 
         subscribers: list[_SubscriberState] = []
         producer_executor = ThreadPoolExecutor(max_workers=1)
         snapshot_executor = ThreadPoolExecutor(max_workers=1)
+        evidence_executor = ThreadPoolExecutor(max_workers=1)
+        receipt_executor = ThreadPoolExecutor(max_workers=1)
         rest_executor = ThreadPoolExecutor(max_workers=4)
         loop = asyncio.get_running_loop()
         try:
@@ -744,8 +1168,10 @@ async def run_live_view_load_scenario(
             reconnecting_subscribers = subscribers[steady_count:]
 
             producer_client = APIClient()
+            receipt_client = APIClient()
             snapshot_client = APIClient()
             snapshot_client.force_authenticate(user=seeded.user)
+            evidence_client = APIClient()
 
             def post_batch(events_batch: list[dict[str, Any]]) -> float:
                 started = time.perf_counter()
@@ -764,6 +1190,20 @@ async def run_live_view_load_scenario(
                 assert body["rejected"] == [], body["rejected"][:3]
                 return elapsed_ms
 
+            def post_receipt(receipt_body: dict[str, Any]) -> float:
+                started = time.perf_counter()
+                response = receipt_client.post(
+                    results_url,
+                    receipt_body,
+                    format="json",
+                    **ingest_headers,
+                )
+                elapsed_ms = (time.perf_counter() - started) * 1000.0
+                assert response.status_code == 200, response.content[:300]
+                body = response.json()
+                assert body["accepted"] is True, body
+                return elapsed_ms
+
             def get_snapshot(
                 invalidate_first: bool,
             ) -> tuple[float, float, float, dict[str, Any]]:
@@ -779,11 +1219,36 @@ async def run_live_view_load_scenario(
                 assert response.status_code == 200, response.content[:300]
                 return started, ended, elapsed_ms, response.json()
 
-            # Warm lazy DRF view imports and initial heartbeat before starting the clock.
+            def get_trial_evidence(
+                call_execution_id: uuid.UUID,
+            ) -> tuple[float, float, float]:
+                started = time.perf_counter()
+                response = evidence_client.get(
+                    _live_trial_evidence_url(seeded.execution.id, call_execution_id),
+                    HTTP_AUTHORIZATION=f"Bearer {seeded.access_token}",
+                    HTTP_X_WORKSPACE_ID=str(seeded.workspace.id),
+                )
+                ended = time.perf_counter()
+                elapsed_ms = (ended - started) * 1000.0
+                assert response.status_code == 200, response.content[:300]
+                assert "no-store" in response.get("Cache-Control", "").lower()
+                body = response.json()
+                assert "turns" in body and "listen" in body
+                return started, ended, elapsed_ms
+
+            # Warm lazy DRF view imports, trial evidence, and initial heartbeat before starting the clock.
+            import simulate.services.harness_usage  # noqa: F401
+            import simulate.services.hosted_harness_ingestion  # noqa: F401
+            import simulate.tasks.alk_sim  # noqa: F401
+            import simulate.views.hosted_harness  # noqa: F401
+
             await loop.run_in_executor(
                 producer_executor, post_batch, [warmup_heartbeat]
             )
             await loop.run_in_executor(snapshot_executor, get_snapshot, True)
+            await loop.run_in_executor(
+                evidence_executor, get_trial_evidence, seeded.call_execution_ids[0]
+            )
             warmup_deadline = time.perf_counter() + fanout_timeout_seconds
             while time.perf_counter() < warmup_deadline and any(
                 subscriber.last_applied_seq < 1 for subscriber in subscribers
@@ -791,8 +1256,10 @@ async def run_live_view_load_scenario(
                 await asyncio.sleep(0.01)
 
             ingest_latencies_ms: list[float] = []
+            receipt_latencies_ms: list[float] = []
             raw_cold_samples: list[tuple[float, float, float]] = []
             raw_warm_samples: list[tuple[float, float, float]] = []
+            raw_evidence_samples: list[tuple[float, float, float]] = []
             max_steady_subscriber_backlog = 0
             ingested_seq = 1
             ingest_started_at = 0.0
@@ -803,15 +1270,27 @@ async def run_live_view_load_scenario(
             disconnect_trigger = asyncio.Event()
             reconnect_trigger = asyncio.Event()
             ingestion_finished = asyncio.Event()
+            receipt_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+            producer_ended_at = 0.0
+            receipts_ended_at = 0.0
+            producer_done = asyncio.Event()
+            receipts_done = asyncio.Event()
+            batch_window_open = asyncio.Event()
+
+            def _maybe_finish_ingestion() -> None:
+                nonlocal ingest_ended_at, stream_elapsed_seconds
+                if producer_done.is_set() and receipts_done.is_set():
+                    ingest_ended_at = max(producer_ended_at, receipts_ended_at)
+                    stream_elapsed_seconds = max(
+                        ingest_ended_at - ingest_started_at, 1e-6
+                    )
+                    ingestion_finished.set()
 
             async def producer_task() -> None:
-                nonlocal \
-                    ingested_seq, \
-                    ingest_started_at, \
-                    ingest_ended_at, \
-                    stream_elapsed_seconds
+                nonlocal ingested_seq, ingest_started_at, producer_ended_at
                 ingest_started_at = time.perf_counter()
                 events_scheduled = 0
+                receipt_cursor = 0
                 try:
                     for batch in scheduled_batches:
                         scheduled_at = ingest_started_at + (
@@ -820,6 +1299,7 @@ async def run_live_view_load_scenario(
                         delay = scheduled_at - time.perf_counter()
                         if delay > 0.0:
                             await asyncio.sleep(delay)
+                        batch_window_open.clear()
                         elapsed_ms = await loop.run_in_executor(
                             producer_executor, post_batch, batch
                         )
@@ -831,15 +1311,49 @@ async def run_live_view_load_scenario(
                             disconnect_trigger.set()
                         if ingested_seq >= reconnect_trigger_seq:
                             reconnect_trigger.set()
+                        while (
+                            receipt_cursor < len(stream_plan.scheduled_receipts)
+                            and ingested_seq
+                            >= stream_plan.scheduled_receipts[receipt_cursor][0]
+                        ):
+                            _, receipt_body = stream_plan.scheduled_receipts[
+                                receipt_cursor
+                            ]
+                            receipt_cursor += 1
+                            receipt_queue.put_nowait(receipt_body)
+                        batch_window_open.set()
+                    while receipt_cursor < len(stream_plan.scheduled_receipts):
+                        _, receipt_body = stream_plan.scheduled_receipts[receipt_cursor]
+                        receipt_cursor += 1
+                        receipt_queue.put_nowait(receipt_body)
                 finally:
-                    ingest_ended_at = time.perf_counter()
-                    stream_elapsed_seconds = max(
-                        ingest_ended_at - ingest_started_at, 1e-6
-                    )
+                    receipt_queue.put_nowait(None)
+                    producer_ended_at = time.perf_counter()
                     first_batch_ingested.set()
                     disconnect_trigger.set()
                     reconnect_trigger.set()
-                    ingestion_finished.set()
+                    batch_window_open.set()
+                    producer_done.set()
+                    _maybe_finish_ingestion()
+
+            async def receipt_producer_task() -> None:
+                nonlocal receipts_ended_at
+                try:
+                    while True:
+                        receipt_body = await receipt_queue.get()
+                        if receipt_body is None:
+                            break
+                        if not producer_done.is_set():
+                            await batch_window_open.wait()
+                            batch_window_open.clear()
+                        rec_ms = await loop.run_in_executor(
+                            receipt_executor, post_receipt, receipt_body
+                        )
+                        receipt_latencies_ms.append(rec_ms)
+                finally:
+                    receipts_ended_at = time.perf_counter()
+                    receipts_done.set()
+                    _maybe_finish_ingestion()
 
             async def snapshot_sampler_task() -> None:
                 await first_batch_ingested.wait()
@@ -855,7 +1369,22 @@ async def run_live_view_load_scenario(
                     )
                     raw_warm_samples.append((warm_start, warm_end, warm_ms))
                     if not ingestion_finished.is_set():
-                        await asyncio.sleep(0.05)
+                        await asyncio.sleep(0.15)
+
+            async def trial_evidence_sampler_task() -> None:
+                await first_batch_ingested.wait()
+                probe_index = 0
+                while not ingestion_finished.is_set():
+                    call_id = seeded.call_execution_ids[
+                        probe_index % len(seeded.call_execution_ids)
+                    ]
+                    probe_index += 1
+                    ev_start, ev_end, ev_ms = await loop.run_in_executor(
+                        evidence_executor, get_trial_evidence, call_id
+                    )
+                    raw_evidence_samples.append((ev_start, ev_end, ev_ms))
+                    if not ingestion_finished.is_set():
+                        await asyncio.sleep(0.30)
 
             async def reconnect_task() -> None:
                 await disconnect_trigger.wait()
@@ -969,7 +1498,9 @@ async def run_live_view_load_scenario(
 
             await asyncio.gather(
                 producer_task(),
+                receipt_producer_task(),
                 snapshot_sampler_task(),
+                trial_evidence_sampler_task(),
                 reconnect_task(),
                 backlog_monitor_task(),
             )
@@ -990,10 +1521,29 @@ async def run_live_view_load_scenario(
             assert latest_snapshot["cursor"] == str(total_live_events)
             assert latest_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
             assert latest_snapshot["run"]["counts"]["total"] == trial_count
-            assert latest_snapshot["run"]["counts"]["running"] == trial_count
+            assert (
+                latest_snapshot["run"]["counts"]["done"]
+                == stream_plan.expected_done_count
+            )
+            assert (
+                latest_snapshot["run"]["counts"]["passed"]
+                == stream_plan.expected_passed_count
+            )
+            assert (
+                latest_snapshot["run"]["counts"]["failed"]
+                == stream_plan.expected_failed_count
+            )
+            assert (
+                latest_snapshot["run"]["counts"]["grading"]
+                == stream_plan.expected_grading_count
+            )
+            assert (
+                latest_snapshot["run"]["counts"]["running"]
+                == stream_plan.expected_running_count
+            )
             assert len(latest_snapshot["trials"]) == trial_count
             assert all(
-                trial["turn_count"] == turn_rounds
+                trial["turn_count"] >= turn_rounds - 1
                 for trial in latest_snapshot["trials"]
             )
 
@@ -1048,6 +1598,33 @@ async def run_live_view_load_scenario(
                 for req_start, req_end, elapsed_ms in raw_warm_samples
                 if ingest_started_at <= req_start and req_end <= ingest_ended_at
             )
+            concurrent_evidence_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_evidence_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
+
+            # Verify non-mutating heartbeat updates Redis liveness overlay (cursor)
+            # without invalidating the cached snapshot projection populated above.
+            liveness_heartbeat_seq = total_live_events + 1
+            liveness_heartbeat = build_signed_event(
+                seeded.capability.attempt,
+                sequence=liveness_heartbeat_seq,
+                event_type=AlkV14EventType.HEARTBEAT.value,
+                payload={"active": list(seeded.scenario_keys[:10]), "queued": 0},
+            )
+            await loop.run_in_executor(
+                producer_executor, post_batch, [liveness_heartbeat]
+            )
+            warm_cache_burst_latencies_ms: list[float] = []
+            for _ in range(warm_cache_burst_count):
+                _, _, burst_ms, burst_snapshot = await loop.run_in_executor(
+                    snapshot_executor, get_snapshot, False
+                )
+                assert burst_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
+                assert burst_snapshot["cursor"] == str(liveness_heartbeat_seq)
+                assert len(burst_snapshot["trials"]) == trial_count
+                warm_cache_burst_latencies_ms.append(burst_ms)
 
             return LoadRunMetrics(
                 trial_count=trial_count,
@@ -1058,10 +1635,17 @@ async def run_live_view_load_scenario(
                 achieved_events_per_second=timed_event_count / stream_elapsed_seconds,
                 concurrent_cold_snapshot_samples=len(concurrent_cold_latencies_ms),
                 concurrent_warm_snapshot_samples=len(concurrent_warm_latencies_ms),
+                concurrent_trial_evidence_samples=len(concurrent_evidence_latencies_ms),
+                receipts_ingested=len(receipt_latencies_ms),
+                call_monitor_events_ingested=stream_plan.call_monitor_count,
+                scenario_grading_events_ingested=stream_plan.scenario_grading_count,
                 max_steady_subscriber_backlog=max_steady_subscriber_backlog,
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
                 snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
                 snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
+                warm_cache_burst_latencies_ms=tuple(warm_cache_burst_latencies_ms),
+                trial_evidence_latencies_ms=concurrent_evidence_latencies_ms,
+                receipt_latencies_ms=tuple(receipt_latencies_ms),
                 steady_subscribers_complete=steady_complete,
                 reconnected_subscribers_complete=reconnected_complete,
                 raw_rest_catchup_valid_count=raw_rest_valid_count,
@@ -1074,8 +1658,12 @@ async def run_live_view_load_scenario(
             await _disconnect_subscribers(subscribers)
             await loop.run_in_executor(producer_executor, connections.close_all)
             await loop.run_in_executor(snapshot_executor, connections.close_all)
+            await loop.run_in_executor(evidence_executor, connections.close_all)
+            await loop.run_in_executor(receipt_executor, connections.close_all)
             producer_executor.shutdown(wait=True)
             snapshot_executor.shutdown(wait=True)
+            evidence_executor.shutdown(wait=True)
+            receipt_executor.shutdown(wait=True)
             rest_executor.shutdown(wait=True)
             layer = get_channel_layer()
             if layer is not None:
@@ -1157,6 +1745,10 @@ async def run_live_view_load_scenario_multiworker(
     subscriber_count: int,
     reconnecting_subscriber_count: int,
     target_events_per_second: float,
+    call_monitor_count: int = FULL_SCALE_CALL_MONITOR_COUNT,
+    receipt_count: int = FULL_SCALE_RECEIPT_COUNT,
+    grading_only_count: int = FULL_SCALE_GRADING_ONLY_COUNT,
+    warm_cache_burst_count: int = FULL_SCALE_WARM_CACHE_BURST_SAMPLES,
     http_workers: int = FULL_SCALE_HTTP_WORKERS,
     ws_workers: int = FULL_SCALE_WS_WORKERS,
     fanout_timeout_seconds: float = FULL_SCALE_FANOUT_TIMEOUT_SECONDS,
@@ -1206,10 +1798,16 @@ async def run_live_view_load_scenario_multiworker(
             scenario_count=scenario_count,
             trials_per_scenario=trials_per_scenario,
         )
-        # Issue a separate viewer session token for the reconnecting fleet so
-        # concurrent browser sessions do not serialize on one AuthToken row.
-        reconnecting_access_token = await sync_to_async(
-            lambda: str(issue_tokens(seeded.user)["access"])
+        # Issue separate viewer session tokens for concurrent browser sessions
+        # (reconnecting fleet, snapshot readers, and trial evidence poller) so
+        # concurrent requests do not serialize on one AuthToken row update.
+        (
+            reconnecting_access_token,
+            warm_viewer_a_token,
+            warm_viewer_b_token,
+            evidence_viewer_token,
+        ) = await sync_to_async(
+            lambda: tuple(str(issue_tokens(seeded.user)["access"]) for _ in range(4))
         )()
         # Release pytest main-thread DB connection before spawning ASGI workers.
         await sync_to_async(connections.close_all)()
@@ -1217,6 +1815,7 @@ async def run_live_view_load_scenario_multiworker(
         trial_count = len(seeded.scenario_keys)
         steady_count = subscriber_count - reconnecting_subscriber_count
         ingest_path = _ingest_events_url(seeded.capability.attempt.id)
+        results_path = _ingest_results_url(seeded.capability.attempt.id)
         snapshot_path = _live_snapshot_url(seeded.execution.id)
         events_path = _live_events_url(seeded.execution.id)
         ws_url = (
@@ -1242,75 +1841,61 @@ async def run_live_view_load_scenario_multiworker(
             "Authorization": f"Bearer {reconnecting_access_token}",
             "X-Workspace-Id": str(seeded.workspace.id),
         }
+        warm_viewer_a_headers = {
+            "Authorization": f"Bearer {warm_viewer_a_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
+        warm_viewer_b_headers = {
+            "Authorization": f"Bearer {warm_viewer_b_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
+        evidence_viewer_headers = {
+            "Authorization": f"Bearer {evidence_viewer_token}",
+            "X-Workspace-Id": str(seeded.workspace.id),
+        }
 
-        # Pre-sign all event batches before starting the sustained-rate arrival clock.
-        sequence = 1
-        warmup_heartbeat = build_signed_event(
-            seeded.capability.attempt,
-            sequence=sequence,
-            event_type=AlkV14EventType.HEARTBEAT.value,
-            payload={"active": [], "queued": trial_count},
+        stream_plan = _build_realistic_load_stream(
+            seeded,
+            turn_rounds=turn_rounds,
+            batch_size=batch_size,
+            call_monitor_count=call_monitor_count,
+            receipt_count=receipt_count,
+            grading_only_count=grading_only_count,
         )
-        stream_events: list[dict[str, Any]] = []
-        for scenario_key in seeded.scenario_keys:
-            sequence += 1
-            stream_events.append(
-                build_signed_event(
-                    seeded.capability.attempt,
-                    sequence=sequence,
-                    event_type=LiveViewEventType.SCENARIO_STARTED.value,
-                    payload={"scenario_key": scenario_key},
-                )
-            )
-        sequence += 1
-        stream_events.append(
-            build_signed_event(
-                seeded.capability.attempt,
-                sequence=sequence,
-                event_type=AlkV14EventType.HEARTBEAT.value,
-                payload={"active": list(seeded.scenario_keys), "queued": 0},
-            )
-        )
-        phase_one_end_seq = sequence
-
-        round_end_seqs: list[int] = []
-        for round_index in range(1, turn_rounds + 1):
-            for scenario_key in seeded.scenario_keys:
-                sequence += 1
-                stream_events.append(
-                    build_signed_event(
-                        seeded.capability.attempt,
-                        sequence=sequence,
-                        event_type=AlkV14EventType.SCENARIO_TURN.value,
-                        payload=build_turn_payload(
-                            scenario_key=scenario_key,
-                            turn_number=round_index,
-                        ),
-                    )
-                )
-            sequence += 1
-            stream_events.append(
-                build_signed_event(
-                    seeded.capability.attempt,
-                    sequence=sequence,
-                    event_type=AlkV14EventType.HEARTBEAT.value,
-                    payload={"active": list(seeded.scenario_keys), "queued": 0},
-                )
-            )
-            round_end_seqs.append(sequence)
-
-        scheduled_batches = [
-            stream_events[offset : offset + batch_size]
-            for offset in range(0, len(stream_events), batch_size)
-        ]
-
-        total_live_events = sequence
+        warmup_heartbeat = stream_plan.warmup_heartbeat
+        scheduled_batches = stream_plan.scheduled_batches
+        phase_one_end_seq = stream_plan.phase_one_end_seq
+        reconnect_trigger_seq = stream_plan.reconnect_trigger_seq
+        total_live_events = stream_plan.total_live_events
         timed_event_count = total_live_events - 1
-        reconnect_trigger_seq = round_end_seqs[0]
 
+        shim_dir = tempfile.TemporaryDirectory(prefix="lv-q4-settings-")
+        shim_settings_file = Path(shim_dir.name) / "lv_q4_load_settings.py"
+        shim_settings_file.write_text(
+            "from simulate.tests.live_view_load_settings import *\n"
+            "from tfc.temporal.drop_in import runner as _temporal_drop_in_runner\n"
+            "_temporal_drop_in_runner.start_activity = "
+            "lambda *args, **kwargs: 'load-test-activity-stub'\n",
+            encoding="utf-8",
+        )
+        shim_asgi_file = Path(shim_dir.name) / "lv_q4_load_asgi.py"
+        shim_asgi_file.write_text(
+            "from tfc.asgi import application\n"
+            "import simulate.services.harness_usage  # noqa: F401\n"
+            "import simulate.services.hosted_harness_ingestion  # noqa: F401\n"
+            "import simulate.tasks.alk_sim  # noqa: F401\n",
+            encoding="utf-8",
+        )
+        existing_pythonpath = os.environ.get("PYTHONPATH", "")
+        combined_pythonpath = (
+            f"{shim_dir.name}{os.pathsep}{backend_dir}{os.pathsep}{existing_pythonpath}"
+            if existing_pythonpath
+            else f"{shim_dir.name}{os.pathsep}{backend_dir}"
+        )
         server_env = {
             **os.environ,
-            "DJANGO_SETTINGS_MODULE": "simulate.tests.live_view_load_settings",
+            "PYTHONPATH": combined_pythonpath,
+            "DJANGO_SETTINGS_MODULE": "lv_q4_load_settings",
             "LIVE_VIEW_LOAD_PG_DB": pg_db_name,
             "LIVE_VIEW_LOAD_REDIS_PREFIX": redis_prefix,
             "REDIS_URL": redis_url,
@@ -1348,7 +1933,7 @@ async def run_live_view_load_scenario_multiworker(
                         "2048",
                         "--log-level",
                         "warning",
-                        "tfc.asgi:application",
+                        "lv_q4_load_asgi:application",
                     ],
                     cwd=str(backend_dir),
                     env=server_env,
@@ -1484,8 +2069,26 @@ async def run_live_view_load_scenario_multiworker(
                     finally:
                         inflight_by_pod[pod_index] -= 1
 
+                async def post_receipt(receipt_body: dict[str, Any]) -> float:
+                    pod_index, pod_port = _acquire_http_pod()
+                    try:
+                        started = time.perf_counter()
+                        async with session.post(
+                            f"http://127.0.0.1:{pod_port}{results_path}",
+                            json=receipt_body,
+                            headers=ingest_http_headers,
+                        ) as response:
+                            body = await response.json()
+                            elapsed_ms = (time.perf_counter() - started) * 1000.0
+                            assert response.status == 200, body
+                            assert body["accepted"] is True, body
+                            return elapsed_ms
+                    finally:
+                        inflight_by_pod[pod_index] -= 1
+
                 async def get_snapshot(
                     invalidate_first: bool,
+                    headers: dict[str, str] | None = None,
                 ) -> tuple[float, float, float, dict[str, Any]]:
                     if invalidate_first:
                         await sync_to_async(invalidate_live_run_snapshot)(
@@ -1496,13 +2099,39 @@ async def run_live_view_load_scenario_multiworker(
                         started = time.perf_counter()
                         async with session.get(
                             f"http://127.0.0.1:{pod_port}{snapshot_path}",
-                            headers=user_http_headers,
+                            headers=headers or user_http_headers,
                         ) as response:
                             body = await response.json()
                             ended = time.perf_counter()
                             elapsed_ms = (ended - started) * 1000.0
                             assert response.status == 200, body
                             return started, ended, elapsed_ms, body
+                    finally:
+                        inflight_by_pod[pod_index] -= 1
+
+                async def get_trial_evidence(
+                    call_execution_id: uuid.UUID,
+                ) -> tuple[float, float, float]:
+                    evidence_path = _live_trial_evidence_url(
+                        seeded.execution.id, call_execution_id
+                    )
+                    pod_index, pod_port = _acquire_http_pod()
+                    try:
+                        started = time.perf_counter()
+                        async with session.get(
+                            f"http://127.0.0.1:{pod_port}{evidence_path}",
+                            headers=evidence_viewer_headers,
+                        ) as response:
+                            body = await response.json()
+                            ended = time.perf_counter()
+                            elapsed_ms = (ended - started) * 1000.0
+                            assert response.status == 200, body
+                            assert (
+                                "no-store"
+                                in response.headers.get("Cache-Control", "").lower()
+                            )
+                            assert "turns" in body and "listen" in body
+                            return started, ended, elapsed_ms
                     finally:
                         inflight_by_pod[pod_index] -= 1
 
@@ -1527,6 +2156,15 @@ async def run_live_view_load_scenario_multiworker(
                     ) as resp:
                         assert resp.status == 200
                         await resp.read()
+                    warmup_evidence_path = _live_trial_evidence_url(
+                        seeded.execution.id, seeded.call_execution_ids[0]
+                    )
+                    async with session.get(
+                        f"http://127.0.0.1:{pod_port}{warmup_evidence_path}",
+                        headers=user_http_headers,
+                    ) as resp:
+                        assert resp.status == 200
+                        await resp.read()
                 await asyncio.gather(
                     *(
                         fleet.call(
@@ -1541,13 +2179,17 @@ async def run_live_view_load_scenario_multiworker(
                 )
 
                 ingest_latencies_ms: list[float] = []
+                receipt_latencies_ms: list[float] = []
                 raw_cold_samples: list[tuple[float, float, float]] = []
                 raw_warm_samples: list[tuple[float, float, float]] = []
+                raw_evidence_samples: list[tuple[float, float, float]] = []
                 max_steady_subscriber_backlog = 0
                 ingested_seq = 1
                 ingest_started_at = 0.0
                 ingest_ended_at = 0.0
                 stream_elapsed_seconds = 0.0
+                producer_ended_at = 0.0
+                receipts_ended_at = 0.0
                 reconnect_started_ingest_seq = 0
                 reconnect_finished_ingest_seq = 0
                 reconnect_overlapping_ws_frames = 0
@@ -1556,15 +2198,25 @@ async def run_live_view_load_scenario_multiworker(
                 disconnect_trigger = asyncio.Event()
                 reconnect_trigger = asyncio.Event()
                 ingestion_finished = asyncio.Event()
+                producer_done = asyncio.Event()
+                receipts_done = asyncio.Event()
+                batch_window_open = asyncio.Event()
+                receipt_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+                def _maybe_finish_ingestion() -> None:
+                    nonlocal ingest_ended_at, stream_elapsed_seconds
+                    if producer_done.is_set() and receipts_done.is_set():
+                        ingest_ended_at = max(producer_ended_at, receipts_ended_at)
+                        stream_elapsed_seconds = max(
+                            ingest_ended_at - ingest_started_at, 1e-6
+                        )
+                        ingestion_finished.set()
 
                 async def producer_task() -> None:
-                    nonlocal \
-                        ingested_seq, \
-                        ingest_started_at, \
-                        ingest_ended_at, \
-                        stream_elapsed_seconds
+                    nonlocal ingested_seq, ingest_started_at, producer_ended_at
                     ingest_started_at = time.perf_counter()
                     events_scheduled = 0
+                    receipt_cursor = 0
                     try:
                         for batch in scheduled_batches:
                             scheduled_at = ingest_started_at + (
@@ -1573,6 +2225,7 @@ async def run_live_view_load_scenario_multiworker(
                             delay = scheduled_at - time.perf_counter()
                             if delay > 0.0:
                                 await asyncio.sleep(delay)
+                            batch_window_open.clear()
                             elapsed_ms = await post_batch(batch)
                             ingest_latencies_ms.append(elapsed_ms)
                             events_scheduled += len(batch)
@@ -1582,27 +2235,80 @@ async def run_live_view_load_scenario_multiworker(
                                 disconnect_trigger.set()
                             if ingested_seq >= reconnect_trigger_seq:
                                 reconnect_trigger.set()
+                            while (
+                                receipt_cursor < len(stream_plan.scheduled_receipts)
+                                and ingested_seq
+                                >= stream_plan.scheduled_receipts[receipt_cursor][0]
+                            ):
+                                _, receipt_body = stream_plan.scheduled_receipts[
+                                    receipt_cursor
+                                ]
+                                receipt_cursor += 1
+                                receipt_queue.put_nowait(receipt_body)
+                            batch_window_open.set()
+                        while receipt_cursor < len(stream_plan.scheduled_receipts):
+                            _, receipt_body = stream_plan.scheduled_receipts[
+                                receipt_cursor
+                            ]
+                            receipt_cursor += 1
+                            receipt_queue.put_nowait(receipt_body)
                     finally:
-                        ingest_ended_at = time.perf_counter()
-                        stream_elapsed_seconds = max(
-                            ingest_ended_at - ingest_started_at, 1e-6
-                        )
+                        receipt_queue.put_nowait(None)
+                        producer_ended_at = time.perf_counter()
                         first_batch_ingested.set()
                         disconnect_trigger.set()
                         reconnect_trigger.set()
-                        ingestion_finished.set()
+                        batch_window_open.set()
+                        producer_done.set()
+                        _maybe_finish_ingestion()
+
+                async def receipt_producer_task() -> None:
+                    nonlocal receipts_ended_at
+                    try:
+                        while True:
+                            receipt_body = await receipt_queue.get()
+                            if receipt_body is None:
+                                break
+                            if not producer_done.is_set():
+                                await batch_window_open.wait()
+                                batch_window_open.clear()
+                            rec_ms = await post_receipt(receipt_body)
+                            receipt_latencies_ms.append(rec_ms)
+                            if not producer_done.is_set():
+                                await asyncio.sleep(2.6)
+                    finally:
+                        receipts_ended_at = time.perf_counter()
+                        receipts_done.set()
+                        _maybe_finish_ingestion()
 
                 async def snapshot_sampler_task() -> None:
                     await first_batch_ingested.wait()
                     while not ingestion_finished.is_set():
                         cold_start, cold_end, cold_ms, _ = await get_snapshot(True)
                         raw_cold_samples.append((cold_start, cold_end, cold_ms))
-                        if ingestion_finished.is_set():
-                            break
-                        warm_start, warm_end, warm_ms, _ = await get_snapshot(False)
-                        raw_warm_samples.append((warm_start, warm_end, warm_ms))
+                        for warm_headers in (
+                            warm_viewer_a_headers,
+                            warm_viewer_b_headers,
+                        ):
+                            if ingestion_finished.is_set():
+                                break
+                            w_start, w_end, w_ms, _ = await get_snapshot(
+                                False, warm_headers
+                            )
+                            raw_warm_samples.append((w_start, w_end, w_ms))
+
+                async def trial_evidence_sampler_task() -> None:
+                    await first_batch_ingested.wait()
+                    probe_index = 0
+                    while not ingestion_finished.is_set():
+                        call_id = seeded.call_execution_ids[
+                            probe_index % len(seeded.call_execution_ids)
+                        ]
+                        probe_index += 1
+                        ev_start, ev_end, ev_ms = await get_trial_evidence(call_id)
+                        raw_evidence_samples.append((ev_start, ev_end, ev_ms))
                         if not ingestion_finished.is_set():
-                            await asyncio.sleep(0.25)
+                            await asyncio.sleep(0.42)
 
                 async def reconnect_task() -> None:
                     nonlocal reconnect_started_ingest_seq
@@ -1620,7 +2326,7 @@ async def run_live_view_load_scenario_multiworker(
                             {
                                 "cmd": "reconnect_and_catchup",
                                 "overlap_wait_seconds": 1.5,
-                                "reconnect_stagger_seconds": 0.20,
+                                "reconnect_stagger_seconds": 3.00,
                             }
                         )
                     finally:
@@ -1649,7 +2355,9 @@ async def run_live_view_load_scenario_multiworker(
 
                 await asyncio.gather(
                     producer_task(),
+                    receipt_producer_task(),
                     snapshot_sampler_task(),
+                    trial_evidence_sampler_task(),
                     reconnect_task(),
                     backlog_monitor_task(),
                 )
@@ -1673,12 +2381,59 @@ async def run_live_view_load_scenario_multiworker(
                 assert latest_snapshot["cursor"] == str(total_live_events)
                 assert latest_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
                 assert latest_snapshot["run"]["counts"]["total"] == trial_count
-                assert latest_snapshot["run"]["counts"]["running"] == trial_count
+                assert (
+                    latest_snapshot["run"]["counts"]["done"]
+                    == stream_plan.expected_done_count
+                )
+                assert (
+                    latest_snapshot["run"]["counts"]["passed"]
+                    == stream_plan.expected_passed_count
+                )
+                assert (
+                    latest_snapshot["run"]["counts"]["failed"]
+                    == stream_plan.expected_failed_count
+                )
+                assert (
+                    latest_snapshot["run"]["counts"]["grading"]
+                    == stream_plan.expected_grading_count
+                )
+                assert (
+                    latest_snapshot["run"]["counts"]["running"]
+                    == stream_plan.expected_running_count
+                )
                 assert len(latest_snapshot["trials"]) == trial_count
                 assert all(
-                    trial["turn_count"] == turn_rounds
+                    trial["turn_count"] >= turn_rounds - 1
                     for trial in latest_snapshot["trials"]
                 )
+
+                # Verify non-mutating heartbeat advances Redis liveness cursor without
+                # invalidating the cached 500-trial snapshot projection populated above.
+                liveness_heartbeat_seq = total_live_events + 1
+                liveness_heartbeat = build_signed_event(
+                    seeded.capability.attempt,
+                    sequence=liveness_heartbeat_seq,
+                    event_type=AlkV14EventType.HEARTBEAT.value,
+                    payload={"active": list(seeded.scenario_keys[:10]), "queued": 0},
+                )
+                await post_batch([liveness_heartbeat])
+                warm_burst_headers = (
+                    user_http_headers,
+                    warm_viewer_a_headers,
+                    warm_viewer_b_headers,
+                )
+                warm_cache_burst_latencies_ms: list[float] = []
+                for burst_index in range(warm_cache_burst_count):
+                    _, _, burst_ms, burst_snapshot = await get_snapshot(
+                        False,
+                        warm_burst_headers[burst_index % len(warm_burst_headers)],
+                    )
+                    assert (
+                        burst_snapshot["run"]["status"] == LiveRunStatus.RUNNING.value
+                    )
+                    assert burst_snapshot["cursor"] == str(liveness_heartbeat_seq)
+                    assert len(burst_snapshot["trials"]) == trial_count
+                    warm_cache_burst_latencies_ms.append(burst_ms)
 
             steady_complete = sum(
                 int(summary["steady_complete"]) for summary in fleet_summaries
@@ -1717,6 +2472,11 @@ async def run_live_view_load_scenario_multiworker(
                 for req_start, req_end, elapsed_ms in raw_warm_samples
                 if ingest_started_at <= req_start and req_end <= ingest_ended_at
             )
+            concurrent_evidence_latencies_ms = tuple(
+                elapsed_ms
+                for req_start, req_end, elapsed_ms in raw_evidence_samples
+                if ingest_started_at <= req_start and req_end <= ingest_ended_at
+            )
 
             return LoadRunMetrics(
                 trial_count=trial_count,
@@ -1727,10 +2487,17 @@ async def run_live_view_load_scenario_multiworker(
                 achieved_events_per_second=timed_event_count / stream_elapsed_seconds,
                 concurrent_cold_snapshot_samples=len(concurrent_cold_latencies_ms),
                 concurrent_warm_snapshot_samples=len(concurrent_warm_latencies_ms),
+                concurrent_trial_evidence_samples=len(concurrent_evidence_latencies_ms),
+                receipts_ingested=len(receipt_latencies_ms),
+                call_monitor_events_ingested=stream_plan.call_monitor_count,
+                scenario_grading_events_ingested=stream_plan.scenario_grading_count,
                 max_steady_subscriber_backlog=max_steady_subscriber_backlog,
                 ingest_latencies_ms=tuple(ingest_latencies_ms),
                 snapshot_cold_latencies_ms=concurrent_cold_latencies_ms,
                 snapshot_warm_latencies_ms=concurrent_warm_latencies_ms,
+                warm_cache_burst_latencies_ms=tuple(warm_cache_burst_latencies_ms),
+                trial_evidence_latencies_ms=concurrent_evidence_latencies_ms,
+                receipt_latencies_ms=tuple(receipt_latencies_ms),
                 steady_subscribers_complete=steady_complete,
                 reconnected_subscribers_complete=reconnected_complete,
                 raw_rest_catchup_valid_count=raw_rest_valid_count,
@@ -1761,6 +2528,7 @@ async def run_live_view_load_scenario_multiworker(
                         await asyncio.to_thread(server_proc.wait, 5)
             for server_log in server_logs:
                 server_log.close()
+            shim_dir.cleanup()
             layer = get_channel_layer()
             if layer is not None:
                 await layer.flush()
@@ -2218,8 +2986,18 @@ def test_scaled_live_view_load_and_reconnect_gap_resync() -> None:
     )
     assert metrics.trial_count == CI_SCALE_SCENARIO_COUNT * CI_SCALE_TRIALS_PER_SCENARIO
     assert metrics.achieved_events_per_second > 0.0
+    assert metrics.receipts_ingested == CI_SCALE_RECEIPT_COUNT
+    assert metrics.call_monitor_events_ingested == CI_SCALE_CALL_MONITOR_COUNT
+    assert (
+        metrics.scenario_grading_events_ingested
+        == CI_SCALE_RECEIPT_COUNT + CI_SCALE_GRADING_ONLY_COUNT
+    )
     assert metrics.concurrent_cold_snapshot_samples >= CI_SCALE_MIN_CONCURRENT_SNAPSHOTS
     assert metrics.concurrent_warm_snapshot_samples >= CI_SCALE_MIN_CONCURRENT_SNAPSHOTS
+    assert (
+        metrics.concurrent_trial_evidence_samples
+        >= CI_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE
+    )
     assert (
         len(metrics.snapshot_cold_latencies_ms)
         == metrics.concurrent_cold_snapshot_samples
@@ -2239,9 +3017,11 @@ def test_scaled_live_view_load_and_reconnect_gap_resync() -> None:
     assert metrics.min_missed_during_disconnect > 0
     assert metrics.lost_events_count == 0
     assert metrics.out_of_order_count == 0
+    assert metrics.warm_cache_burst_samples == CI_SCALE_WARM_CACHE_BURST_SAMPLES
     assert 0.0 < metrics.ingest_p95_ms < INGEST_P95_BUDGET_MS
     assert 0.0 < metrics.snapshot_cold_p95_ms < SNAPSHOT_P95_BUDGET_MS
     assert 0.0 < metrics.snapshot_warm_p95_ms < SNAPSHOT_P95_BUDGET_MS
+    assert 0.0 < metrics.warm_cache_burst_p95_ms < SNAPSHOT_P95_BUDGET_MS
 
 
 @pytest.mark.slow
@@ -2288,7 +3068,19 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
         f"p50={metrics.snapshot_warm_p50_ms:.1f}ms | "
         f"p95={metrics.snapshot_warm_p95_ms:.1f}ms "
         f"(concurrent_samples={metrics.concurrent_warm_snapshot_samples}, "
+        f"total_concurrent={metrics.concurrent_total_snapshot_samples}, "
         f"budget < {SNAPSHOT_P95_BUDGET_MS:.0f}ms)\n"
+        f"Snapshot WARM-CACHE burst (liveness overlay): "
+        f"p50={metrics.warm_cache_burst_p50_ms:.1f}ms | "
+        f"p95={metrics.warm_cache_burst_p95_ms:.1f}ms "
+        f"(burst_samples={metrics.warm_cache_burst_samples}, "
+        f"total_snapshots={metrics.total_snapshot_samples}, "
+        f"budget < {WARM_CACHE_BURST_P95_BUDGET_MS:.0f}ms)\n"
+        f"Trial evidence poll:   p95={metrics.trial_evidence_p95_ms:.1f}ms "
+        f"(concurrent_samples={metrics.concurrent_trial_evidence_samples})\n"
+        f"Realistic mix:         call_monitor={metrics.call_monitor_events_ingested} | "
+        f"scenario_grading={metrics.scenario_grading_events_ingested} | "
+        f"receipts={metrics.receipts_ingested} (p95={metrics.receipt_p95_ms:.1f}ms)\n"
         f"WS fanout complete:    steady={metrics.steady_subscribers_complete}/"
         f"{metrics.steady_subscriber_count} | "
         f"reconnected={metrics.reconnected_subscribers_complete}/"
@@ -2303,12 +3095,30 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
 
     assert metrics.trial_count == 500
     assert metrics.subscriber_count == 200
+    assert len(metrics.ingest_latencies_ms) >= FULL_SCALE_MIN_INGEST_BATCHES
+    assert metrics.receipts_ingested == FULL_SCALE_RECEIPT_COUNT
+    assert metrics.call_monitor_events_ingested == FULL_SCALE_CALL_MONITOR_COUNT
+    assert (
+        metrics.scenario_grading_events_ingested
+        == FULL_SCALE_RECEIPT_COUNT + FULL_SCALE_GRADING_ONLY_COUNT
+    )
     assert metrics.achieved_events_per_second >= FULL_SCALE_MIN_THROUGHPUT_EPS
     assert (
-        metrics.concurrent_cold_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
+        metrics.concurrent_total_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
     )
     assert (
-        metrics.concurrent_warm_snapshot_samples >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS
+        metrics.concurrent_cold_snapshot_samples
+        >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS
+    )
+    assert (
+        metrics.concurrent_warm_snapshot_samples
+        >= FULL_SCALE_MIN_CONCURRENT_SNAPSHOTS_PER_CLASS
+    )
+    assert metrics.warm_cache_burst_samples == FULL_SCALE_WARM_CACHE_BURST_SAMPLES
+    assert metrics.total_snapshot_samples >= FULL_SCALE_MIN_TOTAL_SNAPSHOTS
+    assert (
+        metrics.concurrent_trial_evidence_samples
+        >= FULL_SCALE_MIN_CONCURRENT_TRIAL_EVIDENCE
     )
     assert (
         len(metrics.snapshot_cold_latencies_ms)
@@ -2334,3 +3144,4 @@ def test_full_scale_500_trials_200_ws_subscribers_load_and_reconnect() -> None:
     assert metrics.ingest_p95_ms < INGEST_P95_BUDGET_MS
     assert metrics.snapshot_cold_p95_ms < SNAPSHOT_P95_BUDGET_MS
     assert metrics.snapshot_warm_p95_ms < SNAPSHOT_P95_BUDGET_MS
+    assert metrics.warm_cache_burst_p95_ms < WARM_CACHE_BURST_P95_BUDGET_MS

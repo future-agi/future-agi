@@ -3,7 +3,9 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 
 import {
+  auditBrowserT17Capture,
   createSnapshotMonitorController,
+  validateNoCapabilityLeakInText,
   validateNoListenUrlLeaked,
 } from './snapshot-invariants.mjs';
 
@@ -136,7 +138,7 @@ test('rejects livekit_token, listen_url, JWTs, capability URLs, and sentinels', 
   );
   assert.throws(
     () => validateNoListenUrlLeaked({ payload: { url: sentinel } }, 'sentinel', [sentinel]),
-    /leaked capability WebSocket URL|leaked forbidden sentinel/,
+    /leaked capability URL|leaked forbidden sentinel/,
   );
 });
 
@@ -196,5 +198,329 @@ test('rejects signed HS256 JWT with short empty-object payload {}', () => {
   assert.throws(
     () => validateNoListenUrlLeaked({ events: [{ arbitrary: shortPayloadJwt }] }, 'short-jwt'),
     /JWT/i,
+  );
+});
+
+test('rejects camelCase controlUrl/monitorUrl and https listen/monitor/control URLs', () => {
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { controlUrl: 'https://example.com/ok' } }, 'camel-control'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { monitorUrl: 'https://example.com/ok' } }, 'camel-monitor'),
+    /forbidden capability key/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { ref: 'https://aws.vapi.ai/call/c1/control' } }, 'https-control'),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () => validateNoListenUrlLeaked({ payload: { ref: 'https://monitor.vapi.example/calls/c1' } }, 'https-monitor'),
+    /leaked capability URL/,
+  );
+  assert.doesNotThrow(() =>
+    validateNoListenUrlLeaked(
+      { payload: { recording: 'https://storage.example/recordings/combined.mp4' } },
+      'benign-https',
+    ),
+  );
+  assert.throws(
+    () => validateNoCapabilityLeakInText('<div>wss://monitor.vapi.ai/listen/abc</div>', 'dom', ['wss://monitor.vapi.ai/listen/abc']),
+    /leaked forbidden sentinel/,
+  );
+  assert.throws(
+    () => validateNoCapabilityLeakInText('{"controlUrl":"https://example.com"}', 'console'),
+    /leaked forbidden capability key/,
+  );
+});
+
+
+test('catches delimited terminal /listen, /monitor, and /control HTTPS URLs in JSON, HTML, and text', () => {
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        '{"opaque":"https://aws.vapi.ai/call/call-9/control"}',
+        'json-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        '<a href="https://aws.vapi.ai/call/call-9/listen">Listen</a>',
+        'html-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.throws(
+    () =>
+      validateNoCapabilityLeakInText(
+        'GET https://aws.vapi.ai/call/call-9/monitor status=200',
+        'space-delim',
+      ),
+    /leaked capability URL/,
+  );
+  assert.doesNotThrow(() =>
+    validateNoCapabilityLeakInText(
+      'GET https://app.futureagi.com/simulate/monitoring status=200',
+      'benign-monitoring',
+    ),
+  );
+});
+
+test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit JWT/key leaks while exempting session auth JWT', () => {
+  const b64u = (text) =>
+    Buffer.from(text, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const sessionJwt = `${b64u('{"alg":"HS256","typ":"JWT"}')}.${b64u('{"sub":"session-user"}')}.${b64u('session-sig-0123456789abcdef')}`;
+  const livekitJwt = `${b64u('{"alg":"HS256","typ":"JWT"}')}.${b64u('{"sub":"livekit-viewer","video":{"room":"r1"}}')}.${b64u('livekit-sig-0123456789abcdef')}`;
+  const sentinel = 'wss://monitor.vapi.ai/calls/s1/listen?sig=sentinel-secret';
+  const baseCapture = () => ({
+    domHtml: `<div data-session="${sessionJwt}">Run detail</div>`,
+    consoleMessages: ['connected'],
+    localStorage: [['accessToken', sessionJwt]],
+    sessionStorage: [],
+    responses: [
+      {
+        url: 'http://localhost:8100/assets/index-abc123.js',
+        pathname: '/assets/index-abc123.js',
+        contentType: 'application/javascript',
+        cacheControl: 'public',
+        bodyText:
+          'const placeholder = "wss://your-project.livekit.cloud"; const ref = trial.listen_url; const defaults = { listen_url: null, livekit_token: undefined, livekitApiSecret: "" };',
+      },
+      {
+        url: 'http://localhost:8100/simulate/v3/test-executions/exec-1/live/trials/trial-1/',
+        pathname: '/simulate/v3/test-executions/exec-1/live/trials/trial-1/',
+        contentType: 'application/json',
+        cacheControl: 'no-store, private',
+        bodyText: JSON.stringify({
+          listen: { available: true, url: sentinel, token: livekitJwt },
+          turns: [],
+        }),
+      },
+    ],
+  });
+
+  // Clean capture with exempted session JWT, static bundle placeholder, and authorized trial endpoint passes.
+  const ok = auditBrowserT17Capture(baseCapture(), {
+    label: 'clean',
+    executionId: 'exec-1',
+    sentinel,
+    allowAuthorizedTrialPath: true,
+  });
+  assert.equal(ok.authorizedTrialResponsesChecked, 1);
+
+  // text/plain response leaking a capability URL must fail.
+  const textLeakUrl = baseCapture();
+  textLeakUrl.responses.push({
+    url: 'http://localhost:8100/simulate/v3/debug/export.txt',
+    pathname: '/simulate/v3/debug/export.txt',
+    contentType: 'text/plain; charset=utf-8',
+    cacheControl: '',
+    bodyText: 'upstream=https://aws.vapi.ai/call/call-9/control status=200',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(textLeakUrl, {
+        label: 'text-plain-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // text/plain response leaking a LiveKit JWT must fail.
+  const textLeakJwt = baseCapture();
+  textLeakJwt.responses.push({
+    url: 'http://localhost:8100/simulate/v3/debug/export.txt',
+    pathname: '/simulate/v3/debug/export.txt',
+    contentType: 'text/plain',
+    cacheControl: '',
+    bodyText: `viewer_token=${livekitJwt}`,
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(textLeakJwt, {
+        label: 'text-plain-jwt',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked JWT capability token/,
+  );
+
+  // Live DOM leaking a LiveKit JWT must fail even though session accessToken is exempted.
+  const domLeakJwt = baseCapture();
+  domLeakJwt.domHtml = `<div data-token="${livekitJwt}">Live audio</div>`;
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(domLeakJwt, {
+        label: 'dom-livekit-jwt',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked JWT capability token/,
+  );
+
+  // Live DOM leaking a capability key must fail.
+  const domLeakKey = baseCapture();
+  domLeakKey.domHtml = `<script id="state">{"controlUrl":"https://example.com/ok"}</script>`;
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(domLeakKey, {
+        label: 'dom-key',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
+
+  // /assets/runtime-config.js embedding a livekit_api_secret literal must fail.
+  const assetLeakSecret = baseCapture();
+  assetLeakSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { livekit_api_secret: "real-secret-value" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakSecret, {
+        label: 'asset-runtime-config-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
+
+  // /assets/runtime-config.js embedding a real /monitor URL must fail.
+  const assetLeakMonitorUrl = baseCapture();
+  assetLeakMonitorUrl.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { endpoint: "https://provider.example/calls/c-1/monitor" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakMonitorUrl, {
+        label: 'asset-runtime-config-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // /assets/runtime-config.js embedding a real LiveKit room URL (even on livekit.cloud) must fail.
+  const assetLeakLivekitUrl = baseCapture();
+  assetLeakLivekitUrl.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__RUNTIME_CONFIG__ = { room: "wss://prod-tenant.livekit.cloud/room-1" };',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetLeakLivekitUrl, {
+        label: 'asset-runtime-config-livekit-url',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // Template-literal /monitor, /listen, and /control URLs in static JS must fail.
+  for (const suffix of ['monitor', 'listen', 'control']) {
+    const assetLeakTemplateUrl = baseCapture();
+    assetLeakTemplateUrl.responses.push({
+      url: 'http://localhost:8100/assets/runtime-config.js',
+      pathname: '/assets/runtime-config.js',
+      contentType: 'application/javascript',
+      cacheControl: 'public',
+      bodyText: `const endpoint = \`https://provider.example/calls/c-1/${suffix}\`;`,
+    });
+    assert.throws(
+      () =>
+        auditBrowserT17Capture(assetLeakTemplateUrl, {
+          label: `asset-template-url-${suffix}`,
+          executionId: 'exec-1',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        }),
+      /leaked capability URL/,
+    );
+  }
+
+  // Comma-extended placeholder URL must not bypass exact placeholder matching.
+  const assetPlaceholderBypass = baseCapture();
+  assetPlaceholderBypass.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'const room = "wss://your-project.livekit.cloud,real-path";',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetPlaceholderBypass, {
+        label: 'asset-placeholder-comma-bypass',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked capability URL/,
+  );
+
+  // Bracket-property assignment to capability key in static JS must fail.
+  const assetBracketSecret = baseCapture();
+  assetBracketSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window["livekit_api_secret"] = "real-secret";',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetBracketSecret, {
+        label: 'asset-bracket-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
+  );
+
+  // Comment between capability key and literal value in static JS must fail.
+  const assetCommentSecret = baseCapture();
+  assetCommentSecret.responses.push({
+    url: 'http://localhost:8100/assets/runtime-config.js',
+    pathname: '/assets/runtime-config.js',
+    contentType: 'application/javascript',
+    cacheControl: 'public',
+    bodyText: 'window.__CFG__ = {livekit_api_secret: /* config */ "real-secret"};',
+  });
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(assetCommentSecret, {
+        label: 'asset-comment-secret',
+        executionId: 'exec-1',
+        sentinel,
+        allowAuthorizedTrialPath: true,
+      }),
+    /leaked forbidden capability key/,
   );
 });

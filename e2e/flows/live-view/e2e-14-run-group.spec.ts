@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect } from './live-view-fixture';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
   attachSnapshotSampleMonitor,
@@ -106,9 +106,19 @@ test(
 
       const pickerDialog = page.getByRole('dialog');
       await expect(pickerDialog).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(pickerDialog.getByText(/Loading environments/i)).toBeHidden({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(pickerDialog.getByText(secondEnv.environmentName, { exact: false }).first()).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
+      await expect(pickerDialog.getByText(blockedEnv.environmentName, { exact: false }).first()).toBeVisible({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await expect(pickerDialog.getByText(LIVE_VIEW_COPY.pickAtLeastOne)).toBeVisible({
         timeout: UI_READY_TIMEOUT_MS,
       });
+      await page.mouse.move(0, 0);
       await captureUiReviewScreenshot(page, testInfo, 'run-group-picker-zero-selected');
 
       // Select BOTH the healthy second environment AND the blocked third environment through the real picker UI.
@@ -318,7 +328,11 @@ test(
       await page
         .getByRole('menuitem', { name: LIVE_VIEW_COPY.runInMoreEnvironments })
         .click({ timeout: UI_READY_TIMEOUT_MS });
+      await expect(page.getByText(/Loading environments/i)).toBeHidden({
+        timeout: UI_READY_TIMEOUT_MS,
+      });
       await expect(page.getByText(LIVE_VIEW_COPY.pickAtLeastOne)).toBeVisible({ timeout: UI_READY_TIMEOUT_MS });
+      await page.mouse.move(0, 0);
       await captureUiReviewScreenshot(page, testInfo, 'run-group-picker');
     });
 
