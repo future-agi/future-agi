@@ -260,6 +260,26 @@ class TestSignupDomainCap:
         assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
         assert cache.get(_domain_key("mailinator.com")) == 5
 
+    # A look-alike of a shared provider is a different domain: IDNA keeps a
+    # Cyrillic letter as punycode (xn--gmil-63d.com), which is not in
+    # SHARED_MAIL_PROVIDER_DOMAINS, so it gets the general cap, never the
+    # shared-provider one.
+    @pytest.mark.parametrize(
+        "domain",
+        ["gm\N{CYRILLIC SMALL LETTER A}il.com", "xn--gmil-63d.com"],
+        ids=["cyrillic", "punycode"],
+    )
+    def test_look_alike_of_a_shared_provider_keeps_the_general_cap(
+        self, db, api_client, domain
+    ):
+        cache.set(_domain_key("xn--gmil-63d.com"), 5, 60)
+
+        response = _signup(api_client, f"sixth@{domain}", ip=OTHER_IPS[0])
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert cache.get(_domain_key("xn--gmil-63d.com")) == 5
+
     def test_custom_domain_refuses_sixth_signup(self, db, api_client):
         cache.set(_domain_key(), 4, 60)
         assert _signup(api_client, f"fifth@{DOMAIN}").status_code == status.HTTP_200_OK
