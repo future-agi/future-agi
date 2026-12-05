@@ -801,6 +801,66 @@ class TestConfigureEvaluationsAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "NonExistentTemplate" in str(response.data["errors"])
+
+    def test_template_lookup_miss_after_validation(self, auth_client, db):
+        from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
+        from tracer.models.external_eval_config import ExternalEvalConfig
+
+        # Validation passes, then the template is gone (deleted in between).
+        name = "Deleted After Validation"
+        with (
+            patch.object(
+                ConfigureEvaluationsSerializer, "validate", lambda self, data: data
+            ),
+            patch.object(ExternalEvalConfig.objects, "create") as create,
+        ):
+            response = auth_client.post(
+                "/sdk/api/v1/configure-evaluations/",
+                {
+                    "eval_config": {
+                        "eval_templates": name,
+                        "inputs": {"input": "one", "output": "two"},
+                    },
+                    "platform": "langfuse",
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        errors = response.data["errors"]["eval_config.eval_templates"]
+        assert any(name in message for message in errors)
+        create.assert_not_called()
+
+    def test_configure_evaluations_with_a_built_in_template(
+        self, sdk_client, eval_template
+    ):
+        from tracer.models.external_eval_config import ExternalEvalConfig
+
+        # eval_template is a system template: no organization, no workspace.
+        assert eval_template.organization_id is None
+        response = sdk_client.post(
+            "/sdk/api/v1/configure-evaluations/",
+            {
+                "eval_config": {
+                    "eval_templates": eval_template.name,
+                    "inputs": {"input": "one", "output": "two"},
+                },
+                "platform": "langfuse",
+                "custom_eval_name": "built-in-template",
+                "langfuse_secret_key": "test-secret",
+                "langfuse_public_key": "test-public",
+                "langfuse_host": "https://example.invalid",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        config = ExternalEvalConfig.no_workspace_objects.get(
+            eval_template=eval_template
+        )
+        assert config.name == "built-in-template"
+        assert config.platform == "langfuse"
 
 
 STUB_EVAL_RESULT = {"value": 1.0, "reason": "Evaluation completed", "output": "score"}

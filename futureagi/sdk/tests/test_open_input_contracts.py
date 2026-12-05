@@ -102,9 +102,7 @@ def test_configure_view_preserves_provider_credentials(monkeypatch, eval_templat
     from model_hub.utils import jev_templates
     from sdk.views import evaluations
 
-    monkeypatch.setattr(
-        evaluations.EvalTemplate.objects, "get", Mock(return_value=eval_template)
-    )
+    # The eval_template fixture also answers the view's template lookup.
     monkeypatch.setattr(jev_templates, "validate_jev_binding", Mock(return_value=None))
     create = Mock()
     monkeypatch.setattr(evaluations.ExternalEvalConfig.objects, "create", create)

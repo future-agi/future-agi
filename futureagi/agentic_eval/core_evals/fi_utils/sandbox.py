@@ -22,6 +22,7 @@ If it crashes, times out, or produces invalid output, the parent returns an erro
 import errno
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -72,6 +73,28 @@ SETUP_ERROR_MESSAGES = frozenset(
 # Constants
 # ---------------------------------------------------------------------------
 DEFAULT_TIMEOUT_SECONDS = 30
+# custom_code_eval shows this for a run its sandbox stopped at the deadline.
+TIMEOUT_MESSAGE = f"Code evaluation timed out after {DEFAULT_TIMEOUT_SECONDS} s."
+# The texts for that, matched exactly: code-executor/server.py's and the local
+# runners' below (CODE_EXECUTOR_LOCAL_FALLBACK) for a wall-clock or CPU-limit
+# stop, and the texts older executor images still return (with and without
+# nsjail).
+TIMEOUT_MESSAGES = frozenset(
+    {
+        TIMEOUT_MESSAGE,
+        f"Timed out ({DEFAULT_TIMEOUT_SECONDS}s)",
+        f"Execution timed out ({DEFAULT_TIMEOUT_SECONDS}s)",
+    }
+)
+# code-executor/server.py's text for a run that printed nothing, which carries
+# its exit status. Images without the result's exit_code field give it only here.
+_NO_OUTPUT_EXIT = re.compile(r"No output\. Exit(?: code)?: (-?\d+)\.")
+# Its nsjail Python runner's wording of that text (also older images'). nsjail
+# gives a signal as 128 plus its number, so without a "signal" field a status
+# above 128 is read as one only with this text, except 128 + SIGKILL, also read
+# from the JavaScript nsjail runner's "Exit:" text (a timeout only after the
+# whole time; older images return it for a deadline kill).
+_NSJAIL_NO_OUTPUT = re.compile(r"No output\. Exit code: \d+\.")
 MAX_MEMORY_BYTES = (
     1024 * 1024 * 1024
 )  # 1 GB virtual address space (nltk/numpy/scipy reserve a lot of VM)
@@ -571,6 +594,89 @@ def _executor_unreachable(reason: object) -> bool:
     return isinstance(reason, OSError) and reason.errno in _UNREACHABLE_ERRNOS
 
 
+def _timeout_result(timeout: int) -> dict:
+    """code-executor/server.py's result for a run stopped at its deadline."""
+    return {"status": "error", "data": f"Code evaluation timed out after {timeout} s."}
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _exit_fields(returncode: int) -> dict:
+    """A local runner's exit status and stop signal, as the executor sends them."""
+    return {
+        "exit_code": returncode,
+        "signal": -returncode if returncode < 0 else None,
+    }
+
+
+def _exit_status(result: dict) -> int | None:
+    """The exit status the executor reports for a run, None without one."""
+    status = result.get("exit_code")
+    if _is_int(status):
+        return status
+    data = result.get("data")
+    if isinstance(data, str):
+        match = _NO_OUTPUT_EXIT.match(data)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _stop_signal(result: dict) -> int | None:
+    """The signal that stopped a run, None if none or unknown.
+
+    The "signal" field where a result has one (the executor without nsjail and
+    the local runners; None for a run that exited by itself). Otherwise the
+    exit status: a negative one is Popen's signal; 128 plus a signal counts
+    with nsjail's text, where nothing else tells the two apart, and 128 plus
+    SIGKILL also with the JavaScript nsjail runner's "Exit:" text, which older
+    images return for a deadline kill (is_timeout_result still requires the
+    whole time for a SIGKILL).
+    """
+    if "signal" in result:
+        signum = result["signal"]
+        return signum if _is_int(signum) and signum > 0 else None
+    status = _exit_status(result)
+    if status is None:
+        return None
+    if status < 0:
+        return -status
+    data = result.get("data")
+    if status <= 128 or not isinstance(data, str):
+        return None
+    if _NSJAIL_NO_OUTPUT.match(data):
+        return status - 128
+    if status == 128 + signal.SIGKILL and _NO_OUTPUT_EXIT.match(data):
+        return signal.SIGKILL
+    return None
+
+
+def is_timeout_result(result: dict, timeout: int = DEFAULT_TIMEOUT_SECONDS) -> bool:
+    """Whether the sandbox stopped this run at its deadline or CPU limit.
+
+    Its own timeout texts, or the signal that stopped the run (_stop_signal):
+    SIGXCPU is RLIMIT_CPU's; a SIGKILL counts only once the run took its whole
+    time (an earlier one isn't a timeout). Without nsjail, a run's own
+    exit(152) is not a timeout.
+    """
+    data = result.get("data")
+    if isinstance(data, str) and data in TIMEOUT_MESSAGES:
+        return True
+    signum = _stop_signal(result)
+    if signum is None:
+        return False
+    if signum == signal.SIGXCPU:
+        return True
+    if signum != signal.SIGKILL:
+        return False
+    elapsed = result.get("execution_time")
+    if isinstance(elapsed, bool) or not isinstance(elapsed, (int, float)):
+        return False
+    return elapsed >= timeout
+
+
 def _executor_error(language: str, message: str, error: str) -> dict:
     logger.warning("code_executor_service_error", language=language, error=error)
     return {"status": "error", "data": f"Code executor error: {message}"}
@@ -700,7 +806,7 @@ def execute_sandboxed_python(
         script_path = f.name
 
     try:
-        result = subprocess.run(
+        proc = subprocess.run(
             [
                 sys.executable,
                 "-I",
@@ -722,22 +828,21 @@ def execute_sandboxed_python(
             cwd="/tmp",
         )
 
-        stdout = result.stdout.strip()
+        stdout = proc.stdout.strip()
         if not stdout:
-            stderr = result.stderr.strip()[:500]
-            if result.returncode == -signal.SIGKILL:
+            stderr = proc.stderr.strip()[:500]
+            if proc.returncode == -signal.SIGKILL:
                 return {
                     "status": "error",
                     "data": "Process killed — likely exceeded memory limit (128MB)",
                 }
-            if result.returncode == -signal.SIGXCPU:
-                return {
-                    "status": "error",
-                    "data": f"CPU time limit exceeded ({timeout}s)",
-                }
+            if proc.returncode == -signal.SIGXCPU:
+                # RLIMIT_CPU: the same deadline as the wall clock's.
+                return _timeout_result(timeout)
             return {
                 "status": "error",
-                "data": f"No output from sandbox. Exit code: {result.returncode}. Stderr: {stderr}",
+                "data": f"No output from sandbox. Exit code: {proc.returncode}. Stderr: {stderr}",
+                **_exit_fields(proc.returncode),
             }
 
         # Limit output size
@@ -756,7 +861,7 @@ def execute_sandboxed_python(
             }
 
     except subprocess.TimeoutExpired:
-        return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
+        return _timeout_result(timeout)
     except Exception as e:
         logger.error("sandbox_execution_failed", error=str(e))
         return {"status": "error", "data": f"Sandbox error: {e}"}
@@ -819,7 +924,7 @@ def execute_sandboxed_javascript(
             script_path,
         ]
 
-        result = subprocess.run(
+        proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
@@ -828,12 +933,14 @@ def execute_sandboxed_javascript(
             cwd="/tmp",
         )
 
-        stdout = result.stdout.strip()
+        stdout = proc.stdout.strip()
         if not stdout:
-            stderr = result.stderr.strip()[:500]
+            stderr = proc.stderr.strip()[:500]
+            # The fields keep this text's status from reading as nsjail's.
             return {
                 "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. Stderr: {stderr}",
+                "data": f"No output. Exit code: {proc.returncode}. Stderr: {stderr}",
+                **_exit_fields(proc.returncode),
             }
 
         if len(stdout) > MAX_OUTPUT_BYTES:
@@ -848,10 +955,7 @@ def execute_sandboxed_javascript(
             return {"status": "error", "data": f"Invalid JSON: {stdout[:200]}"}
 
     except subprocess.TimeoutExpired:
-        return {
-            "status": "error",
-            "data": f"JavaScript execution timed out ({timeout}s)",
-        }
+        return _timeout_result(timeout)
     except Exception as e:
         logger.error("js_sandbox_failed", error=str(e))
         return {"status": "error", "data": f"JavaScript sandbox error: {e}"}

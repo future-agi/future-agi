@@ -1104,13 +1104,35 @@ def test_fallback_timeout_kills_everything_the_run_started(
     )
     started = time.monotonic()
     result = executor._execute_python_fallback(code, {}, 2)
-    assert result == {"status": "error", "data": "Timed out (2s)"}
+    assert result["status"] == "error"
+    assert result["data"] == "Code evaluation timed out after 2 s."
     assert time.monotonic() - started < 20
     child = int(pid_file.read_text())
     deadline = time.monotonic() + 5
     while _alive(child) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not _alive(child)
+
+
+def test_fallback_cpu_limit_stop_is_a_timeout(executor) -> None:
+    # The kernel sends SIGXCPU at RLIMIT_CPU's soft limit, a second below the
+    # hard one. The run sends it itself here instead of burning 10 s of CPU.
+    code = (
+        "import os, resource, signal\n"
+        "def evaluate(**kwargs):\n"
+        "    limits = resource.getrlimit(resource.RLIMIT_CPU)\n"
+        "    if limits == (10, 11):\n"
+        "        os.kill(os.getpid(), signal.SIGXCPU)\n"
+        "    return {'result': 1.0, 'reason': repr(limits)}\n"
+    )
+    result = executor._execute_python_fallback(code, {}, 10)
+    assert result["status"] == "error", result
+    assert result["data"] == "Code evaluation timed out after 10 s."
+    # The backend shows its timeout message for exactly this text.
+    from agentic_eval.core_evals.fi_utils import sandbox
+
+    assert executor._timeout_result(30)["data"] == sandbox.TIMEOUT_MESSAGE
+    assert sandbox._timeout_result(30) == executor._timeout_result(30)
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(

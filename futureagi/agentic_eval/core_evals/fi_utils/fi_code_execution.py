@@ -68,7 +68,6 @@ class CodeExecution(Step):
             return execute_sandboxed_python(
                 code=self.code,
                 input_data=input_data,
-                timeout=30,
             )
         except Exception as e:
             logger.error("Sandboxed Python execution failed", error=str(e))
@@ -95,7 +94,6 @@ class CodeExecution(Step):
             return execute_sandboxed_javascript(
                 code=self.code,
                 input_data=input_data,
-                timeout=30,
             )
         except Exception as e:
             logger.error("Sandboxed JS execution failed", error=str(e))

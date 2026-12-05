@@ -688,9 +688,25 @@ class ConfigureEvaluationsView(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            template_name = serializer.validated_data["eval_templates"]
+            try:
+                # The serializer's scope: EvalTemplate.objects never returns a
+                # built-in (system) template once a workspace is set.
+                eval_template = EvalTemplate.no_workspace_objects.get(
+                    Q(name=template_name)
+                    & (
+                        Q(
+                            organization=request.user.organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                        | Q(organization__isnull=True)
+                    )
+                )
+            except EvalTemplate.DoesNotExist:
+                message = f"Evaluation template '{template_name}' not found."
+                return sdk_validation_error_response(
+                    {"eval_config.eval_templates": message}
+                )
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than
