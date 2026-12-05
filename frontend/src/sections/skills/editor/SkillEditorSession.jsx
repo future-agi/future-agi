@@ -67,6 +67,8 @@ const contextGridSx = {
   gridTemplateRows: { xs: `minmax(${contextEditorLayout.phoneRow}px, 1fr)`, md: 'minmax(0, 1fr) auto', lg: 'minmax(0, 1fr)' },
 };
 const savingState = (session) => session.dirty || session.status === 'saving';
+// Opening or closing AI assistance only rewrites these params on the editor's own route; the session stays mounted, so no edits are at risk.
+const ASSIST_PARAMS = ['assist', 'run', 'case'];
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
 const DELETION_OPERATION = 'checkpoint-delete:';
@@ -125,7 +127,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   // Edit sequence when the retained deletion checkpoint was first attempted.
   const deletionSequence = useRef(null);
   latestSession.current = session;
-  const guard = useUnsavedNavigation(session.dirty || session.status === 'saving');
+  const guard = useUnsavedNavigation(session.dirty || session.status === 'saving', { ownedParams: ASSIST_PARAMS });
   const [selectedPath, setSelectedPath] = useState(root);
   const [mode, setMode] = useState('edit');
   const [target, setTarget] = useState(null);

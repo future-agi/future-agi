@@ -24,6 +24,7 @@ from simulate.services.agent_setup import AgentStoreError, store_agent, stored_a
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     _side_row,
+    credential_file_names,
     preflight_agent_version,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -400,12 +401,23 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     if report.get("error"):
         return {"code": str(report["error"]), "message": "", "retryable": True}
     missing = sorted(str(name) for name in report.get("missing") or [])
+    invalid = sorted(str(name) for name in report.get("rejected") or [])
     if missing:
+        files = [name for name in missing if name in credential_file_names(report)]
         return {
             "code": "credentials_missing",
             "message": "Missing credentials: " + ", ".join(missing),
             "retryable": False,
             "missing": missing,
+            **({"invalid": invalid} if invalid else {}),
+            **({"files": files} if files else {}),
+        }
+    if invalid:
+        return {
+            "code": "credentials_rejected",
+            "message": "Rejected by the provider: " + ", ".join(invalid),
+            "retryable": False,
+            "invalid": invalid,
         }
     failed = next(
         (
