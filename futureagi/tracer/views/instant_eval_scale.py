@@ -42,6 +42,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -1178,11 +1179,10 @@ def _load(request, params, gm):
     return task, None
 
 
-def ensure_rows(task, unit: str) -> None:
-    """A run started before rows were stored (or by the plain eval-task API)
-    gets them on its first read: the ids it named, or the rows it answered."""
-    if InstantEvalRow.objects.filter(task_id=task.id).exists():
-        return
+def _first_read_rows(task, unit: str):
+    """Fetch legacy facets before taking the project's deletion lock."""
+    if InstantEvalRow.objects.using("default").filter(task_id=task.id).exists():
+        return None
     row_type = rows_service.ROW_TYPE.get(unit, "traces")
     ids = _task_ids(task, unit)
     if not ids:
@@ -1201,43 +1201,66 @@ def ensure_rows(task, unit: str) -> None:
             .distinct()[:MAX_ANSWER_ROWS]
         ]
     if not ids:
-        return
+        return None
     facets = rows_service.read_facets(str(task.project_id), row_type, ids)
-    rows_service.write_rows(
-        task.id, unit, [(rid, i) for i, rid in enumerate(ids)], facets
-    )
+    return [(rid, i) for i, rid in enumerate(ids)], facets
 
 
 # A rate the caller hasn't read: read only if it's needed.
 _UNREAD = object()
 
 
-def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun:
-    """The run record, its rows and their answers in place. A task asked
-    before runs were recorded (or through the plain eval-task API) gets them
-    on its first read, its credits priced at ``rate``."""
+def _prepared_run(task, params, rate=_UNREAD) -> InstantEvalRun | None:
+    """Prepare a legacy task on its first read, unless it has been deleted."""
     run = _run_of(task)
-    if run is None:
-        if rate is _UNREAD:
-            rate = shown_credits_per_answer()
-        unit = _unit_of(task, None, params)
-        ensure_rows(task, unit)
-        stored = InstantEvalRow.objects.filter(task_id=task.id).count()
-        run, _ = InstantEvalRun.objects.get_or_create(
-            eval_task=task,
-            defaults={
-                "project_id": task.project_id,
-                "organization_id": task.project.organization_id,
-                "unit": unit,
-                "row_type": rows_service.ROW_TYPE.get(unit, "traces"),
-                "population": stored,
-                "rows_requested": stored,
-                "questions": task.evals.count() or 1,
-                "credits_estimate": _credits(stored, task.evals.count() or 1, rate)
-                or 0,
-            },
+    if run is not None:
+        return run
+    if rate is _UNREAD:
+        rate = shown_credits_per_answer()
+    unit = _unit_of(task, None, params)
+    rows = _first_read_rows(task, unit)
+    with force_primary(), transaction.atomic():
+        project = (
+            Project._base_manager.select_for_update(no_key=True, of=("self",))
+            .filter(pk=task.project_id, deleted=False)
+            .first()
         )
-        run = _run_of(task)
+        if project is None:
+            return None
+        # A concurrent first read may have finished while we fetched facets.
+        # Lock run before task, as Cancel and retention do.
+        run = (
+            InstantEvalRun.objects.select_for_update()
+            .filter(eval_task_id=task.pk)
+            .first()
+        )
+        live = EvalTask._base_manager.filter(pk=task.pk, project=project, deleted=False)
+        if not live.select_for_update(no_key=True).exists():
+            return None
+        if run is not None:
+            return run
+        if rows is not None:
+            rows_service.write_rows(task.id, unit, *rows)
+            # Retention can retire the task if its source changed or expired.
+            if not live.exists():
+                return None
+        stored = InstantEvalRow.objects.filter(task_id=task.id).count()
+        questions = task.evals.count() or 1
+        run = InstantEvalRun.objects.create(
+            eval_task=task,
+            project=project,
+            organization_id=project.organization_id,
+            unit=unit,
+            row_type=rows_service.ROW_TYPE.get(unit, "traces"),
+            population=stored,
+            rows_requested=stored,
+            questions=questions,
+            credits_estimate=_credits(stored, questions, rate) or 0,
+        )
+    # After commit: syncing every answer and analyzing can take long on a big
+    # run, and must not hold the project or task row locks that deletion and
+    # the control actions wait on.
+    _ensure_answers(run)
     return run
 
 
@@ -1300,6 +1323,8 @@ class InstantEvalSummaryView(InstantEvalLicenseRequired, APIView):
         price = shown_credits_per_answer()
         try:
             run = _prepared_run(task, params, price)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             view, questions = _view(task, run, params)
         except summary_service.BadFilter as exc:
             return self._gm.bad_request(str(exc))
@@ -1428,6 +1453,8 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
             return error
         try:
             run = _prepared_run(task, params)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             _ensure_answers(run)
             view, _ = _view(task, run, params)
             limit = MAX_COMPACT_PAGE if params.get("compact") else MAX_PAGE_SIZE
@@ -1478,6 +1505,8 @@ class InstantEvalExportView(_InstantEvalSelectionView):
             return error
         try:
             run = _prepared_run(task, params)
+            if run is None:
+                return self._gm.not_found("Eval task not found")
             _ensure_answers(run)
             view, questions = _view(task, run, params)
             row_filter = _row_filter(params)
@@ -1576,7 +1605,11 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         them as it does starts."""
         from accounts.models.organization import Organization
 
-        Organization.objects.select_for_update().filter(id=_org(request).id).first()
+        # A legacy first read may hold the task lock while inserting a run
+        # that references this organization. Don't block its FK check.
+        Organization.objects.select_for_update(no_key=True).filter(
+            id=_org(request).id
+        ).first()
         return self._busy(request, task)
 
     def _pause(self, request, task, run, data):
@@ -1669,6 +1702,17 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         )
 
     def _retry_failed(self, request, task, run, data):
+        with force_primary():
+            while True:
+                response = self._try_retry_failed(request, task, run)
+                if response is not None:
+                    return response
+                # A run appeared. Repeat preflight (credits and rows left)
+                # after releasing the task lock, never lock task -> run.
+                task.refresh_from_db(using="default")
+                run = _run_of(task)
+
+    def _try_retry_failed(self, request, task, run):
         if run is not None and run.cancelled_at:
             return self._cancelled()
         # Primary for every use: the check, the credits, the ids whose answers
@@ -1702,6 +1746,26 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         with transaction.atomic():
             if not running and (busy := self._busy_locked(request, task)):
                 return busy
+            runs = InstantEvalRun.objects.filter(eval_task_id=task.pk)
+            if run is not None:
+                run = runs.select_for_update().first()
+                if run is None:
+                    return self._gm.not_found("Run not found")
+                if run.cancelled_at:
+                    return self._cancelled()
+            live = EvalTask._base_manager.filter(pk=task.pk, deleted=False)
+            if not live.select_for_update(no_key=True).exists():
+                return self._gm.not_found("Eval task not found")
+            if run is None:
+                # First-read creation also locks the task. If it won, don't
+                # touch entries on the strength of the preflight miss.
+                appeared = runs.first()
+                if appeared is not None:
+                    if appeared.cancelled_at:
+                        return self._cancelled()
+                    # Release the task lock even if this block is a savepoint.
+                    transaction.set_rollback(True)
+                    return None
             ids = list(failed.values_list("id", flat=True))
             retried = failed.update(
                 status=EvalEntryStatus.PENDING,
