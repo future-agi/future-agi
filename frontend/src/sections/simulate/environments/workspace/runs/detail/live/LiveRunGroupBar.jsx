@@ -1,11 +1,9 @@
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
-import { liveRunKey } from "src/api/simulate-environments/liveRun";
 import {
   LIVE_RUN_STATUS,
   useRunGroup,
@@ -218,18 +216,8 @@ export default function LiveRunGroupBar({
     enabled: Boolean(liveViewAllowed && groupId),
   });
 
-  // Subscribe to the active execution's live snapshot cache without issuing a network fetch
-  // so the current member chip never disagrees with LiveRunHeader.
-  const currentLiveSnapshotQuery = useQuery({
-    queryKey: liveRunKey(currentExecutionId),
-    queryFn: () => null,
-    enabled: false,
-  });
-  const liveCurrentRun = currentLiveSnapshotQuery.data?.run ?? null;
-  const effectiveCurrentCounts =
-    currentRunCounts ?? liveCurrentRun?.counts ?? null;
-  const effectiveCurrentStatus =
-    currentRunStatus ?? liveCurrentRun?.status ?? null;
+  const effectiveCurrentCounts = currentRunCounts ?? null;
+  const effectiveCurrentStatus = currentRunStatus ?? null;
 
   if (!liveViewAllowed || !groupId) {
     return null;

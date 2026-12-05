@@ -82,6 +82,8 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const [submitted, setSubmitted] = useState(false);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const activeExecutionIdRef = useRef(executionId);
+  const requestGenerationRef = useRef(0);
   const toastKeyRef = useRef(null);
   const wasStopRequestedRef = useRef(stopRequested);
   const queryClient = useQueryClient();
@@ -100,15 +102,19 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      dismissCancellingToast(executionId);
     };
-  }, [dismissCancellingToast, executionId]);
+  }, []);
 
   useEffect(() => {
+    activeExecutionIdRef.current = executionId;
+    requestGenerationRef.current += 1;
     setConfirming(false);
     setSubmitted(false);
     submittingRef.current = false;
-  }, [executionId]);
+    return () => {
+      dismissCancellingToast(executionId);
+    };
+  }, [dismissCancellingToast, executionId]);
 
   useEffect(() => {
     if (stopRequested) {
@@ -120,10 +126,13 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
     wasStopRequestedRef.current = stopRequested;
   }, [dismissCancellingToast, executionId, stopRequested]);
 
-  const isStopLocked = stopRequested || submitted || cancel.isPending;
+  const isCurrentPending =
+    cancel.isPending &&
+    (cancel.variables === undefined || cancel.variables === executionId);
+  const isStopLocked = stopRequested || submitted || isCurrentPending;
   const isDisabled = !canRun || isStopLocked;
 
-  const buttonLabel = cancel.isPending
+  const buttonLabel = isCurrentPending
     ? LIVE_STOP_COPY.stoppingLabel
     : stopRequested || submitted
       ? LIVE_STOP_COPY.stopRequestedLabel
@@ -132,22 +141,35 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
   const onConfirm = () => {
     setConfirming(false);
     if (!canRun || isStopLocked || submittingRef.current) return;
+    const submittedExecutionId = executionId;
+    requestGenerationRef.current += 1;
+    const requestGeneration = requestGenerationRef.current;
     submittingRef.current = true;
     setSubmitted(true);
-    cancel.mutate(executionId, {
+    cancel.mutate(submittedExecutionId, {
       onSuccess: () => {
-        submittingRef.current = false;
+        const isStale =
+          !mountedRef.current ||
+          activeExecutionIdRef.current !== submittedExecutionId ||
+          requestGenerationRef.current !== requestGeneration;
         queryClient.invalidateQueries({ queryKey: ["run-test-executions"] });
         queryClient.invalidateQueries({
-          queryKey: ["simulation-run-results-v3", executionId],
+          queryKey: ["simulation-run-results-v3", submittedExecutionId],
         });
-        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
-        onStopRequested?.();
-        if (!mountedRef.current || wasStopRequestedRef.current) {
-          dismissCancellingToast(executionId);
+        queryClient.invalidateQueries({
+          queryKey: liveRunKey(submittedExecutionId),
+        });
+        if (isStale) {
+          dismissCancellingToast(submittedExecutionId);
           return;
         }
-        const deterministicKey = cancellingRunToastKey(executionId);
+        submittingRef.current = false;
+        onStopRequested?.();
+        if (wasStopRequestedRef.current) {
+          dismissCancellingToast(submittedExecutionId);
+          return;
+        }
+        const deterministicKey = cancellingRunToastKey(submittedExecutionId);
         toastKeyRef.current =
           notistack.enqueueSnackbar(LIVE_STOP_COPY.cancellingToast, {
             variant: "success",
@@ -158,9 +180,17 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
       // evals are being graded again) and says why; any other failure keeps
       // the generic line.
       onError: (error) => {
+        const isStale =
+          !mountedRef.current ||
+          activeExecutionIdRef.current !== submittedExecutionId ||
+          requestGenerationRef.current !== requestGeneration;
+        if (isStale) {
+          dismissCancellingToast(submittedExecutionId);
+          return;
+        }
         submittingRef.current = false;
         setSubmitted(false);
-        dismissCancellingToast(executionId);
+        dismissCancellingToast(submittedExecutionId);
         notistack.enqueueSnackbar(
           error?.statusCode === 409
             ? refusalText(error, LIVE_STOP_COPY.stopFallbackError)

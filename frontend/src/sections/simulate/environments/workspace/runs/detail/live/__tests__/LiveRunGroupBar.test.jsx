@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PropTypes from "prop-types";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { palette } from "src/theme/palette";
 import { paths } from "src/routes/paths";
@@ -377,8 +381,8 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     expect(await screen.findByText("Customer Support Line")).toBeVisible();
   });
 
-  it("syncs the current member chip counts and status from the live run snapshot cache so header and group bar never disagree", async () => {
-    axiosGetMock.mockResolvedValueOnce({
+  it("syncs the current member chip counts and status from live run props and never overwrites the liveRunKey queryFn on invalidation", async () => {
+    axiosGetMock.mockResolvedValue({
       data: {
         ...LIVE_VIEW_FIXTURES.runGroupDetail,
         members: [
@@ -406,29 +410,61 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     const { liveRunKey } = await import(
       "src/api/simulate-environments/liveRun"
     );
-    const { queryClient } = renderWithProviders(
-      <LiveRunGroupBar
-        group={GROUP_REF}
-        currentExecutionId={LIVE_VIEW_IDS.testExecutionId}
-      />,
-    );
-    queryClient.setQueryData(liveRunKey(LIVE_VIEW_IDS.testExecutionId), {
-      run: {
-        status: "running",
-        counts: {
-          total: 4,
-          queued: 3,
-          running: 1,
-          grading: 0,
-          done: 0,
-          passed: 0,
-          failed: 0,
-          not_scored: 0,
-          interrupted: 0,
-          not_started: 0,
+    const fetchLiveSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({
+        run: {
+          test_execution_id: LIVE_VIEW_IDS.testExecutionId,
+          status: "running",
+          counts: {
+            total: 4,
+            queued: 3,
+            running: 1,
+            grading: 0,
+            done: 0,
+            passed: 0,
+            failed: 0,
+            not_scored: 0,
+            interrupted: 0,
+            not_started: 0,
+          },
         },
-      },
-    });
+      })
+      .mockResolvedValueOnce({
+        run: {
+          test_execution_id: LIVE_VIEW_IDS.testExecutionId,
+          status: "running",
+          counts: {
+            total: 4,
+            queued: 1,
+            running: 1,
+            grading: 0,
+            done: 2,
+            passed: 2,
+            failed: 0,
+            not_scored: 0,
+            interrupted: 0,
+            not_started: 0,
+          },
+        },
+      });
+
+    function LiveRunAndGroupHarness() {
+      const liveQuery = useQuery({
+        queryKey: liveRunKey(LIVE_VIEW_IDS.testExecutionId),
+        queryFn: fetchLiveSnapshot,
+      });
+      return (
+        <LiveRunGroupBar
+          group={GROUP_REF}
+          currentExecutionId={LIVE_VIEW_IDS.testExecutionId}
+          currentRunCounts={liveQuery.data?.run?.counts ?? null}
+          currentRunStatus={liveQuery.data?.run?.status ?? null}
+        />
+      );
+    }
+
+    const { queryClient } = renderWithProviders(<LiveRunAndGroupHarness />);
 
     const currentPill = await screen.findByTestId(
       `run-group-member-${LIVE_VIEW_IDS.environmentId}`,
@@ -436,5 +472,21 @@ describe("LiveRunGroupBar (LV-F13 / T19)", () => {
     expect(currentPill).toHaveTextContent("0/4 done");
     expect(currentPill).not.toHaveTextContent("1/4 done");
     expect(currentPill).not.toHaveTextContent("1 passed");
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: liveRunKey(LIVE_VIEW_IDS.testExecutionId),
+      });
+    });
+
+    expect(fetchLiveSnapshot).toHaveBeenCalledTimes(2);
+    const refreshed = queryClient.getQueryData(
+      liveRunKey(LIVE_VIEW_IDS.testExecutionId),
+    );
+    expect(refreshed?.run?.counts?.done).toBe(2);
+    await waitFor(() => {
+      expect(currentPill).toHaveTextContent("2/4 done");
+      expect(currentPill).toHaveTextContent("2 passed");
+    });
   });
 });

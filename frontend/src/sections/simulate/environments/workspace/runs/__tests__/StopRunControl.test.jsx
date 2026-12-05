@@ -328,4 +328,83 @@ describe("StopRunControl", () => {
 
     unmount();
   });
+
+  it("ignores stale success and error UI callbacks when executionId switches while cancel is in flight, while keeping Run A cache invalidation", async () => {
+    const callbacksByRun = {};
+    cancelMutate
+      .mockImplementationOnce((id, opts) => {
+        callbacksByRun[id] = opts;
+      })
+      .mockImplementationOnce((id, opts) => {
+        callbacksByRun[id] = opts;
+      });
+    const onStopRequestedA = vi.fn();
+    const onStopRequestedB = vi.fn();
+
+    const { rerender } = renderControl({
+      executionId: "ex-a",
+      stoppable: true,
+      runStatus: LIVE_RUN_STATUS.RUNNING,
+      onStopRequested: onStopRequestedA,
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop simulation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(callbacksByRun["ex-a"]).toBeDefined();
+
+    // Switch to Run B before Run A's cancel mutation resolves.
+    rerender(
+      <QueryClientProvider client={client}>
+        <StopRunControl
+          executionId="ex-b"
+          stoppable
+          runStatus={LIVE_RUN_STATUS.RUNNING}
+          onStopRequested={onStopRequestedB}
+        />
+      </QueryClientProvider>,
+    );
+
+    const buttonForB = await screen.findByRole("button", {
+      name: "Stop simulation",
+    });
+    expect(buttonForB).toBeEnabled();
+
+    // Run A resolves after switching to Run B: cache invalidation still targets Run A,
+    // but stale snackbar / onStopRequested UI side effects are suppressed.
+    callbacksByRun["ex-a"].onSuccess();
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["run-test-executions"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["simulation-run-results-v3", "ex-a"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["simulation-live-run", "ex-a"],
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(onStopRequestedA).not.toHaveBeenCalled();
+    expect(onStopRequestedB).not.toHaveBeenCalled();
+
+    // Also confirm stale onError from an earlier Run B request doesn't clobber Run C.
+    fireEvent.click(buttonForB);
+    fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+    expect(callbacksByRun["ex-b"]).toBeDefined();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <StopRunControl
+          executionId="ex-c"
+          stoppable
+          runStatus={LIVE_RUN_STATUS.RUNNING}
+        />
+      </QueryClientProvider>,
+    );
+
+    callbacksByRun["ex-b"].onError(new Error("boom"));
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("button", { name: "Stop simulation" }),
+    ).toBeEnabled();
+  });
 });

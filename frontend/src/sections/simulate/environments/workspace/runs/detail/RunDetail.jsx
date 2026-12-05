@@ -44,6 +44,7 @@ import {
   liveRunTrialsKeyPrefix,
   useLiveRun,
 } from "src/api/simulate-environments/liveRun";
+import { isTerminalLiveRunStatus } from "src/api/simulate-environments/liveRun.constants";
 import { runCostKey } from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
@@ -219,16 +220,29 @@ export default function RunDetail({
           position: null,
         }
       : null);
+  const liveRunMatchesCurrent =
+    Boolean(liveRun?.run) &&
+    (!liveRun.run.test_execution_id ||
+      liveRun.run.test_execution_id === executionId);
   const liveGroupBar =
     liveViewAllowed && liveGroup?.id ? (
       <LiveRunGroupBar
         group={liveGroup}
         currentExecutionId={executionId}
         currentEnvironmentId={env?.id}
+        currentRunCounts={
+          liveRunMatchesCurrent ? liveRun.run.counts ?? null : null
+        }
+        currentRunStatus={
+          liveRunMatchesCurrent ? liveRun.run.status ?? null : null
+        }
       />
     ) : null;
+  const isLiveRunTerminal = Boolean(
+    liveRun.isTerminal || isTerminalLiveRunStatus(liveRun.run?.status),
+  );
   const liveSnapshotActive = Boolean(
-    liveViewAllowed && liveRun.run?.status && !liveRun.isTerminal,
+    liveViewAllowed && liveRun.run?.status && !isLiveRunTerminal,
   );
   const liveSnapshotPending = Boolean(
     liveViewAllowed &&
