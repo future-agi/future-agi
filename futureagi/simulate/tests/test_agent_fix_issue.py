@@ -276,6 +276,18 @@ def _in_review(environment, issue, user, *, drafts=1):
     return _job(environment, made, created_by=user), cases[0]
 
 
+def _merged_four_times(issue):
+    """``issue`` merged four times over (A->B->C->D->E): each merge points only the
+    issue it retires at the next one, as publishing does. The live issue, E."""
+    chain = [issue, *(_issue(issue.project, f"S-REFUND-{n}") for n in range(2, 6))]
+    for retired, into in zip(chain[:-1], chain[1:], strict=True):
+        TraceErrorGroup.all_objects.filter(id=retired.id).update(
+            deleted=True, redirect_to=into
+        )
+    issue.refresh_from_db()
+    return chain[-1]
+
+
 # Another import's case of ``pick`` that no longer drafts or reviews it.
 
 
@@ -473,6 +485,36 @@ class TestLinks:
         assert reads.jobs_of_issues([into]) == {into.id: [job]}
         assert reads.live_issue(issue) == into
 
+    def test_an_issue_merged_four_times_over_still_holds_its_open_job(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+
+        assert reads.live_issue(issue) == live
+        assert reads.open_job(live) == job
+        assert reads.jobs_of_issues([live]) == {live.id: [job]}
+        [found] = reads.jobs_of_issues([live])[live.id]
+        assert reads.issue_job_view(found)["issue"]["cluster_id"] == live.cluster_id
+
+    def test_a_merge_into_another_project_s_issue_is_not_followed(
+        self, environment, issue
+    ):
+        other = Project.objects.create(
+            name="Billing agent",
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        into = _issue(other, "S-OTHER-1")
+        _job(environment, _import(environment, issue, ["t1"]))
+        TraceErrorGroup.all_objects.filter(id=issue.id).update(
+            deleted=True, redirect_to=into
+        )
+
+        assert reads.jobs_of_issues([into]) == {}
+
     def test_a_deleted_environment_holds_its_issue_no_more(
         self, environment, issue, user
     ):
@@ -593,6 +635,26 @@ class TestCreate:
 
         assert refused.value.code == "issue_epoch_open"
         assert refused.value.details == {"job_id": str(open_job.id)}
+
+    def test_an_issue_merged_four_times_over_opens_its_open_job_instead(
+        self, environment, issue, user
+    ):
+        held, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+        traces = _members(live, 2)
+
+        with _roots(_sdk(traces)), pytest.raises(HostedHarnessError) as refused:
+            jobs.create_issue_job(
+                live,
+                environment=environment,
+                member_ids=traces,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert refused.value.code == "issue_epoch_open"
+        assert refused.value.details == {"job_id": str(held.id)}
 
     def test_an_open_job_the_caller_cannot_open_is_not_named(
         self, environment, issue, user
@@ -1715,6 +1777,22 @@ class TestApi:
             str(issue.project_id),
         )
         assert (result["job"]["id"], result["job"]["phase"]) == (str(job.id), "review")
+
+    def test_the_status_read_shows_a_job_of_an_issue_merged_four_times_over(
+        self, auth_client, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user)
+        live = _merged_four_times(issue)
+
+        response = auth_client.get(f"{ISSUES}/", {"cluster_ids": live.cluster_id})
+
+        assert response.status_code == 200, response.content
+        [result] = response.json()["results"]
+        assert (result["cluster_id"], result["job"]["id"]) == (
+            live.cluster_id,
+            str(job.id),
+        )
+        assert result["job"]["issue"]["cluster_id"] == live.cluster_id
 
     def test_the_detail_carries_the_review_and_the_form_s_defaults(
         self, auth_client, environment, issue, user
