@@ -954,7 +954,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("provider stream error", streamErrorLogFields(rc.RequestID, err)...)
 				if apiErr := streamEndError(ctx, err); apiErr != nil {
 					writeAnthropicStreamError(w, flusher, rc, apiErr)
 				}
@@ -969,6 +969,18 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 			return
 		}
 	}
+}
+
+// streamErrorLogFields describes a provider stream error for the log by its
+// status and code, or by its Go type when it is not an API error. It never
+// includes the error text, which can carry the provider's response body.
+func streamErrorLogFields(requestID string, err error) []any {
+	fields := []any{"request_id", requestID}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return append(fields, "status", apiErr.Status, "code", apiErr.Code)
+	}
+	return append(fields, "error_type", fmt.Sprintf("%T", err))
 }
 
 // deadlineAsTimeout is err, for a stream that could not start before ctx

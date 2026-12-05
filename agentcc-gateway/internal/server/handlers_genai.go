@@ -761,7 +761,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
+				slog.Warn("provider stream error", streamErrorLogFields(rc.RequestID, err)...)
 				release()
 				if apiErr := streamEndError(ctx, err); apiErr != nil {
 					writeGenAIStreamError(w, flusher, rc, apiErr)
