@@ -295,6 +295,29 @@ class TestCharge:
         assert len(gateway.models) == 2
         billing.emit.assert_not_called()
 
+    def test_total_only_usage_emits_the_minimum_without_inventing_a_split(
+        self, tool_context, gateway, billing
+    ):
+        trace = make_trace(tool_context)
+        judge_args = {"criteria": _CRITERIA, "data": "Hello", "choices": ["Passed"]}
+        gateway.replies.extend(
+            [
+                _reply(_SCOUT_BRIEF),
+                _reply(_tool_call("run_eval", judge_args)),
+                {**_reply(json.dumps(_SUBMIT)), "usage": {"total_tokens": 37}},
+                _reply(_tool_call("submit_result", _SUBMIT)),
+            ]
+        )
+
+        result = _evaluate(trace, tool_context)
+
+        assert not result.is_error, result.content
+        event = _the_event(billing.emit)
+        assert event.properties["total_tokens"] == 37
+        assert event.properties["prompt_tokens"] == 0
+        assert event.properties["completion_tokens"] == 0
+        assert event.amount == 1.0
+
     def test_reported_tokens_at_zero_cost_emit_the_minimum(
         self, tool_context, billing, single_turn_trace
     ):

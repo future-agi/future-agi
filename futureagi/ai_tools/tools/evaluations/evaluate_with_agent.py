@@ -216,6 +216,7 @@ def _charge_ai_credits(
         cost_usd = 0.0
         prompt_tokens = 0
         completion_tokens = 0
+        total_tokens = 0
         models: list[str] = []
         pricing_sources: list[str] = []
         for entry in usage:
@@ -228,13 +229,14 @@ def _charge_ai_credits(
             cost_usd += float(cost.get("total_cost") or 0)
             prompt_tokens += tokens["prompt_tokens"]
             completion_tokens += tokens["completion_tokens"]
+            total_tokens += entry["total_tokens"]
             if model and model not in models:
                 models.append(model)
             pricing_source = str(cost.get("pricing_source") or "")
             if pricing_source and pricing_source not in pricing_sources:
                 pricing_sources.append(pricing_source)
         # With reported tokens, let billing apply its minimum even at zero cost.
-        if not (prompt_tokens or completion_tokens):
+        if not total_tokens:
             return
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
@@ -251,7 +253,7 @@ def _charge_ai_credits(
                     "output_tokens": completion_tokens,
                     "prompt_tokens": prompt_tokens,
                     "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
+                    "total_tokens": total_tokens,
                     "raw_cost_usd": str(cost_usd),
                     "pricing_source": ",".join(pricing_sources),
                 },

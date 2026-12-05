@@ -1,8 +1,7 @@
 """Token counts the evaluation agent's model calls used, for billing.
 
-Each entry is one model's prompt and completion tokens:
-``{"model": str, "prompt_tokens": int, "completion_tokens": int}``.
-The caller prices each entry at its model's price.
+Each model's entry keeps the total even if the gateway omits the breakdown.
+Only reported prompt and completion counts are priced at their respective rates.
 """
 
 from __future__ import annotations
@@ -30,10 +29,12 @@ def usage_entry(model_name: Any, usage: Any) -> dict | None:
         return None
     prompt = _count(usage, "prompt_tokens")
     completion = _count(usage, "completion_tokens")
-    if not (prompt or completion):
+    total = _count(usage, "total_tokens") or (prompt + completion)
+    if not total:
         return None
     return {
         "model": model_name,
         "prompt_tokens": prompt,
         "completion_tokens": completion,
+        "total_tokens": total,
     }

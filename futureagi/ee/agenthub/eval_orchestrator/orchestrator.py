@@ -1610,10 +1610,10 @@ Respond with ONLY the JSON object, no markdown fences."""
         if entry is None:
             return
         totals = self._model_token_usage.setdefault(
-            model_name, {"prompt_tokens": 0, "completion_tokens": 0}
+            model_name, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         )
-        totals["prompt_tokens"] += entry["prompt_tokens"]
-        totals["completion_tokens"] += entry["completion_tokens"]
+        for key in totals:
+            totals[key] += entry[key]
 
     def billable_usage(self) -> list[dict]:
         """Tokens this run's model calls used so far, by model (usage.py).
