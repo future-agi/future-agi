@@ -1384,6 +1384,125 @@ def test_a_change_touching_one_scenario_drops_only_its_proof_and_one_touching_al
     ) == ["other-case"]
 
 
+def _proved_suite_of(environment, members):
+    """A default suite version of ``members`` ((scenario key, name)), each in the folder of its name and each proved
+    on the default environment version."""
+    from simulate.models import HarnessSuiteValidation
+    from simulate.tests.harness_validation import PROVED
+    from simulate.tests.test_harness_readiness import _copy_version
+
+    suite = _copy_version(environment.suite_version)
+    for number, (key, name) in enumerate(members, start=1):
+        row, _ = HostedHarnessScenario.all_objects.update_or_create(
+            job=environment,
+            scenario_key=key,
+            defaults={"deleted": False, "number": number},
+        )
+        HarnessSuiteMember.no_workspace_objects.create(
+            suite_version=suite,
+            scenario=row,
+            scenario_key=key,
+            number=number,
+            content={"name": name, "folder": f"scenarios/{name}"},
+        )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        suite_version=suite
+    )
+    HarnessSuiteValidation.no_workspace_objects.create(
+        suite_version=suite,
+        environment_version=environment.environment_version,
+        status="passed",
+        proofs={key: PROVED for key, _ in members},
+        proved_at=timezone.now(),
+    )
+    environment.refresh_from_db()
+    return suite
+
+
+def _reviewed_version(parent, affects):
+    """A new environment version after ``parent`` whose one accepted, graded change (a tool) touches ``affects``,
+    named by folder as the review names them."""
+    from simulate.tests.test_harness_readiness import _copy_version
+
+    change = {
+        "id": "tool:issue_refund",
+        "kind": "tool",
+        "key": "issue_refund",
+        "action": "changed",
+        "summary": "Change tool issue_refund",
+        "decision": "accepted",
+        "affects": affects,
+        "graded": True,
+        "revalidate": affects,
+    }
+    return _copy_version(
+        parent,
+        version_number=None,
+        documents={**(parent.documents or {}), "review_changes": [change]},
+    )
+
+
+def test_a_reviewed_save_drops_the_proof_of_a_renamed_or_suffixed_key_scenario_it_touches(
+    user, workspace, storage
+):
+    """A change names a scenario by its folder; a proof names it by the member's key. A suffixed key (`late-refund-2`
+    in folder `late_refund`) and a rename (key `old-name` kept under folder `new_name`) are still the scenario the
+    change touched: neither proof is carried and the next run is told to prove both again. An untouched case keeps
+    its proof."""
+    from simulate.models import HarnessSuiteValidation
+    from simulate.services.harness_versioning.review_saved import name_saved
+    from simulate.services.harness_versioning.run_warnings import _needs_revalidation
+
+    environment = _with_world(user, workspace, "cand-proofs-renamed", storage)
+    parent = environment.environment_version
+    suite = _proved_suite_of(
+        environment,
+        [
+            ("late-refund-2", "late_refund"),
+            ("old-name", "new_name"),
+            ("untouched", "untouched"),
+        ],
+    )
+    version = _reviewed_version(parent, ["late_refund", "new_name"])
+
+    name_saved({"environment": (version, True)}, name="")
+
+    carried = HarnessSuiteValidation.no_workspace_objects.get(
+        suite_version=suite, environment_version=version
+    )
+    assert sorted(carried.proofs) == ["untouched"]
+    assert carried.status == HarnessSuiteValidation.Status.PARTIAL
+    assert _needs_revalidation(version, suite) == ["late-refund-2", "old-name"]
+
+
+def test_a_reviewed_save_naming_a_scenario_outside_the_suite_still_carries_the_untouched_proofs(
+    user, workspace, storage
+):
+    """A touched folder that no member and no proof answers to (a scenario only in an open suite draft, or one
+    rejected) owns no carried proof: the members it does not name keep theirs."""
+    from simulate.models import HarnessSuiteValidation
+    from simulate.services.harness_versioning.review_saved import carry_untouched_proofs
+
+    environment = _with_world(user, workspace, "cand-proofs-unplaced", storage)
+    parent = environment.environment_version
+    suite = _proved_suite_of(
+        environment, [("late-refund-2", "late_refund"), ("untouched", "untouched")]
+    )
+    version = _reviewed_version(parent, ["draft_only_scenario"])
+
+    carry_untouched_proofs(
+        parent,
+        version,
+        suite,
+        [{"decision": "accepted", "affects": ["draft_only_scenario"]}],
+    )
+
+    carried = HarnessSuiteValidation.no_workspace_objects.get(
+        suite_version=suite, environment_version=version
+    )
+    assert sorted(carried.proofs) == ["late-refund-2", "untouched"]
+
+
 def test_validate_returns_202_with_job(user, workspace, storage, auth_client):
     from simulate.models import HostedHarnessJob, TestExecution
 
