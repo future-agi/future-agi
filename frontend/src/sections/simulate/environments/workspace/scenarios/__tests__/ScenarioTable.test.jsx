@@ -63,7 +63,7 @@ describe("ScenarioTable — pinned checkbox column", () => {
 });
 
 describe("ScenarioTable columns", () => {
-  it("reads select, #, Scenario, Persona, Tags, Sub-goals, Brief, Passes when", () => {
+  it("reads select, #, Scenario, Actor, Suites, Sub-goals, Must pass, Recent runs, Brief, Passes when", () => {
     renderTable();
     const labels = screen
       .getAllByRole("columnheader")
@@ -72,9 +72,11 @@ describe("ScenarioTable columns", () => {
     expect(labels).toEqual([
       "#",
       "Scenario",
-      "Persona",
-      "Tags",
+      "Actor",
+      "Suites",
       "Sub-goals",
+      "Must pass",
+      "Recent runs",
       "Brief",
       "Passes when",
     ]);
@@ -128,7 +130,7 @@ describe("ScenarioTable — opening a row", () => {
     onOpen.mockClear();
     fireEvent.click(boxes[1]);
     fireEvent.click(
-      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
     );
     expect(onOpen).not.toHaveBeenCalled();
   });
