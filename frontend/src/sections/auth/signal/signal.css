@@ -553,7 +553,8 @@
   opacity: 0.4;
   cursor: default;
 }
-.sg-btn.busy:disabled {
+.sg-btn.busy:disabled,
+.sg-btn[aria-busy="true"]:disabled {
   opacity: 0.8;
 }
 .sg-btn svg {
