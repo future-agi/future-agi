@@ -5,7 +5,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Prefetch
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
@@ -72,9 +72,8 @@ def _prospective_snapshot(template: EvalTemplate) -> EvalTemplateVersion:
     )
 
 
-def _would_snapshot_resolve_diff(template: EvalTemplate, diffs: list[str]) -> bool:
-    remaining = differing_graded_fields(template, _prospective_snapshot(template))
-    return not (counts_as_differing(remaining) and remaining == diffs)
+def _remaining_diff_after_snapshot(template: EvalTemplate) -> list[str]:
+    return differing_graded_fields(template, _prospective_snapshot(template))
 
 
 def _plan_version_fills(
@@ -166,25 +165,37 @@ def _count_skipped(target_uuid: uuid.UUID | None) -> dict[str, int]:
 def _evaluate_template_readonly(
     template: EvalTemplate,
     *,
-    aligned_items: list[dict],
+    aligned_items: list[dict[str, Any]],
     aligned_count_per_field: Counter[str],
-    filled_items: list[dict],
     filled_count_per_field: Counter[str],
     save_only_ids: list[str],
-    unalignable_items: list[dict],
-) -> None:
-    live_versions = list(
-        EvalTemplateVersion.objects.filter(
-            eval_template=template, deleted=False
-        ).order_by("version_number")
+    unalignable_items: list[dict[str, Any]],
+) -> int:
+    live_versions: list[EvalTemplateVersion] | None = getattr(
+        template, "_live_versions", None
     )
+    if live_versions is None:
+        live_versions = list(
+            EvalTemplateVersion.objects.filter(
+                eval_template=template, deleted=False
+            ).order_by("version_number")
+        )
     if not live_versions:
-        return
+        return 0
 
     default_version = _select_default(live_versions)
     diffs = differing_graded_fields(template, default_version)
     if counts_as_differing(diffs):
-        if _would_snapshot_resolve_diff(template, diffs):
+        remaining = _remaining_diff_after_snapshot(template)
+        if counts_as_differing(remaining) and remaining == diffs:
+            unalignable_items.append(
+                {
+                    "template_id": str(template.id),
+                    "fields": diffs,
+                    "reason": "saving row as a new version does not resolve diff",
+                }
+            )
+        else:
             aligned_items.append(
                 {
                     "template_id": str(template.id),
@@ -196,32 +207,26 @@ def _evaluate_template_readonly(
             )
             for field_name in diffs:
                 aligned_count_per_field[field_name] += 1
-        else:
-            unalignable_items.append(
-                {
-                    "template_id": str(template.id),
-                    "fields": diffs,
-                    "reason": "saving row as a new version does not resolve diff",
-                }
-            )
+            if counts_as_differing(remaining):
+                unalignable_items.append(
+                    {
+                        "template_id": str(template.id),
+                        "fields": remaining,
+                        "reason": "residual diff remains after saving row as a new version",
+                    }
+                )
     elif diffs == [SAVE_ADDED_MODEL_KEY]:
         save_only_ids.append(str(template.id))
 
+    versions_filled = 0
     for version in live_versions:
         updates = _plan_version_fills(template, version)
         if not updates:
             continue
-        fields = list(updates.keys())
-        filled_items.append(
-            {
-                "version_id": str(version.id),
-                "template_id": str(template.id),
-                "version_number": version.version_number,
-                "fields": fields,
-            }
-        )
-        for field_name in fields:
+        versions_filled += 1
+        for field_name in updates:
             filled_count_per_field[field_name] += 1
+    return versions_filled
 
 
 def _align_single_template_write(
@@ -231,7 +236,8 @@ def _align_single_template_write(
     aligned_item: dict[str, Any] | None = None
     save_only_id: str | None = None
     unalignable_item: dict[str, Any] | None = None
-    filled_for_template: list[dict[str, Any]] = []
+    filled_count = 0
+    filled_field_counts: Counter[str] = Counter()
 
     with transaction.atomic():
         locked_template = (
@@ -249,7 +255,8 @@ def _align_single_template_write(
                 "aligned": None,
                 "save_only_id": None,
                 "unalignable": None,
-                "filled": [],
+                "filled_count": 0,
+                "filled_field_counts": filled_field_counts,
             }
 
         live_versions = list(
@@ -262,13 +269,21 @@ def _align_single_template_write(
                 "aligned": None,
                 "save_only_id": None,
                 "unalignable": None,
-                "filled": [],
+                "filled_count": 0,
+                "filled_field_counts": filled_field_counts,
             }
 
         default_version = _select_default(live_versions)
         diffs = differing_graded_fields(locked_template, default_version)
         if counts_as_differing(diffs):
-            if _would_snapshot_resolve_diff(locked_template, diffs):
+            remaining = _remaining_diff_after_snapshot(locked_template)
+            if counts_as_differing(remaining) and remaining == diffs:
+                unalignable_item = {
+                    "template_id": str(locked_template.id),
+                    "fields": diffs,
+                    "reason": "saving row as a new version does not resolve diff",
+                }
+            else:
                 new_version = _create_aligned_version(locked_template)
                 aligned_item = {
                     "template_id": str(locked_template.id),
@@ -277,12 +292,12 @@ def _align_single_template_write(
                     "new_version_id": str(new_version.id),
                     "new_version_number": new_version.version_number,
                 }
-            else:
-                unalignable_item = {
-                    "template_id": str(locked_template.id),
-                    "fields": diffs,
-                    "reason": "saving row as a new version does not resolve diff",
-                }
+                if counts_as_differing(remaining):
+                    unalignable_item = {
+                        "template_id": str(locked_template.id),
+                        "fields": remaining,
+                        "reason": "residual diff remains after saving row as a new version",
+                    }
         elif diffs == [SAVE_ADDED_MODEL_KEY]:
             save_only_id = str(locked_template.id)
 
@@ -293,20 +308,16 @@ def _align_single_template_write(
             for field_name, val in updates.items():
                 setattr(version, field_name, val)
             version.save(update_fields=[*updates.keys(), "updated_at"])
-            filled_for_template.append(
-                {
-                    "version_id": str(version.id),
-                    "template_id": str(locked_template.id),
-                    "version_number": version.version_number,
-                    "fields": list(updates.keys()),
-                }
-            )
+            filled_count += 1
+            for field_name in updates:
+                filled_field_counts[field_name] += 1
 
     return {
         "aligned": aligned_item,
         "save_only_id": save_only_id,
         "unalignable": unalignable_item,
-        "filled": filled_for_template,
+        "filled_count": filled_count,
+        "filled_field_counts": filled_field_counts,
     }
 
 
@@ -348,20 +359,28 @@ def run_alignment_pass(
     templates_scanned = 0
     aligned_items: list[dict[str, Any]] = []
     aligned_count_per_field: Counter[str] = Counter()
-    filled_items: list[dict[str, Any]] = []
+    filled_count = 0
     filled_count_per_field: Counter[str] = Counter()
     save_only_ids: list[str] = []
     unalignable_items: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
 
     if not write:
-        for template in _iter_chunks(eligible_qs):
+        dry_qs = eligible_qs.prefetch_related(
+            Prefetch(
+                "versions",
+                queryset=EvalTemplateVersion.objects.filter(deleted=False).order_by(
+                    "version_number"
+                ),
+                to_attr="_live_versions",
+            )
+        )
+        for template in _iter_chunks(dry_qs):
             templates_scanned += 1
-            _evaluate_template_readonly(
+            filled_count += _evaluate_template_readonly(
                 template,
                 aligned_items=aligned_items,
                 aligned_count_per_field=aligned_count_per_field,
-                filled_items=filled_items,
                 filled_count_per_field=filled_count_per_field,
                 save_only_ids=save_only_ids,
                 unalignable_items=unalignable_items,
@@ -396,10 +415,8 @@ def run_alignment_pass(
                 save_only_ids.append(outcome["save_only_id"])
             if outcome["unalignable"] is not None:
                 unalignable_items.append(outcome["unalignable"])
-            for filled in outcome["filled"]:
-                filled_items.append(filled)
-                for field_name in filled["fields"]:
-                    filled_count_per_field[field_name] += 1
+            filled_count += outcome["filled_count"]
+            filled_count_per_field.update(outcome["filled_field_counts"])
 
         holes_after = count_kept_from_row_holes(template_id=target_uuid)
 
@@ -412,9 +429,8 @@ def run_alignment_pass(
             "items": aligned_items,
         },
         "versions_filled": {
-            "count": len(filled_items),
+            "count": filled_count,
             "count_per_field": dict(sorted(filled_count_per_field.items())),
-            "items": filled_items,
         },
         "holes_before": holes_before,
         "holes_after": holes_after,

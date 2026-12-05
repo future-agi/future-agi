@@ -275,13 +275,17 @@ def test_dry_run_is_default_writes_nothing_and_reports_planned_work(
     assert rep["templates_aligned"]["items"][0]["new_version_id"] is None
     assert rep["templates_aligned"]["items"][0]["new_version_number"] is None
 
-    filled_vids = {item["version_id"] for item in rep["versions_filled"]["items"]}
-    assert filled_vids == {
-        str(seeded["save_only_v1"].id),
-        str(seeded["hole_other_v"].id),
-        str(seeded["hole_pinned_v"].id),
-        str(seeded["hole_default_v"].id),
+    assert rep["versions_filled"] == {
+        "count": 4,
+        "count_per_field": {
+            "choices": 1,
+            "eval_tags": 1,
+            "model": 1,
+            "multi_choice": 1,
+            "pass_threshold": 1,
+        },
     }
+    assert "items" not in rep["versions_filled"]
 
     assert rep["skipped_save_model_key_only"]["template_ids"] == [
         str(seeded["save_only_t"].id)
@@ -312,6 +316,7 @@ def test_write_aligns_only_differing_single_user_templates_and_gives_row_back(
 
     assert rep["mode"] == "write"
     assert rep["errors"] == []
+    assert "items" not in rep["versions_filled"]
     assert rep["templates_aligned"]["count"] == 1
     aligned_item = rep["templates_aligned"]["items"][0]
     assert aligned_item["template_id"] == str(diff_t.id)
@@ -812,6 +817,87 @@ def test_unalignable_self_contradictory_eval_type_row_is_not_duplicated_and_repo
     )
 
 
+def test_partially_unalignable_row_aligns_real_drift_and_flags_residual_on_first_run(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    # Row drifts on criteria AND has self-contradictory eval_type ("llm" vs AgentEvaluator).
+    t = _make_template(
+        organization,
+        workspace,
+        name="align-partial-contradictory",
+        eval_type="llm",
+        criteria="Updated criteria {{response}}",
+        config={"output": "choices", "eval_type_id": "AgentEvaluator"},
+    )
+    _create_version(
+        t,
+        user,
+        organization,
+        workspace,
+        criteria="Old criteria {{response}}",
+    )
+
+    dry = run_alignment_pass(write=False, template_id=str(t.id))
+    assert dry["templates_aligned"]["count"] == 1
+    assert dry["unalignable_templates"]["count"] == 1
+    assert dry["unalignable_templates"]["items"][0]["template_id"] == str(t.id)
+    assert dry["unalignable_templates"]["items"][0]["fields"] == ["eval_type"]
+
+    first = run_alignment_pass(write=True, template_id=str(t.id))
+    assert first["templates_aligned"]["count"] == 1
+    assert first["unalignable_templates"]["count"] == 1
+    assert first["unalignable_templates"]["items"][0]["template_id"] == str(t.id)
+    assert first["unalignable_templates"]["items"][0]["fields"] == ["eval_type"]
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 2
+    )
+    v2 = EvalTemplateVersion.objects.get_default(t)
+    assert v2 is not None
+    assert v2.criteria == "Updated criteria {{response}}"
+
+    second = run_alignment_pass(write=True, template_id=str(t.id))
+    assert second["templates_aligned"]["count"] == 0
+    assert second["unalignable_templates"]["count"] == 1
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=t, deleted=False).count() == 2
+    )
+
+
+def test_dry_run_batches_version_queries_without_per_template_n_plus_one(
+    organization, workspace, user
+):
+    from model_hub.services.eval_version_alignment_pass import run_alignment_pass
+
+    for i in range(2):
+        t = _make_template(organization, workspace, name=f"align-batch-a-{i}")
+        _create_version(t, user, organization, workspace, choices=None)
+
+    with CaptureQueriesContext(connection) as ctx_small:
+        res_small = run_alignment_pass(write=False)
+    assert res_small["templates_scanned"] == 2
+    small_version_queries = [
+        q["sql"]
+        for q in ctx_small.captured_queries
+        if "MODEL_HUB_EVAL_TEMPLATE_VERSION" in q["sql"].upper()
+    ]
+
+    for i in range(4):
+        t = _make_template(organization, workspace, name=f"align-batch-b-{i}")
+        _create_version(t, user, organization, workspace, choices=None)
+
+    with CaptureQueriesContext(connection) as ctx_large:
+        res_large = run_alignment_pass(write=False)
+    assert res_large["templates_scanned"] == 6
+    large_version_queries = [
+        q["sql"]
+        for q in ctx_large.captured_queries
+        if "MODEL_HUB_EVAL_TEMPLATE_VERSION" in q["sql"].upper()
+    ]
+    assert len(large_version_queries) == len(small_version_queries)
+
+
 def test_partial_failure_rolls_back_failing_template_and_command_exits_nonzero(
     organization, workspace, user
 ):
@@ -865,10 +951,15 @@ def test_write_locks_template_row_before_reading_versions(
 
     assert rep["templates_aligned"]["count"] == 1
     sqls = [q["sql"].upper() for q in ctx.captured_queries]
-    for_update_idxs = [
+    template_for_update_idxs = [
         i
         for i, s in enumerate(sqls)
-        if "FOR UPDATE" in s and "MODEL_HUB_EVAL_TEMPLATE" in s
+        if "FOR UPDATE" in s and "MODEL_HUB_EVALTEMPLATE" in s
+    ]
+    version_for_update_idxs = [
+        i
+        for i, s in enumerate(sqls)
+        if "FOR UPDATE" in s and "MODEL_HUB_EVAL_TEMPLATE_VERSION" in s
     ]
     insert_idxs = [
         i
@@ -876,11 +967,14 @@ def test_write_locks_template_row_before_reading_versions(
         if s.strip().startswith("INSERT INTO")
         and "MODEL_HUB_EVAL_TEMPLATE_VERSION" in s
     ]
-    assert for_update_idxs, (
+    assert template_for_update_idxs, (
         "expected SELECT ... FOR UPDATE on EvalTemplate during write"
     )
+    assert version_for_update_idxs, (
+        "expected SELECT ... FOR UPDATE on EvalTemplateVersion during write"
+    )
     assert insert_idxs, "expected INSERT into EvalTemplateVersion during write"
-    assert for_update_idxs[0] < insert_idxs[0]
+    assert template_for_update_idxs[0] < version_for_update_idxs[0] < insert_idxs[0]
 
 
 def test_empty_on_row_and_version_all_six_fields_stays_empty_no_new_version_idempotent(
