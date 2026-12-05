@@ -1904,3 +1904,380 @@ def test_reinvite_does_not_restore_a_soft_deleted_active_row(
     )
     assert resp.status_code == status.HTTP_200_OK
     _assert_waiting_on_new_invite(invitee, org, default_ws, email)
+
+
+def _cancel_invite(client, organization, email):
+    invite = OrganizationInvite.objects.get(
+        organization=organization, target_email=email, status=InviteStatus.PENDING
+    )
+    return client.delete(
+        "/accounts/organization/invite/cancel/",
+        {"invite_id": str(invite.id)},
+        format="json",
+    )
+
+
+def _invitee_with_active_workspace_rows(owner_client, email, default_ws, second_ws):
+    """An active account from another org with a pending invite into ``org``.
+
+    Its ``org`` workspace rows are active, as another path can leave them,
+    and it also has an active workspace row in its own organization.
+    """
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+    WorkspaceMembership._base_manager.filter(user=invitee, workspace=default_ws).update(
+        is_active=True
+    )
+    WorkspaceMembership._base_manager.get_or_create(
+        user=invitee,
+        workspace=second_ws,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+        },
+    )
+
+    own_org = invitee.organization
+    own_ws = Workspace.objects.create(
+        name="Own Workspace",
+        organization=own_org,
+        is_default=False,
+        is_active=True,
+        created_by=invitee,
+    )
+    WorkspaceMembership._base_manager.get_or_create(
+        user=invitee,
+        workspace=own_ws,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "is_active": True,
+            "organization_membership": OrganizationMembership._base_manager.get(
+                user=invitee, organization=own_org
+            ),
+        },
+    )
+    return invitee, own_ws
+
+
+@pytest.mark.django_db
+def test_cancelling_an_invite_removes_the_invitees_workspace_rows_in_that_org_only(
+    owner_client, org, default_ws, second_ws
+):
+    """Cancelling an invite soft-deletes the invitee's workspace memberships in
+    the inviting organization and leaves those in their own organization."""
+    email = "cancel-rows@other.example"
+    invitee, own_ws = _invitee_with_active_workspace_rows(
+        owner_client, email, default_ws, second_ws
+    )
+    own_row_before = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=own_ws
+    )
+    assert (
+        WorkspaceMembership._base_manager.filter(
+            user=invitee, workspace__organization=org, is_active=True
+        ).count()
+        == 2
+    )
+
+    resp = _cancel_invite(owner_client, org, email)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"] == {"message": "Invite cancelled."}
+    rows_here = list(
+        WorkspaceMembership._base_manager.filter(
+            user=invitee, workspace__organization=org
+        )
+    )
+    assert {row.workspace_id for row in rows_here} == {default_ws.id, second_ws.id}
+    for row in rows_here:
+        assert row.deleted is True
+        assert row.is_active is False
+        assert row.deleted_at is not None
+
+    own_row = WorkspaceMembership._base_manager.get(user=invitee, workspace=own_ws)
+    assert own_row.is_active is True
+    assert own_row.deleted is False
+    assert own_row.deleted_at == own_row_before.deleted_at
+    own_membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=invitee.organization
+    )
+    assert own_membership.is_active is True
+    assert own_membership.deleted is False
+
+
+@pytest.mark.django_db
+def test_cancelled_invitee_cannot_list_the_org_users(
+    owner_client, org, default_ws, second_ws
+):
+    """After the invite is cancelled, the invitee is refused the user listing of
+    the organization that invited them."""
+    email = "cancel-listing@other.example"
+    invitee, own_ws = _invitee_with_active_workspace_rows(
+        owner_client, email, default_ws, second_ws
+    )
+    assert _cancel_invite(owner_client, org, email).status_code == status.HTTP_200_OK
+
+    invitee_client = _make_client(invitee, own_ws)
+    resp = invitee_client.get(f"/model-hub/organizations/{org.id}/users/")
+
+    assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+def test_cancelling_an_invite_for_a_new_user_still_drops_their_records(
+    owner_client, org, default_ws
+):
+    """An invitee with no account yet: cancel still soft-deletes the waiting
+    org and workspace memberships, with the same response."""
+    email = "brand-new@example.com"
+    resp = _invite_user(
+        owner_client,
+        [email],
+        Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(default_ws.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+    )
+    assert resp.status_code == status.HTTP_200_OK
+    invitee = User.objects.get(email=email)
+    assert invitee.is_active is False
+
+    resp = _cancel_invite(owner_client, org, email)
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp.json()["result"] == {"message": "Invite cancelled."}
+    assert (
+        OrganizationInvite.objects.get(organization=org, target_email=email).status
+        == InviteStatus.CANCELLED
+    )
+    membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is False
+    assert membership.deleted is True
+    workspace_membership = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=default_ws
+    )
+    assert workspace_membership.is_active is False
+    assert workspace_membership.deleted is True
+
+
+@pytest.mark.django_db
+def test_cancelling_a_stale_invite_keeps_an_active_members_access(
+    owner_client, org, default_ws, second_ws
+):
+    """A pending invite left over for someone who is already an active member
+    can be cancelled, but their memberships stay as they are."""
+    email = "joined-stale@example.com"
+    member = _make_user(
+        org, email, OrganizationRoles.MEMBER, Level.MEMBER, workspace=default_ws
+    )
+    WorkspaceMembership._base_manager.get_or_create(
+        user=member,
+        workspace=second_ws,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+        },
+    )
+    OrganizationInvite.objects.create(
+        organization=org,
+        target_email=email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+    )
+
+    resp = _cancel_invite(owner_client, org, email)
+
+    assert resp.status_code == status.HTTP_200_OK
+    membership = OrganizationMembership._base_manager.get(user=member, organization=org)
+    assert membership.is_active is True
+    assert membership.deleted is False
+    rows = list(
+        WorkspaceMembership._base_manager.filter(
+            user=member, workspace__organization=org
+        )
+    )
+    assert {row.workspace_id for row in rows} == {default_ws.id, second_ws.id}
+    for row in rows:
+        assert row.is_active is True
+        assert row.deleted is False
+        assert row.deleted_at is None
+
+
+@pytest.mark.django_db
+def test_cancelling_a_stale_invite_keeps_a_legacy_members_access(
+    owner_client, org, default_ws
+):
+    """A member known only through the legacy account fields, with no
+    membership rows here, keeps their workspace access when a stale invite is
+    cancelled."""
+    email = "legacy-member@example.com"
+    member = User.objects.create_user(
+        email=email,
+        password="pass123",
+        name="Legacy Member",
+        organization=org,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership._base_manager.create(
+        user=member,
+        workspace=default_ws,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        is_active=True,
+    )
+    assert not OrganizationMembership._base_manager.filter(
+        user=member, organization=org
+    ).exists()
+    assert member.get_membership_level(org) is not None
+    OrganizationInvite.objects.create(
+        organization=org,
+        target_email=email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+    )
+
+    resp = _cancel_invite(owner_client, org, email)
+
+    assert resp.status_code == status.HTTP_200_OK
+    row = WorkspaceMembership._base_manager.get(user=member, workspace=default_ws)
+    assert row.is_active is True
+    assert row.deleted is False
+    assert row.deleted_at is None
+    assert not OrganizationMembership._base_manager.filter(
+        user=member, organization=org
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_cancelling_an_invite_locks_the_account_then_its_memberships(
+    owner_client, org, default_ws, second_ws
+):
+    """Cancel locks the account row, then the account's membership rows here,
+    then the invite row, before it writes to the invite or the memberships.
+    This checks the order of the queries only."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    email = "cancel-locks@other.example"
+    _invitee_with_active_workspace_rows(owner_client, email, default_ws, second_ws)
+
+    with CaptureQueriesContext(connection) as ctx:
+        resp = _cancel_invite(owner_client, org, email)
+    assert resp.status_code == status.HTTP_200_OK
+
+    def _first(matches):
+        return next(
+            (i for i, q in enumerate(ctx.captured_queries) if matches(q["sql"])),
+            None,
+        )
+
+    user_table = f'"{User._meta.db_table}"'
+    org_table = f'"{OrganizationMembership._meta.db_table}"'
+    ws_table = f'"{WorkspaceMembership._meta.db_table}"'
+    invite_table = f'"{OrganizationInvite._meta.db_table}"'
+    account_lock = _first(
+        lambda sql: f"FROM {user_table}" in sql and "FOR NO KEY UPDATE" in sql
+    )
+    membership_lock = _first(
+        lambda sql: f"FROM {org_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
+    )
+    invite_lock = _first(
+        lambda sql: (
+            f"FROM {invite_table}" in sql and sql.rstrip().endswith("FOR UPDATE")
+        )
+    )
+    first_write = _first(
+        lambda sql: (
+            sql.startswith(("UPDATE", "INSERT", "DELETE"))
+            and any(table in sql for table in (invite_table, org_table, ws_table))
+        )
+    )
+    invite_cancel = _first(lambda sql: sql.startswith(f"UPDATE {invite_table}"))
+    workspace_cleanup = _first(lambda sql: sql.startswith(f"UPDATE {ws_table}"))
+    assert account_lock is not None
+    assert membership_lock is not None
+    assert invite_lock is not None
+    assert first_write is not None
+    assert invite_cancel is not None
+    assert workspace_cleanup is not None
+    assert account_lock < membership_lock < invite_lock < first_write
+    assert invite_lock < invite_cancel < workspace_cleanup
+
+
+def _membership_rows(account, organization):
+    """The account's org and workspace membership rows here, with the fields
+    cancel could change."""
+    fields = ("id", "is_active", "deleted", "deleted_at")
+    return (
+        set(
+            OrganizationMembership._base_manager.filter(
+                user=account, organization=organization
+            ).values_list(*fields)
+        ),
+        set(
+            WorkspaceMembership._base_manager.filter(
+                user=account, workspace__organization=organization
+            ).values_list(*fields)
+        ),
+    )
+
+
+@pytest.mark.django_db
+def test_cancel_after_the_invite_is_accepted_changes_nothing(
+    owner_client, org, default_ws
+):
+    """The invite is accepted after cancel first reads it as pending but
+    before cancel takes its locks. Cancel then refuses as for any invite that
+    is not pending, keeps the invite accepted, and leaves the new member's
+    rows as the accept left them."""
+    from unittest import mock
+
+    from accounts.views import rbac_views
+    from tfc.utils.error_codes import get_error_message
+
+    email = "accepted-first@other.example"
+    invitee = _invite_other_org_user(owner_client, email, default_ws)
+    invite = OrganizationInvite.objects.get(
+        organization=org, target_email=email, status=InviteStatus.PENDING
+    )
+    lock = rbac_views._lock_account_and_memberships
+    after_accept = {}
+
+    def accept_then_lock(user, organization):
+        OrganizationInvite._base_manager.get(pk=invite.pk).accept(invitee)
+        after_accept["rows"] = _membership_rows(invitee, org)
+        return lock(user, organization)
+
+    with mock.patch.object(
+        rbac_views, "_lock_account_and_memberships", side_effect=accept_then_lock
+    ):
+        resp = owner_client.delete(
+            "/accounts/organization/invite/cancel/",
+            {"invite_id": str(invite.id)},
+            format="json",
+        )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert get_error_message("INVITE_NOT_FOUND") in str(resp.json())
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == invitee.id
+
+    # No row was changed, soft-deleted or created by the cancel.
+    assert _membership_rows(invitee, org) == after_accept["rows"]
+    membership = OrganizationMembership._base_manager.get(
+        user=invitee, organization=org
+    )
+    assert membership.is_active is True
+    assert membership.deleted is False
+    workspace_membership = WorkspaceMembership._base_manager.get(
+        user=invitee, workspace=default_ws
+    )
+    assert workspace_membership.is_active is True
+    assert workspace_membership.deleted is False
+    assert workspace_membership.deleted_at is None
