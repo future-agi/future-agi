@@ -242,6 +242,24 @@ class TestSignupDomainCap:
             assert _user_exists(email)
         assert cache.get(_domain_key("gmail.com")) == 6
 
+    @pytest.mark.parametrize("domain", ["icloud.com", "proton.me"])
+    def test_other_shared_providers_use_the_free_mail_cap(self, db, api_client, domain):
+        cache.set(_domain_key(domain), 5, 60)
+
+        response = _signup(api_client, f"sixth@{domain}", ip=OTHER_IPS[0])
+
+        assert response.status_code == status.HTTP_200_OK
+        assert cache.get(_domain_key(domain)) == 6
+
+    def test_disposable_domain_keeps_the_general_cap(self, db, api_client):
+        cache.set(_domain_key("mailinator.com"), 5, 60)
+
+        response = _signup(api_client, "sixth@mailinator.com", ip=OTHER_IPS[0])
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert cache.get(_domain_key("mailinator.com")) == 5
+
     def test_custom_domain_refuses_sixth_signup(self, db, api_client):
         cache.set(_domain_key(), 4, 60)
         assert _signup(api_client, f"fifth@{DOMAIN}").status_code == status.HTTP_200_OK
