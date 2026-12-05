@@ -65,7 +65,10 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
 from tracer.queries.feed import _current_memberships, is_voice_project
-from tracer.queries.grouping_redirect import resolve_issue_redirect
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -74,9 +77,6 @@ _TOOL_NAME_RE = re.compile(r"\b([a-z][a-z0-9]*_[a-z0-9_]+)\s*\(")
 
 # Rows of the issue's newest members read to fill the pool: one trace can hold several.
 _RECENT_ROWS = SAMPLE_POOL * 5
-# Merges a read follows back, from an issue to the issues merged into it: as many as
-# resolve_issue_redirect follows forward, so both name the same issue.
-_REDIRECT_HOPS = 100
 # The Observe kinds a sample imports as.
 _OBSERVE_KINDS = (
     EvidenceImport.SourceKind.SESSION,
@@ -397,10 +397,12 @@ def _merged_into(projects: dict[UUID, UUID]) -> dict[UUID, UUID]:
     """Each issue whose merges redirect to one of the issues in ``projects`` (their
     project by id), with the first of them it reaches; each reaches itself. Read back
     as resolve_issue_redirect reads forward: through retired Error Feed issues of the
-    same project, up to _REDIRECT_HOPS merges. One read per merge back."""
+    same project, up to MAX_ISSUE_REDIRECT_EDGES merges (the issues themselves at 0,
+    the farthest at MAX_ISSUE_REDIRECT_EDGES). One read per merge back, over the
+    issues the previous read reached."""
     reaches = {one: one for one in projects}
     frontier = set(projects)
-    for _ in range(_REDIRECT_HOPS):
+    for _ in range(MAX_ISSUE_REDIRECT_EDGES):
         if not frontier:
             break
         retired = list(

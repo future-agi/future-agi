@@ -33,6 +33,8 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessConversation,
     HostedHarnessJob,
+    RunTest,
+    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
 from simulate.pydantic_schemas.agent_fix_issue import (
@@ -83,6 +85,10 @@ from simulate.tests.test_hosted_harness_channels import _payload
 from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 from tracer.services.clickhouse.v2.span_reader import TraceUnit
 from tracer.tests.test_observe_evidence import _root
 
@@ -286,6 +292,36 @@ def _merged_four_times(issue):
         )
     issue.refresh_from_db()
     return chain[-1]
+
+
+def _merged_chain(project, edges, name="S-CHAIN"):
+    """An issue of ``project`` merged ``edges`` times over: each merge points only the
+    issue it retires at the next one, as publishing does. The issues in merge order,
+    the first one merged first and the live one last."""
+    chain = [_issue(project, f"{name}-{edges}")]
+    for n in reversed(range(edges)):
+        chain.insert(
+            0, _issue(project, f"{name}-{n}", deleted=True, redirect_to=chain[0])
+        )
+    return chain
+
+
+def _forward(issue):
+    """The cluster id of the live issue ``issue``'s merges redirect to in its own
+    project; None when they name none."""
+    found = resolve_issue_redirect(issue.cluster_id, [str(issue.project_id)])
+    return None if found is None else found["resolved_cluster_id"]
+
+
+@pytest.fixture
+def other_project(environment):
+    return Project.objects.create(
+        name="Billing agent",
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
 
 
 # Another import's case of ``pick`` that no longer drafts or reviews it.
@@ -535,6 +571,172 @@ class TestLinks:
         )
 
         assert reads.issue_scenarios(environment) == {KEYS[0]: issue}
+
+
+class TestMergeLimit:
+    """Forward, from an issue to the live issue its merges redirect to, and back, from
+    a live issue to the issues merged into it, stop at the same number of merges."""
+
+    def test_the_limit_is_a_hundred_merges(self):
+        assert MAX_ISSUE_REDIRECT_EDGES == 100
+
+    @pytest.mark.parametrize("edges", [0, 1, 3, 4, 99, 100])
+    def test_both_ways_name_the_same_issue_up_to_the_limit(
+        self, environment, project, edges
+    ):
+        chain = _merged_chain(project, edges)
+        first, live = chain[0], chain[-1]
+        job = _job(environment, _import(environment, first, ["t1"]))
+
+        assert _forward(first) == live.cluster_id
+        assert reads.live_issue(first) == live
+        assert reads.jobs_of_issues([live]) == {live.id: [job]}
+
+    def test_one_merge_past_the_limit_is_followed_neither_way(
+        self, environment, project
+    ):
+        chain = _merged_chain(project, MAX_ISSUE_REDIRECT_EDGES + 1)
+        first, live = chain[0], chain[-1]
+        _job(environment, _import(environment, first, ["t1"]))
+        table = TraceErrorGroup._meta.db_table
+
+        with CaptureQueriesContext(connection) as queries:
+            assert _forward(first) is None
+        # The first issue, then one read per merge it may follow: never the one past.
+        hits = [one for one in queries.captured_queries if table in one["sql"]]
+        assert len(hits) == 1 + MAX_ISSUE_REDIRECT_EDGES
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+        reached = reads._merged_into({live.id: project.id})
+        assert set(reached) == {one.id for one in chain[1:]}
+        # The next issue is at the limit: both ways still reach it.
+        assert _forward(chain[1]) == live.cluster_id
+
+    def test_an_issue_merged_into_itself_names_no_issue(self, environment, project):
+        looped = _issue(project, "S-LOOP-1")
+        TraceErrorGroup.all_objects.filter(id=looped.id).update(
+            deleted=True, redirect_to=looped
+        )
+        looped.refresh_from_db()
+        live = _issue(project, "S-LIVE-1")
+        _job(environment, _import(environment, looped, ["t1"]))
+
+        assert _forward(looped) is None
+        assert reads.live_issue(looped) is None
+        assert reads.jobs_of_issues([live]) == {}
+        assert set(reads._merged_into({looped.id: project.id})) == {looped.id}
+
+    def test_two_issues_merged_into_each_other_name_no_issue(
+        self, environment, project
+    ):
+        one = _issue(project, "S-LOOP-1")
+        two = _issue(project, "S-LOOP-2")
+        TraceErrorGroup.all_objects.filter(id=one.id).update(
+            deleted=True, redirect_to=two
+        )
+        TraceErrorGroup.all_objects.filter(id=two.id).update(
+            deleted=True, redirect_to=one
+        )
+        one.refresh_from_db()
+        two.refresh_from_db()
+        live = _issue(project, "S-LIVE-1")
+        _job(environment, _import(environment, one, ["t1"]))
+
+        assert (_forward(one), _forward(two)) == (None, None)
+        assert (reads.live_issue(one), reads.live_issue(two)) == (None, None)
+        assert reads.jobs_of_issues([live]) == {}
+        assert set(reads._merged_into({one.id: project.id})) == {one.id, two.id}
+
+    def test_a_missing_issue_or_a_merge_into_nothing_names_no_issue(self, project):
+        retired = _issue(project, "S-RETIRED-1", deleted=True)
+
+        assert resolve_issue_redirect("S-NOWHERE-1", [str(project.id)]) is None
+        assert _forward(retired) is None
+        assert reads.live_issue(retired) is None
+
+    def test_an_issue_is_found_only_in_its_own_project(self, project, other_project):
+        first, live = _merged_chain(project, 1)
+        both = [str(other_project.id), str(project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, [str(other_project.id)]) is None
+        assert resolve_issue_redirect(first.cluster_id, both) == {
+            "requested_cluster_id": first.cluster_id,
+            "resolved_cluster_id": live.cluster_id,
+        }
+
+    def test_a_merge_from_another_project_is_followed_neither_way(
+        self, environment, project, other_project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        first = _issue(other_project, "S-OTHER-1", deleted=True, redirect_to=live)
+        _job(environment, _import(environment, first, ["t1"]))
+        both = [str(project.id), str(other_project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, both) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_a_merge_through_another_project_is_followed_neither_way(
+        self, environment, project, other_project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        middle = _issue(other_project, "S-OTHER-1", deleted=True, redirect_to=live)
+        first = _issue(project, "S-FIRST-1", deleted=True, redirect_to=middle)
+        _job(environment, _import(environment, first, ["t1"]))
+        both = [str(project.id), str(other_project.id)]
+
+        assert resolve_issue_redirect(first.cluster_id, both) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_a_merge_through_a_simulation_issue_is_followed_neither_way(
+        self, environment, project
+    ):
+        run = RunTest.no_workspace_objects.create(
+            name="Merge scope",
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+        )
+        execution = TestExecution.no_workspace_objects.create(run_test=run)
+        live = _issue(project, "S-LIVE-1")
+        middle = _issue(
+            project,
+            "S-SIM-1",
+            deleted=True,
+            redirect_to=live,
+            target_type="simulation",
+            test_execution=execution,
+        )
+        first = _issue(project, "S-FIRST-1", deleted=True, redirect_to=middle)
+        _job(environment, _import(environment, first, ["t1"]))
+
+        assert _forward(first) is None
+        assert reads.live_issue(first) is None
+        assert reads.jobs_of_issues([live]) == {}
+
+    def test_every_branch_merged_in_holds_its_jobs_newest_first(
+        self, environment, project
+    ):
+        live = _issue(project, "S-LIVE-1")
+        near = _issue(project, "S-NEAR-1", deleted=True, redirect_to=live)
+        middle = _issue(project, "S-FAR-2", deleted=True, redirect_to=live)
+        far = _issue(project, "S-FAR-1", deleted=True, redirect_to=middle)
+        # Made oldest first, dated the other way: the newest job is the farthest one's.
+        made = [
+            _job(environment, _import(environment, one, [f"t{n}"]))
+            for n, one in enumerate((far, live, near))
+        ]
+        for age, job in enumerate(made):
+            AgentFixIssueJob.no_workspace_objects.filter(id=job.id).update(
+                created_at=T0 - timedelta(minutes=age)
+            )
+        mine = _mine(environment)
+        none = HostedHarnessJob.no_workspace_objects.none()
+
+        assert reads.jobs_of_issues([live]) == {live.id: made}
+        assert reads.jobs_of_issues([live], environments=mine) == {live.id: made}
+        assert reads.jobs_of_issues([live], environments=none) == {}
+        assert (reads.live_issue(near), reads.live_issue(far)) == (live, live)
 
 
 class TestCreate:
