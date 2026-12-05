@@ -401,9 +401,7 @@ class TestClaimLaunchLink:
         assert response.status_code in (401, 403)
         entitlements.assert_not_called()
 
-    def test_customer_without_organization_links_to_the_owners_organization(
-        self, user
-    ):
+    def test_customer_without_organization_links_to_the_owners_organization(self, user):
         customer = _customer(None)
         code = utils.create_launch_link_code(CUSTOMER_ID)
 
@@ -480,9 +478,7 @@ class TestErrorResponsesHideExceptionText:
                 views, "onboard_aws_customer", side_effect=RuntimeError(DETAIL)
             ),
         ):
-            response = views.aws_marketplace_verify_token(
-                _form_request(VERIFY_PATH)
-            )
+            response = views.aws_marketplace_verify_token(_form_request(VERIFY_PATH))
 
         assert response.status_code == 400
         assert DETAIL not in _body_text(response)
@@ -542,9 +538,7 @@ class TestErrorResponsesHideExceptionText:
         with patch.object(
             views, "process_aws_launch_software", side_effect=RuntimeError(DETAIL)
         ):
-            response = views.aws_marketplace_launch_software(
-                _form_request(LAUNCH_PATH)
-            )
+            response = views.aws_marketplace_launch_software(_form_request(LAUNCH_PATH))
 
         assert response.status_code == 400
         assert DETAIL not in _body_text(response)
@@ -562,9 +556,7 @@ class TestErrorResponsesHideExceptionText:
     def test_launch_claim_unexpected_error(self, user):
         from accounts.views import aws_marketplace as views
 
-        with patch.object(
-            views, "claim_launch_link", side_effect=RuntimeError(DETAIL)
-        ):
+        with patch.object(views, "claim_launch_link", side_effect=RuntimeError(DETAIL)):
             response = _claim(user, {"code": "synthetic-code"})
 
         assert response.status_code == 400
