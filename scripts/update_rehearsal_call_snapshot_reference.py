@@ -17,11 +17,12 @@ TRIALS = 100
 # fields and deprecated fields still mapped by Django. No target-only fields.
 SNAPSHOT_FIELDS = '''id created_at updated_at deleted deleted_at call_execution snapshot_timestamp rerun_type
     service_provider_call_id status started_at completed_at ended_at duration_seconds recording_url stereo_recording_url
-    cost_cents stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
-    response_time_ms assistant_id customer_number call_type message_count transcript_available recording_available
-    analysis_data evaluation_data eval_outputs tool_outputs provider_call_data monitor_call_data avg_agent_latency_ms
-    user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio ai_interruption_count ai_interruption_rate
-    avg_stop_time_after_interruption_ms conversation_metrics_data transcripts'''.split()
+    cost_cents customer_cost_cents customer_cost_breakdown stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents
+    call_summary ended_reason overall_score response_time_ms assistant_id customer_number call_type message_count
+    transcript_available recording_available analysis_data evaluation_data eval_outputs tool_outputs provider_call_data
+    monitor_call_data avg_agent_latency_ms user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio
+    ai_interruption_count ai_interruption_rate avg_stop_time_after_interruption_ms conversation_metrics_data
+    transcripts'''.split()
 COHORTS = ('eval_only:no_call_status', 'call_and_eval:completed', 'call_and_eval:failed')
 
 

@@ -216,6 +216,7 @@ def _seed_pricing(
     organization: Organization | None = None,
     voice_usd_per_min: str = "0.08",
     text_usd_per_token: str = "0.000002",
+    ai_credit_usd: str = "0.01",
 ) -> None:
     from ee.usage.models.usage import PlanEntitlement, PlanPricing
 
@@ -225,10 +226,28 @@ def _seed_pricing(
             "free_voice_sim_minutes_minutes",
             "free_text_sim_tokens",
             "free_text_sim_tokens_tokens",
-        )
+            "free_ai_credits",
+            "free_ai_credits_credits",
+        ),
+        organization=organization,
     ).delete()
+    PlanEntitlement.no_workspace_objects.bulk_create(
+        [
+            PlanEntitlement(
+                feature=feature,
+                plan="free",
+                value_int=0,
+                organization=organization,
+            )
+            for feature in (
+                "free_voice_sim_minutes",
+                "free_text_sim_tokens",
+                "free_ai_credits",
+            )
+        ]
+    )
     PlanPricing.no_workspace_objects.filter(
-        dimension__in=("voice_sim_minutes", "text_sim_tokens"),
+        dimension__in=("voice_sim_minutes", "text_sim_tokens", "ai_credits"),
         organization=organization,
     ).delete()
     PlanPricing.no_workspace_objects.bulk_create(
@@ -247,6 +266,14 @@ def _seed_pricing(
                 tier_end=None,
                 price_per_unit=Decimal(text_usd_per_token),
                 display_unit="tokens",
+                organization=organization,
+            ),
+            PlanPricing(
+                dimension="ai_credits",
+                tier_start=Decimal("0"),
+                tier_end=None,
+                price_per_unit=Decimal(ai_credit_usd),
+                display_unit="credits",
                 organization=organization,
             ),
         ]

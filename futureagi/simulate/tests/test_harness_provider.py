@@ -379,9 +379,12 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
     assert listing.status_code == 200, listing.content
     assert listing.json()["results"][0]["id"] == str(environment.id)
     assert listing.json()["count"] == 1
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
-    ) as start:
+    with (
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
         start.side_effect = RuntimeError("scheduler unavailable")
         failed_dispatch = client.post(
             f"/simulate/api/harness-environments/{environment.id}/run/",

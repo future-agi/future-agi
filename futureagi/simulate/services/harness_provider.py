@@ -3231,16 +3231,15 @@ class HostedHarnessProvider:
                     child.id,
                 )
                 if not live_view_enabled(org=environment.organization):
-                    if fail_unscheduled_run(child):
-                        return Response(
-                            {"detail": "Hosted harness scheduler is unavailable"},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    marked_failed = fail_unscheduled_run(child)
+                    if not marked_failed:
+                        child.refresh_from_db()
+                        marked_failed = (
+                            child.state == HostedHarnessJob.State.FAILED
+                            and (child.failure or {}).get("code")
+                            == "scheduler_unavailable"
                         )
-                    child.refresh_from_db()
-                    if (
-                        child.state == HostedHarnessJob.State.FAILED
-                        and (child.failure or {}).get("code") == "scheduler_unavailable"
-                    ):
+                    if marked_failed:
                         return Response(
                             {"detail": "Hosted harness scheduler is unavailable"},
                             status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -3249,36 +3248,25 @@ class HostedHarnessProvider:
                     outcome = classify_dispatch_error(exc)
                     if outcome == RunSubmitOutcomeCode.RUN_NOT_CREATED:
                         if created:
-                            if delete_unstarted_run(child):
-                                return Response(
-                                    {
-                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                        "detail": RUN_NOT_CREATED_DETAIL,
-                                    },
-                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                                )
+                            run_not_created = delete_unstarted_run(child)
                         else:
-                            if fail_unscheduled_run(child):
-                                return Response(
-                                    {
-                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                        "detail": RUN_NOT_CREATED_DETAIL,
-                                    },
-                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            run_not_created = fail_unscheduled_run(child)
+                            if not run_not_created:
+                                child.refresh_from_db()
+                                run_not_created = (
+                                    child.state == HostedHarnessJob.State.FAILED
+                                    and (child.failure or {}).get("code")
+                                    == "scheduler_unavailable"
                                 )
-                            child.refresh_from_db()
-                            if (
-                                child.state == HostedHarnessJob.State.FAILED
-                                and (child.failure or {}).get("code")
-                                == "scheduler_unavailable"
-                            ):
-                                return Response(
-                                    {
-                                        "code": RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
-                                        "detail": RUN_NOT_CREATED_DETAIL,
-                                    },
-                                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                                )
+                        if run_not_created:
+                            return Response(
+                                build_error_envelope(
+                                    RUN_NOT_CREATED_DETAIL,
+                                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                    code=RunSubmitOutcomeCode.RUN_NOT_CREATED.value,
+                                ),
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            )
                     return Response(
                         {
                             "code": RunSubmitOutcomeCode.RUN_SUBMIT_UNCONFIRMED.value,
