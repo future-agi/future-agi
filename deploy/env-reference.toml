@@ -842,7 +842,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
@@ -903,6 +903,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`1000`"
     setups = ["S", "D", "H"]
     text = "Most scenarios × trials one simulation Run may submit; a larger Run is refused with `run_too_large`."
+
+    [[part.section.row]]
+    keys = ["AGENT_FIX_MAX_CHANGES_BYTES"]
+    default = "`8388608` (8 MiB)"
+    setups = ["S", "D", "H"]
+    text = "Largest body, in bytes, a coding agent may send when it submits an epoch attempt as its changed files (the MCP tool `submit_epoch_attempt`). A request that declares a larger body is refused with `413 fix_changes_too_large` before the body is parsed; the error says to send a large or binary change with `fagi epoch submit` instead."
 
     [[part.section.row]]
     keys = ["HARNESS_VALIDATION_CHECK_SECONDS"]
@@ -1075,6 +1081,12 @@ Distributed's `backend` read them too.
     default = "`vapi`"
     setups = ["S", "D", "H"]
     text = "Provider of the simulator side of a voice call. Calls to LiveKit agents always use LiveKit."
+
+    [[part.section.row]]
+    keys = ["VOICE_CREDENTIAL_REENTRY_ENFORCED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` (`1` and `yes` also work) makes a voice agent's key saved before keys were tied to an agent version, with no provider or version recorded on it, have to be entered again with its provider and assistant before it is used. `false` keeps such a key working as before on a Save or Version Sync that keeps its destination, and when call logs are read with it; changing the provider, assistant, LiveKit server or dispatch name needs the key entered again either way."
 
   [[part.section]]
   heading = "Deployment telemetry"
@@ -1259,6 +1271,18 @@ matters in an image built with a PostHog key.
     default = "empty: not checked"
     setups = ["S", "D", "H"]
     text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
+
+    [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_IP_PER_DAY"]
+    default = "`3`"
+    setups = ["S", "D", "H"]
+    text = "Most accounts public sign-up may create from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. Past it, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the cap off. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
+
+    [[part.section.row]]
+    keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
+    default = "`5`"
+    setups = ["S", "D", "H"]
+    text = "Most accounts public sign-up may create for one email domain in a 24-hour window, counted as `SIGNUP_MAX_PER_IP_PER_DAY` is. Past it, sign-up answers `403` with `SIGNUP_DOMAIN_RATE_LIMITED`. `0` turns the cap off. Applied under the same conditions as `SIGNUP_MAX_PER_IP_PER_DAY`."
 
     [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
