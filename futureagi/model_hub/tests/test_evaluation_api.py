@@ -2067,6 +2067,47 @@ def evaluate(input, output, expected, context, **kwargs):
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
 
+    def test_preview_runs_in_the_datasets_scope_not_the_templates(
+        self, auth_client, dataset, row, input_column, organization, workspace
+    ):
+        """The evaluator is built for the dataset's organization and workspace,
+        not for the template's, here an organization-wide template's (none)."""
+        template = EvalTemplate.no_workspace_objects.create(
+            name="preview-scope-template",
+            organization=organization,
+            owner=OwnerChoices.USER.value,
+            config={
+                "eval_type_id": "AgentEvaluator",
+                "rule_prompt": "Judge {{text}}",
+                "output": "Pass/Fail",
+                "required_keys": ["text"],
+            },
+        )
+        # Saving under the request context may fill in a workspace; an
+        # organization-wide template has none.
+        EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(workspace=None)
+        scopes = []
+
+        def evaluate(runner, user, row, *args, **kwargs):
+            scopes.append((runner.organization_id, runner.workspace_id))
+            return {"row_id": str(row.id)}
+
+        with patch(
+            "model_hub.views.develop_dataset.process_eval_for_single_row", evaluate
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                {
+                    "template_id": str(template.id),
+                    "config": {"mapping": {"text": str(input_column.id)}},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert scopes == [(dataset.organization_id, dataset.workspace_id)]
+        assert dataset.workspace_id == workspace.id
+
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""
         client = APIClient()

@@ -354,7 +354,7 @@ class DirectEvaluator:
         """
         from evaluations.engine.instance import (
             ForeignTemplateRefused,
-            refuse_foreign_template,
+            refuse_fallback_template,
         )
         from model_hub.models.evals_metric import EvalTemplate
         from model_hub.views.utils.evals import run_eval_func
@@ -424,6 +424,7 @@ class DirectEvaluator:
                 updated_mapping[key] = value
 
         # Try to get template from DB for full run_eval_func support
+        db_template = None
         try:
             db_template = EvalTemplate.objects.get(id=eval_template.id)
             eval_template_for_runner = db_template
@@ -494,9 +495,12 @@ class DirectEvaluator:
         except Exception as e:
             logger.warning(f"run_eval_func failed: {e}", exc_info=True)
             # The direct path runs only a template this organization may use,
-            # whatever made run_eval_func fail.
-            refuse_foreign_template(
-                eval_template_for_runner, getattr(self.organization, "id", None)
+            # whatever made run_eval_func fail, by the simulation optimiser's
+            # rule: a run with no organization runs built-in templates only.
+            refuse_fallback_template(
+                eval_template,
+                getattr(self.organization, "id", None),
+                resolved=db_template,
             )
             # Fallback: direct eval class instantiation
             return self._run_eval_direct(eval_template, updated_mapping)
@@ -517,9 +521,19 @@ class DirectEvaluator:
             return 0.0, f"Eval class {eval_type_id} not found"
 
         try:
-            from evaluations.engine.instance import refuse_decision_model
+            from evaluations.engine.instance import (
+                apply_run_scope,
+                refuse_decision_model,
+            )
 
-            config = template_config.copy()
+            # The run, not the stored template config, names the organization,
+            # workspace and user the evaluator acts for, as in the engine.
+            config = apply_run_scope(
+                template_config,
+                eval_type_id,
+                getattr(self.organization, "id", None),
+                getattr(self.workspace, "id", None),
+            )
             # An ordinary evaluator is never given a decision model.
             refuse_decision_model(config.get("model"))
             eval_instance = eval_class(**config)

@@ -1,5 +1,6 @@
 """R-04..R-06, R-14, R-18: effective model dispatch before chat key resolution."""
 
+import uuid
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -10,7 +11,10 @@ pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
 
 from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator  # noqa: E402
 from ee.jev.mapping import JevMappingError  # noqa: E402
-from evaluations.engine.instance import create_eval_instance  # noqa: E402
+from evaluations.engine.instance import (  # noqa: E402
+    RUN_SCOPE_KEYS,
+    create_eval_instance,
+)
 from evaluations.engine.registry import get_eval_class  # noqa: E402
 
 pytestmark = pytest.mark.requires_ee
@@ -81,6 +85,38 @@ def test_r05_c22_version_jev_uses_org_typesafe_key_not_chat_key(
     assert instance._pass_threshold == 0.7
     capability.assert_called_once_with("jev_models", org_id="trusted-org")
     assert tpl.config == before
+
+
+@pytest.mark.django_db
+def test_a_stored_config_naming_another_scope_reaches_neither_config_nor_key(
+    typesafe_key,
+):
+    """The decision branch builds from the stored config with the run's scope:
+    the config's organization, workspace and user ids are dropped, and the key
+    is the run organization's."""
+    run_organization_id = str(uuid.uuid4())
+    run_workspace_id = str(uuid.uuid4())
+    tpl = template(
+        eval_type_id="AgentEvaluator",
+        agent_mode="quick",
+        organization_id=str(uuid.uuid4()),
+        workspace_id=str(uuid.uuid4()),
+        user_id=str(uuid.uuid4()),
+    )
+    with (
+        patch("evaluations.engine.instance.resolve_version", return_value=version()),
+        patch("tfc.capabilities.service.check_or_raise"),
+    ):
+        instance, _ = create_eval_instance(
+            Mock(),
+            tpl,
+            model=None,
+            organization_id=run_organization_id,
+            workspace_id=run_workspace_id,
+        )
+    assert isinstance(instance, JevEvaluator)
+    assert not RUN_SCOPE_KEYS & set(instance._jev_config)
+    typesafe_key.assert_called_once_with(run_organization_id, run_workspace_id)
 
 
 def test_r04_c22_default_argument_does_not_hide_jev_version():

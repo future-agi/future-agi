@@ -115,12 +115,12 @@ def _simulation_evaluator(organization, workspace=None):
     return evaluator
 
 
-def _direct_evaluator(organization):
+def _direct_evaluator(organization, workspace=None):
     from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
 
     evaluator = DirectEvaluator.__new__(DirectEvaluator)
     evaluator.organization = organization
-    evaluator.workspace = None
+    evaluator.workspace = workspace
     evaluator.eval_source = "test"
     evaluator.execution_model = "gpt-4o"
     return evaluator
@@ -223,6 +223,48 @@ def test_simulation_optimiser_fallback_runs_in_the_runs_scope_not_the_stored_one
             "user_id": str(uuid.uuid4()),
         },
     )
+    evaluator = _simulation_evaluator(organization, workspace)
+
+    with (
+        patch("django.db.close_old_connections"),
+        patch(
+            "ee.agenthub.fix_your_agent.fix_your_agent.run_eval_func",
+            side_effect=RuntimeError("the runner failed"),
+        ),
+        patch(
+            "agentic_eval.core_evals.fi_evals.AgentEvaluator", create=True
+        ) as fallback,
+    ):
+        fallback.__name__ = "AgentEvaluator"
+        evaluator._run_eval_with_config(eval_config, "hello", "prompt", {})
+
+    fallback.assert_called_once()
+    built_with = fallback.call_args.kwargs
+    assert built_with["organization_id"] == str(organization.id)
+    assert built_with["workspace_id"] == str(workspace.id)
+    assert "user_id" not in built_with
+
+
+def _own_template_naming_another_scope(organization, other_organization):
+    """An own-organization agent template whose stored config names another
+    organization's ids and a user."""
+    own = _saved_template(organization, eval_type="AgentEvaluator")
+    own.config = {
+        **own.config,
+        "rule_prompt": "Judge {{input}}",
+        "organization_id": str(other_organization.id),
+        "workspace_id": str(uuid.uuid4()),
+        "user_id": str(uuid.uuid4()),
+    }
+    own.save(update_fields=["config"])
+    return own
+
+
+def test_simulation_optimiser_fallback_ignores_the_scope_a_template_config_names(
+    organization, workspace, other_organization
+):
+    own = _own_template_naming_another_scope(organization, other_organization)
+    eval_config = _rebuilt_eval_config(own, {"input": "transcript"})
     evaluator = _simulation_evaluator(organization, workspace)
 
     with (
@@ -525,3 +567,59 @@ def test_direct_optimiser_fallback_still_runs_the_organizations_own_template(
 
     direct.assert_called_once()
     assert result == (0.5, "direct")
+
+
+def test_direct_optimiser_fallback_runs_in_the_runs_scope_not_the_stored_one(
+    organization, workspace, other_organization
+):
+    own = _own_template_naming_another_scope(organization, other_organization)
+    eval_config = _rebuilt_eval_config(own, {"input": "input"})
+    stored = eval_config.eval_template.config
+    assert stored["organization_id"] == str(other_organization.id)
+    evaluator = _direct_evaluator(organization, workspace)
+
+    with (
+        patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=RuntimeError("the runner failed"),
+        ),
+        patch(
+            "agentic_eval.core_evals.fi_evals.AgentEvaluator", create=True
+        ) as fallback,
+    ):
+        evaluator._run_eval_with_config(
+            eval_config, {"input": "hello"}, "output", "prompt"
+        )
+
+    fallback.assert_called_once()
+    built_with = fallback.call_args.kwargs
+    assert built_with["organization_id"] == str(organization.id)
+    assert built_with["workspace_id"] == str(workspace.id)
+    assert "user_id" not in built_with
+    assert built_with["rule_prompt"] == "Judge {{input}}"
+
+
+def test_direct_optimiser_without_an_organization_refuses_an_owned_template(
+    organization, workspace
+):
+    own = _saved_template(organization)
+    eval_config = _rebuilt_eval_config(own, {"input": "input"})
+    evaluator = _direct_evaluator(None)
+
+    with (
+        patch(
+            "model_hub.views.utils.evals.run_eval_func",
+            side_effect=RuntimeError("the runner failed"),
+        ),
+        patch.object(
+            evaluator,
+            "_run_eval_direct",
+            side_effect=AssertionError("the direct path ran"),
+        ) as direct,
+        pytest.raises(ForeignTemplateRefused, match=REFUSAL),
+    ):
+        evaluator._run_eval_with_config(
+            eval_config, {"input": "hello"}, "output", "prompt"
+        )
+
+    direct.assert_not_called()

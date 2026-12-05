@@ -9630,6 +9630,8 @@ class PreviewRunEvalView(APIView):
 
             eval_id = eval_template.config.get("eval_type_id")
 
+            # The preview runs in the dataset's organization and workspace, as
+            # the dataset's own eval runs do, never in the template's.
             runner = EvaluationRunner(
                 eval_id,
                 is_only_eval=is_only_eval,
@@ -9640,6 +9642,8 @@ class PreviewRunEvalView(APIView):
                 protect=protect,
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
+                organization_id=dataset.organization_id,
+                workspace_id=dataset.workspace_id,
             )
             runtime_config = normalize_eval_runtime_config(eval_template.config, config)
             data_config = runtime_config.get("config")
@@ -15973,15 +15977,22 @@ class ComparePreviewRunEvalView(APIView):
                 else False
             )
             eval_id = eval_template.config.get("eval_type_id")
-            runner = EvaluationRunner(
-                eval_id,
-                is_only_eval=is_only_eval,
-                format_output=True,
-                futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
-                source_id=template_id,
-                protect=protect,
-            )
+
+            # Each dataset's rows run in that dataset's organization and
+            # workspace, as its own eval runs do, never in the template's.
+            def runner_for(compared_dataset):
+                return EvaluationRunner(
+                    eval_id,
+                    is_only_eval=is_only_eval,
+                    format_output=True,
+                    futureagi_eval=self.futureagi_eval,
+                    source=request_data.get("source", "dataset_evaluation"),
+                    source_id=template_id,
+                    protect=protect,
+                    organization_id=compared_dataset.organization_id,
+                    workspace_id=compared_dataset.workspace_id,
+                )
+
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
 
@@ -16064,6 +16075,7 @@ class ComparePreviewRunEvalView(APIView):
                         )
 
                     # Process each row in the dataset in parallel
+                    runner = runner_for(scoped_datasets[ds_id])
                     for row in ds_rows:
                         future = executor.submit(
                             wrapped_process_eval,

@@ -264,3 +264,105 @@ def test_another_organizations_template_on_an_ordinary_model_is_refused(
 def test_the_refusal_is_a_value_error():
     # Callers that report a ValueError as a refused configuration keep doing so.
     assert issubclass(ForeignTemplateRefused, ValueError)
+
+
+# --- a stored config that names a scope ---------------------------------------
+#
+# An own-organization template whose stored config names another
+# organization, workspace and user. Whatever branch builds the evaluator, it
+# is given the run's organization and workspace and no user.
+
+
+def _foreign_scope(other_organization):
+    return {
+        "organization_id": str(other_organization.id),
+        "workspace_id": str(uuid.uuid4()),
+        "user_id": str(uuid.uuid4()),
+    }
+
+
+def _built_with(template, organization, workspace, **kwargs):
+    eval_class = Mock(name="evaluator class")
+    with patch(
+        "evaluations.engine.instance._get_credentials",
+        side_effect=AssertionError("provider credentials were looked up"),
+    ):
+        create_eval_instance(
+            eval_class,
+            template,
+            model="turing_large",
+            organization_id=str(organization.id),
+            workspace_id=str(workspace.id),
+            **kwargs,
+        )
+    eval_class.assert_called_once()
+    return eval_class.call_args.kwargs
+
+
+def _assert_run_scope(built_with, organization, workspace):
+    assert built_with["organization_id"] == str(organization.id)
+    assert built_with["workspace_id"] == str(workspace.id)
+    assert "user_id" not in built_with
+
+
+def test_a_function_eval_config_naming_another_scope_gets_the_runs(
+    organization, workspace
+):
+    other_organization = Organization.objects.create(name="Other Organization")
+    template = _agent_template(organization, workspace)
+    template.config = {
+        **template.config,
+        "function_eval": True,
+        "config": {
+            "rule_prompt": "Judge {{input}}",
+            **_foreign_scope(other_organization),
+        },
+    }
+    template.save(update_fields=["config"])
+
+    built_with = _built_with(template, organization, workspace)
+
+    _assert_run_scope(built_with, organization, workspace)
+    # The stored template config itself is left as it was.
+    template.refresh_from_db()
+    stored = template.config["config"]
+    assert stored["organization_id"] == str(other_organization.id)
+
+
+def test_a_binding_config_naming_another_scope_gets_the_runs_instead(
+    organization, workspace
+):
+    other_organization = Organization.objects.create(name="Other Organization")
+    template = _agent_template(organization, workspace)
+
+    built_with = _built_with(
+        template,
+        organization,
+        workspace,
+        config=_foreign_scope(other_organization),
+    )
+
+    _assert_run_scope(built_with, organization, workspace)
+
+
+def test_a_judge_evaluator_is_given_no_scope_from_a_function_eval_config(
+    organization, workspace
+):
+    other_organization = Organization.objects.create(name="Other Organization")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"judge-function-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "LlmEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            "function_eval": True,
+            "config": {"threshold": 1, **_foreign_scope(other_organization)},
+        },
+    )
+
+    built_with = _built_with(template, organization, workspace)
+
+    assert built_with == {"threshold": 1}
