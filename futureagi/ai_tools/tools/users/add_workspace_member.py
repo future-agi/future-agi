@@ -4,7 +4,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import format_role, key_value_block, section
 from ai_tools.registry import register_tool
 from ai_tools.tools.users._workspace_lookup import find_workspace
 
@@ -44,7 +44,8 @@ class AddWorkspaceMemberTool(BaseTool):
     input_model = AddWorkspaceMemberInput
     grants_access = True
     # The content names people by email (display names are written by
-    # members) and the workspace by id, never by name.
+    # members) and the workspace by id, never by name. A previous role is
+    # shown only if it is a known role value.
     first_party_output = True
 
     def execute(
@@ -109,7 +110,7 @@ class AddWorkspaceMemberTool(BaseTool):
                 membership.role = params.role
                 membership.is_active = True
                 membership.save()
-                action = f"updated (role changed from {old_role})"
+                action = f"updated (role changed from {format_role(old_role)})"
 
         info = key_value_block(
             [

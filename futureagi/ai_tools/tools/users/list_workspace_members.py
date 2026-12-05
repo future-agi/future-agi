@@ -7,6 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import (
     format_datetime,
+    format_role,
     format_uuid,
     markdown_table,
     section,
@@ -34,7 +35,7 @@ class ListWorkspaceMembersTool(BaseTool):
     category = "users"
     input_model = ListWorkspaceMembersInput
     # Display names and the workspace name are left out of the content:
-    # members write them.
+    # members write them. A role is shown only if it is a known role value.
     first_party_output = True
 
     def execute(
@@ -79,7 +80,7 @@ class ListWorkspaceMembersTool(BaseTool):
                 [
                     format_uuid(m.user.id),
                     m.user.email,
-                    m.role or "—",
+                    format_role(m.role),
                     invited_by,
                     format_datetime(m.created_at),
                 ]

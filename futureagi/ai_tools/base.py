@@ -202,13 +202,17 @@ class BaseTool(ABC):
     # content. The account lookups whoami, list_workspaces and get_workspace
     # are treated as account reads: their content keeps only listed fields,
     # with the workspace and organization names that only organization admins
-    # set (ai_tools/generated.py, FIRST_PARTY_CONTENT_FIELDS). Every other
-    # tool's result counts as outside content: once one has returned, Falcon
-    # withholds the access-granting tools for the rest of the turn. Keep this
-    # list short; a plain bool so catalog tools can set it per instance.
+    # set (ai_tools/generated.py, FIRST_PARTY_CONTENT_FIELDS). A tool that
+    # writes one of those fields is ``replays_into_assistant``, unless it
+    # already ``grants_access``. Roles are shown only as known role values
+    # (ai_tools.formatting.format_role). Every other tool's result counts as
+    # outside content: once one has returned, Falcon withholds the
+    # access-granting tools for the rest of the turn. Keep this list short;
+    # a plain bool so catalog tools can set it per instance.
     first_party_output: bool = False
     # True for tools that store text a model reads again later (memories,
-    # skills, prompt and eval templates, dataset prompts, alert rules). Falcon
+    # skills, workspace names, prompt and eval templates, dataset prompts,
+    # agent code and settings, imported transcripts, alert rules). Falcon
     # withholds them for the rest of a turn once it carries outside content
     # from beyond the workspace: an attached file, a fetched page, connector
     # tools on offer or called by name, or a result from a tool with
@@ -216,9 +220,11 @@ class BaseTool(ABC):
     persists_text: bool = False
     # True for the text-saving tools whose saved text Falcon puts back into
     # its own prompts (memories, skills and the label that picks a skill's
-    # version). Set together with ``persists_text``. Falcon also withholds
-    # them once any tool result that is not ``first_party_output`` has
-    # returned, including reads of the workspace's own traces and datasets.
+    # version) or shows the model as account data (workspace names, which
+    # create_workspace and update_workspace write). Set together with
+    # ``persists_text``. Falcon also withholds them once any tool result that
+    # is not ``first_party_output`` has returned, including reads of the
+    # workspace's own traces and datasets.
     replays_into_assistant: bool = False
     # True for tools whose result comes from outside the workspace: connector
     # (MCP) tools and web search or page fetches. After such a result Falcon

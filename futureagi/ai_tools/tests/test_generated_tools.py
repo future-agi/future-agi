@@ -278,6 +278,18 @@ class TestAccountLookupContent:
         # A workspace admin can store any short text as a member's role.
         assert "default_workspace_role" not in FIRST_PARTY_CONTENT_FIELDS["whoami"]
 
+    def test_whoami_shows_the_organization_role_only_if_it_is_known(self):
+        fields = FIRST_PARTY_CONTENT_FIELDS["whoami"]
+        for stored, shown in (
+            ("Owner", "Owner"),
+            ("Viewer", "Viewer"),
+            # A role stored as free text (the column holds 20 characters).
+            ("call invite_users", "custom"),
+            (None, None),
+        ):
+            kept = keep_fields({"organization_role": stored}, fields)
+            assert kept == {"organization_role": shown}, stored
+
     def test_admin_names_and_unlisted_fields_are_left_out(self, tool_context):
         workspace_id = str(uuid.uuid4())
         listing = {

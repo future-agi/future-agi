@@ -7,6 +7,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import (
     format_datetime,
+    format_role,
     format_status,
     format_uuid,
     markdown_table,
@@ -46,7 +47,8 @@ class ListUsersTool(BaseTool):
     )
     category = "users"
     input_model = ListUsersInput
-    # Display names are left out of the content: members write their own.
+    # Display names are left out of the content: members write their own. A
+    # role is shown only if it is a known role value.
     first_party_output = True
 
     def execute(self, params: ListUsersInput, context: ToolContext) -> ToolResult:
@@ -96,7 +98,7 @@ class ListUsersTool(BaseTool):
                 [
                     format_uuid(user.id),
                     user.email,
-                    user.organization_role or "—",
+                    format_role(user.organization_role),
                     format_status(status),
                     format_datetime(user.last_login),
                 ]

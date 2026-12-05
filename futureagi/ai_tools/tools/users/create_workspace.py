@@ -27,6 +27,11 @@ class CreateWorkspaceTool(BaseTool):
     # The only free text in the content is the name and description this call
     # was given. The organization is named by id: members write its name.
     first_party_output = True
+    # The workspace name it writes is shown to the model as account data by
+    # whoami, list_workspaces and get_workspace, and in Falcon's own prompt,
+    # so it is withheld whenever saved memories and skills are.
+    persists_text = True
+    replays_into_assistant = True
 
     def execute(self, params: CreateWorkspaceInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError

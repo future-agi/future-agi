@@ -159,6 +159,27 @@ def format_status(status: Optional[str]) -> str:
     return status_map.get(status.lower(), status)
 
 
+# How a stored role that is not one of the platform's role values is shown.
+CUSTOM_ROLE = "custom"
+
+
+def format_role(role: Any) -> str:
+    """A stored organization or workspace role, as a tool's content shows it.
+
+    Some paths store a member's role as any short text, so only the
+    platform's own role values (``tfc.constants.levels.Level``) are shown as
+    stored. Any other value is shown as ``custom``, and an unset role as ``—``.
+    """
+    from tfc.constants.levels import Level
+
+    value = getattr(role, "value", role)
+    if value is None or value == "":
+        return "—"
+    if isinstance(value, str) and value in Level.STRING_TO_LEVEL:
+        return value
+    return CUSTOM_ROLE
+
+
 def section(title: str, content: str) -> str:
     """Create a markdown section."""
     return f"## {title}\n\n{content}"

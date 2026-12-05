@@ -4,7 +4,7 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import format_role, key_value_block, section
 from ai_tools.registry import register_tool
 from ai_tools.tools.users._workspace_lookup import find_workspace
 
@@ -74,7 +74,8 @@ class UpdateUserRoleTool(BaseTool):
     input_model = UpdateUserRoleInput
     grants_access = True
     # The content names the user by email (display names are written by
-    # members) and the workspace by id, never by name.
+    # members) and the workspace by id, never by name. The previous role is
+    # shown only if it is a known role value.
     first_party_output = True
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
@@ -136,7 +137,7 @@ class UpdateUserRoleTool(BaseTool):
                 [
                     ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Organization"),
-                    ("Previous Role", old_role or "—"),
+                    ("Previous Role", format_role(old_role)),
                     ("New Role", params.new_role),
                 ]
             )
@@ -193,7 +194,7 @@ class UpdateUserRoleTool(BaseTool):
                     ("User", f"{target_user.email} (`{target_user.id}`)"),
                     ("Level", "Workspace"),
                     ("Workspace", f"`{workspace.id}`"),
-                    ("Previous Role", old_role or "—"),
+                    ("Previous Role", format_role(old_role)),
                     ("New Role", params.new_role),
                 ]
             )

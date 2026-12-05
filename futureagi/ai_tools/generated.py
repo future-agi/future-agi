@@ -18,6 +18,7 @@ from pydantic import BaseModel as PydanticBaseModel
 
 from ai_tools import error_codes
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
+from ai_tools.formatting import format_role
 from ai_tools.registry import registry as tool_registry
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -50,23 +51,33 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+def _known_role(role: Any) -> Any:
+    """A role as whoami's content shows it: a known role value or ``custom``."""
+    return None if role is None else format_role(role)
+
+
 # The account lookups Falcon treats as account reads (see
 # ``BaseTool.first_party_output``), and the only fields of their API results
 # that reach the model: ids, emails, roles, levels, statuses, timestamps,
 # booleans and counts, the organization's names and the workspace's ``name``
-# (only organization admins set these), and in whoami the person's own name.
-# Text other members write is left out: the workspace's display name and
-# description (a workspace admin can change them), its creator's display name,
-# and the person's own free-text job role and goals. A field added to these
-# APIs later, such as admins' display names, is left out until it is listed
-# here. ``True`` keeps a plain value (text, number, boolean, null, id or
-# timestamp); a nested dict keeps those fields of an object, or of each object
-# in a list. ToolResult.data keeps the whole result.
+# (only organization admins set these; Falcon's own tools that write a
+# workspace name, create_workspace and update_workspace, are withheld once a
+# turn carries outside content: ``BaseTool.replays_into_assistant``), and in
+# whoami the person's own name. A role is shown only if it is a known role
+# value, as anywhere in a member tool's content (``format_role``). Text other
+# members write is left out: the workspace's display name and description (a
+# workspace admin can change them), its creator's display name, and the
+# person's own free-text job role and goals. A field added to these APIs
+# later, such as admins' display names, is left out until it is listed here.
+# ``True`` keeps a plain value (text, number, boolean, null, id or timestamp);
+# a function keeps what it returns for the value; a nested dict keeps those
+# fields of an object, or of each object in a list. ToolResult.data keeps the
+# whole result.
 _WHOAMI_FIELDS: dict[str, Any] = {
     "id": True,
     "email": True,
     "name": True,
-    "organization_role": True,
+    "organization_role": _known_role,
     "status": True,
     "created_at": True,
     "organization": {
@@ -132,6 +143,13 @@ PERSISTS_TEXT_TOOLS = frozenset(
         "update_environment_actor",
         "amend_environment_scenarios",
         "create_environment_agent_version",
+        # Save an agent's code and settings, a coding agent's changed files
+        # (a candidate version that can be shipped), and imported transcripts
+        # with the scenarios drafted from them.
+        "connect_agent",
+        "submit_epoch_attempt",
+        "create_evidence_import",
+        "add_evidence_import_cases",
         "update_skill_tags",
         "publish_skill",
         "set_skill_label",
@@ -274,7 +292,8 @@ def keep_fields(value: Any, fields: dict[str, Any]) -> Any:
     """``value`` with only ``fields`` kept, in each object of a list too.
 
     Anything else is left out: keys not listed, an object or list where a
-    plain value is listed, and a plain value where an object is listed.
+    plain value is listed, and a plain value where an object is listed. A
+    field listed with a function keeps what the function returns for it.
     """
     if isinstance(value, list):
         return [keep_fields(item, fields) for item in value]
@@ -285,7 +304,9 @@ def keep_fields(value: Any, fields: dict[str, Any]) -> Any:
         if key not in value:
             continue
         item = value[key]
-        if isinstance(rule, dict):
+        if callable(rule):
+            kept[key] = rule(item)
+        elif isinstance(rule, dict):
             if isinstance(item, dict | list):
                 kept[key] = keep_fields(item, rule)
             elif item is None:
