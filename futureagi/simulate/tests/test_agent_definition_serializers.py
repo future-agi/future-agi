@@ -193,6 +193,7 @@ class TestAgentDefinitionCreateRequestSerializer:
                 livekit_api_key="APIexamplekey",
                 livekit_api_secret="example-secret",
                 livekit_agent_name="test-agent",
+                system_prompt="Greet callers.",
             )
         )
         assert serializer.is_valid(), serializer.errors

@@ -89,11 +89,11 @@ const authHeaders = (actor: TestActor) => ({
 });
 
 test(
-  'SIM-E2E-059: Sandbox logs open from the environment workspace and run detail, download cleanly, and enforce tenant isolation',
+  'SIM-E2E-068: Sandbox logs open from the environment workspace and run detail, download cleanly, and enforce tenant isolation',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-059',
+      id: 'SIM-E2E-068',
       area: 'simulate',
       userGoal:
         'A developer inspects build logs from an environment\'s More actions menu, opens the Run detail Logs tab and trial Agent logs tab without server errors, and downloads or queries sandbox logs through the API with strict tenant isolation',
