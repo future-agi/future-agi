@@ -77,14 +77,15 @@ def update_feed_issue(
     payload: FeedUpdatePayload,
 ) -> FeedDetailCore | None:
     """Update status/severity/assignee on a cluster. Returns fresh detail."""
-    logger.info(
-        "feed_issue_updated",
-        cluster_id=cluster_id,
-        status=payload.status,
-        severity=payload.severity,
-        assignee=payload.assignee,
-    )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload)
+    detail = feed_queries.update_cluster(cluster_id, project_ids, payload)
+    if detail is not None:
+        logger.info(
+            "feed_issue_updated",
+            cluster_id=cluster_id,
+            status=payload.status,
+            severity=payload.severity,
+        )
+    return detail
 
 
 def get_overview_tab(

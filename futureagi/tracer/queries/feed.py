@@ -786,6 +786,10 @@ def get_cluster_detail(
     )
 
 
+class InvalidFeedAssignee(ValueError):
+    """The requested assignee is not eligible for this issue."""
+
+
 def update_cluster(
     cluster_id: str,
     project_ids: list[str] | None,
@@ -880,21 +884,24 @@ def _set_cluster_update_fields(
     if payload.assignee_provided:
         user = None
         if payload.assignee:
+            # An active OrganizationMembership is the source of truth, as in
+            # User.can_access_organization. Removing a member only deactivates
+            # the membership and keeps the legacy User.organization FK, so the
+            # FK alone must not make a user eligible.
+            org_id = cluster.project.organization_id
             user = (
-                User.objects.filter(email__iexact=payload.assignee, is_active=True)
-                .filter(
-                    Q(organization_id=cluster.project.organization_id)
-                    | Q(
-                        organization_memberships__organization_id=cluster.project.organization_id,
-                        organization_memberships__is_active=True,
-                        organization_memberships__deleted=False,
-                    )
+                User.objects.filter(
+                    email__iexact=payload.assignee,
+                    is_active=True,
+                    organization_memberships__organization_id=org_id,
+                    organization_memberships__is_active=True,
+                    organization_memberships__deleted=False,
                 )
                 .distinct()
                 .first()
             )
             if user is None:
-                raise ValueError(
+                raise InvalidFeedAssignee(
                     "Assignee is not an active member of this organization"
                 )
         if not changed_only or cluster.assignee_id != (user.id if user else None):
