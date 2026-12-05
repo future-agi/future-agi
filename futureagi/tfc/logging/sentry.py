@@ -831,7 +831,18 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
-_STRUCTURED_EVENTS = ("vapi_api_error", "insight_stage_failed", "model_check_failed")
+_STRUCTURED_EVENTS = (
+    "vapi_api_error",
+    "insight_stage_failed",
+    "model_check_failed",
+    # Sign-in callback failures (saml2_auth.views), titled by stage.
+    "oauth_callback_failed",
+    "oauth_token_exchange_failed",
+    "oauth_identity_rejected",
+    "oauth_profile_exchange_failed",
+    "oauth_id_token_missing",
+    "oauth_authorize_failed",
+)
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 
 
