@@ -1602,6 +1602,8 @@ class ImportAnnotationEntrySerializer(StrictInputSerializer):
     label_id = serializers.UUIDField()
     value = serializers.JSONField()
     notes = serializers.CharField(required=False, allow_blank=True)
+    # Kept for existing callers. Only "imported" (or blank) is accepted; the
+    # import view rejects any other value and always stores "imported".
     score_source = serializers.CharField(required=False, allow_blank=True)
 
 

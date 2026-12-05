@@ -7868,6 +7868,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     def import_annotations(self, request, queue_id=None, pk=None):
         """Import annotations from external sources."""
         try:
+            queue = AnnotationQueue.objects.get(
+                pk=queue_id,
+                organization=request.organization,
+                deleted=False,
+            )
+        except AnnotationQueue.DoesNotExist:
+            return self._gm.not_found("Queue not found.")
+
+        try:
             item = QueueItem.objects.get(
                 pk=pk,
                 queue_id=queue_id,
@@ -7877,9 +7886,52 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
 
+        # Same status rule as submit, minus the skipped-item retry: an import
+        # never reactivates a completed queue.
+        is_completed_item_edit = (
+            queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+            and item.status == QueueItemStatus.COMPLETED.value
+        )
+        if (
+            queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+            and not is_completed_item_edit
+        ):
+            return self._gm.bad_request(
+                "Annotations can only be imported when the queue is active."
+            )
+
+        # _has_queue_role: org/workspace admins count as managers, as in submit.
+        if not _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.ANNOTATOR.value,
+            AnnotatorRole.MANAGER.value,
+        ):
+            return self._gm.forbidden_response(
+                "Only queue annotators or managers can import annotations."
+            )
+
+        if _targeted_rework_denies_user(
+            item,
+            request.user,
+            allow_reviewer_override=True,
+        ):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+
         data = request.validated_data
         annotations_data = data["annotations"]
         annotator_id = data.get("annotator_id")
+
+        # Imports are always recorded as imported scores. Checked for every
+        # entry before any write so a mixed payload writes nothing.
+        for ann_data in annotations_data:
+            requested_source = ann_data.get("score_source")
+            if requested_source and requested_source != ScoreSource.IMPORTED.value:
+                return self._gm.bad_request(
+                    "score_source must be 'imported' for imported annotations."
+                )
 
         annotator = request.user
         if annotator_id and str(annotator_id) == str(request.user.pk):
@@ -7908,8 +7960,27 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 annotator = user_qs.distinct().get()
             except User.DoesNotExist:
                 return self._gm.bad_request("Annotator not found in this workspace.")
+            if not _has_queue_role(
+                queue_id,
+                annotator,
+                AnnotatorRole.ANNOTATOR.value,
+                AnnotatorRole.MANAGER.value,
+            ):
+                return self._gm.bad_request("Annotator is not a member of this queue.")
 
         delegated = annotator.pk != request.user.pk
+        # Only rework open for the annotator the scores are written for
+        # (request.user unless delegated) lifts the review hold.
+        if (
+            queue.requires_review
+            and item.review_status == "pending_review"
+            and not _has_open_rework_for_user(item, annotator)
+        ):
+            return self._gm.bad_request(
+                "This item is waiting for review. It can be edited after a "
+                "reviewer requests changes."
+            )
+
         delegation_log_fields = {
             "importer_id": str(request.user.pk),
             "annotator_id": str(annotator.pk),
@@ -7942,21 +8013,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         )
 
         imported = 0
-        valid_sources = {c.value for c in ScoreSource}
         try:
             for ann_data in annotations_data:
                 label_id = ann_data.get("label_id")
                 value = ann_data.get("value")
-                score_source = (
-                    ann_data.get("score_source") or ScoreSource.IMPORTED.value
-                )
                 notes = ann_data.get("notes", "")
 
                 if not label_id or value is None:
-                    continue
-
-                # Validate score_source against allowed choices
-                if score_source not in valid_sources:
                     continue
 
                 try:
@@ -7988,7 +8051,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         defaults={
                             "source_type": item.source_type,
                             "value": value,
-                            "score_source": score_source,
+                            "score_source": ScoreSource.IMPORTED.value,
                             "notes": notes,
                             "organization": request.organization,
                             "workspace": getattr(request, "workspace", None)

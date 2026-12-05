@@ -1171,7 +1171,7 @@ class TestDiscussionInvalidUuid:
 
 @pytest.mark.django_db
 class TestImportInvalidScoreSource:
-    def test_invalid_score_source_is_skipped(
+    def test_invalid_score_source_is_rejected(
         self, auth_client, organization, workspace
     ):
         queue_id = _create_queue(auth_client, name="Import Src Q")
@@ -1195,8 +1195,8 @@ class TestImportInvalidScoreSource:
             },
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert _result(resp)["imported"] == 0
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "score_source must be 'imported'" in str(resp.data)
         assert not Score.objects.filter(queue_item=item, label=label).exists()
 
 

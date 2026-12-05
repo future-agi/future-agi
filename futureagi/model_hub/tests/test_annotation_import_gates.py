@@ -1,0 +1,641 @@
+"""Queue gates on the annotation import endpoint.
+
+POST /model-hub/annotation-queues/{queue_id}/items/{id}/annotations/import/
+applies the same queue checks as submit: queue status, queue role, the
+pending-review gate (with the open-rework exception) and targeted rework.
+Imports are always stored with score_source "imported".
+
+Real Postgres test DB, real DRF client, EE gates bypassed. Synthetic data only.
+"""
+
+import importlib.util
+import uuid
+from contextlib import ExitStack
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from rest_framework import status
+
+from conftest import WorkspaceAwareAPIClient
+from model_hub.models.annotation_queues import (
+    AnnotationQueue,
+    AnnotationQueueAnnotator,
+    AnnotationQueueLabel,
+    QueueItem,
+    QueueItemReviewThread,
+)
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+    QueueItemStatus,
+)
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.models.score import Score
+
+QUEUE_URL = "/model-hub/annotation-queues/"
+PENDING_REVIEW_MESSAGE = "This item is waiting for review."
+
+
+@pytest.fixture(autouse=True)
+def allow_import_gate_entitlements():
+    """Bypass EE feature + quota gates so tests focus on queue behavior."""
+    with ExitStack() as stack:
+        stack.enter_context(patch("tfc.ee_gating.check_ee_can_create"))
+        stack.enter_context(patch("tfc.ee_gating.check_ee_feature"))
+        try:
+            entitlements_available = (
+                importlib.util.find_spec("ee.usage.services.entitlements") is not None
+            )
+        except (ModuleNotFoundError, ValueError):
+            # ValueError: OSS stub in root conftest has __spec__=None.
+            entitlements_available = False
+        if entitlements_available:
+            stack.enter_context(
+                patch(
+                    "ee.usage.services.entitlements.Entitlements.check_feature",
+                    return_value=SimpleNamespace(allowed=True, reason=None),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "ee.usage.services.entitlements.Entitlements.can_create",
+                    return_value=SimpleNamespace(allowed=True, reason=None),
+                )
+            )
+        yield
+
+
+# ---------------------------------------------------------------------------
+# Helpers (self-contained; sibling test modules are not importable)
+# ---------------------------------------------------------------------------
+
+
+def _import_url(queue_id, item_id):
+    return f"{QUEUE_URL}{queue_id}/items/{item_id}/annotations/import/"
+
+
+def _create_label(organization, workspace):
+    return AnnotationsLabels.objects.create(
+        name=f"Import Gate Label {uuid.uuid4().hex[:8]}",
+        type="categorical",
+        organization=organization,
+        workspace=workspace,
+        settings={
+            "options": [{"label": "Positive"}, {"label": "Negative"}],
+            "multi_choice": False,
+            "rule_prompt": "",
+            "auto_annotate": False,
+            "strategy": None,
+        },
+    )
+
+
+def _create_queue_item(
+    organization,
+    workspace,
+    creator,
+    *,
+    queue_status=AnnotationQueueStatusChoices.ACTIVE.value,
+    item_status=QueueItemStatus.PENDING.value,
+    requires_review=False,
+    review_status=None,
+):
+    """Queue with one attached label and one dataset-row item, built via ORM.
+
+    The creator gets no explicit queue role, so any access the test client
+    has comes from its org/workspace level or from rows the test adds.
+    """
+    label = _create_label(organization, workspace)
+    queue = AnnotationQueue.objects.create(
+        name=f"Import Gate Queue {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        created_by=creator,
+        status=queue_status,
+        requires_review=requires_review,
+    )
+    AnnotationQueueLabel.objects.create(
+        queue=queue, label=label, order=0, required=False
+    )
+    dataset = Dataset.objects.create(
+        name=f"Import Gate DS {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+    )
+    row = Row.objects.create(dataset=dataset, order=1, metadata={"input": "hello"})
+    item = QueueItem.objects.create(
+        queue=queue,
+        source_type=QueueItemSourceType.DATASET_ROW.value,
+        dataset_row=row,
+        organization=organization,
+        workspace=workspace,
+        status=item_status,
+        review_status=review_status,
+    )
+    return queue, item, label
+
+
+def _workspace_member(organization, workspace):
+    """An org member with plain workspace membership and no queue role."""
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.roles import OrganizationRoles
+
+    member = User.objects.create_user(
+        email=f"import-gate-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Import Gate Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    WorkspaceMembership.objects.get_or_create(
+        workspace=workspace,
+        user=member,
+        defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+    )
+    return member
+
+
+def _add_queue_role(queue, member, role):
+    return AnnotationQueueAnnotator.objects.create(
+        queue=queue,
+        user=member,
+        role=role,
+        roles=[role],
+    )
+
+
+def _payload(label, value="Positive", **entry_extra):
+    entry = {"label_id": str(label.id), "value": value, **entry_extra}
+    return {"annotations": [entry]}
+
+
+def _scores(item, label, annotator=None):
+    qs = Score.no_workspace_objects.filter(queue_item=item, label=label, deleted=False)
+    if annotator is not None:
+        qs = qs.filter(annotator=annotator)
+    return qs
+
+
+def _request_changes_thread(item, organization, workspace, created_by, target):
+    return QueueItemReviewThread.objects.create(
+        queue_item=item,
+        blocking=True,
+        status=QueueItemReviewThread.STATUS_OPEN,
+        action=QueueItemReviewThread.ACTION_REQUEST_CHANGES,
+        target_annotator=target,
+        organization=organization,
+        workspace=workspace,
+        created_by=created_by,
+    )
+
+
+@pytest.fixture
+def client_for(workspace):
+    """Build authenticated clients for extra users; stopped at teardown."""
+    clients = []
+
+    def _make(member):
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=member)
+        client.set_workspace(workspace)
+        clients.append(client)
+        return client
+
+    yield _make
+    for client in clients:
+        client.stop_workspace_injection()
+
+
+# ---------------------------------------------------------------------------
+# Queue role
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestImportQueueRole:
+    def test_org_member_without_queue_role_is_forbidden(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        member = _workspace_member(organization, workspace)
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert "Only queue annotators or managers can import annotations" in str(
+            resp.data
+        )
+        assert not _scores(item, label).exists()
+
+    def test_queue_annotator_can_import_and_score_is_imported(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        member = _workspace_member(organization, workspace)
+        _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == member.id
+        assert score.score_source == "imported"
+
+    def test_queue_manager_can_import(self, user, organization, workspace, client_for):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        member = _workspace_member(organization, workspace)
+        _add_queue_role(queue, member, AnnotatorRole.MANAGER.value)
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == member.id
+        assert score.score_source == "imported"
+
+    def test_org_admin_without_explicit_role_can_import(
+        self, auth_client, user, organization, workspace
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        assert not AnnotationQueueAnnotator.objects.filter(
+            queue=queue, user=user, deleted=False
+        ).exists()
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == user.id
+        assert score.score_source == "imported"
+
+
+# ---------------------------------------------------------------------------
+# Queue status
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestImportQueueStatus:
+    @pytest.mark.parametrize(
+        "queue_status",
+        [
+            AnnotationQueueStatusChoices.DRAFT.value,
+            AnnotationQueueStatusChoices.PAUSED.value,
+        ],
+    )
+    def test_non_active_queue_is_rejected(
+        self, auth_client, user, organization, workspace, queue_status
+    ):
+        queue, item, label = _create_queue_item(
+            organization, workspace, user, queue_status=queue_status
+        )
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "Annotations can only be imported when the queue is active" in str(
+            resp.data
+        )
+        assert not _scores(item, label).exists()
+        queue.refresh_from_db()
+        assert queue.status == queue_status
+
+    def test_completed_queue_with_completed_item_can_import(
+        self, auth_client, user, organization, workspace
+    ):
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            queue_status=AnnotationQueueStatusChoices.COMPLETED.value,
+            item_status=QueueItemStatus.COMPLETED.value,
+        )
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert _scores(item, label).get().score_source == "imported"
+        queue.refresh_from_db()
+        assert queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+
+    def test_completed_queue_with_pending_item_is_rejected(
+        self, auth_client, user, organization, workspace
+    ):
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            queue_status=AnnotationQueueStatusChoices.COMPLETED.value,
+            item_status=QueueItemStatus.PENDING.value,
+        )
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert not _scores(item, label).exists()
+
+    def test_completed_queue_with_skipped_item_is_rejected_and_stays_completed(
+        self, auth_client, user, organization, workspace
+    ):
+        """Unlike submit, import never retries a skipped item or reopens the queue."""
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            queue_status=AnnotationQueueStatusChoices.COMPLETED.value,
+            item_status=QueueItemStatus.SKIPPED.value,
+        )
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert not _scores(item, label).exists()
+        queue.refresh_from_db()
+        assert queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+
+
+# ---------------------------------------------------------------------------
+# Review gate and rework
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestImportReviewGate:
+    def test_pending_review_item_is_rejected(
+        self, user, organization, workspace, client_for
+    ):
+        """Another annotator already scored the item and the importer has not.
+
+        Submit lets that importer add a missing annotation; import does not.
+        """
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        member = _workspace_member(organization, workspace)
+        _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
+        earlier_annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, earlier_annotator, AnnotatorRole.ANNOTATOR.value)
+        Score.objects.create(
+            source_type=item.source_type,
+            dataset_row=item.dataset_row,
+            label=label,
+            annotator=earlier_annotator,
+            value="Negative",
+            score_source="human",
+            queue_item=item,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert PENDING_REVIEW_MESSAGE in str(resp.data)
+        assert not _scores(item, label, annotator=member).exists()
+        assert _scores(item, label).count() == 1
+
+    def test_pending_review_item_with_open_rework_for_importer_can_import(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        member = _workspace_member(organization, workspace)
+        _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(item, organization, workspace, user, target=member)
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == member.id
+        assert score.score_source == "imported"
+
+    def test_pending_review_delegated_import_with_open_rework_for_target_can_import(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(item, organization, workspace, user, target=annotator)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == annotator.id
+        assert score.score_source == "imported"
+
+    def test_pending_review_delegated_import_ignores_importer_rework(
+        self, user, organization, workspace, client_for
+    ):
+        """Only the delegated annotator's open rework lifts the review hold.
+
+        Here the open rework is addressed to the importing manager, not to
+        the annotator the scores would be written for.
+        """
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="pending_review",
+        )
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(item, organization, workspace, user, target=manager)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert PENDING_REVIEW_MESSAGE in str(resp.data)
+        assert not _scores(item, label).exists()
+
+    def test_rework_targeted_at_another_annotator_is_forbidden(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        member = _workspace_member(organization, workspace)
+        _add_queue_role(queue, member, AnnotatorRole.ANNOTATOR.value)
+        rework_target = _workspace_member(organization, workspace)
+        _add_queue_role(queue, rework_target, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(
+            item, organization, workspace, user, target=rework_target
+        )
+
+        resp = client_for(member).post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert "sent back to a different annotator" in str(resp.data)
+        assert not _scores(item, label).exists()
+
+
+# ---------------------------------------------------------------------------
+# score_source
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestImportScoreSource:
+    @pytest.mark.parametrize("score_source", ["human", "auto", "api"])
+    def test_non_imported_score_source_is_rejected(
+        self, auth_client, user, organization, workspace, score_source
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id),
+            _payload(label, score_source=score_source),
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "score_source must be 'imported' for imported annotations." in str(
+            resp.data
+        )
+        assert not _scores(item, label).exists()
+
+    def test_mixed_payload_with_one_bad_score_source_writes_nothing(
+        self, auth_client, user, organization, workspace
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id),
+            {
+                "annotations": [
+                    {
+                        "label_id": str(label.id),
+                        "value": "Positive",
+                        "score_source": "imported",
+                    },
+                    {
+                        "label_id": str(label.id),
+                        "value": "Negative",
+                        "score_source": "human",
+                    },
+                ]
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert not _scores(item, label).exists()
+
+    @pytest.mark.parametrize(
+        "entry_extra",
+        [{"score_source": "imported"}, {}, {"score_source": ""}],
+        ids=["imported", "omitted", "blank"],
+    )
+    def test_imported_or_missing_score_source_is_stored_as_imported(
+        self, auth_client, user, organization, workspace, entry_extra
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+
+        resp = auth_client.post(
+            _import_url(queue.id, item.id),
+            _payload(label, **entry_extra),
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data.get("result", resp.data)["imported"] == 1
+        assert _scores(item, label).get().score_source == "imported"
+
+
+# ---------------------------------------------------------------------------
+# Delegation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestImportDelegation:
+    def test_delegation_to_workspace_member_without_queue_role_is_rejected(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        outsider = _workspace_member(organization, workspace)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(outsider.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "Annotator is not a member of this queue." in str(resp.data)
+        assert not _scores(item, label).exists()
+
+    def test_manager_can_import_for_queue_annotator(
+        self, user, organization, workspace, client_for
+    ):
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        manager = _workspace_member(organization, workspace)
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        annotator = _workspace_member(organization, workspace)
+        _add_queue_role(queue, annotator, AnnotatorRole.ANNOTATOR.value)
+
+        resp = client_for(manager).post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label).get()
+        assert score.annotator_id == annotator.id
+        assert score.score_source == "imported"
