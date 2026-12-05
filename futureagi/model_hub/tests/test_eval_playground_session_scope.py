@@ -37,11 +37,15 @@ def preview(monkeypatch):
     )
 
     def _project_filter(**kwargs):
+        matches = [
+            project_id
+            for project_id, owner in owned
+            if kwargs.get("organization") is owner
+            and kwargs.get("id", project_id) == project_id
+        ]
         return SimpleNamespace(
-            exists=lambda: any(
-                kwargs.get("id") == project_id and kwargs.get("organization") is owner
-                for project_id, owner in owned
-            )
+            exists=lambda: bool(matches),
+            values_list=lambda *_args, **_kwargs: matches,
         )
 
     project_filter = Mock(side_effect=_project_filter)
@@ -143,11 +147,26 @@ def test_session_without_project_is_refused(preview):
     preview.process_mapping.assert_not_called()
 
 
+def test_org_without_projects_is_refused_like_an_unknown_session(preview):
+    preview.project_filter.side_effect = lambda **_kwargs: SimpleNamespace(
+        exists=lambda: False, values_list=lambda *_args, **_kwargs: []
+    )
+
+    response = preview.post()
+
+    assert response.status_code == 400
+    assert f"Session {SESSION_ID} not found" in str(response.data)
+    assert all("project_ids" not in c.kwargs for c in preview.resolve.call_args_list)
+    preview.process_mapping.assert_not_called()
+    preview.run_eval.assert_not_called()
+
+
 def test_own_org_session_reaches_mapping_with_its_project(preview):
     response = preview.post()
 
     assert response.status_code == 200, response.data
     preview.resolve.assert_any_call([UUID(SESSION_ID)])
+    preview.resolve.assert_any_call([UUID(SESSION_ID)], project_ids=[OWN_PROJECT_ID])
     preview.project_filter.assert_any_call(id=OWN_PROJECT_ID, organization=preview.org)
     preview.process_mapping.assert_called_once()
     paths, session, template_id = preview.process_mapping.call_args.args

@@ -3519,8 +3519,12 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                 .order_by("start_time")
                 .values("start_time")[:1]
             )
+            # Pinned to the session's project: a trace id is chosen by the
+            # client and can belong to another project's trace row.
             traces = list(
-                Trace.objects.filter(id__in=_trace_ids, deleted=False)
+                Trace.objects.filter(
+                    project_id=_project_id, id__in=_trace_ids, deleted=False
+                )
                 .annotate(_root_start=Coalesce(Subquery(root_start), "created_at"))
                 .order_by("_root_start", "id")
             )

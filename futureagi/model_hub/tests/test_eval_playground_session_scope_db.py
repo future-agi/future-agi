@@ -8,17 +8,21 @@ from uuid import UUID, uuid4
 import pytest
 
 from accounts.models.organization import Organization
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate
 from model_hub.views import separate_evals as playground
+from tfc.utils.error_codes import get_error_message
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
 pytestmark = pytest.mark.django_db
 MAPPING_PATHS = {"input": "traces.0.input"}
+_accessible_template = playground._get_accessible_eval_template
 
 
 @pytest.fixture
 def projects(organization, workspace):
-    def create(org, ws=None):
+    def create(org, ws):
         return Project.objects.create(
             name=f"playground-session-{uuid4()}",
             organization=org,
@@ -27,8 +31,10 @@ def projects(organization, workspace):
             trace_type="observe",
         )
 
+    # Both projects share the caller's workspace, so only the organization
+    # filter can refuse the other one.
     return create(organization, workspace), create(
-        Organization.objects.create(name="Other playground organization")
+        Organization.objects.create(name="Other playground organization"), workspace
     )
 
 
@@ -82,11 +88,11 @@ def preview(auth_client, monkeypatch):
             }
         }
 
-    def post():
+    def post(template=template_id):
         return auth_client.post(
             "/model-hub/eval-playground/",
             {
-                "template_id": template_id,
+                "template_id": template,
                 "session_id": session_id,
                 "mapping_paths": MAPPING_PATHS,
                 "model": "",
@@ -129,12 +135,19 @@ def test_other_org_session_is_refused_like_an_unknown_session(preview, projects)
 
 
 def test_own_org_session_reaches_mapping_with_its_project(preview, projects):
-    own, _ = projects
+    own, other = projects
     preview.session_in(own)
 
     response = preview.post()
 
     assert response.status_code == 200, response.data
+    (scoped_ids,) = [
+        c.kwargs["project_ids"]
+        for c in preview.resolve.call_args_list
+        if "project_ids" in c.kwargs
+    ]
+    assert str(own.id) in scoped_ids
+    assert str(other.id) not in scoped_ids
     preview.process_mapping.assert_called_once()
     paths, session, template_id = preview.process_mapping.call_args.args
     assert paths == MAPPING_PATHS
@@ -143,3 +156,26 @@ def test_own_org_session_reaches_mapping_with_its_project(preview, projects):
     assert template_id == UUID(preview.template_id)
     preview.run_eval.assert_called_once()
     assert preview.run_eval.call_args.args[1] == {"input": "resolved"}
+
+
+def test_other_org_template_is_refused_before_session_mapping(
+    preview, projects, monkeypatch
+):
+    own, other = projects
+    foreign_template = EvalTemplate.no_workspace_objects.create(
+        name=f"other-org-template-{uuid4()}",
+        organization=other.organization,
+        owner=OwnerChoices.USER.value,
+        config={},
+    )
+    monkeypatch.setattr(
+        playground, "_get_accessible_eval_template", _accessible_template
+    )
+    preview.session_in(own)
+
+    response = preview.post(template=str(foreign_template.id))
+
+    assert response.status_code == 400
+    assert get_error_message("MISSING_EVAL_TEMPLATE") in str(response.data)
+    preview.process_mapping.assert_not_called()
+    preview.run_eval.assert_not_called()

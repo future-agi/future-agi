@@ -7305,6 +7305,12 @@ class EvalPlayGroundAPIView(APIView):
                     ),
                 },
             )
+            # Checked before the session mapping, which reads the template.
+            try:
+                eval_template = _get_accessible_eval_template(template_id, org)
+            except EvalTemplate.DoesNotExist:
+                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
             if _session_id and isinstance(mapping_paths, dict) and mapping_paths:
                 from tracer.models.project import Project
                 from tracer.models.trace_session import TraceSession
@@ -7325,9 +7331,19 @@ class EvalPlayGroundAPIView(APIView):
                 # is None post-flip). Absent → 400, preserving the old contract.
                 # Same org check as the session_context branch above: a session
                 # whose project is outside ``org`` is treated as absent.
-                _map_fields = resolve_session_fields([_session_id]).get(
-                    str(_session_id)
-                )
+                # Pinned to the org's projects, as the span_id branch is. An
+                # empty list would add no filter, so it answers "not found".
+                _map_org_project_ids = [
+                    str(p)
+                    for p in Project.objects.filter(organization=org).values_list(
+                        "id", flat=True
+                    )
+                ]
+                if not _map_org_project_ids:
+                    return self._gm.bad_request(f"Session {_session_id} not found")
+                _map_fields = resolve_session_fields(
+                    [_session_id], project_ids=_map_org_project_ids
+                ).get(str(_session_id))
                 _map_project_id = _map_fields.get("project_id") if _map_fields else None
                 if not (
                     _map_project_id
@@ -7462,11 +7478,6 @@ class EvalPlayGroundAPIView(APIView):
                     not isinstance(config_params, dict) or not config_params
                 ) and isinstance(top_level_params, dict):
                     runtime_config["params"] = top_level_params
-
-            try:
-                eval_template = _get_accessible_eval_template(template_id, org)
-            except EvalTemplate.DoesNotExist:
-                return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
 
             from model_hub.utils.jev_templates import validate_jev_binding
 
