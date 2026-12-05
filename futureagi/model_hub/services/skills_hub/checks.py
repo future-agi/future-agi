@@ -6,6 +6,7 @@ import math
 import posixpath
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator
 from typing import cast
@@ -54,20 +55,26 @@ _TRIGGER = re.compile(r"use (this|it)? ?(when|for|to)|when (the )?user|whenever"
 _EXECUTABLE_EXTENSIONS = {".sh", ".py", ".js", ".ts", ".rb", ".ps1"}
 _SECRET_PATTERNS = (
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
-    (
-        "private key",
-        re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?"
-            r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-        ),
-    ),
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{16,}\b")),
     ("provider API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}\b")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{16,}\b")),
     ("Google API key", re.compile(r"\bAIza[A-Za-z0-9_-]{35}\b")),
     ("Stripe key", re.compile(r"\b[rs]k_live_[A-Za-z0-9]{16,}\b")),
-    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+    # A JWT starts only where a token-like run starts. With \b, every "-eyJ" inside
+    # one long run was a new start that scanned to the end of the run (quadratic).
+    (
+        "JWT",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"
+        ),
+    ),
 )
+# Private key blocks are found by _private_key_matches. A lazy BEGIN...END pattern
+# scanned to the end of the text for every BEGIN header without an END (quadratic).
+# The lookaheads list every header, including one that starts in the dashes of the
+# header before it, which a plain finditer would skip.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
 _GENERIC_SECRET = re.compile(
     r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?"
     r"(?P<value>[A-Za-z0-9/+_\-]{16,})",
@@ -83,12 +90,30 @@ def estimate_tokens(text: str) -> int:
     return (len(text) + 3) // 4
 
 
+def _private_key_matches(text: str) -> list[tuple[int, int, str]]:
+    """Each BEGIN header with the first END header after it, in one pass over each."""
+    ends = [(match.start(1), match.end(1)) for match in _PRIVATE_KEY_END.finditer(text)]
+    end_starts = [start for start, _ in ends]
+    matches: list[tuple[int, int, str]] = []
+    covered = 0
+    for begin in _PRIVATE_KEY_BEGIN.finditer(text):
+        if begin.start(1) < covered:
+            continue
+        index = bisect_left(end_starts, begin.end(1))
+        if index == len(ends):
+            break
+        covered = ends[index][1]
+        matches.append((begin.start(1), covered, "private key"))
+    return matches
+
+
 def _secret_matches(text: str) -> list[tuple[int, int, str]]:
     matches = [
         (match.start(), match.end(), kind)
         for kind, pattern in _SECRET_PATTERNS
         for match in pattern.finditer(text)
     ]
+    matches.extend(_private_key_matches(text))
     for match in _GENERIC_SECRET.finditer(text):
         value = match.group("value")
         counts = Counter(value)
