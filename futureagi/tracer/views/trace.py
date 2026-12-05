@@ -484,6 +484,10 @@ class TraceNavigationReadUnavailable(RuntimeError):
 
 class TraceTagsUpdateSerializer(serializers.Serializer):
     tags = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    # The project whose copy of the trace the client read its tags from. The
+    # same trace id can be listed under several projects; with this set, the
+    # write only lands on that project's trace row.
+    project_id = serializers.UUIDField(required=False)
 
 
 def _sanitize_nonfinite_floats(value):
@@ -2661,7 +2665,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         """Update tags for a trace."""
         try:
             trace_id = kwargs.get("pk")
-            trace = self.get_queryset().using("default").get(id=trace_id)
+            traces = self.get_queryset().using("default").filter(id=trace_id)
+            project_id = request.validated_data.get("project_id")
+            if project_id is not None:
+                # The tags were read from this project: never replace another
+                # project's list with them.
+                traces = traces.filter(project_id=project_id)
+            trace = traces.get()
             tags = request.validated_data["tags"]
             trace.tags = tags
             trace.save(update_fields=["tags", "updated_at"])

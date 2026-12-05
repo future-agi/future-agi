@@ -11,6 +11,7 @@ import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { ShareDialog } from "src/components/share-dialog";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
+import { useCallTraceTags } from "src/components/traceDetail/useCallTraceTags";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
 import { LLM_TABS } from "src/sections/projects/LLMTracing/common";
@@ -91,6 +92,7 @@ const VoiceDetailDrawerV2 = ({
   const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
   const projectId = observeId || data?.project_id;
   const shareResource = shareResourceFor(data);
+  const callTraceTags = useCallTraceTags(data);
 
   // A multi-agent call opens wider, with more room on the left; other calls keep the usual size.
   const sizeOf = (big) => ({ drawer: big ? 82 : 60, left: big ? 62 : 50 });
@@ -572,7 +574,11 @@ const VoiceDetailDrawerV2 = ({
           open={Boolean(tagsAnchorEl)}
           onClose={() => setTagsAnchorEl(null)}
           traceId={data.trace_id}
-          currentTags={data?.tags || data?.trace?.tags || []}
+          // Observe call payloads carry no trace tags: merge into the same
+          // project-scoped list the inline tag row reads, once it is known.
+          projectId={callTraceTags.projectId}
+          currentTags={callTraceTags.tags}
+          tagsKnown={callTraceTags.known}
           onSuccess={() =>
             queryClient.invalidateQueries({ queryKey: ["voiceCallDetail"] })
           }

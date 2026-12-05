@@ -289,7 +289,15 @@ import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { getDefaultDateRangeForMode } from "../dateRangeDefaults";
 import { useCursorAttributeInventory } from "./useCursorAttributeInventory";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import {
+  parseTagList,
+  readTraceDetailTags,
+} from "src/components/traceDetail/tagUtils";
+import {
+  isGridApiLive,
+  reloadServerSideGrid,
+  withLiveGridApi,
+} from "src/utils/gridApi";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 const getLiveGridRefApi = (gridRef) => {
@@ -298,6 +306,31 @@ const getLiveGridRefApi = (gridRef) => {
 };
 const withGridRefApi = (gridRef, callback) =>
   withLiveGridApi(getLiveGridRefApi(gridRef), callback);
+
+// Bulk Add tags merges into each trace's stored list, read from the writable
+// trace (trace detail) of the project the row belongs to: list rows can lag
+// behind a tag write, and one trace id can be listed under several projects.
+// The tags PATCH replaces the whole list, so a trace whose list can't be read
+// (failed request, or a response without a readable list) is counted as
+// unread instead of being merged into [].
+const loadTraceTagItems = (targets) =>
+  Promise.all(
+    targets.map(({ id, projectId }) =>
+      axios
+        .get(endpoints.project.getTrace(id), {
+          params: projectId ? { project_id: projectId } : undefined,
+        })
+        .then((res) => {
+          const currentTags = readTraceDetailTags(res?.data?.result);
+          if (currentTags === null) return null;
+          return { id, type: "trace", projectId, currentTags };
+        })
+        .catch(() => null),
+    ),
+  ).then((items) => ({
+    items: items.filter(Boolean),
+    unread: items.filter((item) => !item).length,
+  }));
 const deselectGridRef = (gridRef) =>
   withGridRefApi(gridRef, (api) => api.deselectAll?.());
 const refreshGridRef = (gridRef, options) =>
@@ -796,6 +829,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
   const [tagsBulkItems, setTagsBulkItems] = useState([]);
   const [tagsFetching, setTagsFetching] = useState(false);
+  // The grid whose selection the bulk Add tags popover was opened for, so
+  // closing it deselects and reloads that grid (Compare grids included).
+  const [tagsTargetGrid, setTagsTargetGrid] = useState(null);
   const [queueAnchorEl, setQueueAnchorEl] = useState(null);
   // Filter-mode selection opt-in — one flag per grid. When
   // true, the Actions → Add-to-queue flow POSTs `{selection: {mode:
@@ -4717,6 +4753,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                         id: "tags",
                         label: "Add tags",
                         icon: "solar:tag-linear",
+                        // The grid only knows the ids on the loaded page, not
+                        // every call "Select all matching" counts.
+                        disabled: Boolean(simCallFilterSelectionMode),
+                        disabledReason:
+                          "Add tags works on calls picked one by one. Clear 'Select all matching' and pick the calls to tag.",
                       },
                       {
                         id: "annotation-queue",
@@ -4863,29 +4904,27 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     // against concurrent clicks triggering duplicate fetches.
                     // A call's trace id can exist in several projects, so
                     // read this project's copy.
-                    if (tagsFetching) return;
+                    // The tags PATCH replaces the whole list, so a call whose
+                    // tags can't be read must not be merged into [] (that
+                    // would drop its tags): open nothing if any read fails.
+                    // "Select all matching" spans pages this grid has not
+                    // loaded, so its ids would be only the visible page.
+                    if (tagsFetching || simCallFilterSelectionMode) return;
                     const ids = (selectedCallIds || []).filter(Boolean);
                     if (ids.length === 0) return;
                     setTagsFetching(true);
-                    Promise.all(
-                      ids.map((id) =>
-                        axios
-                          .get(endpoints.project.getTrace(id), {
-                            params: { project_id: observeId },
-                          })
-                          .then((res) => ({
-                            id,
-                            type: "trace",
-                            currentTags: res?.data?.result?.tags || [],
-                          }))
-                          .catch(() => ({
-                            id,
-                            type: "trace",
-                            currentTags: [],
-                          })),
-                      ),
+                    loadTraceTagItems(
+                      ids.map((id) => ({ id, projectId: observeId })),
                     )
-                      .then((items) => {
+                      .then(({ items, unread }) => {
+                        if (unread > 0) {
+                          enqueueSnackbar(
+                            `Couldn't load the current tags of ${unread} of ${ids.length} selected calls. No tags were changed.`,
+                            { variant: "error" },
+                          );
+                          return;
+                        }
+                        setTagsTargetGrid(null);
                         setTagsBulkItems(items);
                         setTagsAnchorEl(anchor);
                       })
@@ -4954,26 +4993,63 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     setOpenAddDataset(true);
                     break;
                   case "tags": {
-                    // Snapshot the selection's current tags from the grid
-                    // so the popover can merge against per-item state.
-                    const grid = getLiveGridRefApi(
-                      selectedTab === "trace"
-                        ? primaryTraceGridRef
-                        : primarySpanGridRef,
-                    );
+                    // The Compare grids keep their own selection: tag the
+                    // rows of the grid on screen, and reload that grid after.
+                    const targetGrid = currentGridRef;
+                    const grid = getLiveGridRefApi(targetGrid);
                     const nodes = grid?.getSelectedNodes?.() || [];
-                    setTagsBulkItems(
-                      nodes
+                    if (selectedTab === "trace") {
+                      // List rows can lag behind a tag write, so merge into
+                      // each trace's stored list, as the calls path does.
+                      if (tagsFetching) break;
+                      const targets = nodes
                         .map((n) => ({
-                          id:
-                            selectedTab === "trace"
-                              ? n.data?.trace_id
-                              : n.data?.span_id,
-                          type: selectedTab === "trace" ? "trace" : "span",
-                          currentTags: n.data?.tags || [],
+                          id: n.data?.trace_id,
+                          projectId: n.data?.project_id || observeId,
                         }))
-                        .filter((i) => i.id),
-                    );
+                        .filter((t) => t.id);
+                      if (targets.length === 0) break;
+                      setTagsFetching(true);
+                      loadTraceTagItems(targets)
+                        .then(({ items, unread }) => {
+                          if (unread > 0) {
+                            enqueueSnackbar(
+                              `Couldn't load the current tags of ${unread} of ${targets.length} selected rows. No tags were changed.`,
+                              { variant: "error" },
+                            );
+                            return;
+                          }
+                          setTagsTargetGrid(targetGrid);
+                          setTagsBulkItems(items);
+                          setTagsAnchorEl(anchor);
+                        })
+                        .finally(() => setTagsFetching(false));
+                      break;
+                    }
+                    const items = nodes
+                      .map((n) => ({
+                        id: n.data?.span_id,
+                        type: "span",
+                        // Span-list rows are built without their tags, so an
+                        // absent field reads as unknown (null), not [].
+                        currentTags: parseTagList(n.data?.tags),
+                      }))
+                      .filter((i) => i.id);
+                    if (items.length === 0) break;
+                    // The tag PATCH replaces each row's list, so merging into
+                    // a list we couldn't read would drop it.
+                    const unread = items.filter(
+                      (i) => i.currentTags === null,
+                    ).length;
+                    if (unread > 0) {
+                      enqueueSnackbar(
+                        `Couldn't load the current tags of ${unread} of ${items.length} selected rows. No tags were changed.`,
+                        { variant: "error" },
+                      );
+                      break;
+                    }
+                    setTagsTargetGrid(targetGrid);
+                    setTagsBulkItems(items);
                     setTagsAnchorEl(anchor);
                     break;
                   }
@@ -5319,15 +5395,23 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     primaryCallLogsGridRef.current?.deselectAll?.();
                     compareCallLogsGridRef.current?.deselectAll?.();
                     setSelectedCallIds([]);
-                  } else if (selectedTab === "trace") {
-                    refreshGridRef(primaryTraceGridRef, { purge: true });
-                    deselectGridRef(primaryTraceGridRef);
-                  } else {
-                    refreshGridRef(primarySpanGridRef, { purge: true });
-                    deselectGridRef(primarySpanGridRef);
+                  } else if (tagsTargetGrid) {
+                    deselectGridRef(tagsTargetGrid);
                   }
                   setTagsAnchorEl(null);
                   setTagsBulkItems([]);
+                }}
+                onCloseSettled={() => {
+                  // Runs once the saves started in the popover have landed,
+                  // so the list read cannot cache the pre-save rows. The
+                  // grid's own reload: a bare refreshServerSide() is answered
+                  // from its cursor page memory, and the tags just saved
+                  // would not appear.
+                  if (projectSource === PROJECT_SOURCE.SIMULATOR) return;
+                  if (!tagsTargetGrid) return;
+                  reloadServerSideGrid(getLiveGridRefApi(tagsTargetGrid), {
+                    purge: true,
+                  });
                 }}
                 bulkItems={tagsBulkItems}
               />
