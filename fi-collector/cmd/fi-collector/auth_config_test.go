@@ -116,6 +116,27 @@ func TestUsageEventsMaxLenIgnoresSurroundingSpace(t *testing.T) {
 	}
 }
 
+// FI_MAX_PROJECT_VERSION_KEYS sets the per-request version key cap; 0 or
+// below is kept and read as the default by auth, and a non-integer is refused.
+func TestMaxProjectVersionKeysFromEnv(t *testing.T) {
+	for value, want := range map[string]int{"": 0, " 40 ": 40, "0": 0, "-3": -3} {
+		clearCollectorEnv(t)
+		t.Setenv("FI_MAX_PROJECT_VERSION_KEYS", value)
+		cfg := rootConfig{}
+		if err := applyEnvOverrides(slog.Default(), &cfg); err != nil {
+			t.Fatalf("FI_MAX_PROJECT_VERSION_KEYS=%q: %v", value, err)
+		}
+		if cfg.Auth.MaxProjectVersionKeys != want {
+			t.Errorf("FI_MAX_PROJECT_VERSION_KEYS=%q read as %d, want %d", value, cfg.Auth.MaxProjectVersionKeys, want)
+		}
+	}
+	clearCollectorEnv(t)
+	t.Setenv("FI_MAX_PROJECT_VERSION_KEYS", "lots")
+	if err := applyEnvOverrides(slog.Default(), &rootConfig{}); err == nil {
+		t.Error("FI_MAX_PROJECT_VERSION_KEYS=lots must be rejected")
+	}
+}
+
 // Generate test-only credentials under t.TempDir, never use operator files or
 // contact a database. The leaf is suitable for both offline server trust checks
 // and proving that pgx loaded the configured client certificate/private key.

@@ -7,6 +7,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 from rest_framework.fields import empty
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.annotation_queues import (
@@ -287,9 +288,16 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         if annotator_ids:
             requested = {str(annotator_id) for annotator_id in annotator_ids}
             if workspace:
+                # A workspace row counts only alongside an active membership of
+                # the workspace's organization, as in the central RBAC helpers.
+                org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+                    organization_id=workspace.organization_id,
+                    is_active=True,
+                ).values("user_id")
                 visible = {
                     str(user_id)
                     for user_id in WorkspaceMembership.no_workspace_objects.filter(
+                        Q(user_id__in=org_member_ids),
                         workspace=workspace,
                         is_active=True,
                         user_id__in=annotator_ids,
