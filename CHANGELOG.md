@@ -4,6 +4,8 @@
 
 ### Bug Fixes
 
+- **simulate:** Creating a prompt simulation now checks each evaluation's template and group before the run is saved. Templates follow the same rule as editing a simulation's evaluations; groups must belong to the organization or be samples. An unknown template or group now returns a 400 instead of being skipped. Each evaluation's config is now normalized as when adding evaluations to a run. A config that names an organization, workspace or user, or that sets evaluator-managed settings that are not the template's own parameters, returns a 400.
+
 - **evals:** An agent evaluation now reads traces, knowledge bases and connectors in the organization and workspace of the run that started it, rather than those of its template, and does not act as another member of the organization when the run names no user. A template that belongs to another organization is refused for every evaluation type, including in agent prompt and dataset optimization, which no longer fall back to running such a template themselves.
 
 - **sdk:** The v2 eval endpoint now runs, bills and saves an evaluation in the API key's organization rather than its user's home organization, so the key organization's own templates run when the two differ. A knowledge base named by `kb_id` or `knowledge_base_id` must belong to that organization and workspace. A synchronous call naming one from another workspace or organization returns a 400, and an asynchronous evaluation fails. The v1 guardrail endpoint also bills the API key's organization.

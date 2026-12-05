@@ -7,6 +7,7 @@ that use prompts as the agent source instead of SDK-based agent definitions.
 
 import structlog
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_yasg.utils import swagger_auto_schema
@@ -15,8 +16,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
+from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import RunTest, Scenarios, SimulateEvalConfig
 from simulate.serializers.prompt_simulation import (
     ExecutePromptSimulationRequestSerializer,
@@ -35,6 +38,8 @@ from simulate.serializers.run_test import (
     RunTestSerializer,
     harness_run_tests_context,
 )
+from simulate.services.eval_config_edit import visible_eval_template_query
+from simulate.services.eval_config_repair import refused_attachment_keys
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
@@ -219,11 +224,58 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
+            # Get workspace from prompt template if available
+            workspace = prompt_template.workspace
+
+            # Every evaluation must name a template and group this run may use,
+            # checked before anything is written. The templates are those the
+            # edit path offers: the workspace's own and the built-in ones.
+            # Each config is normalized as the add-eval-configs path does, and
+            # may not set what the evaluator set-up or the run decides.
+            evaluations_config = validated_data.get("evaluations_config", [])
+            visible_templates = visible_eval_template_query(
+                user_organization, workspace
+            )
+            eval_templates = {}
+            eval_configs = {}
+            for position, eval_config_data in enumerate(evaluations_config):
+                template_id = eval_config_data.get("template_id")
+                if not template_id:
+                    continue
+                eval_template = EvalTemplate.no_workspace_objects.filter(
+                    visible_templates, id=template_id
+                ).first()
+                if eval_template is None:
+                    return self.gm.bad_request(
+                        f"Eval template {template_id} not found."
+                    )
+                eval_templates[str(template_id)] = eval_template
+                try:
+                    eval_config = normalize_eval_runtime_config(
+                        eval_template.config, eval_config_data.get("config", {})
+                    )
+                except ValueError as error:
+                    return self.gm.bad_request(str(error))
+                refused_keys = refused_attachment_keys(
+                    eval_config, eval_template.config
+                )
+                if refused_keys:
+                    return self.gm.bad_request(
+                        f"The config for eval template {template_id} may not set: "
+                        f"{', '.join(refused_keys)}."
+                    )
+                eval_configs[position] = eval_config
+                eval_group_id = eval_config_data.get("eval_group")
+                if eval_group_id and not EvalGroup.no_workspace_objects.filter(
+                    Q(organization=user_organization) | Q(is_sample=True),
+                    id=eval_group_id,
+                ).exists():
+                    return self.gm.bad_request(
+                        f"Eval group {eval_group_id} not found."
+                    )
+
             # Create the simulation run
             with transaction.atomic():
-                # Get workspace from prompt template if available
-                workspace = prompt_template.workspace
-
                 run_test = RunTest.objects.create(
                     name=validated_data["name"],
                     description=validated_data.get("description", ""),
@@ -249,37 +301,21 @@ class PromptSimulationListCreateView(APIView):
                 run_test.scenarios.set(scenarios)
 
                 # Handle evaluations - create SimulateEvalConfig instances
-                evaluations_config = validated_data.get("evaluations_config", [])
-
-                if evaluations_config:
-                    for eval_config_data in evaluations_config:
-                        template_id = eval_config_data.get("template_id")
-
-                        if template_id:
-                            try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    id=template_id
-                                )
-
-                                SimulateEvalConfig.objects.create(
-                                    eval_template=eval_template,
-                                    name=eval_config_data.get(
-                                        "name", f"Eval-{template_id}"
-                                    ),
-                                    config=eval_config_data.get("config", {}),
-                                    mapping=eval_config_data.get("mapping", {}),
-                                    run_test=run_test,
-                                    filters=eval_config_data.get("filters", []),
-                                    error_localizer=eval_config_data.get(
-                                        "error_localizer", False
-                                    ),
-                                    model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
-                                )
-                            except EvalTemplate.DoesNotExist:
-                                continue
+                for position, eval_config_data in enumerate(evaluations_config):
+                    template_id = eval_config_data.get("template_id")
+                    if not template_id:
+                        continue
+                    SimulateEvalConfig.objects.create(
+                        eval_template=eval_templates[str(template_id)],
+                        name=eval_config_data.get("name", f"Eval-{template_id}"),
+                        config=eval_configs[position],
+                        mapping=eval_config_data.get("mapping", {}),
+                        run_test=run_test,
+                        filters=eval_config_data.get("filters", []),
+                        error_localizer=eval_config_data.get("error_localizer", False),
+                        model=eval_config_data.get("model", None),
+                        eval_group_id=eval_config_data.get("eval_group", None),
+                    )
 
                 logger.info(
                     "prompt_simulation_created",

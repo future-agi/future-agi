@@ -111,6 +111,30 @@ def removable_keys(nested: dict, template_config) -> list[str]:
     )
 
 
+# The organization, workspace and user an evaluator acts for. The run that grades
+# sets them; a stored attachment never names them.
+RUN_SCOPE_KEYS: frozenset[str] = frozenset(
+    {"organization_id", "workspace_id", "user_id"}
+)
+
+
+def refused_attachment_keys(config, template_config) -> list[str]:
+    """Sorted keys a new attachment's ``config`` may not set.
+
+    A run-scope key is refused at the top level and in the nested ``config``
+    dict. In the nested dict, so is every key the evaluator set-up writes that
+    is not one of the template's own parameters (``removable_keys``).
+    """
+    if not isinstance(config, dict):
+        return []
+    refused = {key for key in config if key in RUN_SCOPE_KEYS}
+    nested = config.get("config")
+    if isinstance(nested, dict):
+        refused.update(key for key in nested if key in RUN_SCOPE_KEYS)
+        refused.update(removable_keys(nested, template_config))
+    return sorted(refused)
+
+
 def keys_to_remove(
     nested: dict, template_config, protected: frozenset | set = frozenset()
 ) -> list[str]:
