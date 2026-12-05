@@ -49,6 +49,7 @@ import {
   findOwnDefaultView,
 } from "src/api/project/saved-views";
 import { useAuthContext } from "src/auth/hooks";
+import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
 import LeftPanelSplit from "./TraceLeftPanel";
@@ -582,6 +583,7 @@ const TraceDetailDrawerV2 = ({
   const [actionsAnchorEl, setActionsAnchorEl] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(initialFullscreen);
   const [drawerWidth, setDrawerWidth] = useState(60); // percentage of viewport
+  const isPhone = useResponsive("down", "sm");
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   // When the Falcon sidebar is open (e.g. user clicked "Fix with Falcon"),
@@ -1275,9 +1277,10 @@ const TraceDetailDrawerV2 = ({
         sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
-            width: isFullscreen
+            width: isFullscreen || isPhone
               ? `calc(100vw - ${falconOffsetPx}px)`
               : `${drawerWidth}vw`,
+            maxWidth: "100vw",
             height: "100vh",
             position: "fixed",
             right: `${falconOffsetPx}px`,
@@ -1295,7 +1298,7 @@ const TraceDetailDrawerV2 = ({
         }}
       >
         {/* Resize handle — left edge */}
-        {!isFullscreen && (
+        {!isFullscreen && !isPhone && (
           <Box
             onMouseDown={(e) => {
               e.preventDefault();
@@ -1602,11 +1605,9 @@ const TraceDetailDrawerV2 = ({
           sx={{
             flex: 1,
             display: "flex",
-            flexDirection: isImagineActive
+            flexDirection: isImagineActive || viewMode === "timeline" || isPhone
               ? "column"
-              : viewMode === "timeline"
-                ? "column"
-                : "row",
+              : "row",
             overflow: "hidden",
           }}
         >
@@ -1730,6 +1731,7 @@ const TraceDetailDrawerV2 = ({
             <>
               {/* Left Panel: Tree + Agent Graph with resizable split */}
               <LeftPanelSplit
+                stacked={isPhone}
                 leftPanelWidth={leftPanelWidth}
                 viewMode={viewMode}
                 spans={spans}
@@ -1749,7 +1751,7 @@ const TraceDetailDrawerV2 = ({
                   cursor: "col-resize",
                   bgcolor: "transparent",
                   flexShrink: 0,
-                  display: "flex",
+                  display: isPhone ? "none" : "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   "&:hover": { "& .divider-dots": { opacity: 1 } },
@@ -1785,6 +1787,7 @@ const TraceDetailDrawerV2 = ({
               <Box
                 sx={{
                   flex: 1,
+                  minHeight: 0,
                   overflow: "auto",
                   display: "flex",
                   flexDirection: "column",

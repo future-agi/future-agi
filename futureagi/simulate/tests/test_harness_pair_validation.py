@@ -1867,6 +1867,7 @@ def _template(settings, build):
     settings.HOSTED_SANDBOX_PROVIDER = "e2b"
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted"
     settings.ALK_E2B_TEMPLATE_BUILD_ID = build
+    settings.ALK_E2B_MAX_TTL_SECONDS = 7200
 
 
 def _checks(environment):

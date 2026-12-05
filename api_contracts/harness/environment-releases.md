@@ -946,11 +946,12 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 
 - `manifest.binding_proof` is absent when the binding is not `tool_routed` (§2.5).
 - `run_mode` is the binding's mode; `origin` comes from the suite manifest.
-- A trial is a scenario's receipt per trial index. `errored` trials are
+- A trial is the graded result of the call at that trial index, or `null` until its
+  sealed receipt arrives. A call with no deciding verdict is `no_score`, not a pass. `errored` trials are
   environment faults: counted in `environment_faults` and excluded from rates.
 - `pass_1` is passed over passed plus failed trials. `pass_k` is the share of
   scenarios whose `k` = `selection.trials` trials all passed; a scenario with an
-  environment fault is left out of `pass_k`.
+  environment fault or a `no_score` trial is left out of `pass_k`.
 - `comparability` is `null` without `baseline`. `differing` applies §5 to the
   two runs' manifests (`environment`, `suite`, `simulator`, `scorer`,
   `runtime`, `selection.scenario_keys`); `comparable` is true when it is empty.

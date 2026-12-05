@@ -977,6 +977,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "count_traces": _TELEMETRY_COUNTS,
         "ingesting_project_ids": _TELEMETRY_COUNTS,
     },
+    "tracer.benchmarks.skills_cohort_summary_benchmark": {
+        "seed": filed(
+            NOT_A_USER_READ,
+            why=(
+                "offline benchmark: counts the rows it just seeded into its own "
+                "test database"
+            ),
+        ),
+    },
     "tracer.management.commands.backfill_eval_score": {
         "_AFFECTED_COUNT": filed(
             NO_SPAN_TABLE,
@@ -1146,6 +1155,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.graph_dispatch": {
+        "_fetch_direct_raw_system_metric_graph": filed(
+            PROJECT_SET,
+            why="trace traffic counts live roots for the requested project and time window",
+        ),
         "_finite_eval_rows": filed(
             NO_SPAN_TABLE,
             why="dead code: reached only from _finite_eval_graph, which nothing calls",
@@ -1300,6 +1313,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "ClickHouseFilterBuilder._build_eval_condition.<locals>.eval_value_subquery"
         ): _EVAL_FILTER_LEAF,
         "ClickHouseFilterBuilder._build_has_eval_condition": _EVAL_FILTER_LEAF,
+        "ClickHouseFilterBuilder._has_eval_root_window_clauses": filed(
+            PROJECT_SET,
+            why=(
+                "has-eval seed bound: root spans of the builder's project ids inside "
+                "the seed's own root window, never a filter"
+            ),
+        ),
         "ClickHouseFilterBuilder._build_native_trace_tags_condition": filed(
             NO_SPAN_TABLE,
             why="trace tag filter leaf",
@@ -2760,6 +2780,7 @@ TOKEN_FILES = {
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
+    "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -2897,6 +2918,8 @@ def operator_tooling(module):
         or module.startswith("ee.cloud.internal.scripts.")
         # The scheduled retention job: deletes rows soft-deleted months ago.
         or module == "ee.cloud.tasks.retention"
+        # Benchmarks, run by hand against a disposable test database.
+        or module.startswith("tracer.benchmarks.")
     )
 
 

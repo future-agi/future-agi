@@ -34,6 +34,9 @@ from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
 )
+from tracer.services.clickhouse.query_builders.expressions import (
+    nullable_score_project_expr,
+)
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     SkillEvidenceWindow,
@@ -2574,9 +2577,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             """
         project_select = project_inner_select = project_group = ""
         if by_project:
-            project_select = "toString(tracer_project_id) AS tracer_project_id, "
-            project_inner_select = "tracer_project_id, "
-            project_group = "tracer_project_id, "
+            project_inner_select = (
+                f"{nullable_score_project_expr('tracer_project_id')} AS score_project, "
+            )
+            project_select = "toString(score_project) AS tracer_project_id, "
+            project_group = "score_project, "
 
         # Candidate-scoped latest replay. Deletion predicates remain outside
         # LIMIT 1 BY id so an unmerged tombstone cannot resurrect an old score.

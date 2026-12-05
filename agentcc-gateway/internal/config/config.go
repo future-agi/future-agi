@@ -364,10 +364,42 @@ type ServerConfig struct {
 	// that are reloaded when they change.
 	TLS ServerTLSConfig `yaml:"tls" json:"tls"`
 
+	// SecurityHeaders are the baseline response headers on every response.
+	SecurityHeaders SecurityHeadersConfig `yaml:"security_headers" json:"security_headers"`
+
 	// envErrors are listener switches in the environment that are not true
 	// or false; Validate refuses them.
 	envErrors []string
 }
+
+// SecurityHeadersConfig sets the baseline response headers: nosniff, frame
+// DENY, no-referrer and a CSP that loads nothing on every response, and
+// Strict-Transport-Security on requests that arrived over HTTPS.
+type SecurityHeadersConfig struct {
+	// Enabled is nil for on, so a config file that predates it gets them.
+	Enabled *bool `yaml:"enabled" json:"enabled,omitempty"`
+	// HSTSMaxAge is the Strict-Transport-Security max-age, a duration such
+	// as 8760h; one year by default, 0s to send no Strict-Transport-Security.
+	// In the config file a bare 0 also means 0s; any other bare number is
+	// refused, since a duration needs its unit.
+	HSTSMaxAge time.Duration `yaml:"hsts_max_age" json:"hsts_max_age"`
+	// HSTSIncludeSubdomains adds includeSubDomains. Turn it on only once
+	// every subdomain of the gateway's host serves HTTPS.
+	HSTSIncludeSubdomains bool `yaml:"hsts_include_subdomains" json:"hsts_include_subdomains"`
+	// HSTSPreload adds preload; it needs includeSubDomains and a max-age of
+	// at least a year.
+	HSTSPreload bool `yaml:"hsts_preload" json:"hsts_preload"`
+}
+
+// Security header defaults and limits.
+const (
+	DefaultHSTSMaxAge = 365 * 24 * time.Hour
+	// MinHSTSPreloadMaxAge is the shortest max-age a preload list accepts.
+	MinHSTSPreloadMaxAge = 365 * 24 * time.Hour
+)
+
+// On reports whether the security headers are sent.
+func (s SecurityHeadersConfig) On() bool { return s.Enabled == nil || *s.Enabled }
 
 // ServerTLSConfig is the gateway's own HTTPS listener.
 type ServerTLSConfig struct {
@@ -411,9 +443,11 @@ func (c *Config) TLSAddr() string {
 }
 
 type ProviderConfig struct {
-	BaseURL   string `yaml:"base_url" json:"base_url"`
-	APIKey    string `yaml:"api_key" json:"-"`
-	APIFormat string `yaml:"api_format" json:"api_format"`
+	// AllowAmbientGoogleAuth is set only for the operator registry, never for tenant overrides.
+	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
+	BaseURL                string `yaml:"base_url" json:"base_url"`
+	APIKey                 string `yaml:"api_key" json:"-"`
+	APIFormat              string `yaml:"api_format" json:"api_format"`
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
@@ -639,13 +673,15 @@ type StreamingGuardrailConfig struct {
 
 // GuardrailRuleConfig defines a single guardrail rule.
 type GuardrailRuleConfig struct {
-	Name      string                 `yaml:"name" json:"name"`
-	Stage     string                 `yaml:"stage" json:"stage"`   // "pre" or "post"
-	Mode      string                 `yaml:"mode" json:"mode"`     // "sync" or "async"
-	Action    string                 `yaml:"action" json:"action"` // "block", "warn", "log"
-	Threshold float64                `yaml:"threshold" json:"threshold"`
-	Timeout   time.Duration          `yaml:"timeout" json:"timeout"`
-	Config    map[string]interface{} `yaml:"config" json:"config"`
+	Name      string        `yaml:"name" json:"name"`
+	Stage     string        `yaml:"stage" json:"stage"`   // "pre" or "post"
+	Mode      string        `yaml:"mode" json:"mode"`     // "sync" or "async"
+	Action    string        `yaml:"action" json:"action"` // "block", "warn", "log"
+	Threshold float64       `yaml:"threshold" json:"threshold"`
+	Timeout   time.Duration `yaml:"timeout" json:"timeout"`
+	// Config contains provider-specific options (for example, max_new_tokens
+	// for the ibm_ai external guardrail adapter).
+	Config map[string]interface{} `yaml:"config" json:"config"`
 }
 
 // RoutingConfig controls load balancing and multi-provider routing.
@@ -1123,6 +1159,9 @@ func loadDefaults() *Config {
 				MinVersion:     DefaultTLSMinVersion,
 				ReloadInterval: DefaultTLSReloadInterval,
 			},
+			SecurityHeaders: SecurityHeadersConfig{
+				HSTSMaxAge: DefaultHSTSMaxAge,
+			},
 		},
 		Providers: make(map[string]ProviderConfig),
 		ModelMap:  make(map[string]string),
@@ -1226,7 +1265,59 @@ func loadFromFile(cfg *Config, path string) error {
 	warnUnreadKeys(data)
 	// Expand ${VAR} and $VAR references from environment variables.
 	expanded := os.ExpandEnv(string(data))
-	return yaml.Unmarshal([]byte(expanded), cfg)
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(expanded), &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		// An empty or comment-only file sets nothing.
+		return nil
+	}
+	if err := bareZeroHSTSMaxAge(&doc); err != nil {
+		return err
+	}
+	return doc.Decode(cfg)
+}
+
+// bareZeroHSTSMaxAge reads server.security_headers.hsts_max_age: 0 as "0s".
+// The decoder takes a duration only as a string such as 8760h, but 0 is the
+// documented way to send no Strict-Transport-Security, and refusing it would
+// stop the gateway at startup. Any other bare number is refused with the
+// fix, since it is unclear whether it meant seconds or something else.
+func bareZeroHSTSMaxAge(doc *yaml.Node) error {
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	n := doc.Content[0]
+	for _, key := range []string{"server", "security_headers", "hsts_max_age"} {
+		n = mappingValue(n, key)
+		if n == nil {
+			return nil
+		}
+	}
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" {
+		return nil
+	}
+	var v int64
+	if err := n.Decode(&v); err != nil || v != 0 {
+		return fmt.Errorf("line %d: server.security_headers.hsts_max_age %s is a bare number; use a duration like 31536000s or 8760h, or 0s to send no Strict-Transport-Security", n.Line, n.Value)
+	}
+	n.Value, n.Tag = "0s", "!!str"
+	return nil
+}
+
+// mappingValue returns the value under key in a YAML mapping, or nil when n
+// is not a mapping or has no such key.
+func mappingValue(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // warnUnreadKeys logs the keys in a config file that no field reads, which
@@ -1395,6 +1486,16 @@ func loadFromEnv(cfg *Config) {
 	}
 	envDuration("AGENTCC_TLS_RELOAD_INTERVAL", &cfg.Server.TLS.ReloadInterval)
 
+	// Security response headers. A switch that is not true or false fails
+	// startup, as the listener switches do.
+	if os.Getenv("AGENTCC_SECURITY_HEADERS_ENABLED") != "" {
+		headersOn := cfg.Server.SecurityHeaders.On()
+		cfg.Server.envListenerSwitch("AGENTCC_SECURITY_HEADERS_ENABLED", &headersOn)
+		cfg.Server.SecurityHeaders.Enabled = &headersOn
+	}
+	envDuration("AGENTCC_HSTS_MAX_AGE", &cfg.Server.SecurityHeaders.HSTSMaxAge)
+	cfg.Server.envListenerSwitch("AGENTCC_HSTS_INCLUDE_SUBDOMAINS", &cfg.Server.SecurityHeaders.HSTSIncludeSubdomains)
+
 	// Control plane env overrides.
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
 		cfg.ControlPlane.URL = v
@@ -1468,6 +1569,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.Server.SecurityHeaders.validate(); err != nil {
 		return err
 	}
 	if c.Server.ReadTimeout <= 0 {
@@ -1653,6 +1757,19 @@ func (s ServerConfig) validateListeners() error {
 	}
 	if t.ReloadInterval <= 0 || t.ReloadInterval > MaxTLSReloadInterval {
 		return fmt.Errorf("server.tls.reload_interval must be above 0 and at most %s, got %s", MaxTLSReloadInterval, t.ReloadInterval)
+	}
+	return nil
+}
+
+// validate refuses a Strict-Transport-Security setting a browser would not
+// apply as written. It is checked while the headers are off too, so turning
+// them on later cannot surface an old mistake.
+func (s SecurityHeadersConfig) validate() error {
+	if s.HSTSMaxAge < 0 {
+		return fmt.Errorf("server.security_headers.hsts_max_age must be 0 or more, got %s", s.HSTSMaxAge)
+	}
+	if s.HSTSPreload && (!s.HSTSIncludeSubdomains || s.HSTSMaxAge < MinHSTSPreloadMaxAge) {
+		return fmt.Errorf("server.security_headers.hsts_preload needs hsts_include_subdomains and an hsts_max_age of at least %s", MinHSTSPreloadMaxAge)
 	}
 	return nil
 }

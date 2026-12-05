@@ -3912,6 +3912,10 @@ export type CapabilitiesResponseApiFeatures = {
   [key: string]: CapabilityFeatureApi;
 };
 
+export interface HostedRunLimitsApi {
+  max_executions_per_run: number;
+}
+
 export type LicenseDetailsApiLicenseType =
   (typeof LicenseDetailsApiLicenseType)[keyof typeof LicenseDetailsApiLicenseType];
 
@@ -3946,6 +3950,7 @@ export interface LicenseDetailsApi {
 }
 
 export interface CapabilitiesResponseApi {
+  run_limits?: HostedRunLimitsApi;
   deployment_flavor: CapabilitiesResponseApiDeploymentFlavor;
   display_mode: CapabilitiesResponseApiDisplayMode;
   license_state: CapabilitiesResponseApiLicenseState;
@@ -3967,6 +3972,7 @@ export const DeploymentInfoResultApiMode = {
 
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
+  host_update_status: boolean;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -5329,12 +5335,14 @@ export interface SpanAttributeValuesResponseApi {
   query_window_end: string;
 }
 
-export interface CallWebsocketRequestApi {
-  /** @minLength 1 */
-  message: string;
-  send_to_uuid?: boolean;
-  uuid?: string;
-}
+export type CallWebsocketRequestApiMessage = { [key: string]: JsonValueApi };
+
+export type CallWebsocketRequestApi = {
+  message: string | CallWebsocketRequestApiMessage;
+} & (
+  | { send_to_uuid: true; uuid: string }
+  | { send_to_uuid?: false; uuid?: string | null }
+);
 
 export interface CallWebsocketResponseApi {
   status?: boolean;
@@ -11385,6 +11393,8 @@ export interface SDKEvaluationDenialResponseApi {
   completed_results?: SDKEvaluationDenialResponseApiCompletedResultsItem[];
   /** @minimum 0 */
   failed_index?: number;
+  window?: string;
+  reset_at?: string;
 }
 
 export interface EvalPlayGroundFeedbackApi {
@@ -26185,12 +26195,12 @@ export interface AgentConnectRequestApi {
   commit_sha?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   entry?: string;
   env_values?: AgentConnectRequestApiEnvValues;
@@ -33091,6 +33101,7 @@ export const HarnessRunReportScenarioApiTrialsItem = {
   failed: "failed",
   errored: "errored",
   skipped: "skipped",
+  no_score: "no_score",
 } as const;
 
 export interface HarnessRunReportScenarioApi {
@@ -33883,6 +33894,7 @@ export interface HarnessSourceApi {
    * @pattern ^[0-9a-fA-F]{40}$
    */
   commit_sha?: string;
+  commit_sha_explicit?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -33890,7 +33902,7 @@ export interface HarnessSourceApi {
   installation_id?: string;
   /**
    * @maxLength 512
-   * @pattern ^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+   * @pattern ^(?:(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$
    */
   subfolder?: string;
   archive_artifact_id?: string;

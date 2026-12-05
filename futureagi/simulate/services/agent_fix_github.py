@@ -42,7 +42,11 @@ from simulate.selectors.agent_fix_wording import (
     plural,
     regressions,
 )
-from simulate.services.agent_fix_engine import ChangedFile, counted_files, load_object
+from simulate.services.agent_fix_engine import (
+    ChangedFile,
+    counted_files,
+    verified_candidate_patch,
+)
 from simulate.services.agent_fix_runs import (
     base_moved,
     record_override,
@@ -79,7 +83,7 @@ def open_pull_request(
     installation_id, repository, ref, commit = github_ship_source(
         fix_run.base_agent_version_id, fix_run.source_run
     )
-    patch = load_object(candidate.patch_object_key) or b""
+    patch = verified_candidate_patch(candidate)
     branch = f"futureagi/fix-{str(fix_run.id)[:8]}-{candidate.attempt}"
     with GitHubAppTokenProvider.from_settings().credential(installation_id) as token:
         base = _base_branch(repository, ref, token)

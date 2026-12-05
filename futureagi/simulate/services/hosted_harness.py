@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import BooleanField, ExpressionWrapper, Q
+from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
@@ -79,6 +79,33 @@ def run_max_duration_seconds(runtime_seconds: int, scenarios: int) -> int:
     """A run's time limit: its environment's, or RUN_SECONDS_PER_SCENARIO a scenario when
     that is longer."""
     return max(runtime_seconds, scenarios * RUN_SECONDS_PER_SCENARIO)
+
+
+def _validate_provider_runtime(environment_seconds: int, runtime_seconds: int) -> None:
+    """Refuse runs whose derived lifetime cannot fit the selected sandbox plan."""
+    from simulate.services.hosted_sandbox import sandbox_runtime_policy
+
+    max_ttl_seconds = sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl_seconds is None:
+        return
+    if max_ttl_seconds <= 0:
+        raise HostedHarnessError(
+            "sandbox_requirements_unsupported",
+            "sandbox provider maximum lifetime is not configured",
+            status_code=422,
+        )
+    if runtime_seconds > max_ttl_seconds:
+        guidance = (
+            "reduce the environment runtime before submitting a run"
+            if environment_seconds > max_ttl_seconds
+            else f"select at most {max_ttl_seconds // RUN_SECONDS_PER_SCENARIO} executions (scenarios × trials)"
+        )
+        raise HostedHarnessError(
+            "run_too_large",
+            f"selected run requires {runtime_seconds} seconds, but the E2B plan "
+            f"allows at most {max_ttl_seconds} seconds; {guidance}",
+            status_code=400,
+        )
 
 
 def _active_attempt_budget_seconds(job: HostedHarnessJob) -> int:
@@ -653,9 +680,11 @@ def create_selected_harness_run(
                     child_payload[name] = json.loads(json.dumps(value))
         child_payload["scenario_count"] = len(manifest)
         runtime = child_payload["runtime"]
+        environment_seconds = runtime["max_duration_seconds"]
         runtime["max_duration_seconds"] = run_max_duration_seconds(
-            runtime["max_duration_seconds"], len(manifest)
+            environment_seconds, len(manifest)
         )
+        _validate_provider_runtime(environment_seconds, runtime["max_duration_seconds"])
         if seed is not None:
             child_payload["seed"] = seed
         if parallelism is not None:
@@ -2137,6 +2166,7 @@ def rerun_calls_in_run(
         execution.save(
             update_fields=["status", "completed_at", "error_reason", "updated_at"]
         )
+        update_execution_counts(job)
 
     retry_cfg = job.payload["retry"]
     try:
@@ -4187,6 +4217,25 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     )
 
 
+def current_run_receipts(job: HostedHarnessJob) -> QuerySet[HostedHarnessReceipt]:
+    """Receipts that still represent results, not history retained for replacement."""
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=job)
+    metadata = job.payload.get("metadata") or {}
+    rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
+    if not rerun_keys:
+        return receipts.filter(attempt_number=job.current_attempt_number)
+
+    # While the rerun is queued its attempt number has not advanced yet. Its
+    # selection is already pending; unselected calls keep their earlier result.
+    cycle_start = metadata.get("attempt_cycle_start")
+    number = max(
+        job.current_attempt_number, cycle_start if type(cycle_start) is int else 0
+    )
+    return receipts.exclude(
+        execution__execution_key__in=rerun_keys, attempt_number__lt=number
+    )
+
+
 def update_execution_counts(job: HostedHarnessJob) -> None:
     # Receipt deliveries for parallel scenarios arrive independently. Lock the job projection
     # while taking the snapshot so a slower request cannot overwrite counters with an older view
@@ -4197,22 +4246,7 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         )
         if not locked_job.test_execution_id:
             return
-        current_attempt_number = locked_job.current_attempt_number
-        # Reruns retain old receipts until their replacements arrive. Counters must describe
-        # only the current attempt while its parallel receipts are delivered independently.
-        receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=locked_job)
-        rerun_keys = (locked_job.payload.get("metadata") or {}).get(
-            RERUN_EXECUTION_KEYS
-        )
-        if rerun_keys:
-            # An in-run re-run replaces only its chosen calls: every other call's
-            # receipt is still that call's result in the Run.
-            receipts = receipts.exclude(
-                execution__execution_key__in=rerun_keys,
-                attempt_number__lt=current_attempt_number,
-            )
-        else:
-            receipts = receipts.filter(attempt_number=current_attempt_number)
+        receipts = current_run_receipts(locked_job)
         # Harness receipt outcomes answer "did the scenario satisfy its checks?"; TestExecution
         # counters answer "did the call transport complete?". Keep those dimensions separate so a
         # completed, playable call with a failed behavioural/evidence verdict is not reported as a

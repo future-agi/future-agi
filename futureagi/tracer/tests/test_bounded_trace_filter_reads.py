@@ -959,7 +959,7 @@ def test_structural_end_user_id_candidate_seed_uses_direct_uuid_predicate(
         slice_end=END,
         limit=26,
     )
-    candidate_sql = sql.split("SELECT trace_id, id AS root_span_id", 1)[0]
+    candidate_sql = sql.split("SELECT trace_id, start_time", 1)[0]
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_seed_proves_result_order() is True
@@ -1259,15 +1259,19 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
 
     assert builder.supports_filter_candidate_seed_page() is True
     assert builder.filter_candidate_seed_proves_result_order() is True
+    # The relation is scoped to the requested root window, so one statement
+    # avoids rereading the same project spans across sparse slices.
     assert builder.recommended_filter_initial_slice_width() == END - START
     assert builder.recommended_filter_max_slice_width() == END - START
     assert config_manager.filter.call_count == 0
     assert not builder.supports_filter_root_time_discovery()
 
-    # Candidate discovery uses the complete latest/live relation with the
-    # endpoint's already-resolved project config set. There is no relation
-    # population LIMIT; only the semantic version collapse and ordered root
-    # page limit remain.
+    # Candidate discovery uses the latest/live relation with the endpoint's
+    # already-resolved project config set, bounded by the seed's own root
+    # slice: spans of that slice only, and evals of traces rooted in it. No
+    # eval date bound: an eval may be written any time relative to its root.
+    # There is no relation population LIMIT; only the semantic version
+    # collapse and ordered root page limit remain.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in seed_sql
     assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in seed_sql
     assert "ORDER BY eval_scan._version DESC" in seed_sql
@@ -1275,6 +1279,24 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     assert "latest_eval.is_deleted = 0" in seed_sql
     assert "sp.project_id = %(project_id)s" in seed_sql
     assert "eval_scan.created_at >=" not in seed_sql
+    assert (
+        "AND eval_scan.trace_id IN (SELECT toUUIDOrZero(eval_root.trace_id) "
+        "FROM spans AS eval_root PREWHERE eval_root.project_id = %(project_id)s "
+        "AND eval_root.is_deleted = 0 "
+        "AND (eval_root.parent_span_id IS NULL OR eval_root.parent_span_id = '') "
+        "AND eval_root.start_time >= "
+        "fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND eval_root.start_time < "
+        "fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s))"
+    ) in seed_sql
+    assert (
+        "AND sp.start_time >= fromUnixTimestamp64Micro(%(has_eval_root_start_us_2)s) "
+        "AND sp.start_time < fromUnixTimestamp64Micro(%(has_eval_root_end_us_3)s)"
+    ) in seed_sql
+    assert (
+        seed_params["has_eval_root_start_us_2"] == seed_params["filter_slice_start_us"]
+    )
+    assert seed_params["has_eval_root_end_us_3"] == seed_params["filter_slice_end_us"]
     assert "candidate_trace_ids" not in seed_sql
     assert "ORDER BY start_time DESC, trace_id DESC" in seed_sql
     assert "LIMIT 1 BY trace_id" in seed_sql
@@ -1289,6 +1311,8 @@ def test_positive_has_eval_candidate_seed_is_project_safe_and_reclassified() -> 
     # classifier repeats the same project-safe relation for publication.
     assert "FROM tracer_eval_logger_v2 AS eval_scan" in match_sql
     assert "toString(eval_scan.trace_id) IN %(candidate_trace_ids)s" in match_sql
+    assert "AND sp.trace_id IN %(candidate_trace_ids)s" in match_sql
+    assert "has_eval_root_start_us" not in match_sql
     assert "LIMIT 1 BY eval_scan.id" in match_sql
     assert "latest_eval.is_deleted = 0" in match_sql
     assert match_params["project_eval_cfg_1"] == (config_id,)
@@ -3424,7 +3448,7 @@ def test_org_trace_builder_keeps_project_in_seed_classifier_and_page_keys() -> N
         in normalized_anchor_sql
     )
     assert "LIMIT 1 BY project_id, trace_id" in normalized_anchor_sql
-    assert "SELECT project_id, trace_id, id AS root_span_id" in ordered_sql
+    assert "SELECT project_id, trace_id, start_time" in ordered_sql
     assert (
         "ORDER BY start_time DESC, trace_id DESC, toString(project_id) DESC"
         in ordered_sql

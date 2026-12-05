@@ -914,6 +914,25 @@
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/scripts/property_catalog_oss/bootstrap_clickhouse.sh",
+      "before_sha256": "f5e3788031733a7ac36b58dc5f01a55197e711c5c625867b9031016d20eacc02",
+      "after_sha256": "4cbd2a302a6d6b2d242d439e918cee9d055f9f210ef0aeb89dc047977a67b479",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:observed_attribute_keys",
+          "clickhouse:observed_attribute_values"
+        ],
+        "mitigation": "Operator/compose bootstrap only for the OSS property catalog; idempotent CREATE ... IF NOT EXISTS / ALTER USER on its own database and two catalog users; GRANTs on two catalog tables only; no ALTER/DROP/INSERT on existing data; rollback: drop the catalog database and the two users.",
+        "review": "https://github.com/future-agi/future-agi/pull/4861#discussion_r4732009091",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }

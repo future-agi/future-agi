@@ -19,9 +19,8 @@ import {
   type Ids,
   type IssuePhase,
 } from './run-epoch-from-issue.payload';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no Error Feed seeder, no builder and no simulation runner,
-// so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
+// The isolated E2E stack has no Error Feed seeder, no builder and no simulation
+// runner, so it cannot hold an issue, a drafted import, a baseline or an epoch. Stub only
 // those responses here, as FEED-E2E-001 and SIM-E2E-007/008 do. The stubs live in
 // run-epoch-from-issue.payload.ts, which the frontend suite parses with the
 // generated contract (epochFromIssueStubs.test.js), so they cannot drift from the
@@ -54,7 +53,9 @@ async function stubApi(page: Page, ids: Ids) {
   const state: { phase: IssuePhase | null } = { phase: null };
   const issueRow = { ...SHARED_ISSUE.issue.row, cluster_id: ids.cluster, project_id: PROJECT_ID };
 
-  // The real capabilities, with the Error Feed and Epoch switched on.
+  // The real capabilities, with the Error Feed and Epoch pinned on. A self-hosted stack
+  // already allows fix_my_agent (it needs a licence but is not oss_locked:
+  // tfc/capabilities/registry.py, service.py); the pin keeps this flow independent of that.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
     const response = await fetchRoute(route);
     const json = await response.json();

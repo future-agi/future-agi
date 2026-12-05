@@ -130,6 +130,11 @@ services:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
       - "127.0.0.1:28082:80"
+    healthcheck: &link-canary-health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 6
     networks:
       # Host-only readout port needs a non-internal bridge. This listener never
       # makes outbound requests; the executor stays on internal networks only.
@@ -149,6 +154,7 @@ services:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
       - "127.0.0.1:28083:80"
+    healthcheck: *link-canary-health
     networks:
       default: {}
       link-public:

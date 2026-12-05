@@ -14966,8 +14966,7 @@
         "/api/deployment-info/": {
             "get": {
                 "operationId": "api_deployment-info_list",
-                "summary": "Public deployment-mode probe used by the frontend to gate UI.",
-                "description": "Returns ``{\"mode\": \"oss\"|\"ee\"|\"cloud\"}``. No auth — public config.",
+                "description": "Public deployment mode and host update status capability for the frontend.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -15523,7 +15522,7 @@
         "/call-websocket/": {
             "post": {
                 "operationId": "call-websocket_create",
-                "description": "",
+                "description": "Internal relay. Requires the organization's system API key pair and a signed request.",
                 "parameters": [
                     {
                         "name": "data",
@@ -15532,6 +15531,20 @@
                         "schema": {
                             "$ref": "#/definitions/CallWebsocketRequest"
                         }
+                    },
+                    {
+                        "name": "X-Relay-Signature",
+                        "in": "header",
+                        "description": "Internal relay signature for the request.",
+                        "required": true,
+                        "type": "string"
+                    },
+                    {
+                        "name": "X-Relay-Timestamp",
+                        "in": "header",
+                        "description": "Unix timestamp in seconds for the signed request.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -15556,6 +15569,12 @@
                 },
                 "tags": [
                     "call-websocket"
+                ],
+                "security": [
+                    {
+                        "X-Api-Key": [],
+                        "X-Secret-Key": []
+                    }
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
@@ -25691,6 +25710,12 @@
                             "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -30120,6 +30145,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ModelHubErrorResponse"
@@ -68856,7 +68887,7 @@
                         }
                     },
                     "429": {
-                        "description": "Evaluation rate limit. No Retry-After is returned without a known reset time. For partial batches, retry only from failed_index.",
+                        "description": "Evaluation rate limit. The response includes the blocking window, limit and reset_at when known. Retry-After is sent only for a verified wait of at most 60 seconds on a minute or hour limit, without completed batch items. For partial batches, retry only from failed_index.",
                         "schema": {
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
@@ -69134,7 +69165,7 @@
                         }
                     },
                     "429": {
-                        "description": "Evaluation rate limit. No Retry-After is returned without a known reset time. For partial batches, retry only from failed_index.",
+                        "description": "Evaluation rate limit. The response includes the blocking window, limit and reset_at when known. Retry-After is sent only for a verified wait of at most 60 seconds on a minute or hour limit, without completed batch items. For partial batches, retry only from failed_index.",
                         "schema": {
                             "$ref": "#/definitions/SDKEvaluationDenialResponse"
                         }
@@ -97806,6 +97837,24 @@
                             "$ref": "#/definitions/ProjectDetailResponse"
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -97888,6 +97937,24 @@
                     "204": {
                         "description": ""
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -97897,7 +97964,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -97929,6 +97997,24 @@
                             "$ref": "#/definitions/Project"
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -97938,7 +98024,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -118983,6 +119070,18 @@
                 }
             }
         },
+        "HostedRunLimits": {
+            "required": [
+                "max_executions_per_run"
+            ],
+            "type": "object",
+            "properties": {
+                "max_executions_per_run": {
+                    "title": "Max executions per run",
+                    "type": "integer"
+                }
+            }
+        },
         "CapabilityFeature": {
             "required": [
                 "display_name",
@@ -119109,6 +119208,9 @@
             ],
             "type": "object",
             "properties": {
+                "run_limits": {
+                    "$ref": "#/definitions/HostedRunLimits"
+                },
                 "deployment_flavor": {
                     "title": "Deployment flavor",
                     "type": "string",
@@ -119172,7 +119274,8 @@
         },
         "DeploymentInfoResult": {
             "required": [
-                "mode"
+                "mode",
+                "host_update_status"
             ],
             "type": "object",
             "properties": {
@@ -119184,6 +119287,10 @@
                         "ee",
                         "cloud"
                     ]
+                },
+                "host_update_status": {
+                    "title": "Host update status",
+                    "type": "boolean"
                 }
             }
         },
@@ -129337,8 +129444,14 @@
             "properties": {
                 "message": {
                     "title": "Message",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-string-or-object": true
                 },
                 "send_to_uuid": {
                     "title": "Send to uuid",
@@ -129347,7 +129460,19 @@
                 },
                 "uuid": {
                     "title": "Uuid",
-                    "type": "string"
+                    "description": "Target UUID, generate_<UUID> or improve_<UUID>. Required for targeted delivery; omit or use null for broadcasts.",
+                    "type": "string",
+                    "pattern": "^(?:(?:generate|improve)_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-required-when": {
+                "send_to_uuid": {
+                    "value": true,
+                    "fields": [
+                        "uuid"
+                    ]
                 }
             }
         },
@@ -144839,6 +144964,15 @@
                     "title": "Failed index",
                     "type": "integer",
                     "minimum": 0
+                },
+                "window": {
+                    "title": "Window",
+                    "type": "string"
+                },
+                "reset_at": {
+                    "title": "Reset at",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -182057,13 +182191,13 @@
                 "subfolder": {
                     "title": "Subfolder",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
                 },
                 "entry": {
                     "title": "Entry",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
                 },
                 "env_values": {
@@ -198745,7 +198879,8 @@
                             "passed",
                             "failed",
                             "errored",
-                            "skipped"
+                            "skipped",
+                            "no_score"
                         ],
                         "x-nullable": true
                     }
@@ -200438,6 +200573,11 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "commit_sha_explicit": {
+                    "title": "Commit sha explicit",
+                    "type": "boolean",
+                    "default": false
+                },
                 "installation_id": {
                     "title": "Installation id",
                     "type": "string",
@@ -200448,7 +200588,7 @@
                 "subfolder": {
                     "title": "Subfolder",
                     "type": "string",
-                    "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512,
                     "x-nullable": true
                 },

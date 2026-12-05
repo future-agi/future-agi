@@ -239,18 +239,42 @@ test('AUTH-E2E-002: workspace switching updates implicit scope without replacing
 
     await test.step('A1 UI and warmed no-workspace-header baseline', async () => {
       phase = 'A1 baseline';
-      let pongOnBareRoute: boolean | undefined;
+      // The socket is bound to the signed-in organization only: no workspace scope and
+      // no credential in the URL (use-socket.jsx; open-authenticated-socket.js).
+      let pongOnUnscopedRoute: boolean | undefined;
       page.on('websocket', socket => {
         const url = new URL(socket.url());
         if (url.pathname !== '/ws/connect/') return;
-        const bareRoute = url.search === '';
+        const unscoped = [...url.searchParams.keys()].join() === 'organization_id'
+          && url.searchParams.get('organization_id') === org
+          && !url.searchParams.has('token') && !url.searchParams.has('workspace_id');
         socket.on('framereceived', frame => {
-          if (/^\{\s*"type"\s*:\s*"pong"\s*\}$/.test(String(frame.payload))) pongOnBareRoute = bareRoute;
+          if (/^\{\s*"type"\s*:\s*"pong"\s*\}$/.test(String(frame.payload))) pongOnUnscopedRoute = unscoped;
         });
       });
+      // The credential travels in the subprotocol offer. Record only whether the
+      // fixed protocol is offered; the offer's bearer entry is never kept.
+      const offersAuthProtocol: boolean[] = [];
+      const cdp = await page.context().newCDPSession(page);
+      const connectSockets = new Set<string>();
+      cdp.on('Network.webSocketCreated', ({ requestId, url }) => {
+        if (new URL(url).pathname === '/ws/connect/') connectSockets.add(requestId);
+      });
+      // CDP handshake event data, not an API context.
+      cdp.on('Network.webSocketWillSendHandshakeRequest', handshake => {
+        if (!connectSockets.has(handshake.requestId)) return;
+        const headers = Object.fromEntries(Object.entries(handshake.request.headers)
+          .map(([name, value]) => [name.toLowerCase(), String(value)]));
+        offersAuthProtocol.push((headers['sec-websocket-protocol'] ?? '').split(',')
+          .map(offer => offer.trim()).includes('fi.auth.v1'));
+      });
+      await cdp.send('Network.enable');
       await uiProjects('a1-before-switch', p1, a1Label);
-      await expect.poll(() => pongOnBareRoute, { timeout: UI_READY }).toBeDefined();
-      expect(pongOnBareRoute).toBe(true);
+      await expect.poll(() => pongOnUnscopedRoute, { timeout: UI_READY }).toBeDefined();
+      expect(pongOnUnscopedRoute).toBe(true);
+      expect(offersAuthProtocol.length).toBeGreaterThan(0);
+      expect(offersAuthProtocol.every(Boolean)).toBe(true);
+      await cdp.detach();
       primed = true;
       exactPage(await browserRead('A1 first implicit read', PROJECTS) as ProjectPage, p1);
       exactPage(await browserRead('A1 repeated implicit read', PROJECTS) as ProjectPage, p1);

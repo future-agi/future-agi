@@ -705,11 +705,12 @@ class IntegrationHarnessContractTests(unittest.TestCase):
     def test_fixture_has_only_bounded_loopback_dependencies(self):
         config = compose(base_file="fi-collector/test/observed-catalog/compose.yml")
         services = config["services"]
-        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres"})
+        self.assertEqual(set(services), {"clickhouse", "kafka", "postgres", "redis"})
         for name, published in (
             ("clickhouse", "18143"),
             ("kafka", "19094"),
             ("postgres", "15543"),
+            ("redis", "16379"),
         ):
             service = services[name]
             self.assertGreater(int(service["mem_limit"]), 0)
@@ -729,17 +730,31 @@ class BootstrapContractTests(unittest.TestCase):
         client.write_text(
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
+            "query = sys.argv[sys.argv.index('--query') + 1] if '--query' in sys.argv else ''\n"
+            "marker = os.environ.get('CATALOG_TEST_READY_MARKER')\n"
+            "if marker:\n"
+            "    count = int(open(marker).read()) + 1 if os.path.exists(marker) else 1\n"
+            "    open(marker, 'w').write(str(count))\n"
+            "    if count < int(os.environ.get('CATALOG_TEST_READY_AFTER', '1')):\n"
+            "        print('Code: 210. Connection refused', file=sys.stderr); sys.exit(210)\n"
+            "if query == 'SELECT 1': sys.exit(0)\n"
+            "if '--param_password' in sys.argv and os.environ.get('CATALOG_TEST_USER_ERROR'):\n"
+            "    print('Code: 497. ' + os.environ['PROPERTY_CATALOG_CONSUMER_PASSWORD'], file=sys.stderr)\n"
+            "    sys.exit(241)\n"
             "with open(os.environ['CATALOG_TEST_RECORD'], 'a') as output:\n"
             "    output.write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if '--multiquery' in sys.argv: sys.stdin.read()\n"
             "if '--format' in sys.argv: print(os.environ.get('CATALOG_TEST_SCHEMA_MATCH', '1'))\n"
             "if '--query' in sys.argv:\n"
-            "    query = sys.argv[sys.argv.index('--query') + 1]\n"
             "    denied = os.environ.get('CATALOG_TEST_DENY_TABLE')\n"
             "    if denied and query.startswith('SELECT ') and denied in query: sys.exit(77)\n"
         )
         client.chmod(0o700)
+        sleep = self.directory / "sleep"
+        sleep.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CATALOG_TEST_DELAYS"\n')
+        sleep.chmod(0o700)
         self.env = {
+            "CATALOG_TEST_DELAYS": str(self.directory / "delays"),
             "PATH": str(self.directory) + os.pathsep + os.defpath,
             "CATALOG_TEST_RECORD": str(self.record),
             "PROPERTY_CATALOG_SOURCE_DATABASE": "source_spans",
@@ -764,6 +779,46 @@ class BootstrapContractTests(unittest.TestCase):
                 result = self.run_bootstrap(*args)
                 self.assertEqual(result.returncode, 64)
                 self.assertFalse(self.record.exists())
+
+    def test_bootstrap_waits_for_native_server_before_schema_queries(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="3"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "delays").read_text().split(), ["1", "2"])
+        first = self.queries()[0]
+        self.assertEqual(
+            first[first.index("--query") + 1],
+            "CREATE DATABASE IF NOT EXISTS `property_catalog`",
+        )
+
+    def test_readiness_timeout_reports_probe_and_server_error(self):
+        marker = self.directory / "ready-attempts"
+        result = self.run_bootstrap(
+            CATALOG_TEST_READY_MARKER=str(marker), CATALOG_TEST_READY_AFTER="31"
+        )
+        self.assertEqual(result.returncode, 210)
+        self.assertIn("SELECT 1", result.stderr)
+        self.assertIn("Code: 210. Connection refused", result.stderr)
+        self.assertIn("59s budget", result.stderr)
+        self.assertEqual(marker.read_text(), "8")
+        self.assertEqual(
+            (self.directory / "delays").read_text().split(), list("1245555")
+        )
+        self.assertFalse(self.record.exists())
+
+    def test_failed_user_statement_reports_error_code_but_not_password(self):
+        result = self.run_bootstrap(
+            CATALOG_TEST_USER_ERROR="1",
+            PROPERTY_CATALOG_CONSUMER_PASSWORD="private-example",
+        )
+        self.assertEqual(result.returncode, 241)
+        self.assertIn(
+            "CREATE USER IF NOT EXISTS observed_catalog_writer", result.stderr
+        )
+        self.assertIn("497", result.stderr)
+        self.assertNotIn("private-example", result.stdout + result.stderr)
 
     def test_check_only_validates_schema_and_reads_both_indexes_with_reader(self):
         password = "reader '\"\\$${not_an_env}\n\t ü"

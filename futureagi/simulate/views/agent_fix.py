@@ -472,7 +472,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         candidate = self._candidate(request, pk, candidate_id)
         if candidate is None:
             return _not_found()
-        body = agent_fix_engine.load_object(candidate.patch_object_key) or b""
+        body = agent_fix_engine.verified_candidate_patch(candidate)
         response = HttpResponse(body, content_type="text/x-diff")
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'

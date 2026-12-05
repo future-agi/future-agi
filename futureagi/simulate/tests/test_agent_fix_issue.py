@@ -1024,6 +1024,39 @@ class TestRunEpoch:
         # The stale draft can go no further, so it holds back no later import.
         assert EvidenceImportCase.objects.get(id=case.id).status == "discarded"
 
+    def test_conflicting_checks_point_at_the_review_s_discard(
+        self, environment, issue, user
+    ):
+        job, _case = _in_review(environment, issue, user, drafts=2)
+        first, second = job.evidence_import.cases.order_by("position")
+        EvidenceImportCase.objects.filter(id=first.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "refused"}]
+        )
+        EvidenceImportCase.objects.filter(id=second.id).update(
+            new_sub_goals=[{"name": "no_second_refund", "what": "something else"}]
+        )
+        suite = environment.suite_version_id
+
+        with pytest.raises(HostedHarnessError) as refused:
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+
+        assert refused.value.code == "evidence_check_conflict"
+        assert refused.value.status_code == 409
+        # An issue's import is not listed in Draft imports: the way out is the
+        # review's Discard, which stays open because the job is still in review.
+        assert "Draft imports" not in refused.value.message
+        assert "Discard this review" in refused.value.message
+        assert "run Epoch from the issue again" in refused.value.message
+        job.refresh_from_db()
+        assert job.ending is None
+        assert job.baseline_run_id is None
+        assert reads.issue_job_phase(job) == IssueJobPhase.REVIEW
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert set(job.evidence_import.cases.values_list("status", flat=True)) == {
+            "drafted"
+        }
+
     def test_an_epoch_running_in_the_environment_is_named(
         self, environment, issue, user, source_run
     ):

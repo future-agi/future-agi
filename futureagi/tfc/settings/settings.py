@@ -15,6 +15,7 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 # Structured logging configuration
@@ -285,7 +286,12 @@ INSTALLED_APPS = [
 # EE apps.
 #   - ee.usage: gated on presence only — it implements DeploymentMode.
 #   - ee feature modules: gated on presence AND deployment mode (EE/Cloud).
-from tfc.ee_loader import ee_feature_enabled, has_ee, is_cloud_env  # noqa: E402
+from tfc.ee_loader import (  # noqa: E402
+    api_schema_public,
+    ee_feature_enabled,
+    has_ee,
+    is_cloud_env,
+)
 
 if ee_feature_enabled("ee.falcon_ai"):
     INSTALLED_APPS.append("ee.falcon_ai.apps.FalconAIConfig")
@@ -799,6 +805,10 @@ FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
 CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
+
+# Serve the API schema (/swagger.json, /swagger.yaml, /docs/) without signing
+# in. On by default for self-hosted installs, off on Future AGI Cloud.
+API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
@@ -1656,6 +1666,15 @@ RECAPTCHA_ENABLED = _recaptcha_enabled(
     is_cloud_env(CLOUD_DEPLOYMENT),
     RECAPTCHA_SECRET_KEY,
 )
+# A token passes only with at least this score (reCAPTCHA v3: 0.0 bot to 1.0
+# human) and, when RECAPTCHA_HOSTNAMES (comma-separated) is set, only if Google
+# saw it issued on one of those hostnames.
+RECAPTCHA_MIN_SCORE = float(os.getenv("RECAPTCHA_MIN_SCORE", "0.5") or "0.5")
+RECAPTCHA_HOSTNAMES = tuple(
+    host.strip().lower()
+    for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
+    if host.strip()
+)
 
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
@@ -1711,6 +1730,7 @@ CHANNEL_LAYER_BACKEND, CHANNEL_LAYERS = channel_layer_settings(
 )
 
 
+CACHES: dict[str, dict[str, Any]]
 if os.getenv("DJANGO_CACHE_BACKEND") == "locmem":
     CACHES = {
         "default": {
@@ -1732,6 +1752,14 @@ else:
             "TIMEOUT": 600,  # Default timeout in seconds (10 minutes)
         }
     }
+
+# Schema responses can be several MB. Bound their storage separately from
+# application data; replacing a worker also discards its previous schema.
+CACHES["openapi"] = {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "openapi-responses",
+    "OPTIONS": {"MAX_ENTRIES": 12},
+}
 
 # Authentication Security Settings
 MAX_LOGIN_ATTEMPTS = 10  # Maximum failed login attempts before account lockout

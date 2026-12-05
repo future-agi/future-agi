@@ -9,6 +9,7 @@ import { HOST_API } from "src/config-global";
 import { AuthContext } from "./auth-context";
 import {
   clearTokens,
+  getRefreshToken,
   setRefreshToken,
   setRememberMe,
   setSession,
@@ -332,6 +333,9 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
+      // Sent with the logout so the server retires this session's refresh
+      // token too; read it before the local tokens are cleared.
+      const refreshToken = getRefreshToken();
       setSession(null);
       clearTokens();
       resetUser();
@@ -345,7 +349,7 @@ export function AuthProvider({ children }) {
       });
       await axios.post(
         endpoints.auth.logout,
-        {},
+        refreshToken ? { refresh: refreshToken } : {},
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,

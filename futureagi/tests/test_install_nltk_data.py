@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import re
+import ssl
 import zipfile
 from contextlib import closing, nullcontext
 from email.message import Message
@@ -66,6 +67,11 @@ def test_slim_image_installs_the_minimal_profile() -> None:
         ),
         ([TimeoutError] * 4, pytest.raises(RuntimeError, match="wordnet"), [5, 15, 45]),
         ([HTTPError("", 404, "absent", Message(), None)], pytest.raises(HTTPError), []),
+        (
+            [URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))],
+            pytest.raises(URLError, match="certificate verify failed"),
+            [],
+        ),
     ],
 )
 def test_download_retries(monkeypatch, failures, outcome, delays) -> None:

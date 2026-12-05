@@ -26,6 +26,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce, Extract, Floor, Lower
 
+from simulate.selectors.debug_failures import CONNECTED
 from simulate.services.run_dashboard_v3_distributions import (
     csat_distribution,
     response_time_distribution,
@@ -463,9 +464,7 @@ def build_run_dashboard(
         cost_passed=Count(
             "id", filter=Q(result_cost_cents__isnull=False, result_outcome="passed")
         ),
-        connected=Count(
-            "id", filter=Q(message_count__gt=0) | Q(transcript_available=True)
-        ),
+        connected=Count("id", filter=CONNECTED),
         drop_off_measured=Count(
             "id", filter=script_completed & Q(result_outcome__in=["passed", "failed"])
         ),

@@ -35,8 +35,12 @@ logger = structlog.get_logger(__name__)
 def pick_held_back(seed: str, keys: Sequence[str]) -> list[str]:
     """About a third of ``keys``, picked by a stable hash of ``seed`` and each key: the
     same suite and seed always hold back the same cases. None of a single case."""
+    return _pick(seed, keys, round(len(keys) / HELD_BACK_SHARE))
+
+
+def _pick(seed: str, keys: Sequence[str], count: int) -> list[str]:
     ranked = sorted(keys, key=lambda key: sha256(f"{seed}:{key}".encode()).hexdigest())
-    return sorted(ranked[: round(len(ranked) / HELD_BACK_SHARE)])
+    return sorted(ranked[:count])
 
 
 def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
@@ -83,13 +87,14 @@ def _suite_keys(suite_version_id: UUID) -> list[str]:
 def _carried(environment: HostedHarnessJob, chosen: HeldBack | None) -> HeldBack:
     """The held-back cases for the environment's default suite. A case held back stays
     held back, even once a suite drops it. A case of any suite the set was carried to
-    stays shown, even when a revert brings it back. A third of the cases in neither
-    join the held-back ones."""
+    stays shown, even when a revert brings it back. Only new cases can fill the
+    remaining share of all cases encountered so far."""
     held = set(chosen.scenario_keys) if chosen is not None else set()
     seen = set(chosen.seen_keys) if chosen is not None else set()
     keys = _suite_keys(environment.suite_version_id)
     new = [key for key in keys if key not in held and key not in seen]
-    held.update(pick_held_back(str(environment.id), new))
+    target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)
+    held.update(_pick(str(environment.id), new, max(0, target - len(held))))
     return HeldBack(
         suite_version_id=environment.suite_version_id,
         scenario_keys=tuple(sorted(held)),

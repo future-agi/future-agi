@@ -1,3 +1,4 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -471,6 +472,7 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "github");
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -479,6 +481,8 @@ export default function GitHubConnectFlow({
     subfolder: chosenFolder,
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
@@ -494,6 +498,7 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
         name: defaultName(manual ? null : picked, scanSource),
       });

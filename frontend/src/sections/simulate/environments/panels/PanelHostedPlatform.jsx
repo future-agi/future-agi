@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useReducer } from "react";
+import { OUTBOUND_PHONE_UNSUPPORTED } from "src/api/simulate-environments/preflightPayload";
 import { readBuildDraft, saveBuildDraft } from "../buildDrawer/buildDraft";
 import { Box, Stack, Typography } from "@mui/material";
 import { AGENT_TYPES } from "src/sections/agents/constants";
@@ -137,16 +138,20 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
     routingStarted && !routingComplete
       ? "Fill all four fields to run the check, or clear them to skip it"
       : null;
+  const legacyOutboundPhone =
+    phoneRequired && (chosen?.id === "vapi" || chosen?.id === "retell") && !inboundCalls;
   const preflightBlockedReason = phoneError
     ? `Contact number: ${phoneError}`
-    : routingError
-      ? `LiveKit check: ${routingError}`
-      : null;
+    : legacyOutboundPhone
+      ? OUTBOUND_PHONE_UNSUPPORTED
+      : routingError
+        ? `LiveKit check: ${routingError}`
+        : null;
   const credsOk = promptOnly
     ? hasPrompt && (!routingStarted || routingComplete)
     : !!id.trim() && !!key.trim() &&
       (!isLiveKit || (!!apiSecret.trim() && !!livekitUrl.trim() && hasPrompt));
-  const canGo = !!chosen && credsOk && phoneOk;
+  const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
 
   const buildSource = () => ({
     kind: "platform",
@@ -176,9 +181,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
     ...(agentType === AGENT_TYPES.VOICE
       ? (() => {
           const contactMode = isOther ? "phone" : simMode;
-          const inbound = isOther || livekitPhone || inboundCalls;
+          const inbound = promptOnly || inboundCalls;
           return {
-            // Others and LiveKit on Phone are always inbound; their toggle is locked on.
             callDirection: inbound ? "inbound" : "outbound",
             contact: {
               mode: contactMode,
@@ -369,7 +373,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
               inboundCalls={inboundCalls} onInboundCalls={set("inboundCalls")}
               agentSpeaksFirst={agentSpeaksFirst} onAgentSpeaksFirst={set("agentSpeaksFirst")}
               phoneOnly={isOther}
-              inboundOnly={isLiveKit}
+              // Let an old outbound draft opt in explicitly; new phone drafts start inbound.
+              inboundOnly={phoneRequired && (promptOnly || inboundCalls)}
             />
           )}
           <Field

@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db.models import (
     Case,
     Count,
+    DateTimeField,
     DecimalField,
     Exists,
     ExpressionWrapper,
@@ -32,7 +33,9 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce, Greatest, Now
+from django.db.models.lookups import GreaterThan
 from django.utils import timezone
 
 from simulate.models import (
@@ -901,7 +904,10 @@ def outside_attempt_hold_usd(
 
 
 def with_spend(
-    runs: QuerySet[AgentFixRun], *, eval_count: int | None = None
+    runs: QuerySet[AgentFixRun],
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
 ) -> QuerySet[AgentFixRun]:
     """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
     every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
@@ -1023,18 +1029,41 @@ def with_spend(
         * (_worst_case(evals) - _worst_case(0)),
         output_field=money,
     )
+    # In-flight model calls reserve budget once per fix, not once per check run.
+    # Locked model admission supplies its freshly pruned total. Other readers
+    # conservatively count the cached total until its last receipt expires.
+    model_held = (
+        Value(model_held_usd, output_field=money)
+        if model_held_usd is not None
+        else Case(
+            When(
+                GreaterThan(
+                    Cast(KT("engine_notes__model_hold_latest_expiry"), DateTimeField()),
+                    Now(),
+                ),
+                then=Cast(KT("engine_notes__model_held_usd"), money),
+            ),
+            default=Value(Decimal(0)),
+            output_field=money,
+        )
+    )
     return runs.annotate(
         fix_spent_usd=ExpressionWrapper(
             F("spent_usd") + spent + adopted_billed, output_field=money
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + committed + adopted_billed + adopted_held,
+            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
             output_field=money,
         ),
     )
 
 
-def committed_usd(fix_run: AgentFixRun, *, eval_count: int | None = None) -> Decimal:
+def committed_usd(
+    fix_run: AgentFixRun,
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
+) -> Decimal:
     """What the fix's limit is held against: its spend, and a worst case for each check run
     whose usage is not sealed yet. ``eval_count`` is ``with_spend``'s."""
     # committed_usd is with_spend's annotation, which the Django plugin cannot see.
@@ -1042,6 +1071,7 @@ def committed_usd(fix_run: AgentFixRun, *, eval_count: int | None = None) -> Dec
         with_spend(  # type: ignore[misc]
             AgentFixRun.no_workspace_objects.filter(id=fix_run.id),
             eval_count=eval_count,
+            model_held_usd=model_held_usd,
         )
         .values_list("committed_usd", flat=True)
         .get()
@@ -1084,19 +1114,43 @@ def agent_identity(version: AgentVersion) -> AgentIdentity:
     )
 
 
+def with_result_links(runs: QuerySet[HostedHarnessJob]) -> QuerySet[HostedHarnessJob]:
+    """Check runs with the ids their results open by, as ``linked_run_test_id`` and
+    ``linked_test_execution_id``. A deleted run or execution keeps its row, but its
+    page no longer opens: the read names none of it, as for a fix's source run."""
+    run_live = Q(run_test__deleted=False)
+    return runs.annotate(
+        linked_run_test_id=Case(
+            When(run_live, then=F("run_test_id")),
+            default=None,
+            output_field=UUIDField(),
+        ),
+        linked_test_execution_id=Case(
+            When(
+                run_live & Q(test_execution__deleted=False),
+                then=F("test_execution_id"),
+            ),
+            default=None,
+            output_field=UUIDField(),
+        ),
+    )
+
+
 def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
     """Fixes with everything their read shows: spend, candidates, check runs, and the
     numbers and names the user knows the fix, its run and its agent by."""
-    check_runs = HostedHarnessJob.no_workspace_objects.only(
-        "id",
-        "fix_run_id",
-        "fix_label",
-        "state",
-        "run_test_id",
-        "test_execution_id",
-        "agent_version_id",
-        "created_at",
-    ).order_by("created_at")
+    check_runs = with_result_links(
+        HostedHarnessJob.no_workspace_objects.only(
+            "id",
+            "fix_run_id",
+            "fix_label",
+            "state",
+            "run_test_id",
+            "test_execution_id",
+            "agent_version_id",
+            "created_at",
+        ).order_by("created_at")
+    )
     number = (
         AgentFixRun.no_workspace_objects.filter(
             environment=OuterRef("environment"), created_at__lte=OuterRef("created_at")
@@ -1405,11 +1459,13 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     if not earlier:
         return runs
     labels = {run.fix_label for run in runs}
-    for run in HostedHarnessJob.no_workspace_objects.filter(
-        fix_run_id__in=earlier,
-        agent_version_id=base,
-        state=HostedHarnessJob.State.COMPLETED,
-        deleted=False,
+    for run in with_result_links(
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=earlier,
+            agent_version_id=base,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
     ).order_by("-created_at"):
         if run.fix_label not in labels:
             labels.add(run.fix_label)
@@ -1493,7 +1549,11 @@ def graded_check_runs(
     lacks a verdict (runs_lacking_verdicts)."""
     check_runs: list[HostedHarnessJob] | None = getattr(fix_run, "check_run_list", None)
     if check_runs is None:
-        check_runs = list(HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run))
+        check_runs = list(
+            with_result_links(
+                HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
+            )
+        )
         fix_run.check_run_list = check_runs
     own = [
         run

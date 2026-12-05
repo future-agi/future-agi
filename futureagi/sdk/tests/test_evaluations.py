@@ -546,7 +546,7 @@ class TestStandaloneEvalV2API:
         engine_error = RuntimeError("Evaluation engine failed")
         with (
             patch("evaluations.engine.run_eval", side_effect=engine_error) as run,
-            patch("sdk.views.evaluations.track_mixpanel_event"),
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
         ):
             response = sdk_client.post(
                 "/sdk/api/v1/new-eval/",
@@ -662,3 +662,233 @@ class TestConfigureEvaluationsAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+STUB_EVAL_RESULT = {"value": 1.0, "reason": "Evaluation completed", "output": "score"}
+
+
+@pytest.fixture
+def held_mixpanel(monkeypatch):
+    """Mixpanel on, and every send held until the test releases it.
+
+    Records each event as the worker sends it, and spies on the properties the
+    view builds, so tests can compare what was sent with what the view meant.
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    import analytics.utils as analytics_utils
+    from analytics.mixpanel_util import mixpanel_tracker
+    from sdk.views import evaluations as views
+
+    pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-mixpanel")
+    monkeypatch.setattr(analytics_utils, "_background_sender", pool)
+    monkeypatch.setattr(
+        analytics_utils,
+        "_background_slots",
+        threading.BoundedSemaphore(analytics_utils.MIXPANEL_BACKGROUND_BACKLOG),
+    )
+    state = SimpleNamespace(
+        release=threading.Event(), sent=[], built=[], pool=pool, error=None
+    )
+    lock = threading.Lock()
+
+    def track_event(event_name, properties=None):
+        state.release.wait(10)
+        with lock:
+            state.sent.append((event_name, dict(properties or {})))
+        if state.error is not None:
+            raise state.error
+
+    real_properties = views.get_mixpanel_properties
+
+    def spy_properties(*args, **kwargs):
+        properties = real_properties(*args, **kwargs)
+        state.built.append(dict(properties))
+        return properties
+
+    def drain():
+        state.release.set()
+        pool.shutdown(wait=True)
+        return state.sent
+
+    state.drain = drain
+    monkeypatch.setattr(mixpanel_tracker, "mp", Mock())
+    monkeypatch.setattr(mixpanel_tracker, "track_event", track_event)
+    monkeypatch.setattr(views, "get_mixpanel_properties", spy_properties)
+    yield state
+    drain()
+
+
+def _without_time(sent):
+    return [
+        (name, {k: v for k, v in props.items() if k != "time"}) for name, props in sent
+    ]
+
+
+@pytest.mark.integration
+class TestStandaloneEvalAnalyticsOffRequestPath:
+    """The eval response never waits on Mixpanel, and the events still go out."""
+
+    def _post_new_eval(self, sdk_client, eval_template):
+        with patch(
+            "sdk.views.evaluations._run_standalone_eval",
+            return_value=STUB_EVAL_RESULT,
+        ):
+            return sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": eval_template.name,
+                    "inputs": {"input": "test input", "output": "test output"},
+                    "is_async": False,
+                },
+                format="json",
+            )
+
+    def test_new_eval_responds_before_mixpanel_then_sends_both_events(
+        self, sdk_client, eval_template, held_mixpanel
+    ):
+        from analytics.utils import MixpanelEvents
+
+        response = self._post_new_eval(sdk_client, eval_template)
+
+        # The response is complete while both sends are still held.
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json() == {
+            "status": True,
+            "result": [{"evaluations": [STUB_EVAL_RESULT]}],
+        }
+        assert held_mixpanel.sent == []
+
+        sent = held_mixpanel.drain()
+        started, completed = held_mixpanel.built
+        assert sorted(_without_time(sent), key=lambda e: e[0]) == sorted(
+            [
+                (MixpanelEvents.EVAL_RUN_STARTED.value, started),
+                (MixpanelEvents.EVAL_RUN_COMPLETED.value, completed),
+            ],
+            key=lambda e: e[0],
+        )
+        assert started["count"] == completed["count"] == 1
+        assert all(isinstance(props["time"], float) for _, props in sent)
+
+    def test_v1_eval_responds_before_mixpanel_then_sends_both_events(
+        self, sdk_client, held_mixpanel
+    ):
+        from analytics.utils import MixpanelEvents
+
+        with patch("sdk.views.evaluations._run_protect", return_value=STUB_EVAL_RESULT):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {"inputs": [{"input": "hello"}], "config": {"7": {}}},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json() == {
+            "status": True,
+            "result": [{"evaluations": [STUB_EVAL_RESULT]}],
+        }
+        assert held_mixpanel.sent == []
+
+        sent = held_mixpanel.drain()
+        started, completed = held_mixpanel.built
+        assert sorted(_without_time(sent), key=lambda e: e[0]) == sorted(
+            [
+                (MixpanelEvents.EVAL_RUN_STARTED.value, started),
+                (MixpanelEvents.EVAL_RUN_COMPLETED.value, completed),
+            ],
+            key=lambda e: e[0],
+        )
+        assert started["eval_id"] == completed["eval_id"] == 7
+        assert started["source"] == "sdk"
+
+    def test_failing_mixpanel_leaves_the_response_unchanged(
+        self, sdk_client, eval_template, held_mixpanel
+    ):
+        from analytics.mixpanel_util import mixpanel_tracker
+
+        with patch.object(mixpanel_tracker, "mp", None):
+            baseline = self._post_new_eval(sdk_client, eval_template)
+
+        held_mixpanel.error = RuntimeError("mixpanel down")
+        held_mixpanel.release.set()
+        response = self._post_new_eval(sdk_client, eval_template)
+        sent = held_mixpanel.drain()
+
+        assert baseline.status_code == response.status_code == status.HTTP_200_OK
+        assert response.json() == baseline.json()
+        # The disabled request queued nothing; the failing one tried both.
+        assert len(sent) == 2
+
+    @pytest.mark.parametrize(
+        ("batched", "is_async", "expected_events"),
+        [
+            pytest.param(True, False, ("started", "completed"), id="batched-sync"),
+            pytest.param(True, True, ("started",), id="batched-async"),
+            pytest.param(False, True, (), id="single-async"),
+        ],
+    )
+    def test_new_eval_batched_and_async_branches_queue_their_events(
+        self,
+        sdk_client,
+        eval_template,
+        held_mixpanel,
+        batched,
+        is_async,
+        expected_events,
+    ):
+        from analytics.utils import MixpanelEvents
+
+        names = {
+            "started": MixpanelEvents.EVAL_RUN_STARTED.value,
+            "completed": MixpanelEvents.EVAL_RUN_COMPLETED.value,
+        }
+        if batched:
+            inputs = {"input": ["in 1", "in 2"], "output": ["out 1", "out 2"]}
+        else:
+            inputs = {"input": "test input", "output": "test output"}
+        batch_results = [STUB_EVAL_RESULT, STUB_EVAL_RESULT]
+        async_result = [{"evaluations": [{"eval_id": "queued"}]}]
+
+        with (
+            patch(
+                "sdk.views.evaluations._run_batched_standalone_eval",
+                return_value=batch_results,
+            ) as run_batched,
+            patch(
+                "sdk.views.evaluations._handle_async_eval",
+                return_value=async_result,
+            ) as handle_async,
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/new-eval/",
+                {
+                    "eval_name": eval_template.name,
+                    "inputs": inputs,
+                    "is_async": is_async,
+                },
+                format="json",
+            )
+
+        # The response is complete while every send is still held.
+        assert response.status_code == status.HTTP_200_OK, response.data
+        expected_result = async_result if is_async else [{"evaluations": batch_results}]
+        assert response.json() == {"status": True, "result": expected_result}
+        assert held_mixpanel.sent == []
+        assert handle_async.call_count == int(is_async)
+        assert run_batched.call_count == int(batched and not is_async)
+
+        # Each event the branch builds is sent once, with those properties.
+        sent = held_mixpanel.drain()
+        assert len(held_mixpanel.built) == len(expected_events)
+        expected = [
+            (names[kind], built)
+            for kind, built in zip(expected_events, held_mixpanel.built, strict=True)
+        ]
+        assert sorted(_without_time(sent), key=lambda e: e[0]) == sorted(
+            expected, key=lambda e: e[0]
+        )
+        for _, props in expected:
+            assert props["count"] == (2 if batched else 1)

@@ -39,6 +39,9 @@ const ERROR_FEED_STACK_ONLY = [
   'harness/error-feed-source.spec.ts',
 ];
 
+// The cohort fixture takes its own masked screenshot; don't also record an unmasked one.
+const skillsCapture = Boolean(process.env.SKILLS_FAILURE_SCREENSHOT_DIR);
+
 export default defineConfig({
   testDir: '.',
   globalSetup: process.env.SKILLS_CAMPAIGN_PREFLIGHT === '1' ? './stack/check-skills-capabilities.ts' : undefined,
@@ -64,8 +67,8 @@ export default defineConfig({
     : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: E2E.appUrl,
-    trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
-    video: process.env.E2E_RECORD_VIDEO === '1' ? 'on' : 'off',
+    trace: skillsCapture ? 'off' : 'retain-on-failure',
+    screenshot: skillsCapture ? 'off' : 'only-on-failure',
+    video: !skillsCapture && process.env.E2E_RECORD_VIDEO === '1' ? 'on' : 'off',
   },
 });

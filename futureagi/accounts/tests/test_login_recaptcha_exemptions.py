@@ -64,7 +64,7 @@ def test_no_email_address_skips_verification(api_client, organization, settings,
     with patch("accounts.views.user.verify_recaptcha", return_value=False) as verify:
         response = _login(api_client, email)
 
-    verify.assert_called_once_with("token")
+    verify.assert_called_once_with("token", action="login")
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert response.json()["result"]["error_code"] == "LOGIN_RECAPTCHA_FAILED"
 

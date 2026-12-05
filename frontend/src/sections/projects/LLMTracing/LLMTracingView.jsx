@@ -11,6 +11,7 @@ import {
   Tab,
   Tabs,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import _ from "lodash";
@@ -1740,6 +1741,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     useUrlState("selectedCompareGraphAttributes", []);
 
   const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
 
   // Combine drawer filters with graph filters for simulator projects
   const primaryCombinedFilters = useMemo(() => {
@@ -2879,13 +2881,31 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         ? getLiveGridRefApi(primaryTraceGridRef)
         : getLiveGridRefApi(primarySpanGridRef);
     // Voice (CallLogsGrid) has no grid api here — derive columnState from the store.
-    const rawColumnState =
+    let rawColumnState =
       projectSource === PROJECT_SOURCE.SIMULATOR
         ? (columns[columnKey] || []).map((c) => ({
             colId: c.id,
             hide: c.isVisible === false,
           }))
         : activeGridApi?.getColumnState?.() ?? undefined;
+    if (
+      isPhone &&
+      selectedTab === "trace" &&
+      projectSource !== PROJECT_SOURCE.SIMULATOR &&
+      rawColumnState
+    ) {
+      // The API describes the primary grid, even with the comparison pane
+      // selected. Keep its ordering and other state, not its phone-only hide.
+      const hidden = new Set(
+        columns["primary-trace"]
+          .filter((c) => c.isVisible === false)
+          .map((c) => c.id),
+      );
+      rawColumnState = rawColumnState.map((c) => ({
+        ...c,
+        hide: hidden.has(c.colId),
+      }));
+    }
     // Dedup colIds before persisting — the store-derived save path bypasses
     // AG Grid's own colId uniqueness.
     const seenColIds = new Set();
@@ -2951,6 +2971,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     extraFilters,
     compareExtraFilters,
     projectSource,
+    isPhone,
     columns,
     columnKey,
   ]);

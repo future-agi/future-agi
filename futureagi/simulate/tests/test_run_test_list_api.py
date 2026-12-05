@@ -1630,6 +1630,30 @@ class TestRunTestExecutionsView:
             TestExecution.ExecutionStatus.COMPLETED.lower()
         )
 
+    def test_search_by_scenario_name_returns_only_matching_executions(
+        self, auth_client, run_test_with_v10_scenario, scenario_with_prompt_version
+    ):
+        matching = TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[str(scenario_with_prompt_version.id)],
+        )
+        TestExecution.objects.create(
+            run_test=run_test_with_v10_scenario,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            scenario_ids=[],
+        )
+
+        response = auth_client.get(
+            f"/simulate/run-tests/{run_test_with_v10_scenario.id}/executions/",
+            {"search": scenario_with_prompt_version.name.upper(), "summary": "false"},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        body = response.json()
+        assert body["count"] == 1
+        assert [row["id"] for row in body["results"]] == [str(matching.id)]
+
     def test_get_run_test_executions_counts_covered_scenarios_over_every_page(
         self, auth_client, run_test_with_v10_scenario
     ):

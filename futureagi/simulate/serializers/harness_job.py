@@ -28,7 +28,9 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 
 # A folder inside the repository, relative to its root: no leading slash, no "." or
 # ".." segment, no empty segment, no trailing slash. Empty means the root.
-SUBFOLDER_PATTERN = r"^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+_RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
+BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -129,11 +131,14 @@ class HarnessSourceSerializer(serializers.Serializer):
     commit_sha = serializers.RegexField(
         r"^[0-9a-fA-F]{40}$", required=False, allow_null=True
     )
+    # A scanned branch head is carried for reproducible checkout, but only an
+    # explicit pin opts the environment out of subsequent branch watching.
+    commit_sha_explicit = serializers.BooleanField(default=False)
     installation_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
     subfolder = serializers.RegexField(
-        SUBFOLDER_PATTERN,
+        BLANK_OR_SUBFOLDER_PATTERN,
         max_length=512,
         required=False,
         allow_null=True,
@@ -665,6 +670,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     def validate_metadata(self, value):
         reserved = {
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",

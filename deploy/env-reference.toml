@@ -1150,6 +1150,18 @@ a Mixpanel token.
     text = "reCAPTCHA server key."
 
     [[part.section.row]]
+    keys = ["RECAPTCHA_MIN_SCORE"]
+    default = "`0.5`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_HOSTNAMES"]
+    default = "empty: not checked"
+    setups = ["S", "D", "H"]
+    text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
+
+    [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
     default = "empty: no Google sign-in"
     setups = ["S", "D", "H"]
@@ -1899,6 +1911,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["API_SCHEMA_PUBLIC"]
+    default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys."
+
+    [[part.section.row]]
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -2095,6 +2113,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`http://serving:8080`"
     setups = ["S", "D", "H"]
     text = "Embedding model server. Without the `ml` profile the features that need it are unavailable."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_MODEL_BYTES"]
+    default = "`2147483648` (2 GiB)"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. The most bytes a Hugging Face model that a request names (for example a vector-DB column's embedding model) may download. The count covers the files the server fetches by name at the checked revision: every file in module directories named by the model's modules.json, plus every repository-root file except basenames ending in .onnx, .h5, .msgpack, .ot, .tflite or .mlmodel, pytorch_model.bin when model.safetensors is present, and `pytorch_model-*.bin` shards when model.safetensors.index.json is present. The root-file rule conservatively includes files the loader may ignore, such as README.md and training metadata; nested directories not named as modules are not fetched. The model loads from a fresh per-load directory containing only those checked files, linked to the Hub cache when possible. Refused with a message giving the reason: models over the limit; models whose file sizes the Hub does not report; modules.json paths that are absolute, contain .. or resolve outside the model; `sentence_*_config.json` files that pass unapproved loader arguments, non-scalar argument values, paths or URLs; and model configs that select another configuration file, specify backbone loading options or request repository code. After staging, the server constructs the model with Hub access offline. Within a process, request-named Hub model loads run one at a time so a counted fetch cannot overlap another load's offline window. Raise it to allow bigger models; the deployment's own default models are not affected. Ignored when `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE` is set, because then only cached models load."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_REQUEST_MODELS"]
+    default = "`4`"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. How many models named in requests it keeps loaded at once; the least recently used one is unloaded to make room."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_STAGING_MAX_AGE_HOURS"]
+    default = "`24`"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. Each request-named Hugging Face model loads from its own `.model-serving-load-*` directory inside that model's folder in the Hub cache, cleaned when the model is released and garbage-collected. The first load of a model in each server process also removes such directories older than this many hours, left behind by a process that stopped without cleaning up. Only those directories are removed, never anything else in the cache, and symlinks are not followed."
 
     [[part.section.row]]
     keys = ["WEBSOCKET_ENDPOINT"]

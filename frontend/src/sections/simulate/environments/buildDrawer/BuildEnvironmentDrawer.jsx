@@ -24,6 +24,7 @@ import SideDrawer from "../components/SideDrawer";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -40,6 +41,9 @@ import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
 import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
 
+const requiresReading = (item) =>
+  item?.id === "github" || item?.id === "upload";
+const WITHOUT_READING = CATALOG_ITEMS.filter((it) => !requiresReading(it));
 const DRAWER_WIDTH = 960;
 const SHOW_BUILD_FROM_SCRATCH = false;
 
@@ -106,6 +110,21 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
+  const {
+    data: connectAvailability,
+    isPending: availabilityPending,
+    isError: availabilityError,
+  } = useConnectAvailability();
+  const readingEnabled = connectAvailability?.readingEnabled === true;
+  const availableItems =
+    readingEnabled && !availabilityError ? CATALOG_ITEMS : WITHOUT_READING;
+  const availabilityNote = availabilityPending
+    ? "Checking whether agent reading is available for code connections…"
+    : availabilityError
+      ? "Code connections are unavailable because agent reading could not be verified."
+      : !readingEnabled
+        ? "Code connections are unavailable because agent reading is turned off."
+        : null;
   const {
     worlds,
     isLoading: worldsLoading,
@@ -227,6 +246,8 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
+    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
+    if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way);
     if (worldWay) {
@@ -235,9 +256,18 @@ export default function BuildEnvironmentDrawer({
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
-    if (item) push({ kind: "setup", item });
-  }, [open, way, push, worlds, worldsLoaded, count, agentWay]);
+    if (!picked && availableItems.includes(item)) push({ kind: "setup", item });
+  }, [
+    open,
+    way,
+    push,
+    worlds,
+    worldsLoaded,
+    count,
+    agentWay,
+    availableItems,
+    availabilityPending,
+  ]);
 
   const setupWay = live.find((l) => l.kind === "setup")?.item?.id || "";
   const currentWay = setupWay || agentWay || "";
@@ -381,6 +411,8 @@ export default function BuildEnvironmentDrawer({
       />
     ) : (
       <DrawerCatalog
+        items={availableItems}
+        availabilityNote={availabilityNote}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
@@ -400,7 +432,8 @@ export default function BuildEnvironmentDrawer({
       return (
         <Box sx={{ pb: 4 }}>
           <ConnectSection
-            items={connectItemsFor(layer.modality)}
+            items={connectItemsFor(layer.modality, availableItems)}
+            availabilityNote={availabilityNote}
             head={false}
             onPick={pickToConnect(layer)}
           />

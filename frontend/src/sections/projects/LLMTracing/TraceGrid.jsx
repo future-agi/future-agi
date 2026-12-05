@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import { Box, useTheme } from "@mui/material";
+import { Box, useMediaQuery, useTheme } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -95,6 +95,13 @@ const traceRowIdentity = (row) => {
   const id = row?.trace_id || row?.id;
   return id ? `${row?.project_id || ""}:${id}` : null;
 };
+// Leave room for the row checkbox and let the trace name take the spare width.
+const PHONE_COLUMN_SIZES = new Map([
+  ["trace_name", { minWidth: 112, flex: 2 }],
+  ["operation_name", { minWidth: 112, flex: 2 }],
+  ["status", { minWidth: 84, maxWidth: 104, flex: 1 }],
+  ["latency", { minWidth: 72, maxWidth: 88, flex: 1 }],
+]);
 const EMPTY_EXTRA_FILTERS = [];
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
 const loadTraceObservePage = (params, signal) =>
@@ -137,6 +144,7 @@ const TraceGrid = React.forwardRef(
     gridRef,
   ) => {
     const theme = useTheme();
+    const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
     const gridThemeParams = useMemo(
       () => ({
         columnBorder: false,
@@ -825,14 +833,31 @@ const TraceGrid = React.forwardRef(
     );
 
     const { columnDefs } = useMemo(() => {
-      const withUsageSort = (definition) => ({
-        ...definition,
-        sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(definition.field),
-      });
+      const displayColumns = (definitions) => {
+        // If none of the priority fields are enabled, keep the first saved
+        // field rather than showing a blank grid on phones.
+        const priorityVisible = definitions.some(
+          (col) => !col.hide && PHONE_COLUMN_SIZES.has(col.field),
+        );
+        const fallback =
+          !priorityVisible && definitions.find((col) => !col.hide);
+        return definitions.map((col) => ({
+          ...col,
+          // AG Grid retains the previous visibility when hide is undefined.
+          hide: Boolean(
+            col.hide ||
+              (isPhone &&
+                !PHONE_COLUMN_SIZES.has(col.field) &&
+                col !== fallback),
+          ),
+          ...(isPhone && PHONE_COLUMN_SIZES.get(col.field)),
+          sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(col.field),
+        }));
+      };
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: TRACE_DEFAULT_COLUMNS.map(withUsageSort),
+          columnDefs: displayColumns(TRACE_DEFAULT_COLUMNS),
           bottomRow: [],
         };
       }
@@ -881,14 +906,14 @@ const TraceGrid = React.forwardRef(
         }
       }
       return {
-        columnDefs: columnDefsResult.map(withUsageSort),
+        columnDefs: displayColumns(columnDefsResult),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist]);
+    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone]);
 
     useEffect(() => {
       return () => resetMetricIds();

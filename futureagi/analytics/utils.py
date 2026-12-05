@@ -1,4 +1,7 @@
 import os
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from enum import Enum
 
 import structlog
@@ -45,6 +48,66 @@ def track_mixpanel_event(event_name, properties):
             """
         mixpanel_slack_notfy(error_message.strip())
         logger.error(f"Error tracking Mixpanel event '{event_name}': {str(e)}")
+
+
+# Each Mixpanel event is up to three blocking HTTP calls. Request paths that
+# must not wait on them hand the event to this small pool instead. The slots
+# bound the backlog (ThreadPoolExecutor's own queue is unbounded); when they
+# are all taken the event is sent inline, as before, rather than dropped.
+# Workers are non-daemon: queued events are sent only if the server shuts its
+# worker processes down gracefully (Python waits for the pool at exit). A
+# stop that kills the process (SIGKILL, or a container whose PID 1 exits
+# first) loses events still queued for requests that were already answered.
+MIXPANEL_BACKGROUND_WORKERS = 2
+MIXPANEL_BACKGROUND_BACKLOG = 256
+_background_sender = ThreadPoolExecutor(
+    max_workers=MIXPANEL_BACKGROUND_WORKERS, thread_name_prefix="mixpanel-sender"
+)
+_background_slots = threading.BoundedSemaphore(MIXPANEL_BACKGROUND_BACKLOG)
+
+
+def track_mixpanel_event_in_background(event_name, properties) -> Future[None] | None:
+    """``track_mixpanel_event`` without waiting for Mixpanel.
+
+    Takes the same arguments and sends the same event, from a worker thread.
+    The event time is taken now, not when the worker sends it. Returns the
+    queued future, or None when nothing was queued: Mixpanel is off (no
+    token), the backlog is full, or the pool could not take it; in the last
+    two cases the event was sent inline, so a long Mixpanel outage that fills
+    the backlog slows callers again (as before) rather than losing events.
+    Events still queued when a process is killed outright are lost. Never
+    raises.
+    """
+    try:
+        if not mixpanel_tracker._is_enabled():
+            return None
+        # A copy: the caller's dict stays the caller's, and track_event pops
+        # keys from the one it is given.
+        properties = dict(properties or {})
+        properties.setdefault("time", time.time())
+        if not _background_slots.acquire(blocking=False):
+            logger.warning("mixpanel_background_backlog_full", event_name=event_name)
+            track_mixpanel_event(event_name, properties)
+            return None
+        try:
+            future = _background_sender.submit(
+                track_mixpanel_event, event_name, properties
+            )
+        except Exception:  # noqa: BLE001 - fall back to sending inline
+            # Not queued (e.g. the pool is shut down at exit): send it here.
+            _background_slots.release()
+            logger.warning(
+                "mixpanel_background_submit_failed",
+                event_name=event_name,
+                exc_info=True,
+            )
+            track_mixpanel_event(event_name, properties)
+            return None
+        future.add_done_callback(lambda _: _background_slots.release())
+        return future
+    except Exception:  # noqa: BLE001 - best-effort analytics never raises
+        logger.exception("mixpanel_background_track_failed", event_name=event_name)
+        return None
 
 
 def get_mixpanel_properties(

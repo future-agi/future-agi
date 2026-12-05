@@ -221,7 +221,11 @@ UploadGroup.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-function SearchBox({ value, onChange }) {
+function SearchBox({ value, onChange, items }) {
+  const examples = items
+    .slice(0, 2)
+    .map((item) => item.name)
+    .join(", ");
   return (
     <Stack
       direction="row"
@@ -237,7 +241,11 @@ function SearchBox({ value, onChange }) {
       <InputBase
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Search ways to connect: GitHub, Vapi, LangGraph, endpoint…"
+        placeholder={
+          examples
+            ? `Search ways to connect: ${examples}`
+            : "Search ways to connect"
+        }
         inputProps={{ "aria-label": "Search ways to connect" }}
         sx={{ flex: 1, ...T13 }}
       />
@@ -245,6 +253,7 @@ function SearchBox({ value, onChange }) {
   );
 }
 SearchBox.propTypes = {
+  items: PropTypes.array.isRequired,
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
 };
@@ -259,13 +268,17 @@ SearchBox.propTypes = {
 export default function ConnectSection({
   onPick,
   items = CATALOG_ITEMS,
+  availabilityNote,
   head = true,
   onPickMcp,
   aside = null,
 }) {
   const inTab = (id) => items.filter((it) => it.tab === id);
   const tabs = CATALOG_TABS.filter((t) => inTab(t.id).length);
-  const [tab, setTab] = useState(tabs[0]?.id);
+  const [selectedTab, setTab] = useState(null);
+  const tab = tabs.some((t) => t.id === selectedTab)
+    ? selectedTab
+    : tabs[0]?.id;
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
   const matches = searchCatalog(items, query);
@@ -313,7 +326,7 @@ export default function ConnectSection({
         />
       )}
       <Stack spacing={1.5}>
-        <SearchBox value={query} onChange={setQuery} />
+        <SearchBox value={query} onChange={setQuery} items={items} />
         {!searching && (
           <Stack direction="row" alignItems="center" spacing={2}>
             <Stack
@@ -347,6 +360,11 @@ export default function ConnectSection({
             {aside}
           </Stack>
         )}
+        {availabilityNote && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {availabilityNote}
+          </Typography>
+        )}
         {body}
       </Stack>
       {onPickMcp && (
@@ -369,6 +387,7 @@ export default function ConnectSection({
   );
 }
 ConnectSection.propTypes = {
+  availabilityNote: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   items: PropTypes.array,
   head: PropTypes.bool,

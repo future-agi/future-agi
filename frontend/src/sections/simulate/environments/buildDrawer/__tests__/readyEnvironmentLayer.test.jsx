@@ -62,6 +62,9 @@ const LOADED = {
 
 const onWayChange = vi.fn();
 const client = new QueryClient();
+client.setQueryData(["agents", "connect", "availability"], {
+  reading_enabled: true,
+});
 const drawer = (way) => (
   <QueryClientProvider client={client}>
     <BuildEnvironmentDrawer

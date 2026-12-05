@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from django.db.models import Q
+from django.db.models import Case, Q, When
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -345,19 +345,21 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     pagination_class = ExtendedPageNumberPagination
 
     def _scoped_jobs(self, request):
-        # An adaptation is followed as a job; its composition is the environment. One in review
-        # is listed until it's done, awaiting approval of its design first. By id: a negated
-        # JSON lookup is NULL, not true, on a job without metadata.
         organization = request_organization(request)
-        adaptations = HostedHarnessJob.no_workspace_objects.filter(
-            organization=organization, payload__metadata__has_key="adaptation"
+        # Test the scoped row, not organization-wide sets of adaptation IDs.
+        # CASE treats a missing JSON key as a normal job, not SQL UNKNOWN.
+        visible = Case(
+            When(
+                ~Q(state=HostedHarnessJob.State.COMPLETED),
+                payload__metadata__adaptation__mode="review",
+                then=True,
+            ),
+            When(payload__metadata__has_key="adaptation", then=False),
+            default=True,
         )
-        in_review = adaptations.filter(
-            payload__metadata__adaptation__mode="review"
-        ).exclude(state=HostedHarnessJob.State.COMPLETED)
         return scope_jobs(
             HostedHarnessJob.no_workspace_objects.filter(
-                ~Q(id__in=adaptations.values("id")) | Q(id__in=in_review.values("id")),
+                visible,
                 organization=organization,
                 environment__isnull=True,
                 deleted=False,
@@ -1826,9 +1828,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
+        scoped = self._scoped_jobs(request)
         jobs = with_epoch_pickable(
             filter_for_list(
-                with_version_contract(self._queryset(request)),
+                with_version_contract(annotate_for_list(scoped)),
                 search=query.get("search"),
                 status=query.get("status"),
                 agent_type=query.get("agent_type"),
@@ -1840,7 +1843,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
-        response.data["status_counts"] = status_counts(self._scoped_jobs(request))
+        response.data["status_counts"] = status_counts(scoped)
         return response
 
     @swagger_auto_schema(responses={200: HarnessEnvironmentDetailSerializer})

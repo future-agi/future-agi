@@ -3187,8 +3187,10 @@ class TrustRound5BuildDigestsJobTests(_StepHarness):
         # The patterns name the artifacts the matrix legs upload: digests_<cache-scope><tag-suffix>_<arch>.
         self.assertEqual(self.jobs["build"]["with"]["cache-scope"], "${{ matrix.name }}")
         self.assertNotIn("tag-suffix", self.jobs["build"]["with"])
+        # The leg also uploads its image scan report; only the digests artifact matters here.
         upload = one_step(load(BUILD_MULTIARCH)["jobs"]["build"],
-                          lambda s: str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+                          lambda s: str(s.get("uses", "")).startswith("actions/upload-artifact@")
+                          and str((s.get("with") or {}).get("name", "")).startswith("digests_"))
         self.assertEqual(upload["with"]["name"],
                          "digests_${{ inputs.cache-scope }}${{ inputs.tag-suffix }}_${{ matrix.arch }}")
         for action in [s["uses"] for s in self.job["steps"] if "uses" in s]:

@@ -1,11 +1,12 @@
-import React from "react";
+import React, { Suspense } from "react";
 import PropTypes from "prop-types";
 
 import Box from "@mui/material/Box";
 import { useLocation } from "react-router";
 import { alpha, useTheme } from "@mui/material/styles";
 
-import LoadingTemplate from "../../sections/workbench/LoadingTemplate";
+// Only shown after "use template"; the template drawer preloads it.
+import { LazyLoadingTemplate as LoadingTemplate } from "src/sections/workbench/lazy-loading-template";
 import Loader from "./loader";
 
 // ----------------------------------------------------------------------
@@ -20,7 +21,22 @@ export default function LoadingScreen({
   const location = useLocation();
 
   if (location?.state?.fromOption === "use-template") {
-    return <LoadingTemplate sx={{ mt: "46px" }} />;
+    return (
+      <Suspense
+        fallback={
+          <Box
+            sx={{
+              height: "100%",
+              width: "100%",
+              bgcolor: "background.paper",
+              mt: "46px",
+            }}
+          />
+        }
+      >
+        <LoadingTemplate sx={{ mt: "46px" }} />
+      </Suspense>
+    );
   }
 
   // Design system: a page or panel that is loading shows the simple loader.

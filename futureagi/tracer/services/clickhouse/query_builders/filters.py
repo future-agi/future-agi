@@ -1141,6 +1141,7 @@ class ClickHouseFilterBuilder:
         metric_read_scopes: dict | None = None,
         metric_candidates=None,
         metric_outer_column: str | None = None,
+        eval_relation_root_window: tuple[datetime, datetime] | None = None,
     ) -> None:
         # Observe lists opt into newest-completed tiles. Session/user/dashboard
         # consumers retain matching across all live attempts by default.
@@ -1187,6 +1188,16 @@ class ClickHouseFilterBuilder:
         # legitimately-matching trace is dropped. Opt-in (default False) so
         # builders that don't bind ``%(start_date)s`` keep byte-identical SQL.
         self.span_date_scope = span_date_scope
+        # Root-start interval of the statement this ``has_eval`` relation
+        # seeds, as ``(start, end)``. Only the trace-list candidate seed sets
+        # it, because there the outer statement itself requires a live,
+        # project-scoped root span in this interval; see
+        # ``_has_eval_root_window_clauses``. ``None`` keeps byte-identical SQL.
+        if eval_relation_root_window is not None:
+            window_start, window_end = eval_relation_root_window
+            if not window_start < window_end:
+                raise ValueError("eval relation root window must be non-empty")
+        self.eval_relation_root_window = eval_relation_root_window
         if (
             candidate_ids_param is not None
             and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", candidate_ids_param) is None
@@ -4330,6 +4341,12 @@ class ClickHouseFilterBuilder:
             eval_project_clause = (
                 f"AND eval_scan.custom_eval_config_id IN %({project_config_param})s "
             )
+        span_window_clause = ""
+        if (
+            self.eval_relation_root_window is not None
+            and self.query_mode != self.QUERY_MODE_SPAN
+        ):
+            eval_date_clause, span_window_clause = self._has_eval_root_window_clauses()
         if self.query_mode == self.QUERY_MODE_SPAN:
             candidate_filter = self._candidate_span_entity_filter(
                 "eval_scan.trace_id", "eval_scan.observation_span_id"
@@ -4361,6 +4378,17 @@ class ClickHouseFilterBuilder:
             )
 
         candidate_filter = self._candidate_filter("eval_scan.trace_id")
+        # The join key is ``sp.trace_id = toString(latest_eval.trace_id)`` and
+        # the eval side is already limited to the candidate trace ids, so the
+        # same bare bound on the span side admits exactly the same rows. It
+        # lets the span read use the trace-id index instead of building its
+        # join side from every span the project ever retained, once per
+        # classifier batch.
+        span_candidate_clause = (
+            f"AND sp.trace_id IN %({self.candidate_ids_param})s "
+            if self.candidate_ids_param is not None
+            else ""
+        )
         return (
             f"trace_id {membership_op} ("
             "SELECT DISTINCT toString(latest_eval.trace_id) "
@@ -4379,8 +4407,63 @@ class ClickHouseFilterBuilder:
             "ON sp.trace_id = toString(latest_eval.trace_id) "
             f"WHERE {eval_not_deleted} "
             "AND sp.is_deleted = 0 "
+            f"{span_candidate_clause}"
+            f"{span_window_clause}"
             f"AND {self._project_scope_predicate('sp')})"
         )
+
+    def _has_eval_root_window_clauses(self) -> tuple[str, str]:
+        """Bound a seeding ``has_eval`` relation by its statement's root window.
+
+        Only valid where the outer statement requires a live, parentless span
+        of the project whose ``start_time`` is inside
+        ``eval_relation_root_window`` (the trace-list candidate seed). Returns
+        ``(eval_clause, span_clause)``.
+
+        * Eval side: only evals of traces that have such a root are read. The
+          outer statement can admit no other trace, so this removes nothing
+          it could publish, whenever the eval itself was written. The bound is
+          a trace-id set, so the legacy table (sorted by ``trace_id``) reads
+          only the slice's traces instead of every eval of the configs.
+          ``toUUIDOrZero`` keeps a non-UUID span trace id from failing the
+          statement; the zero UUID is already excluded above.
+        * Span side: the join matches any live project span of the eval's
+          trace. Every root the outer statement can admit is such a span and
+          starts inside the window, so restricting the join side to spans that
+          start inside the window removes no admissible trace either.
+
+        The candidate classifier never sets the window, so publication still
+        replays the unbounded latest-state relation for every candidate.
+        Bounds are bound as epoch microseconds, like the outer seed's slice,
+        so no root in a slice's final fractional second is lost.
+        """
+
+        from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+
+        assert self.eval_relation_root_window is not None
+        window_start, window_end = self.eval_relation_root_window
+        start_param = self._next_param("has_eval_root_start_us")
+        end_param = self._next_param("has_eval_root_end_us")
+        self._params[start_param] = _unix_microseconds(window_start)
+        self._params[end_param] = _unix_microseconds(window_end)
+        eval_clause = (
+            "AND eval_scan.trace_id IN ("
+            "SELECT toUUIDOrZero(eval_root.trace_id) "
+            f"FROM {self.table} AS eval_root "
+            f"PREWHERE {self._project_scope_predicate('eval_root')} "
+            "AND eval_root.is_deleted = 0 "
+            "AND (eval_root.parent_span_id IS NULL "
+            "OR eval_root.parent_span_id = '') "
+            "AND eval_root.start_time >= "
+            f"fromUnixTimestamp64Micro(%({start_param})s) "
+            "AND eval_root.start_time < "
+            f"fromUnixTimestamp64Micro(%({end_param})s)) "
+        )
+        span_clause = (
+            f"AND sp.start_time >= fromUnixTimestamp64Micro(%({start_param})s) "
+            f"AND sp.start_time < fromUnixTimestamp64Micro(%({end_param})s) "
+        )
+        return eval_clause, span_clause
 
     def _build_has_annotation_condition(
         self,

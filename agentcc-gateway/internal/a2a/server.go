@@ -467,12 +467,11 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message) {
 	}
 
 	id := task.ID
-	if cancelFn, ok := s.taskCancels.Load(id); ok {
-		cancelFn.(context.CancelFunc)()
-	}
-	// Update in place under the store lock; the worker may be recording its own
-	// result for this task at the same moment.
+	// Decide under the same lock that publishes the worker's result.
 	task, ok = s.tasks.Update(id, func(t *Task) {
+		if t.Status.State == TaskStatusCompleted {
+			return
+		}
 		t.Status = TaskStatus{
 			State:   TaskStatusCanceled,
 			Message: []MessagePart{{Type: "text", Text: "Task canceled"}},
@@ -482,6 +481,11 @@ func (s *Server) handleTasksCancel(w http.ResponseWriter, msg *mcp.Message) {
 		// Cleanup dropped the task after the lookup above.
 		writeA2AError(w, msg.ID, mcp.ErrCodeInvalidParams, "task not found: "+id)
 		return
+	}
+	if task.Status.State == TaskStatusCanceled {
+		if cancelFn, ok := s.taskCancels.Load(id); ok {
+			cancelFn.(context.CancelFunc)()
+		}
 	}
 	writeA2AResult(w, msg.ID, task)
 }

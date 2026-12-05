@@ -1,7 +1,6 @@
 """The run report of a composition's run (`api_contracts/harness/environment-releases.md` §7.7).
 
-Everything comes from immutable records: the run's frozen manifest, the composition's releases
-and binding, and one receipt per scenario trial.
+The manifest and releases are frozen. Each sealed trial is scored like its call in run results.
 """
 
 from __future__ import annotations
@@ -13,9 +12,10 @@ from simulate.models import (
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedHarnessJob,
-    HostedHarnessReceipt,
 )
 from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.hosted_harness import current_run_receipts
+from simulate.services.run_results_v3_queries import run_calls_queryset
 
 MANIFEST_FIELDS = (
     "digest",
@@ -105,14 +105,14 @@ def _scenario(
         "passed_all": passed == trials,
         "_passed": passed,
         "_failed": failed,
-        "_faulted": ENVIRONMENT_FAULT in outcomes,
+        "_eligible_k": ENVIRONMENT_FAULT not in outcomes and "no_score" not in outcomes,
     }
 
 
 def _summary(scenarios: list[dict[str, Any]]) -> dict[str, Any]:
     passed = sum(one["_passed"] for one in scenarios)
     failed = sum(one["_failed"] for one in scenarios)
-    eligible = [one for one in scenarios if not one["_faulted"]]
+    eligible = [one for one in scenarios if one["_eligible_k"]]
     return {
         "scenarios": len(scenarios),
         "pass_1": _rate(passed, passed + failed),
@@ -145,12 +145,34 @@ def run_report(
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
     statuses: dict[str, dict[int, str]] = {}
-    for key, trial_index, outcome in HostedHarnessReceipt.no_workspace_objects.filter(
-        job=run, execution__isnull=False
-    ).values_list(
-        "execution__source_scenario__scenario_key", "execution__trial_index", "status"
-    ):
-        statuses.setdefault(key, {})[trial_index] = outcome
+    if run.test_execution is not None:
+        # result_outcome is a query annotation, not a CallExecution model field.
+        trials_with_receipts = (
+            run_calls_queryset(run.test_execution)  # type: ignore[misc]
+            .filter(
+                hosted_harness_execution__receipt__job=run,
+                hosted_harness_execution__receipt__deleted=False,
+                # Only receipts that still represent results; a rerun's
+                # replaced attempts are history, not current outcomes.
+                hosted_harness_execution__receipt__in=current_run_receipts(run),
+            )
+            .values_list(
+                "hosted_harness_execution__source_scenario__scenario_key",
+                "hosted_harness_execution__trial_index",
+                "hosted_harness_execution__receipt__status",
+                "result_outcome",
+            )
+        )
+        for key, trial_index, sealed, outcome in trials_with_receipts:
+            if sealed == "skipped":
+                classification = sealed
+            elif outcome in {"passed", "failed"}:
+                classification = outcome
+            elif sealed == ENVIRONMENT_FAULT:
+                classification = sealed
+            else:
+                classification = "no_score"
+            statuses.setdefault(key, {})[trial_index] = classification
     scenarios = [
         _scenario(key, by_key[key], personas[key], statuses.get(key, {}), trials)
         for key in manifest["selection"]["scenario_keys"]

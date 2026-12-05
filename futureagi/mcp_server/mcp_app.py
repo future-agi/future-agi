@@ -19,6 +19,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from starlette.applications import Starlette
+from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from mcp_server.api_executor import (
@@ -176,6 +177,9 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             User.objects.all().select_related("organization").get(id=payload["user_id"])
         )
     except User.DoesNotExist:
+        return None
+    if not user.is_active:
+        logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
         return None
 
     # Resolve the tenant from the token claim, not from mutable user state: a
@@ -413,6 +417,34 @@ _session_manager = None
 _oauth_app = None
 
 
+class _OAuthRegistrationJSONErrorMiddleware:
+    """Turn malformed registration JSON into an OAuth metadata error.
+
+    Wraps only the registration route's app, so the route has already matched;
+    no path check here, because a mounted app keeps its prefix in scope["path"].
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        try:
+            await self.app(scope, receive, send)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            response = JSONResponse(
+                {
+                    "error": "invalid_client_metadata",
+                    "error_description": "Request body must contain valid JSON.",
+                },
+                status_code=400,
+            )
+            await response(scope, receive, send)
+
+
 def get_mcp_oauth_app():
     """Get cached Starlette app with MCP OAuth routes.
 
@@ -459,7 +491,15 @@ def get_mcp_oauth_app():
             scopes_supported=list(TOOL_GROUPS.keys()),
         )
 
-        _oauth_app = Starlette(routes=auth_routes + resource_routes)
+        from mcp_server.oauth_registration_limit import RegistrationLimit
+
+        app = Starlette(routes=auth_routes + resource_routes)
+        for route in auth_routes:
+            if route.path == "/register":
+                route.app = _OAuthRegistrationJSONErrorMiddleware(route.app)
+                break
+        # The limiter wraps the whole app, so malformed registrations count too.
+        _oauth_app = RegistrationLimit(app)
     return _oauth_app
 
 

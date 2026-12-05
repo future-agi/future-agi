@@ -6,10 +6,12 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 
 import secrets
 import time
+from contextvars import ContextVar
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.core.cache import cache
+from django.db import DatabaseError, InterfaceError, close_old_connections
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
@@ -29,6 +31,10 @@ CODE_PREFIX = "mcp_oauth_code:"
 APPROVE_PREFIX = "mcp_oauth_approve:"
 ACCESS_PREFIX = "mcp_oauth_access:"
 REFRESH_PREFIX = "mcp_oauth_refresh:"
+# Who registered a client and which account first used it.
+CLIENT_META_PREFIX = "mcp_oauth_client_meta:"
+# Separate key claimed with cache.add, whose backend operation is atomic.
+CLIENT_OWNER_PREFIX = "mcp_oauth_client_owner:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -36,6 +42,94 @@ CODE_TTL = 10 * 60  # 10 minutes
 ACCESS_TTL = 3600  # 1 hour
 REFRESH_TTL = 30 * 24 * 3600  # 30 days
 APPROVE_TTL = 10 * 60  # 10 minutes
+
+# Set by the registration limit around a /register request: a short hash of the
+# address the request came from, recorded with the client it creates.
+registration_source: ContextVar[str | None] = ContextVar(
+    "mcp_oauth_registration_source", default=None
+)
+
+
+def _principal_is_active(user_id, organization_id) -> bool:
+    """Whether a token's user is still active and still a member of the
+    token's organization. Tokens outlive both, so a refresh checks."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+
+    try:
+        user = User.objects.filter(id=user_id).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+    except (ValueError, ValidationError):
+        return False
+    if user is None or not user.is_active or organization is None:
+        return False
+    return user.get_membership_level(organization) is not None
+
+
+class AccountCheckUnavailable(Exception):
+    """The account behind a refresh token could not be checked.
+
+    Raised as a plain exception, not TokenError, so the token endpoint answers
+    with a 5xx that clients retry, instead of a 4xx that some clients read as a
+    lost grant and drop the refresh token."""
+
+
+def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
+    """Run the account check with the connection handling Django's request
+    cycle would give it. The OAuth app is served outside that cycle, so
+    without this a connection the database has dropped is reused and fails."""
+    close_old_connections()
+    try:
+        return _principal_is_active(user_id, organization_id)
+    finally:
+        close_old_connections()
+
+
+def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
+    meta_key = f"{CLIENT_META_PREFIX}{client_id}"
+    owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
+    proposed_owner = {
+        "owner_user_id": str(user_id),
+        "owner_organization_id": str(organization_id),
+    }
+
+    # Preserve ownership metadata for existing clients. New claims use
+    # cache.add, atomic in both production Redis and test LocMem backends.
+    meta = cache.get(meta_key) or {}
+    existing_user = meta.get("owner_user_id")
+    if existing_user is not None:
+        proposed_owner = {
+            "owner_user_id": str(existing_user),
+            "owner_organization_id": str(
+                meta.get("owner_organization_id") or organization_id
+            ),
+        }
+
+    while True:
+        owner = cache.get(owner_key)
+        if owner is not None:
+            break
+        if cache.add(owner_key, proposed_owner, CLIENT_TTL):
+            owner = proposed_owner
+            break
+        # The claim expired between add() and get(); retry rather than
+        # assigning ownership from a failed read.
+
+    # Mirror only the atomically claimed owner into the existing client record.
+    # Every concurrent exchange writes the same winner, never its own proposal.
+    meta = cache.get(meta_key) or {}
+    meta.update(owner)
+    cache.set(meta_key, meta, CLIENT_TTL)
+
+    if owner["owner_user_id"] != str(user_id):
+        logger.warning(
+            "oauth_client_used_by_another_account",
+            client_id=client_id,
+            owner_user_id=owner["owner_user_id"],
+            user_id=str(user_id),
+        )
 
 
 class FutureAGIAuthorizationCode(AuthorizationCode):
@@ -104,7 +198,13 @@ class FutureAGIOAuthProvider:
             client_info.model_dump(mode="json"),
             CLIENT_TTL,
         )
-        logger.info("oauth_client_registered", client_id=client_id)
+        source = registration_source.get()
+        await sync_to_async(cache.set)(
+            f"{CLIENT_META_PREFIX}{client_id}",
+            {"registered_at": int(time.time()), "source": source},
+            CLIENT_TTL,
+        )
+        logger.info("oauth_client_registered", client_id=client_id, source=source)
 
     # ── Authorization ────────────────────────────────────────────────
 
@@ -237,13 +337,30 @@ class FutureAGIOAuthProvider:
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
 
-        # Consume the code before minting tokens. The SDK token handler loads the
-        # code and then calls this method, so two concurrent exchanges can both
-        # pass the load. The cache delete is atomic (Redis DEL) and reports
-        # whether this caller removed the key, so only one exchange wins.
-        consumed = await sync_to_async(cache.delete)(
-            f"{CODE_PREFIX}{authorization_code.code}"
+        code_key = f"{CODE_PREFIX}{authorization_code.code}"
+        if (
+            authorization_code.expires_at < time.time()
+            or await sync_to_async(cache.get)(code_key) is None
+        ):
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code expired or already used",
+            )
+
+        # Claim and mirror the owner before consuming the code or writing tokens.
+        # If cache.add or the metadata write fails, the client can retry the code
+        # without a consumed grant or orphan token records.
+        await sync_to_async(_record_client_owner)(
+            authorization_code.client_id,
+            authorization_code.user_id,
+            authorization_code.organization_id,
         )
+
+        # Parallel submissions of the same code can all reach the owner claim,
+        # but they carry the same principal. The atomic delete below still allows
+        # only one submission to exchange the code; a losing replay cannot
+        # change the owner's identity.
+        consumed = await sync_to_async(cache.delete)(code_key)
         if not consumed:
             logger.warning(
                 "oauth_code_replay_rejected",
@@ -324,6 +441,9 @@ class FutureAGIOAuthProvider:
     # ── Access Token ─────────────────────────────────────────────────
 
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
+        # No account check here: /revoke loads tokens through this method, and a
+        # token that loads is a token it can delete. Requests to /mcp check the
+        # account in mcp_app._authenticate_via_oauth.
         # Try cache first
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
@@ -373,12 +493,14 @@ class FutureAGIOAuthProvider:
             return None
         try:
             rt = FutureAGIRefreshToken.model_validate(data)
-            if rt.client_id != client.client_id:
-                return None
-            return rt
         except Exception:
             logger.exception("oauth_load_refresh_failed")
             return None
+        if rt.client_id != client.client_id:
+            return None
+        # The account is checked in exchange_refresh_token, not here, so that
+        # /revoke can still load and delete the token of an inactive account.
+        return rt
 
     async def exchange_refresh_token(
         self,
@@ -387,6 +509,28 @@ class FutureAGIOAuthProvider:
         scopes: list[str],
     ) -> OAuthToken:
         from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
+
+        # Check the account before the old token is deleted, so a refusal or a
+        # database outage leaves it in place.
+        try:
+            active = await sync_to_async(_principal_is_active_on_fresh_connection)(
+                refresh_token.user_id, refresh_token.organization_id
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_refresh_principal_check_unavailable",
+                user_id=refresh_token.user_id,
+                error_type=type(e).__name__,
+            )
+            raise AccountCheckUnavailable("the account could not be checked") from e
+        if not active:
+            logger.warning(
+                "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
 
         # Delete old refresh token
         await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{refresh_token.token}")

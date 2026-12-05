@@ -76,3 +76,10 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.equal(jobs.report.env.SKILLS_COHORT, "ordinary");
   assert.equal(jobs.skills.env.SKILLS_COHORT, "${{ matrix.cohort }}");
 });
+
+test("failed cohorts upload only short-retention failure screenshots", () => {
+  const upload = jobs.skills.steps.find((step) => step.name === "Upload redacted Skills failure screenshots");
+  assert.equal(upload.if, "${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}");
+  assert.equal(upload.with.path, "${{ steps.suite.outputs.screenshots }}/*.png");
+  assert.equal(upload.with["retention-days"], 3);
+});

@@ -1043,12 +1043,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	var handler http.Handler = router
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
-	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient))(handler)
+	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
 	}
 	handler = middleware.Recovery(handler)
+	// Outermost, so every response carries them, including the ones the
+	// middleware above writes itself.
+	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),

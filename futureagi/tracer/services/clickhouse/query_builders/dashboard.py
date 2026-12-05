@@ -44,6 +44,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 )
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
+    nullable_score_project_expr,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
@@ -3320,7 +3321,7 @@ class DashboardQueryBuilder:
                        tupleElement(score_state, 4) AS source_type,
                        tupleElement(score_state, 5) AS trace_id,
                        tupleElement(score_state, 6) AS observation_span_id,
-                       tupleElement(score_state, 7) AS tracer_project_id
+                       {nullable_score_project_expr("tupleElement(score_state, 7)")} AS tracer_project_id
                 FROM (
                     SELECT argMax(tuple({alias}_score.value, {alias}_score.label_id,
                                         {alias}_score.organization_id, {alias}_score.source_type,

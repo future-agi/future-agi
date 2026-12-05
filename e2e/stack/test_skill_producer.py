@@ -483,6 +483,120 @@ class ContractTests(unittest.TestCase):
             with self.subTest(case=index, expected=expected[:1]):
                 self.assertEqual(breaking(shipped, product), expected)
 
+    def test_typed_map_changes_report_the_map_or_its_removed_field(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/maps/'
+
+        def contract(extra):
+            schema = {'type': 'object', 'additionalProperties': extra}
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {}}
+
+        shipped = contract({'type': 'string'})
+        self.assertEqual(breaking(shipped, contract({})), [])
+        self.assertEqual(breaking(shipped, contract(False)), [
+            "POST /model-hub/skills/maps/: body input 'body' accepts fewer keys"])
+        with_x = contract({'type': 'object', 'properties': {'x': {'type': 'string'}}})
+        self.assertEqual(breaking(with_x, contract({'type': 'object'})), [
+            "POST /model-hub/skills/maps/: optional body input '{}.x' was removed or renamed"])
+        # Replacing a typed map by a struct is a widening only if the new fields accept the
+        # map value: an integer field where the map took strings is refused.
+        def struct(field):
+            schema = {'type': 'object', 'properties': {'x': field}}
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {}}
+
+        self.assertEqual(breaking(shipped, struct({'type': 'integer'})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        self.assertEqual(breaking(shipped, struct({'type': 'string'})), [])
+        self.assertEqual(breaking(shipped, struct({'type': 'string', 'enum': ['a']})), [
+            "POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"])
+        # The same holds below the top level: the new field's whole schema is compared with
+        # the shipped map value's.
+        removed = ["POST /model-hub/skills/maps/: optional body input '{}' was removed or renamed"]
+        nested_cases = [
+            ({'type': 'array', 'items': {'type': 'string'}},
+             {'type': 'array', 'items': {'type': 'integer'}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'integer'}}}, removed),
+            ({'type': 'object'}, {'type': 'object', 'additionalProperties': False}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'required': ['a'], 'properties': {'a': {'type': 'string'}}}, removed),
+            ({'type': 'object', 'properties': {'a': {'type': 'string'}}},
+             {'type': 'object', 'properties': {'a': {'type': 'string'}, 'b': {'type': 'integer'}}}, []),
+        ]
+        for value, field, expected in nested_cases:
+            with self.subTest(value=value, field=field):
+                self.assertEqual(breaking(contract(value), struct(field)), expected)
+        required_field = struct({'type': 'string'})
+        required_field['paths'][path]['post']['parameters'][0]['schema']['required'] = ['x']
+        self.assertEqual(breaking(shipped, required_field), [
+            *removed, "POST /model-hub/skills/maps/: body input 'x' is newly required"])
+        node = {'$ref': '#/definitions/Node'}
+        recursive = contract(node)
+        recursive['definitions']['Node'] = {'type': 'object', 'additionalProperties': node}
+        inputs = checker['skills_inputs'](recursive, 'post', path)
+        self.assertEqual(inputs[('body', '{}')][-1], 'typed')  # a cycle cutoff does not open the map
+
+    def test_open_additional_properties_forms_are_equivalent_but_constraints_narrow(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/open-maps/'
+        omitted = object()
+
+        def contract(extra):
+            schema = {'type': 'object'}
+            if extra is not omitted:
+                schema['additionalProperties'] = extra
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True, 'schema': schema}]}}},
+                    'definitions': {'Empty': {}, 'Any': {'description': 'Any JSON value'}, 'Text': {'type': 'string'}}}
+
+        open_forms = (omitted, True, {}, {'description': 'Any JSON value'}, {'$ref': '#/definitions/Empty'},
+                      {'$ref': '#/definitions/Any'}, {'allOf': [{'$ref': '#/definitions/Any'}, {}]})
+        for before in open_forms:
+            for after in open_forms:
+                with self.subTest(before=before, after=after):
+                    self.assertEqual(breaking(contract(before), contract(after)), [])
+            for narrower in (False, {'allOf': [{'$ref': '#/definitions/Text'}]}):
+                with self.subTest(before=before, narrower=narrower):
+                    self.assertEqual(breaking(contract(before), contract(narrower)), [
+                        "POST /model-hub/skills/open-maps/: body input 'body' accepts fewer keys"])
+
+    def test_all_of_order_is_compatible_but_conflicting_branches_are_detected(self):
+        breaking = checker['breaking_skills_changes']
+        path = '/model-hub/skills/choices/'
+
+        def contract(branches):
+            return {'paths': {path: {'post': {'parameters': [{'name': 'body', 'in': 'body',
+                                                               'required': True,
+                                                               'schema': {'allOf': branches}}]}}},
+                    'definitions': {}}
+
+        first = [{'type': 'string', 'enum': ['a', 'b']}, {'enum': ['b']}]
+        self.assertEqual(breaking(contract(first), contract(list(reversed(first)))), [])
+        conflicting = [{'type': 'string'}, {'type': 'integer'}]
+        changed_type = ["POST /model-hub/skills/choices/: body input 'body' changed type"]
+        self.assertEqual(breaking(contract(conflicting), contract([conflicting[0]])), changed_type)
+        self.assertEqual(breaking(contract([conflicting[0]]), contract(conflicting)), changed_type)
+        self.assertEqual(breaking(contract(conflicting), contract(list(reversed(conflicting)))), [])
+
+    def test_all_of_child_refs_keep_their_own_cycle_paths(self):
+        left, right = {'$ref': '#/definitions/Left'}, {'$ref': '#/definitions/Right'}
+        body = {'in': 'body', 'name': 'body', 'schema': {'allOf': [left, right]}}
+        doc = {'paths': {self.path: {'post': {'parameters': [body]}}}, 'definitions': {
+            'Left': {'properties': {'same': left, 'other': right, 'left': {'type': 'string'}}},
+            'Right': {'properties': {'same': left, 'other': left, 'right': {'type': 'integer'}}},
+        }}
+        inputs = checker['skills_inputs'](doc, 'post', self.path)
+        # The identical ref at 'same' is a cycle only from Left. The distinct refs at 'other'
+        # each reach the opposite definition once; neither may follow a second hop back.
+        self.assertIn(('body', 'same', 'left'), inputs)
+        self.assertIn(('body', 'other', 'left'), inputs)
+        self.assertIn(('body', 'other', 'right'), inputs)
+        self.assertFalse(any(len(key) > 3 for key in inputs))
+
     def test_one_sdk_exposure_rule(self):
         op = lambda path, surfaces: {'id': path, 'operation': {'method': 'GET', 'path': path}, 'surfaces': surfaces}
         catalog = {'operations': [op('/a/', {'sdk': {}}), op('/b/', {'sdk': {}, 'mcp': {'name': 'b'}}),

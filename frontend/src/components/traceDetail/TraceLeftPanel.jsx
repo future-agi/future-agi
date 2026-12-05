@@ -71,6 +71,7 @@ TraceAgentGraph.propTypes = {
 
 // Left panel with vertical resizable split: Tree/Timeline (top) + Agent Graph (bottom).
 const LeftPanelSplit = ({
+  stacked = false,
   leftPanelWidth,
   viewMode,
   spans,
@@ -116,11 +117,12 @@ const LeftPanelSplit = ({
     <Box
       ref={containerRef}
       sx={{
-        width: leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        width: !stacked && leftPanelWidth != null ? `${leftPanelWidth}%` : "100%",
+        ...(stacked && { flexBasis: "40%", minHeight: 0 }),
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        borderRight: "1px solid",
+        [stacked ? "borderBottom" : "borderRight"]: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
       }}
@@ -208,6 +210,7 @@ const LeftPanelSplit = ({
 };
 
 LeftPanelSplit.propTypes = {
+  stacked: PropTypes.bool,
   leftPanelWidth: PropTypes.number,
   viewMode: PropTypes.string,
   spans: PropTypes.array,

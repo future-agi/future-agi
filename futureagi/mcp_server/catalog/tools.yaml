@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 143
+expected_tool_count: 149
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -632,6 +632,46 @@ tools:
     operation: {method: POST, path: "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/"}
     access: write
     open_world: true
+    entitlement: fix_my_agent
+  - name: get_issue_epoch_plan
+    group: epoch
+    description: Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.
+    operation: {method: GET, path: "/simulate/api/agent-fix-issues/plan/"}
+    access: read
+    entitlement: fix_my_agent
+  - name: list_issue_epochs
+    group: epoch
+    description: Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.
+    operation: {method: GET, path: "/simulate/api/agent-fix-issues/"}
+    access: read
+    entitlement: fix_my_agent
+  - name: start_issue_epoch
+    group: epoch
+    description: Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.
+    operation: {method: POST, path: "/simulate/api/agent-fix-issues/"}
+    access: write
+    idempotent: false
+    open_world: true
+    entitlement: fix_my_agent
+  - name: get_issue_epoch
+    group: epoch
+    description: Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.
+    operation: {method: GET, path: "/simulate/api/agent-fix-issues/{id}/"}
+    access: read
+    entitlement: fix_my_agent
+  - name: run_issue_epoch
+    group: epoch
+    description: Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
+    operation: {method: POST, path: "/simulate/api/agent-fix-issues/{id}/run/"}
+    access: write
+    idempotent: false
+    open_world: true
+    entitlement: fix_my_agent
+  - name: stop_issue_epoch
+    group: epoch
+    description: Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.
+    operation: {method: POST, path: "/simulate/api/agent-fix-issues/{id}/stop/"}
+    access: write
     entitlement: fix_my_agent
   # gateway
   - name: list_gateways

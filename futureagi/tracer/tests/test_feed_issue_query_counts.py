@@ -10,7 +10,13 @@ from tracer.models.trace_error_analysis import (
     ErrorClusterTraces,
     TraceErrorGroup,
 )
+from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
+from tracer.models.trace_investigation import (
+    TraceInvestigationFinding,
+    TraceInvestigationGroupingStatus,
+)
 from tracer.queries import feed
+from tracer.tests.test_grouping_snapshot import _saved_report
 
 
 @pytest.fixture
@@ -86,3 +92,105 @@ def test_overview_reads_each_cohort_once_for_both_metrics(issue):
     calls = reader.totals_by_trace_ids.call_args_list
     assert [set(call.args[0]) for call in calls] == [set(failing), set(passing)]
     group_mode.assert_called_once_with(issue.cluster_id, project)
+
+
+@pytest.fixture
+def omega_issue_with_repeated_findings(observe_project):
+    """An Omega issue whose one trace carries three findings, one member row each."""
+    report = _saved_report(observe_project)
+    report.grouping_status = TraceInvestigationGroupingStatus.COMPLETED
+    report.save(update_fields=["grouping_status", "updated_at"])
+    scope = TraceGroupingScope.objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+    )
+    cluster = TraceErrorGroup.objects.create(
+        project=observe_project,
+        cluster_id="FEED-REPEATED-1",
+        error_type="investigation_finding",
+        issue_group="Investigation findings",
+        title="Incorrect refund amount",
+    )
+    TraceGroupingIssueState.objects.create(scope=scope, cluster=cluster)
+    first = report.findings.get(finding_id="finding-1")
+    first.cluster = cluster
+    first.save(update_fields=["cluster", "updated_at"])
+    findings = [first]
+    for ordinal in (1, 2):
+        findings.append(
+            TraceInvestigationFinding.objects.create(
+                id=uuid4(),
+                report=report,
+                finding_id=f"repeat-{ordinal}",
+                ordinal=ordinal,
+                statement=f"Repeated finding {ordinal}",
+                cluster=cluster,
+            )
+        )
+    for finding in findings:
+        ErrorClusterTraces.objects.create(
+            cluster=cluster, trace_id=report.trace_id, finding=finding
+        )
+    return report, cluster, findings
+
+
+def test_repeated_findings_give_one_member_key(omega_issue_with_repeated_findings):
+    report, cluster, findings = omega_issue_with_repeated_findings
+    # Three current member rows: one per finding on the same trace.
+    assert feed._current_memberships().filter(cluster=cluster).count() == len(findings)
+
+    keys = feed._cluster_member_keys([str(cluster.pk)])
+
+    # The counts read one key per member, not one row per finding.
+    assert keys == [(report.trace_id, None, cluster.pk, cluster.project_id)]
+    project = str(cluster.project_id)
+    trace = str(report.trace_id)
+    with patch.object(feed, "get_reader") as get_reader:
+        reader = get_reader.return_value.__enter__.return_value
+        reader.distinct_end_users_by_trace_ids.return_value = {trace: {"u1"}}
+        reader.trace_session_ids_by_trace_ids.return_value = {trace: "s1"}
+        users, sessions = feed._user_and_session_counts([str(cluster.pk)])
+
+    assert users == {str(cluster.pk): 1}
+    assert sessions == {str(cluster.pk): 1}
+    reader.trace_session_ids_by_trace_ids.assert_called_once_with([trace], [project])
+
+
+def test_representative_traces_check_grouping_once_on_a_filled_page(
+    omega_issue_with_repeated_findings,
+):
+    report, cluster, findings = omega_issue_with_repeated_findings
+    project = str(cluster.project_id)
+    trace = str(report.trace_id)
+    with (
+        patch.object(feed, "_is_omega_group", wraps=feed._is_omega_group) as group_mode,
+        patch.object(
+            feed,
+            "_cluster_findings_by_trace",
+            wraps=feed._cluster_findings_by_trace,
+        ) as selected,
+        # No CH root: an Omega member still makes a card, so the page is not empty.
+        patch.object(feed, "_get_root_spans_batch", return_value={}),
+        patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_scores_batch", return_value={}),
+        patch.object(feed, "_get_investigation_reports_batch", return_value={}),
+        patch.object(feed, "_finding_span_context", return_value={}),
+        patch.object(feed, "_trace_judges_batch", return_value={}),
+        patch.object(feed, "_session_judges_batch", return_value={}),
+        patch.object(feed, "_build_representative_trace") as build,
+    ):
+        cards = feed._fetch_representative_traces(
+            cluster.cluster_id, project, limit=20, pass_reel=[], highlight_terms=[]
+        )
+
+    # One card for the trace, however many findings it carries.
+    assert cards == [build.return_value]
+    trace_shim = build.call_args.args[0]
+    assert str(trace_shim.id) == trace
+    shown = build.call_args.kwargs["selected_findings"]
+    assert [finding.id for finding, _ in shown] == [finding.id for finding in findings]
+    # The grouping mode is read once and reused for the page, the unavailable-row
+    # rule and the findings read.
+    group_mode.assert_called_once_with(cluster.cluster_id, project)
+    selected.assert_called_once_with(cluster.cluster_id, project, [trace])

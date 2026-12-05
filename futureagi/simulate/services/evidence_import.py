@@ -750,7 +750,12 @@ def add_to_suite(
                 "them again",
                 status_code=409,
             )
-        archive, pieces = _with_cases(locked, environment_version, cases)
+        archive, pieces = _with_cases(
+            locked,
+            environment_version,
+            cases,
+            from_issue=evidence_import.source_issue_id is not None,
+        )
         write = drafts.record_draft(
             locked,
             archive,
@@ -888,8 +893,11 @@ def _with_cases(
     environment: HostedHarnessJob,
     environment_version,
     cases: list[EvidenceImportCase],
+    *,
+    from_issue: bool = False,
 ) -> tuple[bytes, set[str]]:
-    """The authoring archive with the cases added, and the pieces it changes."""
+    """The authoring archive with the cases added, and the pieces it changes.
+    ``from_issue``: the import is an Error Feed issue's, reviewed on its epoch."""
     suite = dict(
         drafts.piece_files(
             environment,
@@ -917,15 +925,19 @@ def _with_cases(
     if any(case.new_sub_goals for case in cases):
         catalogue = json.loads(environment_files[CATALOGUE])
         existing = catalogue.get("sub_goals") or []
-        if added := _new_checks(cases, existing):
+        if added := _new_checks(cases, existing, from_issue=from_issue):
             catalogue["sub_goals"] = [*existing, *added]
             environment_files[CATALOGUE] = json.dumps(catalogue, indent=2).encode()
             pieces.add("environment")
     return archives.pack_archive(archives.compose(environment_files, suite)), pieces
 
 
-def _new_checks(cases: list[EvidenceImportCase], existing: list[dict]) -> list[dict]:
-    """Keep a proposed name once, but only if every definition agrees."""
+def _new_checks(
+    cases: list[EvidenceImportCase], existing: list[dict], *, from_issue: bool = False
+) -> list[dict]:
+    """Keep a proposed name once, but only if every definition agrees. The refusal
+    says where to drop the import: an issue's import is not in Draft imports but
+    in its epoch's review."""
     by_name: dict[str | None, list[dict]] = defaultdict(list)
     for check in existing:
         by_name[check.get("name")].append(check)
@@ -937,11 +949,19 @@ def _new_checks(cases: list[EvidenceImportCase], existing: list[dict]) -> list[d
                 definitions.append(check)
                 added.append(check)
             elif any(other != check for other in definitions):
+                if from_issue:
+                    which = f"Scenario {case.position + 1}"
+                    then = "Discard this review, then run Epoch from the issue again."
+                else:
+                    which = f"Case {case.position + 1}"
+                    then = (
+                        "Discard this import from Draft imports, then re-import its "
+                        "sources and draft again."
+                    )
                 raise HostedHarnessError(
                     "evidence_check_conflict",
-                    f"Case {case.position + 1} defines a check differently from "
-                    "another check with the same name. Discard this import from "
-                    "Draft imports, then re-import its sources and draft again.",
+                    f"{which} defines a check differently from another check with "
+                    f"the same name. {then}",
                     status_code=409,
                 )
     return added

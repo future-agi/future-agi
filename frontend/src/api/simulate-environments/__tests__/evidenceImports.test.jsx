@@ -252,6 +252,25 @@ describe("useDraftEvidenceCases", () => {
     expect(axios.post).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["evidence_case_not_pending", "evidence_drafting_busy", "draft_changed"])(
+    "refreshes this review after a %s conflict without resubmitting",
+    async (code) => {
+      client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
+      renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
+      const draft = renderHook(() => useDraftEvidenceCases(ENV, IMPORT), { wrapper });
+      const conflict = { statusCode: 409, error: code };
+      const updated = bundle({ cases: [{ id: "c1", status: "drafted" }] });
+      axios.post.mockRejectedValue(conflict);
+      axios.get.mockResolvedValue({ data: updated });
+      await act(async () => {
+        await expect(draft.result.current.mutateAsync(body)).rejects.toBe(conflict);
+      });
+      expect(client.getQueryData(evidenceImportKey(ENV, IMPORT))).toEqual(updated);
+      expect(axios.get.mock.calls).toEqual([[`${BASE}${IMPORT}/`]]);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("does not reread a review after a definite refusal", async () => {
     client.setQueryData(evidenceImportKey(ENV, IMPORT), bundle());
     renderHook(() => useEvidenceImport(ENV, IMPORT), { wrapper });
@@ -328,6 +347,18 @@ describe("useAddEvidenceCases", () => {
 
     const keys = axios.post.mock.calls.map(([, body]) => body.idempotency_key);
     expect(keys).toEqual(["key-1", "key-1"]);
+  });
+
+  it("invalidates the cached review as well as drafts when add sees a changed draft", async () => {
+    const key = evidenceImportKey(ENV, IMPORT);
+    client.setQueryData(key, bundle());
+    const conflict = { statusCode: 409, error: "draft_changed" };
+    axios.post.mockRejectedValue(conflict);
+    const { result } = renderHook(() => useAddEvidenceCases(ENV, IMPORT), { wrapper });
+    await act(async () => {
+      await expect(result.current.mutateAsync({ caseIds: ["c1"], drafts })).rejects.toBe(conflict);
+    });
+    expect(client.getQueryState(key).isInvalidated).toBe(true);
   });
 
   it("mints a new key after a refusal", async () => {

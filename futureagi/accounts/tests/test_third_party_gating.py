@@ -47,7 +47,11 @@ def outbound_calls(monkeypatch):
         calls.append(("requests", str(method).upper(), str(url)))
         response = requests.Response()
         response.status_code = 200
-        response._content = b'{"success": true}'
+        # A valid reCAPTCHA v3 answer; the other services ignore the body.
+        response._content = (
+            b'{"success": true, "score": 0.9, "action": "login",'
+            b' "hostname": "app.example.com"}'
+        )
         response.url = str(url)
         return response
 

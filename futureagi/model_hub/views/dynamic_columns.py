@@ -150,83 +150,74 @@ class AddVectorDBColumnView(APIView):
 
     def _query_vector_db(self, text_input, config, organization_id, workspace_id=None):
         """Query vector database using text input"""
-        # Every embedding type goes through model serving. Raised outside the
-        # try below so the row is recorded as an error with this message.
         require_serving()
-        try:
-            # 1. Set up the embedding model based on config
-            embedding_config = config.get("embedding_config", {})
-            embedding_type = embedding_config.get("type", "")
-            if embedding_type == "openai":
-                api_key = self._get_api_key_for_provider(
-                    organization_id, workspace_id, "openai"
-                )
-                embedding_vector = model_manager.get_embeddings(
-                    text_input,
-                    "openai",
-                    embedding_config.get("model", "text-embedding-3-small"),
-                    model_params={"api_key": api_key},
-                )
-            elif embedding_type == "huggingface":
-                api_key = self._get_api_key_for_provider(
-                    organization_id, workspace_id, "huggingface"
-                )
-                embedding_vector = model_manager.get_embeddings(
-                    text_input,
-                    "huggingface",
-                    embedding_config.get("model", "all-mpnet-base-v2"),
-                    model_params={"api_key": api_key},
-                )
-            elif embedding_type == "sentence_transformers":
-                api_key = self._get_api_key_for_provider(
-                    organization_id, workspace_id, "huggingface"
-                )
-                embedding_vector = model_manager.get_embeddings(
-                    text_input,
-                    "sentence_transformers",
-                    embedding_config.get("model", "all-mpnet-base-v2"),
-                    model_params={"api_key": api_key},
-                )
-            else:
-                raise ValueError(f"Unsupported embedding type: {embedding_type}")
+        # 1. Set up the embedding model based on config
+        embedding_config = config.get("embedding_config", {})
+        embedding_type = embedding_config.get("type", "")
+        if embedding_type == "openai":
+            api_key = self._get_api_key_for_provider(
+                organization_id, workspace_id, "openai"
+            )
+            embedding_vector = model_manager.get_embeddings(
+                text_input,
+                "openai",
+                embedding_config.get("model", "text-embedding-3-small"),
+                model_params={"api_key": api_key},
+            )
+        elif embedding_type == "huggingface":
+            api_key = self._get_api_key_for_provider(
+                organization_id, workspace_id, "huggingface"
+            )
+            embedding_vector = model_manager.get_embeddings(
+                text_input,
+                "huggingface",
+                embedding_config.get("model", "all-mpnet-base-v2"),
+                model_params={"api_key": api_key},
+            )
+        elif embedding_type == "sentence_transformers":
+            api_key = self._get_api_key_for_provider(
+                organization_id, workspace_id, "huggingface"
+            )
+            embedding_vector = model_manager.get_embeddings(
+                text_input,
+                "sentence_transformers",
+                embedding_config.get("model", "all-mpnet-base-v2"),
+                model_params={"api_key": api_key},
+            )
+        else:
+            raise ValueError(f"Unsupported embedding type: {embedding_type}")
 
-            if isinstance(embedding_vector, str):
-                embedding_vector = [embedding_vector]
+        if isinstance(embedding_vector, str):
+            embedding_vector = [embedding_vector]
 
-            # Ensure the vector has 512 dimensions
-            if isinstance(embedding_vector, list) or hasattr(
-                embedding_vector, "tolist"
-            ):
-                embedding_vector = np.array(
-                    embedding_vector
-                )  # Convert to numpy array for processing
-                embedding_vector = embedding_vector[
-                    : config.get("vector_length", 512)
-                ]  # Truncate to 512 dimensions
-                embedding_vector = (
-                    embedding_vector.tolist()
-                )  # Convert back to list for Weaviat
+        # Ensure the vector has 512 dimensions
+        if isinstance(embedding_vector, list) or hasattr(embedding_vector, "tolist"):
+            embedding_vector = np.array(
+                embedding_vector
+            )  # Convert to numpy array for processing
+            embedding_vector = embedding_vector[
+                : config.get("vector_length", 512)
+            ]  # Truncate to 512 dimensions
+            embedding_vector = (
+                embedding_vector.tolist()
+            )  # Convert back to list for Weaviat
 
-            # 3. Initialize vector store based on type
-            sub_type = config.get("sub_type")
+        # 3. Initialize vector store based on type
+        sub_type = config.get("sub_type")
 
-            if sub_type == "pinecone":
-                return self._query_pinecone(embedding_vector, config)
+        if sub_type == "pinecone":
+            return self._query_pinecone(embedding_vector, config)
 
-            elif sub_type == "qdrant":
-                return self._query_qdrant(embedding_vector, config)
+        elif sub_type == "qdrant":
+            return self._query_qdrant(embedding_vector, config)
 
-            elif sub_type == "weaviate":
-                return self._query_weaviate(
-                    embedding_vector, text_input, config, organization_id, workspace_id
-                )
+        elif sub_type == "weaviate":
+            return self._query_weaviate(
+                embedding_vector, text_input, config, organization_id, workspace_id
+            )
 
-            else:
-                raise ValueError(f"Unsupported vector database type: {sub_type}")
-
-        except Exception as e:
-            logger.exception(f"Error in vector embedding database: {str(e)}")
-            return str(e)
+        else:
+            raise ValueError(f"Unsupported vector database type: {sub_type}")
 
     def _query_pinecone(self, query, config):
         """
@@ -362,8 +353,7 @@ class AddVectorDBColumnView(APIView):
             return metadata_list
 
         except Exception as e:
-            logger.error(f"Error querying Qdrant: {str(e)}")
-            raise ValueError(f"Failed to query Qdrant: {str(e)}")  # noqa: B904
+            raise ValueError(f"Failed to query Qdrant: {e}") from e
 
     def get_client(self, config, organization_id, workspace_id=None, use_hybrid=False):
         from tfc.utils.lazy_extras import load_extra
@@ -444,8 +434,7 @@ class AddVectorDBColumnView(APIView):
             return results
 
         except Exception as e:
-            logger.error("Error in _query_weaviate", exc_info=True)
-            raise ValueError(f"Failed to query Weaviate: {e}")  # noqa: B904
+            raise ValueError(f"Failed to query Weaviate: {e}") from e
 
     def _process_row(self, row, column, config, organization_id, workspace_id=None):
         try:
@@ -3070,132 +3059,53 @@ def add_vector_db_column_async(
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
-    if is_rerun:
-        # Update existing cells
-        existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
-        existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
+    existing = (
+        {
+            cell.row_id: cell
+            for cell in Cell.objects.filter(column_id=new_column_id, deleted=False)
+        }
+        if is_rerun
+        else {}
+    )
+    new_cells = []
+    wrapped_process_row = wrap_for_thread(view._process_row)
+    with ThreadPoolExecutor(max_workers=concurrency) as executor:
+        futures = {
+            executor.submit(
+                wrapped_process_row, row, input_column, config, org_id, workspace_id
+            ): row
+            for row in rows
+        }
+        for future in as_completed(futures):
+            row = futures[future]
+            try:
+                value, info = future.result()
+            except Exception as exc:
+                logger.exception("vector_db_row_failed", error=str(exc))
+                value, info = None, {"reason": str(exc)}
 
-        # Wrap function with OTel context propagation for thread safety
-        wrapped_process_row = wrap_for_thread(view._process_row)
+            cell = existing.get(row.id)
+            if cell is None:
+                cell = Cell(dataset_id=dataset_id, column_id=new_column_id, row=row)
+                new_cells.append(cell)
+            if "reason" in info:
+                cell.value, cell.status = None, CellStatus.ERROR.value
+                failed_cells += 1
+            else:
+                cell.value, cell.status = value, CellStatus.PASS.value
+                total_processed += 1
+            cell.value_infos = json.dumps(info)
+            if row.id in existing:
+                cell.save(
+                    update_fields=["value", "status", "value_infos", "updated_at"]
+                )
 
-        with ThreadPoolExecutor(max_workers=concurrency) as executor:
-            future_to_row = {
-                executor.submit(
-                    wrapped_process_row, row, input_column, config, org_id, workspace_id
-                ): row
-                for row in rows
-            }
-
-            for future in as_completed(future_to_row):
-                row = future_to_row[future]
-                try:
-                    value, value_infos = future.result()
-                    existing_cell = existing_cells_map.get(str(row.id))
-
-                    if existing_cell:
-                        if value_infos and "reason" in value_infos:
-                            # Handle case where function returned error
-                            existing_cell.value = None
-                            existing_cell.value_infos = json.dumps(value_infos)
-                            existing_cell.status = CellStatus.ERROR.value
-                            failed_cells += 1
-                        else:
-                            existing_cell.value = value
-                            existing_cell.value_infos = json.dumps(
-                                value_infos if value_infos else {}
-                            )
-                            existing_cell.status = CellStatus.PASS.value
-                            total_processed += 1
-                        existing_cell.save()
-                    else:
-                        # Create new cell if it doesn't exist during rerun
-                        new_cell = Cell(
-                            dataset_id=dataset_id,
-                            column_id=new_column_id,
-                            row=row,
-                            value=None,
-                            value_infos=json.dumps(value_infos if value_infos else {}),
-                            status=CellStatus.PASS.value,
-                        )
-                        new_cell.save()
-                        logger.error(
-                            f"Created new cell for row {row.id} in column {new_column_id} during rerun"
-                        )
-
-                except Exception as e:
-                    logger.exception(f"Failed to process row: {str(e)}")
-                    failed_cells += 1
-                    existing_cell = existing_cells_map.get(str(row.id))
-                    if existing_cell:
-                        existing_cell.value = None
-                        existing_cell.value_infos = json.dumps({"reason": str(e)})
-                        existing_cell.status = CellStatus.ERROR.value
-                        existing_cell.save()
-    else:
-        # Create new cells (original behavior)
-        new_cells = []
-
-        # Wrap function with OTel context propagation for thread safety
-        wrapped_process_row = wrap_for_thread(view._process_row)
-
-        with ThreadPoolExecutor(max_workers=concurrency) as executor:
-            future_to_row = {
-                executor.submit(
-                    wrapped_process_row, row, input_column, config, org_id, workspace_id
-                ): row
-                for row in rows
-            }
-
-            for future in as_completed(future_to_row):
-                row = future_to_row[future]
-                try:
-                    value, value_infos = future.result()
-                    if value_infos and "reason" in value_infos:
-                        # Handle case where function returned error
-                        new_cells.append(
-                            Cell(
-                                dataset_id=dataset_id,
-                                column_id=new_column_id,
-                                row=row,
-                                value=None,
-                                value_infos=json.dumps(value_infos),
-                                status=CellStatus.ERROR.value,
-                            )
-                        )
-                        failed_cells += 1
-                    else:
-                        new_cells.append(
-                            Cell(
-                                dataset_id=dataset_id,
-                                column_id=new_column_id,
-                                row=row,
-                                value=value,
-                                value_infos=json.dumps(
-                                    value_infos if value_infos else {}
-                                ),
-                            )
-                        )
-                        total_processed += 1
-                except Exception as e:
-                    logger.exception(f"Failed to process row: {str(e)}")
-                    failed_cells += 1
-                    # Create a failed cell with error information
-                    new_cells.append(
-                        Cell(
-                            dataset_id=dataset_id,
-                            column_id=new_column_id,
-                            row=row,
-                            value=None,
-                            value_infos=json.dumps({"reason": str(e)}),
-                            status=CellStatus.ERROR.value,
-                        )
-                    )
-
-        if new_cells:
-            Cell.objects.bulk_create(new_cells)
-
-    Column.objects.filter(id=new_column_id).update(status=StatusType.COMPLETED.value)
-    # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
+    if new_cells:
+        Cell.objects.bulk_create(new_cells)
+    status = StatusType.COMPLETED
+    if failed_cells:
+        status = StatusType.PARTIAL_COMPLETED if total_processed else StatusType.FAILED
+    Column.objects.filter(id=new_column_id).update(status=status.value)
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
@@ -3586,19 +3496,24 @@ class PreviewDatasetOperationView(APIView):
         """Preview vector database operation"""
         vector_db = AddVectorDBColumnView()
         results = []
+        workspace_id = getattr(_request_workspace(self.request), "id", None)
+        vector_config = config.get("config", config)
 
         for row in sample_rows:
             column = Column.objects.get(
                 id=config["column_id"], dataset=dataset, deleted=False
             )
             value, value_infos = vector_db._process_row(
-                row, column, config, organization_id
+                row, column, vector_config, organization_id, workspace_id
             )
             results.append(
                 {
                     "row_id": str(row.id),
                     "input": Cell.objects.get(row=row, column=column).value,
-                    "output": json.dumps(value),
+                    "output": f"Error: {value_infos['reason']}"
+                    if "reason" in value_infos
+                    else json.dumps(value),
+                    **({"details": value_infos} if value_infos else {}),
                 }
             )
 

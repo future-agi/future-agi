@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import reprlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -142,6 +143,17 @@ class LiveEvals(dict[str, LiveEval]):
             self.warned = True
             for live in self.values():
                 warn_invalid_eval_threshold(live.config, live.spec)
+
+
+def live_eval_specs_by_run_test(run_test_ids: Iterable[Any]) -> dict[str, LiveEvals]:
+    by_test = {str(test_id): LiveEvals() for test_id in run_test_ids}
+    for config in SimulateEvalConfig.objects.filter(
+        run_test_id__in=by_test, deleted=False
+    ).select_related("eval_template"):
+        by_test[str(config.run_test_id)][str(config.id)] = LiveEval(
+            config, resolve_eval_scoring_spec(config)
+        )
+    return by_test
 
 
 def live_eval_specs(run_test_id: Any) -> LiveEvals:
