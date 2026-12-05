@@ -89866,7 +89866,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "Why the run would be refused; null when it is runnable.",
           type: "string",
-          enum: ["production_only"],
+          enum: ["production_only", "all_cases_blocked"],
           "x-nullable": true,
         },
         held_back: {
@@ -140395,6 +140395,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        kept_as_written_scenarios: {
+          description:
+            "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessKeptAsWrittenScenario",
+          },
+        },
       },
       "x-nullable": true,
     },
@@ -176646,6 +176654,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+      },
+    },
+    HarnessKeptAsWrittenScenario: {
+      description:
+        "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+      required: ["key", "warning", "warning_text"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          description: "Scenario key kept as written.",
+          type: "string",
+          minLength: 1,
+        },
+        warning: {
+          title: "Warning",
+          description:
+            "Warning code explaining why validation kept this scenario as written.",
+          type: "string",
+          minLength: 1,
+        },
+        warning_text: {
+          title: "Warning text",
+          description:
+            "Human-readable warning shown before saving the validated version.",
+          type: "string",
+          minLength: 1,
         },
       },
     },

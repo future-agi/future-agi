@@ -25,7 +25,7 @@ def test_missing_credentials_are_named():
     }
 
 
-def test_another_failed_check_is_named_by_its_label():
+def test_another_failed_check_explains_the_failure_instead_of_positive_label():
     failure = check_failure(
         _failed(
             {
@@ -42,7 +42,84 @@ def test_another_failed_check_is_named_by_its_label():
     )
 
     assert failure["code"] == "provider_target_failed"
-    assert failure["message"] == "Provider agent reachable"
+    assert failure["message"] != "Provider agent reachable"
+    assert "couldn't reach" in failure["message"].lower()
+
+
+def test_provider_target_reason_codes_produce_specific_messages():
+    not_found = check_failure(
+        _failed(
+            {
+                "checks": [
+                    {
+                        "id": "provider_target",
+                        "label": "Provider agent reachable",
+                        "status": "failed",
+                        "reason_code": "not_found",
+                    }
+                ]
+            }
+        )
+    )
+    offline = check_failure(
+        _failed(
+            {
+                "checks": [
+                    {
+                        "id": "provider_target",
+                        "label": "Provider agent reachable",
+                        "status": "failed",
+                        "reason_code": "worker_not_joined",
+                    }
+                ]
+            }
+        )
+    )
+    assert "channel" in not_found["message"].lower()
+    assert "livekit" in offline["message"].lower()
+
+
+def test_credentials_valid_failure_names_invalid_and_unverified_aliases():
+    rejected = check_failure(
+        _failed(
+            {
+                "invalid": ["RETELL_API_KEY"],
+                "checks": [
+                    {
+                        "id": "credentials_valid",
+                        "label": "Credentials accepted by provider",
+                        "status": "failed",
+                    }
+                ],
+            }
+        )
+    )
+    unverified = check_failure(
+        _failed(
+            {
+                "unverified": ["VAPI_API_KEY"],
+                "checks": [
+                    {
+                        "id": "credentials_valid",
+                        "label": "Credentials accepted by provider",
+                        "status": "failed",
+                    }
+                ],
+            }
+        )
+    )
+    assert "RETELL_API_KEY" in rejected["message"]
+    assert "rejected" in rejected["message"].lower()
+    assert "VAPI_API_KEY" in unverified["message"]
+    assert "verify" in unverified["message"].lower()
+
+
+def test_report_error_has_a_non_empty_message():
+    failure = check_failure(_failed({"error": "preflight_error", "checks": []}))
+
+    assert failure["code"] == "preflight_error"
+    assert failure["message"]
+    assert failure["retryable"] is True
 
 
 def test_a_reading_failure_still_comes_first():

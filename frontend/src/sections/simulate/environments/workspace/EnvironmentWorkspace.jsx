@@ -877,15 +877,19 @@ export default function EnvironmentWorkspace() {
     navigate(paths.dashboard.simulate.environments.detail(fork.env.id));
   };
 
-  // A backed env's run gate reads the server scenario count, not the seeded
-  // client list, which keeps the count from first load.
+  // A backed env's run gate reads the server scenario count minus unscorable cases,
+  // not the seeded client list, which keeps the count from first load.
+  const runnableScenarioCount =
+    backedScenarioCount != null
+      ? Math.max(0, backedScenarioCount - unscorable.size)
+      : null;
   const runnable =
     roleCanRun &&
     canRunHeader(
       source,
       env,
-      backedScenarioCount != null
-        ? !!envState.agent && backedScenarioCount > 0
+      runnableScenarioCount != null
+        ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
     );
   const runReason = (reason) =>

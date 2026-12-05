@@ -197,4 +197,20 @@ describe("AgentReadingState", () => {
     );
     expect(screen.queryByTestId("agent-credentials-form")).toBeNull();
   });
+
+  it("prefixes non-reading check failures with 'Check failed for' instead of 'Couldn't read'", () => {
+    state.list = listOf({
+      ...version("failed"),
+      check_failure: {
+        code: "provider_target_failed",
+        message: "Couldn't reach this agent on the provider.",
+        retryable: true,
+      },
+    });
+    show(new QueryClient());
+
+    expect(screen.getByTestId("agent-reading-state")).toHaveTextContent(
+      "Check failed for v1: Couldn't reach this agent on the provider.",
+    );
+  });
 });

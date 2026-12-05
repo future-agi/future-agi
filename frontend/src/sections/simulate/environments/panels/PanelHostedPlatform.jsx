@@ -94,6 +94,28 @@ const withoutSecrets = (form) =>
     Object.entries(form).filter(([field]) => !UNSAVED_FIELDS.includes(field)),
   );
 
+const LIVEKIT_URL_ERROR =
+  "LiveKit URL must start with wss:// (for example, wss://your-project.livekit.cloud).";
+
+const livekitUrlErrorOf = (raw) => {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol !== "wss:" ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return LIVEKIT_URL_ERROR;
+    }
+    return null;
+  } catch {
+    return LIVEKIT_URL_ERROR;
+  }
+};
+
 export default function PanelHostedPlatform({ platformByType, onBusyChange, draftKey }) {
   const lockedTypes = platformByType ? Object.keys(platformByType) : null;
   const [form, dispatch] = useReducer(reducer, lockedTypes, (types) => {
@@ -195,19 +217,26 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       : null;
   const legacyOutboundPhone =
     phoneRequired && (chosen?.id === "vapi" || chosen?.id === "retell") && !inboundCalls;
+  const livekitUrlError =
+    (isLiveKit || livekitPhone) ? livekitUrlErrorOf(livekitUrl) : null;
   const preflightBlockedReason = phoneError
     ? `Contact number: ${phoneError}`
-    : legacyOutboundPhone
-      ? OUTBOUND_PHONE_UNSUPPORTED
-      : routingError
-        ? `LiveKit check: ${routingError}`
-        : null;
+    : livekitUrlError
+      ? livekitUrlError
+      : legacyOutboundPhone
+        ? OUTBOUND_PHONE_UNSUPPORTED
+        : routingError
+          ? `LiveKit check: ${routingError}`
+          : null;
   const credsOk = promptOnly
-    ? hasPrompt && (!routingStarted || routingComplete)
+    ? hasPrompt && (!routingStarted || (routingComplete && !livekitUrlError))
     : !!id.trim() &&
       (!!connected || !!key.trim()) &&
       (!isLiveKit ||
-        ((!!connected || !!apiSecret.trim()) && !!livekitUrl.trim() && hasPrompt));
+        ((!!connected || !!apiSecret.trim()) &&
+          !!livekitUrl.trim() &&
+          !livekitUrlError &&
+          hasPrompt));
   const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
 
   const buildSource = () => ({
@@ -352,6 +381,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     label="LiveKit URL"
                     placeholder="wss://your-project.livekit.cloud"
                     value={livekitUrl} onChange={set("livekitUrl")}
+                    error={livekitUrlError}
                     mono
                   />
                   <Field
@@ -391,6 +421,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   required
                   placeholder="wss://your-project.livekit.cloud"
                   value={livekitUrl} onChange={set("livekitUrl")}
+                  error={livekitUrlError}
                   mono
                 />
               )}

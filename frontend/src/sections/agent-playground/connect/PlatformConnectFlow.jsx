@@ -3,7 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Stack,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
@@ -14,6 +22,7 @@ import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/co
 import {
   isValidPhoneNumber,
   nationalDigits,
+  phoneNumberError,
 } from "src/sections/simulate/environments/components/phoneNumber";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
@@ -56,10 +65,28 @@ const PLATFORMS = {
 };
 
 const DEFAULT_CONCURRENCY = 5;
-/* Digits the agent API saves for a contact number, country code included
-   (AgentDefinitionCreateRequestSerializer.validate). */
-const SAVED_DIGITS = { min: 10, max: 12 };
 const COMMIT_MESSAGE = "Connected from Agents";
+const LIVEKIT_URL_ERROR =
+  "LiveKit URL must start with wss:// (for example, wss://your-project.livekit.cloud).";
+
+const livekitUrlErrorOf = (raw) => {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol !== "wss:" ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return LIVEKIT_URL_ERROR;
+    }
+    return null;
+  } catch {
+    return LIVEKIT_URL_ERROR;
+  }
+};
 
 // "+14155551234" from the country picker and the typed number.
 const fullNumber = (dial, number) => {
@@ -118,8 +145,13 @@ export default function PlatformConnectFlow({
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
+  const canPickRetellChannel = platform === "retell" && !agentType;
+  const [selectedModality, setSelectedModality] = useState(modality);
   const resolvedType =
-    agentType ?? (modality === "text" ? AGENT_TYPES.CHAT : AGENT_TYPES.VOICE);
+    agentType ??
+    ((canPickRetellChannel ? selectedModality : modality) === "text"
+      ? AGENT_TYPES.CHAT
+      : AGENT_TYPES.VOICE);
   const chat = resolvedType === AGENT_TYPES.CHAT && platform === "retell";
   const spec = chat
     ? {
@@ -165,14 +197,13 @@ export default function PlatformConnectFlow({
 
   const dial = COUNTRY_BY_ISO[form.countryIso]?.dial || "";
   const byPhone = !chat && (spec.phoneOnly || form.simMode === "phone");
-  /* The agent API takes 10 to 12 digits with the country code, a narrower
-     range than the phone field allows, so a number it would refuse is
-     caught here, before Connect agent. */
-  const digits = fullNumber(dial, form.contactNumber).replace(/\D/g, "");
-  const savable =
-    digits.length >= SAVED_DIGITS.min && digits.length <= SAVED_DIGITS.max;
-  const phoneOk =
-    !byPhone || (isValidPhoneNumber(dial, form.contactNumber) && savable);
+  const phoneError = byPhone
+    ? phoneNumberError(dial, form.contactNumber)
+    : null;
+  const phoneOk = !byPhone || isValidPhoneNumber(dial, form.contactNumber);
+  const livekitUrlError = spec.livekit
+    ? livekitUrlErrorOf(form.livekitUrl)
+    : null;
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const missing = [
@@ -184,11 +215,9 @@ export default function PlatformConnectFlow({
       !form.apiKey.trim() &&
       `Add the ${spec.keyLabel || "API key"}`,
     spec.livekit && !form.livekitUrl.trim() && "Add the LiveKit URL",
+    livekitUrlError,
     spec.livekit && !form.apiSecret.trim() && "Add the LiveKit API secret",
-    !phoneOk &&
-      (form.contactNumber.trim() && !savable
-        ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
-        : "Add a valid contact number"),
+    !phoneOk && (phoneError || "Add a valid contact number"),
     spec.needsPrompt && !form.systemPrompt.trim() && "Add the system prompt",
     projectMissing && "Pick a tracing project",
   ].filter(Boolean);
@@ -304,6 +333,26 @@ export default function PlatformConnectFlow({
   return (
     <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <Stack spacing={1.75} sx={{ p: 2.5, flex: 1 }}>
+        {canPickRetellChannel && (
+          <Stack spacing={0.5}>
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              Channel
+            </Typography>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={selectedModality}
+              onChange={(_, next) => {
+                if (next) setSelectedModality(next);
+              }}
+              aria-label="Retell agent channel"
+              sx={{ alignSelf: "flex-start" }}
+            >
+              <ToggleButton value="voice">Voice</ToggleButton>
+              <ToggleButton value="text">Chat</ToggleButton>
+            </ToggleButtonGroup>
+          </Stack>
+        )}
         <Field
           label="Agent name"
           required
@@ -333,6 +382,7 @@ export default function PlatformConnectFlow({
             placeholder="wss://your-project.livekit.cloud"
             value={form.livekitUrl}
             onChange={set("livekitUrl")}
+            error={livekitUrlError || fieldError("livekitUrl")}
             mono
             inputProps={{ "aria-label": "LiveKit URL" }}
           />

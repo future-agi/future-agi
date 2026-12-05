@@ -1348,6 +1348,7 @@ FAILURE_CAUSES = frozenset(
         "dependency_not_ready_in_time",
         "chat_target_timeout",
         "chat_target_refused",
+        "chat_target_failed",
     }
 )
 UNKNOWN_FAILURE_CAUSE = "unknown"

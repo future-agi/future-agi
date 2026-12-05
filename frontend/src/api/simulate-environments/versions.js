@@ -1064,6 +1064,14 @@ export const toDrafts = (data = {}) => {
       ? {
           state: data.validation.state,
           affectedScenarios: data.validation.affected_scenarios ?? [],
+          droppedScenarios: data.validation.dropped_scenarios ?? [],
+          keptAsWrittenScenarios: (
+            data.validation.kept_as_written_scenarios ?? []
+          ).map((one) => ({
+            key: one.key,
+            warning: one.warning,
+            warningText: one.warning_text,
+          })),
           // Why it failed, when the server says.
           reason: data.validation.error?.message,
         }

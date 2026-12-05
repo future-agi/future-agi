@@ -1,5 +1,6 @@
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from rest_framework import serializers
 
@@ -19,6 +20,37 @@ from simulate.serializers.requests.production_project import (
 )
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
+
+_E164_ERROR = (
+    "Enter a valid phone number in E.164 format with country code (e.g. +14155550199)."
+)
+_LIVEKIT_URL_ERROR = (
+    "LiveKit URL must start with wss:// (for example,"
+    " wss://your-project.livekit.cloud)."
+)
+
+
+def _validate_livekit_url_value(value: Any) -> Any:
+    if value is None:
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return value
+    parsed = urlparse(raw)
+    if (
+        parsed.scheme.lower() != "wss"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise serializers.ValidationError(_LIVEKIT_URL_ERROR)
+    return raw
+
+
+def _validate_contact_number_value(contact_number: str) -> None:
+    cleaned = contact_number.strip().lstrip("+")
+    if not re.match(r"^\d+$", cleaned) or len(cleaned) < 7 or len(cleaned) > 15:
+        raise serializers.ValidationError({"contact_number": _E164_ERROR})
 
 
 def _text(value: Any) -> str:
@@ -210,6 +242,10 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
 
+    def validate_livekit_url(self, value):
+        """Ensure non-blank LiveKit URLs use wss:// with a valid host."""
+        return _validate_livekit_url_value(value)
+
     # -- Cross-field validation --
 
     def validate(self, attrs):
@@ -261,23 +297,7 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
 
                 # Validate contact number format when provided
                 if contact_number and contact_number.strip():
-                    cleaned = contact_number.lstrip("+")
-                    if not re.match(r"^\d+$", cleaned):
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": (
-                                    "Contact number must contain only digits"
-                                )
-                            }
-                        )
-                    if len(cleaned) < 10 or len(cleaned) > 12:
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": (
-                                    "Contact number must be between 10 and 12 digits"
-                                )
-                            }
-                        )
+                    _validate_contact_number_value(contact_number)
 
                 # Authentication method requirements
                 should_require_auth = provider != "others" and (
@@ -455,6 +475,10 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_livekit_url(self, value):
+        """Ensure non-blank LiveKit URLs use wss:// with a valid host."""
+        return _validate_livekit_url_value(value)
 
     def validate_livekit_max_concurrency(self, value):
         """Ensure livekit_max_concurrency does not exceed the org limit."""

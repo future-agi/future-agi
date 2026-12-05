@@ -353,6 +353,55 @@ def _versions(
     }
 
 
+def _readiness_blocked(
+    environment: HostedHarnessJob,
+    pins: ResolvedPins | None,
+    *,
+    scenario_keys: list[str] | None,
+    hidden: tuple[str, ...],
+) -> int:
+    """How many selected scenarios readiness blocks when every selected case would be
+    refused with 409 all_cases_blocked (0 otherwise)."""
+    if pins is None:
+        return 0
+    from simulate.services.harness_readiness import Pairing, select_for_run
+    from simulate.services.harness_tool_reach import (
+        _version_documents,
+        _version_scenarios,
+        scenario_key,
+    )
+
+    keys = scenario_keys
+    if keys is None:
+        keys = [
+            scenario_key(one)
+            for one in _version_scenarios(
+                environment, _version_documents(environment, pins)
+            )
+        ]
+    selected = [key for key in keys if key not in hidden]
+    if not selected:
+        return 0
+    pairing = Pairing(
+        environment=environment,
+        agent_version=pins.agent_version,
+        environment_version=pins.environment_version,
+        suite_version=pins.suite_version,
+        runtime=pins.runtime,
+    )
+    try:
+        plan = select_for_run(pairing, keys=selected, trials=1)
+    except Exception:  # noqa: BLE001 - preview never fails when evidence cannot be read
+        return 0
+    if (
+        plan.held
+        and all(key in plan.held for key in selected)
+        and plan.view.get("next") is None
+    ):
+        return len(selected)
+    return 0
+
+
 def preview_run(
     environment: HostedHarnessJob,
     picks: VersionPicks | None = None,
@@ -374,13 +423,24 @@ def preview_run(
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    verdict: dict[str, Any] = dict(
+        run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden)
+    )
+    if verdict["runnable"]:
+        blocked_count = _readiness_blocked(
+            environment, pins, scenario_keys=scenario_keys, hidden=hidden
+        )
+        if blocked_count > 0:
+            verdict["runnable"] = False
+            verdict["blocked_code"] = "all_cases_blocked"
+            verdict["held_back"] = blocked_count
     return {
         "versions": _versions(pins, split, locked_version),
         "warnings": run_warnings(environment, pins),
         "bundle_cached": (
             pins.cached if pins is not None and _assembles(pins) else None
         ),
-        **run_verdict(environment, pins, scenario_keys=scenario_keys, hidden=hidden),
+        **verdict,
         **({"scenario_keys": scenario_keys} if split is not None else {}),
     }
 
