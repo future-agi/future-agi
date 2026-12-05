@@ -25,32 +25,38 @@ export default function FixCostTab({ fix }) {
   const verify = isVerifyChange(fix);
   const spent = fix.spent_credits ?? 0;
   const committed = fix.committed_credits ?? spent;
+  const continuedFrom = fix.request?.continued_from_budget_credits;
+  const lineageBudget =
+    fix.lineage_budget_credits ?? fix.request?.lineage_budget_credits;
+  const lineageSpent = fix.lineage_spent_credits;
+  const isContinued = continuedFrom != null && lineageBudget != null;
   const cells = verify
     ? [
         { label: "Spent", display: formatCredits(spent) },
         { label: "Billing", display: "Charged like a run" },
       ]
     : [
-        { label: "Spent", display: formatCredits(spent) },
+        {
+          label: isContinued ? "This run" : "Spent",
+          display: formatCredits(spent),
+        },
         { label: "Committed", display: formatCredits(committed) },
         {
-          label: "Budget",
-          display: formatCredits(fix.request?.budget_credits),
+          label: isContinued ? "Total budget" : "Budget",
+          display: formatCredits(
+            isContinued ? lineageBudget : fix.request?.budget_credits,
+          ),
         },
+        ...(isContinued && lineageSpent != null
+          ? [{ label: "Total spent", display: formatCredits(lineageSpent) }]
+          : []),
       ];
   const candidateCosts = [...(fix.candidates || [])]
     .filter((c) => c.cost_credits != null)
     .sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0));
   return (
     <Stack spacing={2}>
-      <Box
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "8px",
-          p: 1,
-        }}
-      >
+      <Box>
         <Box
           sx={{
             display: "grid",
@@ -60,7 +66,8 @@ export default function FixCostTab({ fix }) {
             },
             border: "1px solid",
             borderColor: "divider",
-            borderRadius: "6px",
+            borderRadius: "8px",
+            bgcolor: "background.paper",
             "& > *:not(:first-of-type)": {
               borderLeft: "1px solid",
               borderColor: "divider",
@@ -82,12 +89,12 @@ export default function FixCostTab({ fix }) {
             </Box>
           ))}
         </Box>
-        <Typography
-          sx={{ typography: "s3", color: "text.subtitle", px: 0.5, pt: 1 }}
-        >
+        <Typography sx={{ typography: "s3", color: "text.subtitle", pt: 1 }}>
           {verify
             ? "Each checked version is billed like a simulation run on the checked scenarios and evaluations."
-            : "Spent includes the engine's model calls and billed evaluations on its check runs. Committed adds a worst-case hold for each check run still running."}
+            : isContinued
+              ? `Budget raised from ${formatCredits(continuedFrom)} to ${formatCredits(lineageBudget)}. Spent includes the engine's model calls and billed evaluations on its check runs.`
+              : "Spent includes the engine's model calls and billed evaluations on its check runs. Committed adds a worst-case hold for each check run still running."}
         </Typography>
       </Box>
       {candidateCosts.length > 0 && (

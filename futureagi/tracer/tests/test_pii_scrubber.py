@@ -3,6 +3,7 @@
 import contextlib
 import json
 import traceback
+from collections import Counter
 from itertools import pairwise
 from unittest import mock
 
@@ -1277,3 +1278,365 @@ class TestUnscrubbedBatchRetry:
             b"raw-batch-sentinel"
             not in json.dumps(transport.events, default=str).encode()
         )
+
+
+# ---------------------------------------------------------------------------
+# Exact content keys in any letter case
+# ---------------------------------------------------------------------------
+class TestExactContentKeysInAnyCase:
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+
+    def test_every_exact_key_is_lower_case(self):
+        from tracer.utils.pii_scrubber import _CONTENT_KEYS_EXACT
+
+        assert all(key == key.lower() for key in _CONTENT_KEYS_EXACT)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "Query",
+            "RESPONSE",
+            "RAW.INPUT",
+            "Raw.Output",
+            "FI.LLM.INPUT",
+            "Fi.Llm.Output",
+            "GEN_AI.TOOL.CALL.ARGUMENTS",
+            "Gen_AI.Tool.Call.Result",
+            "GEN_AI.System_Instructions",
+        ],
+    )
+    def test_mixed_case_exact_keys_are_scrubbed(self, key):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_pii_in_span_batch
+
+        assert _is_content_key(key) is True
+        spans = [
+            {
+                "project_name": "proj",
+                "attributes": {key: self.RAW, "fi.span.kind": "LLM"},
+            }
+        ]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        assert spans[0]["attributes"] == {key: self.SCRUBBED, "fi.span.kind": "LLM"}
+
+
+# ---------------------------------------------------------------------------
+# Integers that could be a phone or card number
+# ---------------------------------------------------------------------------
+class TestIntegerLeaves:
+    KEY = "gen_ai.tool.call.arguments"
+    CARD = 4111111111111111
+    PHONE = 14155550134
+
+    def _batch(self, arguments):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": {self.KEY: arguments}}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"][self.KEY]
+
+    @pytest.mark.parametrize(
+        "number, scanned",
+        [
+            (4111111111111111, True),  # a test card number
+            (14155550134, True),  # a phone number with its country code
+            (98765432101234567, True),  # seventeen digits, outside every window
+            (4155550134, False),  # ten digits: no country code, not scanned
+            (9123456789, False),  # ten digits: an id
+            (4102444800, False),  # ten digits: seconds after 2038
+            (999999999, False),  # nine digits: an id
+            (1767261600, False),  # epoch seconds
+            (1767261600000, False),  # epoch milliseconds
+            (1767261600000000, False),  # epoch microseconds
+            (1767261600000000000, False),  # epoch nanoseconds
+            (2147483647, False),  # the largest signed 32-bit time
+            (-14155550134, False),
+            (10**19, False),  # twenty digits
+        ],
+    )
+    def test_which_integers_are_scanned(self, number, scanned):
+        from tracer.utils.pii_scrubber import _may_be_pii_number
+
+        assert _may_be_pii_number(number) is scanned
+
+    def test_a_card_number_as_a_json_integer_is_tokenised(self):
+        arguments = json.dumps({"card": self.CARD, "quantity": 2})
+
+        stored = self._batch(arguments)
+
+        assert json.loads(stored) == {"card": "<CREDIT_CARD>", "quantity": 2}
+        assert str(self.CARD) not in stored
+
+    def test_a_phone_number_as_a_json_integer_is_tokenised(self):
+        from tracer.utils import pii_scrubber
+
+        digits = str(self.PHONE)
+
+        def scan(text, *, strict):
+            assert strict
+            return "<PHONE_NUMBER>" if text == digits else text
+
+        arguments = json.dumps({"to": self.PHONE, "retries": 3})
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(arguments)
+
+        assert json.loads(stored) == {"to": "<PHONE_NUMBER>", "retries": 3}
+        assert digits not in stored
+
+    def test_timestamps_ids_counts_and_floats_stay_numbers(self):
+        from tracer.utils import pii_scrubber
+
+        values = {
+            "sent_at": 1767261600,
+            "sent_at_ms": 1767261600000,
+            "sent_at_us": 1767261600000000,
+            "sent_at_ns": 1767261600000000000,
+            "expires_at": 2147483647,
+            "order_id": 987654321,
+            "account_id": 9123456789,
+            "valid_until": 4102444800,
+            "count": 42,
+            "cost_usd": 0.0042,
+            "score": 0.87,
+            "amount": 4111111111111111.0,
+            "done": True,
+        }
+        arguments = json.dumps(values)
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", wraps=pii_scrubber.scrub_pii_in_string
+        ) as scanned:
+            stored = self._batch(arguments)
+
+        texts = {call.args[0] for call in scanned.call_args_list}
+        assert not texts & {str(value) for value in values.values()}
+        assert stored == arguments
+        parsed = json.loads(stored)
+        assert parsed == values
+        assert {key: type(value) for key, value in parsed.items()} == {
+            key: type(value) for key, value in values.items()
+        }
+
+    def test_a_scanned_integer_with_no_pii_stays_a_number(self):
+        from tracer.utils import pii_scrubber
+
+        number = 98765432101234567
+        arguments = json.dumps({"ref": number, "note": "ok"}, separators=(",", ":"))
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=lambda t, **_: t
+            ) as scanned,
+        ):
+            stored = self._batch(arguments)
+            native = pii_scrubber.scrub_pii_in_value(number, strict=True)
+
+        scans = Counter(call.args[0] for call in scanned.call_args_list)
+        assert scans[str(number)] == 2  # once in the batch, once on its own
+        assert stored == arguments
+        assert type(json.loads(stored)["ref"]) is int
+        assert native == number
+        assert type(native) is int
+
+    def test_a_native_integer_keeps_its_type(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_value
+
+        for number in (1767261600, 1767261600000, 987654321, 9123456789, 42):
+            result = scrub_pii_in_value(number, strict=True)
+            assert result == number
+            assert type(result) is int
+
+
+# ---------------------------------------------------------------------------
+# JSON-encoded string values
+# ---------------------------------------------------------------------------
+class TestJsonStringValues:
+    KEY = "fi.input.value"
+
+    def _batch(self, value):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": {self.KEY: value}}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"][self.KEY]
+
+    def test_a_pii_free_json_string_comes_back_byte_identical(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_value
+
+        text = (
+            '{"city":"Zürich",  "greeting" : "¡Hola! 你好",\n'
+            ' "values": [1, 2.50, 1767261600000], "escaped": "caf\\u00e9"}'
+        )
+
+        assert self._batch(text) == text
+        assert scrub_pii_in_value(text, strict=True) is text
+
+    def test_redacted_json_keeps_non_ascii_text_unescaped(self):
+        text = '{"to": "jane.doe@example.com", "greeting": "¡Hola, José! 你好"}'
+
+        stored = self._batch(text)
+
+        assert json.loads(stored) == {
+            "to": "<EMAIL_ADDRESS>",
+            "greeting": "¡Hola, José! 你好",
+        }
+        assert "¡Hola, José! 你好" in stored
+        assert "\\u" not in stored
+
+    def test_a_repeated_key_cannot_hide_a_value_from_the_scrub(self):
+        # Parsing keeps the last value of a repeated key; the original text must
+        # not come back with the earlier one.
+        text = '{"note": "mail jane.doe@example.com", "note": "all good"}'
+
+        stored = self._batch(text)
+
+        assert "jane.doe@example.com" not in stored
+        assert json.loads(stored) == {"note": "all good"}
+
+    def test_a_lone_surrogate_is_escaped_when_redacted_json_is_encoded(self):
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        text = '{"note": "\\ud800 mail jane.doe@example.com"}'
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(text)
+
+        stored.encode("utf-8")
+        assert json.loads(stored) == {"note": "\ud800 mail <EMAIL_ADDRESS>"}
+
+    REFUSED = {
+        "integer-past-digit-limit": '{"n": ' + "7" * 5000 + ', "to": "%s"}',
+        "nesting-past-recursion-limit": "[" * 5000 + '"%s"' + "]" * 5000,
+    }
+    # An address written with JSON escapes, as an encoder may write "@".
+    ESCAPED = "jane.doe\\u0040example.com"
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    @pytest.mark.parametrize(
+        "address", ["jane.doe@example.com", ESCAPED], ids=["plain", "escaped"]
+    )
+    def test_json_the_parser_refuses_keeps_nothing_in_a_strict_scrub(
+        self, shape, address
+    ):
+        from tracer.utils import pii_scrubber
+
+        text = self.REFUSED[shape] % address
+        scan = mock.Mock(side_effect=lambda text, *, strict: text)
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", scan),
+        ):
+            stored = self._batch(text)
+
+        assert stored == pii_scrubber.UNSCANNABLE_VALUE
+        scan.assert_not_called()
+
+    @pytest.mark.parametrize("shape", sorted(REFUSED))
+    def test_json_the_parser_refuses_is_scanned_as_text_when_best_effort(self, shape):
+        from tracer.utils import pii_scrubber
+
+        text = self.REFUSED[shape] % "jane.doe@example.com"
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        with mock.patch.object(
+            pii_scrubber, "scrub_pii_in_string", side_effect=scan
+        ) as patched:
+            stored = pii_scrubber.scrub_pii_in_value(text)
+
+        patched.assert_called_once_with(text, strict=False)
+        assert "jane.doe@example.com" not in stored
+
+    def test_text_that_is_not_json_is_still_scanned_in_a_strict_scrub(self):
+        from tracer.utils import pii_scrubber
+
+        def scan(text, *, strict):
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        text = '{"to": jane.doe@example.com'  # not JSON
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(text)
+
+        assert stored == '{"to": <EMAIL_ADDRESS>'
+
+
+# ---------------------------------------------------------------------------
+# scrub_pii_in_span_batch — results cached for one call only
+# ---------------------------------------------------------------------------
+class TestBatchScrubCache:
+    REDACTED = "mail jane.doe@example.com"
+    CLEAN = "mail jane.doe at example dot com"
+
+    @staticmethod
+    def _scan(text, *, strict):
+        assert strict
+        return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+    def _scrub(self, spans, settings):
+        from tracer.utils import pii_scrubber
+
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(
+                pii_scrubber, "scrub_pii_in_string", side_effect=self._scan
+            ) as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, settings)
+        return Counter(call.args[0] for call in scanned.call_args_list)
+
+    def test_each_record_gets_the_result_for_its_own_text(self):
+        spans = [
+            {"project_name": "proj", "attributes": {"fi.input.value": text}}
+            for text in (self.REDACTED, self.CLEAN, self.REDACTED, self.CLEAN)
+        ]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        assert [span["attributes"]["fi.input.value"] for span in spans] == [
+            "mail <EMAIL_ADDRESS>",
+            self.CLEAN,
+            "mail <EMAIL_ADDRESS>",
+            self.CLEAN,
+        ]
+        # Identical text is scanned once; different text gets its own scan.
+        assert scans == Counter({self.REDACTED: 1, self.CLEAN: 1})
+
+    def test_repeated_text_inside_json_is_scanned_once(self):
+        value = json.dumps({"first": self.REDACTED, "second": self.REDACTED})
+        spans = [{"project_name": "proj", "attributes": {"fi.input.value": value}}]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        stored = json.loads(spans[0]["attributes"]["fi.input.value"])
+        assert stored == {
+            "first": "mail <EMAIL_ADDRESS>",
+            "second": "mail <EMAIL_ADDRESS>",
+        }
+        assert scans[self.REDACTED] == 1
+
+    def test_nothing_is_shared_across_projects_or_calls(self):
+        def spans():
+            return [
+                {"project_name": name, "attributes": {"fi.input.value": self.REDACTED}}
+                for name in ("proj-a", "proj-b")
+            ]
+
+        settings = {"proj-a": True, "proj-b": True}
+        first, second = spans(), spans()
+
+        assert self._scrub(first, settings) == Counter({self.REDACTED: 2})
+        assert self._scrub(second, settings) == Counter({self.REDACTED: 2})
+        for span in first + second:
+            assert span["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"

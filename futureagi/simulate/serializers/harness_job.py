@@ -768,6 +768,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "design",
             "design_result",
             "release_composition",
+            "benchmark_release",
+            "benchmark_job",
+            "benchmark_job_result",
             "run_manifest",
             "source_review_basis",
             "accepted_source_review",
@@ -1131,6 +1134,15 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             "The scenarios to run, at most 1000. Leave it out to run every scenario"
             " of the chosen suite version, or of the split when one is given,"
             " resolved by the server; an empty list is refused."
+        ),
+    )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Run every scenario of the chosen suite version but these, at most 1000;"
+            " empty excludes none. Refused with scenario_ids or a split."
         ),
     )
     split = serializers.ChoiceField(
