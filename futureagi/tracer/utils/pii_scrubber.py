@@ -160,8 +160,8 @@ def _get_operator_config() -> dict:
 # output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes as sent;
 # the ones listed here hold model or user text or personal data: tool-call
 # arguments and results, tool and agent descriptions and tool definitions,
-# system instructions, audio and voice transcripts and call summaries, the
-# caller's and callee's phone numbers, retrieval and reranker queries and
+# system instructions, model choice text, audio and voice transcripts, call
+# summaries, caller and callee phone numbers, retrieval and reranker queries and
 # documents, computer-use text and results, evaluation explanations and
 # guardrail results and rewritten output.  Ids, counts, costs, token usage,
 # model names, durations, request parameters, URLs and media are left out.
@@ -182,6 +182,7 @@ _CONTENT_KEYS_EXACT = frozenset(
         "raw.output",
         "query",
         "response",
+        "gen_ai.choice",
         "gen_ai.tool.call.arguments",
         "gen_ai.tool.call.result",
         "gen_ai.tool.description",
