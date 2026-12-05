@@ -3198,3 +3198,85 @@ class TestOptimiserAnalysisRefreshView:
 
 
 # ============================================================================
+
+
+# ============================================================================
+# An eval-only rerun whose dispatch fails puts back only what nothing replaced
+# ============================================================================
+
+# A verdict the rerun's own job stored for the call: the dispatch can fail after the job runner already took the job
+# (a timeout on the reply), and the job then grades the call before, or while, the request puts the old slots back.
+LANDED = {"score": 0.4, "output": "graded by the job the failed dispatch started"}
+
+
+def _eval_only_rerun_of(route, run_test, test_execution, call_execution):
+    """The URL and body of an eval-only rerun of one call, by the chosen-calls or the whole-runs route."""
+    if route == "chosen-calls":
+        return (
+            f"/simulate/test-executions/{test_execution.id}/rerun-calls/",
+            {"rerun_type": "eval_only", "call_execution_ids": [str(call_execution.id)]},
+        )
+    return (
+        f"/simulate/run-tests/{run_test.id}/rerun-test-executions/",
+        {"rerun_type": "eval_only", "test_execution_ids": [str(test_execution.id)]},
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_a_verdict_the_job_stored_before_the_dispatch_failed_is_not_put_back_over(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    def job_lands_then_reply_times_out(**_kwargs):
+        CallExecution.objects.filter(id=call_execution.id).update(
+            eval_outputs={"eval1": LANDED}
+        )
+        raise TimeoutError("temporal dispatch timed out")
+
+    url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+    with patch(
+        "simulate.temporal.client.rerun_call_executions",
+        side_effect=job_lands_then_reply_times_out,
+    ):
+        response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": LANDED}
+    assert call_execution.call_metadata["rerun_dispatch_failed"] == (
+        "temporal dispatch timed out"
+    )
+
+
+@pytest.mark.parametrize("route", ["chosen-calls", "whole-runs"])
+def test_the_put_back_reads_the_calls_verdicts_under_their_lock(
+    route, auth_client, run_test, test_execution, call_execution
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as queries:
+        dispatched_at = []
+
+        def reply_times_out(**_kwargs):
+            dispatched_at.append(len(queries.captured_queries))
+            raise TimeoutError("temporal dispatch timed out")
+
+        url, body = _eval_only_rerun_of(route, run_test, test_execution, call_execution)
+        with patch(
+            "simulate.temporal.client.rerun_call_executions",
+            side_effect=reply_times_out,
+        ):
+            response = auth_client.post(url, body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    [start] = dispatched_at
+    locked_after_the_dispatch = [
+        query["sql"]
+        for query in queries.captured_queries[start:]
+        if 'FROM "simulate_call_execution"' in query["sql"]
+        and '"simulate_call_execution"."eval_outputs"' in query["sql"]
+        and "FOR UPDATE" in query["sql"]
+    ]
+    assert locked_after_the_dispatch
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs == {"eval1": {"score": 0.9}}
