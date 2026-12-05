@@ -580,6 +580,7 @@ export const AGENT_VERSIONS_COPY = {
 };
 
 export const RUN_DIALOG_COPY = {
+  trialsLockedByBenchmark: "Locked by benchmark release",
   seed: "Seed (optional)",
   seedNew: "New seed",
   edit: "Edit",

@@ -171,10 +171,13 @@ export function TrialsRow({
   disabled,
   onChange,
   onProblem,
+  detail,
 }: {
   trials: number;
   scenarioCount?: number | null;
   disabled?: boolean;
+  // Under the field: why the trials can't change.
+  detail?: ReactNode;
   // (n) when trials change to a valid number; without it the field is read only.
   onChange?: (trials: number) => void;
   // (error text or null) as the typed value turns invalid or valid again.
@@ -190,7 +193,11 @@ export function TrialsRow({
   }, [trials]);
   useEffect(() => onProblem?.(problem), [problem, onProblem]);
   return (
-    <PlanRow label={RUN_PLAN_COPY.trialsLabel} htmlFor="run-trials">
+    <PlanRow
+      label={RUN_PLAN_COPY.trialsLabel}
+      htmlFor="run-trials"
+      detail={detail}
+    >
       <Stack direction="row" spacing={1} alignItems="flex-start" minWidth={0}>
         <TextField
           id="run-trials"

@@ -527,7 +527,7 @@ export default function RunDialog({
     const repeats =
       effectiveTrials > 1 ? ` ${COPY.trials(effectiveTrials)}` : "";
     const lockNote = benchmarkLockedRepeats
-      ? " · Locked by benchmark release"
+      ? ` · ${COPY.trialsLockedByBenchmark}`
       : "";
     if (blocked) return null;
     if (!runAll)
@@ -688,6 +688,13 @@ export default function RunDialog({
             disabled={submitting}
             onChange={
               benchmarkLockedRepeats != null ? undefined : onTrialsChange
+            }
+            detail={
+              benchmarkLockedRepeats != null && (
+                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  {COPY.trialsLockedByBenchmark}
+                </Typography>
+              )
             }
           />
           <PlanFactRows
