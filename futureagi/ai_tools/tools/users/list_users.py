@@ -45,6 +45,7 @@ class ListUsersTool(BaseTool):
     )
     category = "users"
     input_model = ListUsersInput
+    first_party_output = True
 
     def execute(self, params: ListUsersInput, context: ToolContext) -> ToolResult:
         from django.db.models import Q

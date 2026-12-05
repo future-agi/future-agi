@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.outside_content import attached_file_block, fetched_page_block
 from ee.falcon_ai.stream_buffer import StreamBuffer
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import UsageEvent
@@ -284,7 +285,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             except Exception as e:
                 logger.warning("url_fetch_error", error=str(e))
 
-        # Combine file context and URL context
+        # Attached files are already framed one block each by
+        # _load_file_contents; fetched pages go in a block of their own. Only
+        # the person's typed text stays outside the blocks.
+        if url_context:
+            url_context = fetched_page_block(url_context)
         combined_context = "\n\n".join(filter(None, [file_context, url_context]))
 
         # Save user message to DB (clean message + file metadata, no file content dump)
@@ -546,11 +551,15 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     skills = skills.filter(models_workspace_filter(self.workspace))
                 skill = await database_sync_to_async(skills.first)()
 
-            # If files attached, combine user message + file content for the agent
-            # (file content goes to LLM but is NOT saved in the message DB)
+            # Attached files and fetched pages follow the typed message, each
+            # inside its own block. They go to the LLM but are NOT saved in the
+            # message DB, so a later turn carries only the typed text. A turn
+            # that carries them cannot use the tools that grant access or
+            # save text for later.
             agent_message = user_message_content
             if file_context:
                 agent_message = f"{user_message_content}\n\n{file_context}"
+            outside_content = bool(file_context or file_images)
 
             # Get conversation and history
             conversation, history = await self._get_conversation_and_history(
@@ -601,6 +610,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 context_info=context_info or {},
                 file_images=file_images or [],
                 skill=skill,
+                outside_content=outside_content,
             )
 
             # Save assistant message to DB (includes mode update in same transaction)
@@ -979,7 +989,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _load_file_contents(self, file_ids):
         """Load attached file contents for inclusion in LLM context.
 
-        Returns a dict with 'text' (str) and 'images' (list of image content blocks).
+        Returns a dict with 'text' (str) and 'images' (list of image content
+        blocks). Each file's name, type and text are one ⟦ATTACHED FILE⟧ block:
+        the file's author wrote them, not the person in the chat.
         """
         import base64
 
@@ -999,8 +1011,11 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         for f in files:
             if f.text_content:
                 text_parts.append(
-                    f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)]\n"
-                    f"```\n{f.text_content[:20000]}\n```"
+                    attached_file_block(
+                        f"[Attached file: {f.name} "
+                        f"({f.content_type}, {f.size} bytes)]\n"
+                        f"{f.text_content[:20000]}"
+                    )
                 )
             elif f.content_type and f.content_type.startswith("image/"):
                 # Read image from MinIO and convert to base64 for vision
@@ -1020,15 +1035,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                                 },
                             }
                         )
-                        text_parts.append(f"[Attached image: {f.name}]")
+                        text_parts.append(
+                            attached_file_block(f"[Attached image: {f.name}]")
+                        )
                 except Exception:
                     text_parts.append(
-                        f"[Attached image: {f.name} — could not load for vision]"
+                        attached_file_block(
+                            f"[Attached image: {f.name} — could not load for vision]"
+                        )
                     )
             else:
                 text_parts.append(
-                    f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
-                    f"— Binary file, content not readable as text. URL: {f.storage_url}"
+                    attached_file_block(
+                        f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
+                        "— Binary file, content not readable as text. "
+                        f"URL: {f.storage_url}"
+                    )
                 )
 
         return {"text": "\n\n".join(text_parts), "images": images}

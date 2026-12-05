@@ -3,18 +3,29 @@ import json
 import re
 import traceback
 import uuid
+from collections.abc import Callable
 
 import structlog
 from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
+from ee.agenthub.untrusted_content import neutralize
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
+from ee.falcon_ai.mcp_tools import MCPToolWrapper
 from ee.falcon_ai.modes import (
     detect_mode,
     filter_tools_for_message,
     load_tools_for_mode,
+)
+from ee.falcon_ai.outside_content import (
+    access_refusal,
+    first_party_output,
+    grants_access,
+    persistence_refusal,
+    persists_text,
+    tool_result_block,
 )
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from ee.licensing.activation_client import ManagedServiceError
@@ -71,6 +82,42 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        # Set for the rest of a turn once it carries outside content (see
+        # ee/falcon_ai/outside_content.py): access-granting tools are then
+        # neither offered nor run. ``persistence_tools_withheld`` does the
+        # same for tools that save text for later, in a turn that has an
+        # attached file or a fetched page.
+        self.access_tools_withheld = False
+        self.persistence_tools_withheld = False
+        # Tools taken out of this turn's lists, by name: a call that still
+        # names one is refused rather than reported as an unknown tool.
+        self._withheld_tools: dict = {}
+        # With ``tools_override`` a call resolves only to a listed tool.
+        self._listed_tools_only = False
+
+    def _withhold(self, matches: Callable[[object], bool]) -> None:
+        for tool in [*self.tools, *getattr(self, "_all_tools", [])]:
+            if matches(tool):
+                self._withheld_tools[tool.name] = tool
+        self.tools = [t for t in self.tools if not matches(t)]
+        if hasattr(self, "_all_tools"):
+            self._all_tools = [t for t in self._all_tools if not matches(t)]
+        self._cached_openai_tools = None
+
+    def _withhold_access_tools(self) -> None:
+        """Stop offering access-granting tools for the rest of this turn."""
+        self.access_tools_withheld = True
+        self._withhold(grants_access)
+
+    def _withhold_persistence_tools(self) -> None:
+        """Stop offering tools that save text for later, for this turn."""
+        self.persistence_tools_withheld = True
+        self._withhold(persists_text)
+
+    def _is_withheld(self, tool) -> bool:
+        if self.access_tools_withheld and grants_access(tool):
+            return True
+        return self.persistence_tools_withheld and persists_text(tool)
 
     @staticmethod
     def _apply_precontent_to_last_user_message(
@@ -182,16 +229,24 @@ class AgentLoop:
         system_prompt_override=None,
         tools_override=None,
         raise_on_stream_error: bool = False,
+        outside_content: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            outside_content: The message carries attached files, fetched
+                pages or other text the person did not write. Access-granting
+                tools and tools that save text for later are then not offered,
+                and a call to one is refused without running it, for the
+                whole turn.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
                 returning partial content. Chat keeps its error callback behavior.
             tools_override: If provided, replaces the mode-detected tools list.
-                Used by AgentEvaluator to restrict available tools.
+                Used by AgentEvaluator to restrict available tools. A tool call
+                then resolves only to a tool in this list, never to another
+                registered tool.
         """
 
         self.tool_context.require_foreground_execution()
@@ -246,11 +301,27 @@ class AgentLoop:
         total_tools_available = len(self.tools)
         self._all_tools = list(self.tools)  # Keep full list for tool_search
 
-        # Extract recent tool names for continuity
+        # A turn with attached files or fetched pages is never offered the
+        # tools that grant access or save text for later; the person asks for
+        # those in their own message. The execution check below refuses any
+        # call that still names one.
+        self.access_tools_withheld = False
+        self.persistence_tools_withheld = False
+        self._withheld_tools = {}
+        self._listed_tools_only = tools_override is not None
+        if outside_content:
+            self._withhold_access_tools()
+            self._withhold_persistence_tools()
+
+        # Extract recent tool names for continuity. A refused call is left
+        # out: outside content asked for it, and keeping it would offer that
+        # tool again in the next turn.
         recent_tool_names = set()
         for msg in history_messages[-6:]:
             for tc in msg.get("tool_calls") or []:
-                if isinstance(tc, dict) and tc.get("tool_name"):
+                if not isinstance(tc, dict) or tc.get("refused"):
+                    continue
+                if tc.get("tool_name"):
                     recent_tool_names.add(tc["tool_name"])
 
         # Filter to ~40 active tools (sent to API with full schemas)
@@ -258,6 +329,13 @@ class AgentLoop:
             self.tools, user_message, recent_tool_names, max_tools=40
         )
         self._cached_openai_tools = None
+
+        # A connector tool's name, description and schema come from the
+        # connector, so a turn that offers one is treated as carrying outside
+        # content from the start.
+        offers_connector = any(isinstance(t, MCPToolWrapper) for t in self.tools)
+        if offers_connector and not self.access_tools_withheld:
+            self._withhold_access_tools()
 
         # Send mode_detected event
         await send_callback(
@@ -547,7 +625,11 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
+                # With tools_override (agent evals, error localizer) a call
+                # resolves only to a listed tool, never to the registry.
+                tool = None
+                if not self._listed_tools_only:
+                    tool = tool_registry.get(tool_name)
                 # Fall back to agent's own tool list (for MCP tools not in registry)
                 if not tool:
                     tool = next((t for t in self.tools if t.name == tool_name), None)
@@ -560,6 +642,20 @@ class AgentLoop:
                         # Auto-load the deferred tool into active list
                         self.tools.append(tool)
                         self._cached_openai_tools = None
+                # A tool withheld this turn resolves only to be refused.
+                if not tool:
+                    tool = self._withheld_tools.get(tool_name)
+                # Server-side check: in a turn that carries outside content an
+                # access-granting tool (or, with an attachment or fetched page,
+                # a tool that saves text for later) is never run, whatever the
+                # model asked.
+                refused = tool is not None and self._is_withheld(tool)
+                if refused:
+                    logger.info(
+                        "falcon_access_tool_refused",
+                        tool=tool_name,
+                        conversation_id=str(getattr(self.conversation, "id", "")),
+                    )
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -567,6 +663,7 @@ class AgentLoop:
                         "tool_name": tool_name,
                         "tool": tool,
                         "args": args,
+                        "refused": refused,
                     }
                 )
 
@@ -596,8 +693,14 @@ class AgentLoop:
                     }
                 )
 
-            # Execute all tool calls in parallel
+            # Execute all tool calls in parallel. Each returns (text, is_error,
+            # returned): ``returned`` is True only for text the tool itself
+            # returned, as opposed to a message this loop writes.
             async def _run_tool(exec_info):
+                if exec_info["refused"]:
+                    if grants_access(exec_info["tool"]):
+                        return access_refusal(exec_info["tool_name"]), True, False
+                    return persistence_refusal(exec_info["tool_name"]), True, False
                 if exec_info["tool"]:
                     try:
                         tool = exec_info["tool"]
@@ -610,7 +713,7 @@ class AgentLoop:
                                     exec_info["args"] or {}
                                 )
                             except Exception as e:
-                                return f"Invalid parameters: {e}", True
+                                return f"Invalid parameters: {e}", True, False
                             result = await asyncio.wait_for(
                                 tool.async_execute(params, self.tool_context),
                                 timeout=45,  # MCP tools get more time (network calls)
@@ -625,18 +728,18 @@ class AgentLoop:
                         return (
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
+                            False,
                         )
-                    return (
-                        result.content if result else "No result",
-                        result.is_error if result else True,
-                    )
+                    if not result:
+                        return "No result", True, False
+                    return result.content, result.is_error, True
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
                     hint = f"Tool '{exec_info['tool_name']}' not found."
                     if suggestions:
                         hint += f" Did you mean: {', '.join(suggestions)}?"
-                    return hint, True
+                    return hint, True, False
 
             results = await asyncio.gather(
                 *[_run_tool(ei) for ei in tool_executions],
@@ -645,6 +748,7 @@ class AgentLoop:
 
             # Process results and send tool_call_result events
             iteration_errors = 0
+            outside_result_appended = False
             for exec_info, result in zip(tool_executions, results):
                 if isinstance(result, Exception):
                     logger.error(
@@ -657,8 +761,9 @@ class AgentLoop:
                     )
                     result_text = f"Tool execution error: {str(result)}"
                     is_error = True
+                    returned = False
                 else:
-                    result_text, is_error = result
+                    result_text, is_error, returned = result
 
                 if is_error:
                     iteration_errors += 1
@@ -682,18 +787,21 @@ class AgentLoop:
                     }
                 )
 
-                all_tool_calls_log.append(
-                    {
-                        "call_id": exec_info["call_id"],
-                        "tool_name": exec_info["tool_name"],
-                        "tool_description": exec_info["tool_description"],
-                        "params": exec_info["args"],
-                        "status": "error" if is_error else "completed",
-                        "result_summary": result_summary,
-                        "result_full": result_text[:2000],
-                        "step": exec_info["step"],
-                    }
-                )
+                log_entry = {
+                    "call_id": exec_info["call_id"],
+                    "tool_name": exec_info["tool_name"],
+                    "tool_description": exec_info["tool_description"],
+                    "params": exec_info["args"],
+                    "status": "error" if is_error else "completed",
+                    "result_summary": result_summary,
+                    "result_full": result_text[:2000],
+                    "step": exec_info["step"],
+                }
+                if exec_info["refused"]:
+                    # Saved with the message, so the next turn does not offer
+                    # this tool again for continuity.
+                    log_entry["refused"] = True
+                all_tool_calls_log.append(log_entry)
 
                 # Emit widget_render event for render_widget tool calls
                 if exec_info["tool_name"] == "render_widget" and not is_error:
@@ -714,16 +822,34 @@ class AgentLoop:
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
 
-                # Clean error messages before sending to LLM, then truncate
+                # Clean error messages before sending to LLM, then truncate.
+                # A refusal is the loop's own instruction and is sent whole.
                 content_for_llm = result_text
-                if is_error:
+                if is_error and not exec_info["refused"]:
                     content_for_llm = self._clean_error_message(result_text)
-                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                # Text a tool returned is reference material: it is cut to
+                # size first, so the length cap applies to the tool's text,
+                # then goes inside a ⟦TOOL RESULT⟧ block. Messages this loop
+                # writes itself (a refusal, an unknown tool name, a timeout,
+                # invalid parameters, an execution error) stay outside a
+                # block. A result from any tool other than the few whose
+                # output is platform-owned account metadata counts as outside
+                # content.
+                if returned:
+                    body = neutralize(content_for_llm)
+                    body = self.context_manager.truncate_result(body)
+                    content_for_llm = tool_result_block(body)
+                    if not first_party_output(exec_info["tool"]):
+                        outside_result_appended = True
+                else:
+                    content_for_llm = self.context_manager.truncate_result(
+                        content_for_llm
+                    )
                 messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": exec_info["tc"]["id"],
-                        "content": truncated_result,
+                        "content": content_for_llm,
                     }
                 )
 
@@ -732,6 +858,14 @@ class AgentLoop:
                     completion_card = self._build_completion_card(
                         exec_info["tool_name"], result_text
                     )
+
+            # Most tool results carry text from outside the platform (traces,
+            # spans, sessions, datasets, knowledge bases, connector and web
+            # replies). After one, access-granting tools are neither offered
+            # nor run for the rest of this turn.
+            if outside_result_appended and not self.access_tools_withheld:
+                self._withhold_access_tools()
+                openai_tools = self._tools_as_openai_format()
 
             # Self-correction: track consecutive errors
             if iteration_errors == len(tool_executions):

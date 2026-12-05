@@ -58,6 +58,8 @@ class UpdateUserRoleTool(BaseTool):
     )
     category = "users"
     input_model = UpdateUserRoleInput
+    grants_access = True
+    first_party_output = True
 
     def execute(self, params: UpdateUserRoleInput, context: ToolContext) -> ToolResult:
         from accounts.models.user import User

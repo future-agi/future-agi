@@ -38,6 +38,8 @@ class InviteUsersTool(BaseTool):
     )
     category = "users"
     input_model = InviteUsersInput
+    grants_access = True
+    first_party_output = True
 
     def execute(self, params: InviteUsersInput, context: ToolContext) -> ToolResult:
         from django.db import transaction

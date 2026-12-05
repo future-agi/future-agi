@@ -48,6 +48,17 @@ def category_for_group(group: str) -> str:
     return GROUP_TO_CATEGORY.get(group, group)
 
 
+# Catalog tools whose output is only platform-owned account metadata (the
+# caller's identity and workspaces). Every other catalog tool's result counts
+# as outside content in Falcon (see ``BaseTool.first_party_output``).
+FIRST_PARTY_OUTPUT_TOOLS = frozenset({"whoami", "list_workspaces", "get_workspace"})
+# Catalog tools that store text a model reads again later
+# (see ``BaseTool.persists_text``).
+PERSISTS_TEXT_TOOLS = frozenset(
+    {"create_prompt_template", "update_prompt_template", "publish_skill"}
+)
+
+
 class GeneratedAPITool(BaseTool):
     """A catalog tool executed through ``DjangoAPIExecutor``.
 
@@ -63,6 +74,8 @@ class GeneratedAPITool(BaseTool):
         self.name = generated.name
         self.description = generated.description
         self.category = category_for_group(generated.group)
+        self.first_party_output = generated.name in FIRST_PARTY_OUTPUT_TOOLS
+        self.persists_text = generated.name in PERSISTS_TEXT_TOOLS
 
     @property
     def input_schema(self) -> dict:

@@ -28,6 +28,8 @@ class CreateApiKeyTool(BaseTool):
     )
     category = "users"
     input_model = CreateApiKeyInput
+    grants_access = True
+    first_party_output = True
 
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError

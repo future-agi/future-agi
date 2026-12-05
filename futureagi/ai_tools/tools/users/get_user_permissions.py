@@ -30,6 +30,7 @@ class GetUserPermissionsTool(BaseTool):
     )
     category = "users"
     input_model = GetUserPermissionsInput
+    first_party_output = True
 
     def execute(
         self, params: GetUserPermissionsInput, context: ToolContext

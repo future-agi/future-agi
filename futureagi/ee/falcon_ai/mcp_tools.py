@@ -7,7 +7,7 @@ servers, so the agent can call them just like built-in tools.
 from __future__ import annotations
 
 import logging
-from typing import Any, ClassVar, Optional, Type
+from typing import Any, Optional, Type
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model

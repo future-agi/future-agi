@@ -26,6 +26,7 @@ class ListOrgMembersTool(BaseTool):
     )
     category = "users"
     input_model = ListOrgMembersInput
+    first_party_output = True
 
     def execute(self, params: ListOrgMembersInput, context: ToolContext) -> ToolResult:
 

@@ -26,6 +26,8 @@ class AddWorkspaceMemberTool(BaseTool):
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
+    grants_access = True
+    first_party_output = True
 
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext

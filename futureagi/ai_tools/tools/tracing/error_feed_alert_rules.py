@@ -275,6 +275,7 @@ class CreateErrorFeedAlertRuleTool(BaseTool):
     description = "Creates an Error Feed alert rule that sends matching issues to a connected Slack channel."
     category = "error_feed"
     input_model = CreateErrorFeedAlertRuleInput
+    persists_text = True
 
     def execute(
         self, params: CreateErrorFeedAlertRuleInput, context: ToolContext
@@ -302,6 +303,7 @@ class UpdateErrorFeedAlertRuleTool(BaseTool):
     description = "Updates an Error Feed alert rule, including pausing it or changing its Slack channel."
     category = "error_feed"
     input_model = UpdateErrorFeedAlertRuleInput
+    persists_text = True
 
     def execute(
         self, params: UpdateErrorFeedAlertRuleInput, context: ToolContext
@@ -504,6 +506,7 @@ class StartSlackAlertInstallTool(BaseTool):
     description = "Starts the Slack OAuth connection flow and returns a browser consent URL for Error Feed alerts."
     category = "error_feed"
     input_model = StartSlackAlertInstallInput
+    grants_access = True
 
     def execute(
         self, params: StartSlackAlertInstallInput, context: ToolContext

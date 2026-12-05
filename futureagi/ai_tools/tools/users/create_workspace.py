@@ -24,6 +24,7 @@ class CreateWorkspaceTool(BaseTool):
     )
     category = "users"
     input_model = CreateWorkspaceInput
+    first_party_output = True
 
     def execute(self, params: CreateWorkspaceInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError

@@ -32,6 +32,7 @@ class ListWorkspaceMembersTool(BaseTool):
     )
     category = "users"
     input_model = ListWorkspaceMembersInput
+    first_party_output = True
 
     def execute(
         self, params: ListWorkspaceMembersInput, context: ToolContext

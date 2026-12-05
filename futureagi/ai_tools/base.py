@@ -186,6 +186,23 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # True for tools that give someone access to the organization: inviting or
+    # adding members, changing roles or levels, creating or enabling keys or
+    # tokens, connecting integrations. Falcon neither offers nor runs them in a
+    # turn that carries outside content (ee/falcon_ai/outside_content.py).
+    grants_access: ClassVar[bool] = False
+    # True only for tools whose output is platform-owned account metadata (who
+    # is in the organization, roles, key prefixes, workspace names) and never
+    # text written by end users, connectors, web pages or another organization.
+    # Every other tool's result counts as outside content: once one has
+    # returned, Falcon withholds the access-granting tools for the rest of the
+    # turn. Keep this list short; a plain bool so catalog tools can set it per
+    # instance (ai_tools/generated.py).
+    first_party_output: bool = False
+    # True for tools that store text a model reads again later (memories,
+    # skills, prompt templates, alert rules). Falcon neither offers nor runs
+    # them in a turn that carries an attached file or a fetched page.
+    persists_text: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

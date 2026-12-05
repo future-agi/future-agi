@@ -12,6 +12,7 @@ class GetOrganizationTool(BaseTool):
     )
     category = "users"
     input_model = EmptyInput
+    first_party_output = True
 
     def execute(self, params: EmptyInput, context: ToolContext) -> ToolResult:
 

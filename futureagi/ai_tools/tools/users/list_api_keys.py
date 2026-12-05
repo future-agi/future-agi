@@ -31,6 +31,7 @@ class ListApiKeysTool(BaseTool):
     )
     category = "users"
     input_model = ListApiKeysInput
+    first_party_output = True
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:
 

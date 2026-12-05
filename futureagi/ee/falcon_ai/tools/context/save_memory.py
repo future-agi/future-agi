@@ -23,6 +23,8 @@ class SaveMemoryTool(BaseTool):
     )
     category = "context"
     input_model = SaveMemoryInput
+    # Memories are shown to the model again in every later chat.
+    persists_text = True
 
     def execute(self, params: SaveMemoryInput, context: ToolContext) -> ToolResult:
         from ee.falcon_ai.memory_access import (
