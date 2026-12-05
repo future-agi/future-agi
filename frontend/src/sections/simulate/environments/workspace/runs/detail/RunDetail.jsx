@@ -84,6 +84,7 @@ import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunReport from "./RunReport";
+import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
 import { BENCHMARK_COPY } from "../../../benchmarks/benchmarkCopy";
 import useCallListNavigation from "./useCallListNavigation";
@@ -776,6 +777,7 @@ export default function RunDetail({
             <Tab value="analytics" label="Analytics" />
             {backed && <Tab value="evaluate" label="Evaluate" />}
             {showReportTab && <Tab value="report" label="Report" />}
+            <Tab value="logs" label="Logs" />
           </CustomTabs>
 
           {tab === "tasks" && (
@@ -911,6 +913,22 @@ export default function RunDetail({
 
           {tab === "report" && showReportTab && (
             <RunReport env={env} executionId={executionId} live={live} />
+          )}
+
+          {tab === "logs" && (
+            <RunLogsTab
+              executionId={executionId}
+              isRunning={live}
+              tasks={callNav.rows}
+              onOpenTrial={(trialId) => {
+                const row = callNav.rows.find((x) => x.id === trialId);
+                if (row) {
+                  showCall({ task: row, source: "table", page: null });
+                } else if (trialId) {
+                  openById(trialId, null);
+                }
+              }}
+            />
           )}
         </Box>
       </Box>
