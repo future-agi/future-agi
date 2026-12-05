@@ -45,7 +45,6 @@ from simulate.models import (
     SimulatorAgent,
     TestExecution,
 )
-
 from simulate.models.agent_version import AgentVersion
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenario_graph import ScenarioGraph
@@ -5542,6 +5541,7 @@ class UpdateEvalConfigView(APIView):
             )
 
             run = validated.get("run", False)
+
             try:
                 config_update_fields = {
                     "config",
@@ -5572,6 +5572,7 @@ class UpdateEvalConfigView(APIView):
                 )
             except EvalConfigEditRefused as refused:
                 return self._gm.bad_request(str(refused))
+
             # If run is True, trigger rerun on the specified test execution
             # (Phase 0.2: test_execution_id required check moved to EvalConfigUpdateRequestSerializer.validate())
             if run:
