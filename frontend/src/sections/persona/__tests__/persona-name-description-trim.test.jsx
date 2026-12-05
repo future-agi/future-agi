@@ -12,7 +12,7 @@ const basePersona = {
   description: "A patient caller",
   gender: [],
   ageGroup: [],
-  location: [],
+  location: ["India"],
   profession: [],
   personality: [],
   communicationStyle: [],
