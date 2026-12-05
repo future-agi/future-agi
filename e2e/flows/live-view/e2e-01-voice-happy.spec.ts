@@ -98,7 +98,7 @@ test(
         workspaceId: actor.workspaceId,
         script: FakeGuestScript.VOICE_VAPI_HAPPY,
         speed: 0.25,
-        trialGradingDelaySeconds: 10,
+        trialGradingDelaySeconds: 20,
         trialGradingDelayRef: 1,
       });
       environmentId = seeded.environmentId;
