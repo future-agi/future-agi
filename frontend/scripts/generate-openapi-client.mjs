@@ -303,6 +303,9 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Global sample folders have no organization, workspace, parent or creator.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PromptFolder: [],
   // Workspace settings as code: nullable fields on plan changes, apply results,
   // pending/unpromoted plans, and managed setting items.
   PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],

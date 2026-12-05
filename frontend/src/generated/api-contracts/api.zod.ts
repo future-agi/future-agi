@@ -29875,19 +29875,23 @@ export const ModelHubPromptFoldersListResponse = zod.object({
         .string()
         .min(1)
         .max(modelHubPromptFoldersListResponseResultItemNameMax),
-      organization: zod.string().uuid().optional(),
-      workspace: zod.string().uuid().optional(),
+      organization: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       is_sample: zod.boolean().optional(),
-      parent_folder: zod.string().uuid().optional(),
+      parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
       created_by: zod
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
-        ),
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe(
+              "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+            ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
 });
@@ -29899,7 +29903,7 @@ export const modelHubPromptFoldersCreateBodyNameMax = 255;
 
 export const ModelHubPromptFoldersCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubPromptFoldersCreateBodyNameMax),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
 });
 
 /**
@@ -29914,19 +29918,23 @@ export const modelHubPromptFoldersReadResponseNameMax = 255;
 export const ModelHubPromptFoldersReadResponse = zod.object({
   id: zod.string().uuid().optional(),
   name: zod.string().min(1).max(modelHubPromptFoldersReadResponseNameMax),
-  organization: zod.string().uuid().optional(),
-  workspace: zod.string().uuid().optional(),
+  organization: zod.union([zod.string().uuid(), zod.null()]).optional(),
+  workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_by: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
-    ),
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -29940,7 +29948,7 @@ export const modelHubPromptFoldersUpdateBodyNameMax = 255;
 
 export const ModelHubPromptFoldersUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubPromptFoldersUpdateBodyNameMax),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
 });
 
 export const modelHubPromptFoldersUpdateResponseNameMax = 255;
@@ -29948,19 +29956,23 @@ export const modelHubPromptFoldersUpdateResponseNameMax = 255;
 export const ModelHubPromptFoldersUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
   name: zod.string().min(1).max(modelHubPromptFoldersUpdateResponseNameMax),
-  organization: zod.string().uuid().optional(),
-  workspace: zod.string().uuid().optional(),
+  organization: zod.union([zod.string().uuid(), zod.null()]).optional(),
+  workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_by: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
-    ),
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -29974,7 +29986,7 @@ export const modelHubPromptFoldersPartialUpdateBodyNameMax = 255;
 
 export const ModelHubPromptFoldersPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubPromptFoldersPartialUpdateBodyNameMax),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
 });
 
 export const modelHubPromptFoldersPartialUpdateResponseNameMax = 255;
@@ -29985,19 +29997,23 @@ export const ModelHubPromptFoldersPartialUpdateResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubPromptFoldersPartialUpdateResponseNameMax),
-  organization: zod.string().uuid().optional(),
-  workspace: zod.string().uuid().optional(),
+  organization: zod.union([zod.string().uuid(), zod.null()]).optional(),
+  workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
-  parent_folder: zod.string().uuid().optional(),
+  parent_folder: zod.union([zod.string().uuid(), zod.null()]).optional(),
   created_by: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
-    ),
+    .union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
