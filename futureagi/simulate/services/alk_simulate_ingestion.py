@@ -100,6 +100,12 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        # Server-owned benchmark grading verdicts and artifacts — callers must
+        # never forge official benchmark scores via call_metadata.
+        "benchmark_grader",
+        "benchmark_verdict",
+        "benchmark_trial_artifacts",
+        "hosted_harness_receipt",
     }
 )
 
@@ -300,11 +306,13 @@ def _provision_agent_definition(
         else AgentDefinition.AgentTypeChoices.TEXT
     )
     if agent_definition_id:
+        from simulate.services.voice_binding import workspace_scope_q
+
         try:
             agent_definition = AgentDefinition.no_workspace_objects.get(
+                workspace_scope_q(workspace, organization.id),
                 id=agent_definition_id,
                 organization=organization,
-                workspace=workspace,
                 deleted=False,
             )
         except AgentDefinition.DoesNotExist as exc:
@@ -353,7 +361,9 @@ def provision_alk_sim_run_test(
       every conversation case is one datapoint.
 
     ``agent_definition`` is one the caller has already authorised and checked the
-    modality of; ``agent_definition_id`` is resolved in exactly this workspace.
+    modality of; ``agent_definition_id`` is resolved in this workspace's
+    ``workspace_scope_q``, so the default workspace also finds the organization's
+    agents saved with no workspace.
 
     ``enable_tool_evaluation`` starts the run test with the tool-call judge on.
     Defaults to off, since it costs an extra judge per call. A v3 environment
@@ -962,6 +972,39 @@ def ingest_alk_sim_result(
         )
         _claim_result_digest(call_execution, payload)
         _apply_payload(call_execution, payload)
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    harness_run = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=call_execution.test_execution_id,
+            deleted=False,
+        )
+        .select_related("environment")
+        .first()
+    )
+    if harness_run is not None:
+        benchmark_env = harness_run.environment or harness_run
+        if is_public_benchmark_environment(benchmark_env):
+            benchmark_artifacts = (
+                payload.get("benchmark_artifacts")
+                if isinstance(payload.get("benchmark_artifacts"), dict)
+                else (
+                    payload.get("benchmark_trial_artifacts")
+                    if isinstance(payload.get("benchmark_trial_artifacts"), dict)
+                    else None
+                )
+            )
+            grade_benchmark_trial(
+                benchmark_env,
+                call_execution,
+                artifacts=benchmark_artifacts,
+                trusted_runner_receipt=False,
+            )
 
     eval_dispatched = False
     if call_execution.status == CallExecution.CallStatus.COMPLETED:

@@ -45,6 +45,7 @@ const TagPicker = ({
   disabledReason = "",
   shown = 2,
   maxTagLength,
+  emptyLabel = "",
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -127,6 +128,25 @@ const TagPicker = ({
                 />
               )}
             </>
+          ) : emptyLabel && !disabled ? (
+            <Box
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.5,
+                px: 1,
+                py: 0.25,
+                borderRadius: "6px",
+                border: "1px solid",
+                borderColor: "divider",
+                color: "text.primary",
+                typography: "s3",
+                fontWeight: "fontWeightMedium",
+              }}
+            >
+              <Iconify icon="solar:add-linear" width={14} />
+              <span>{emptyLabel}</span>
+            </Box>
           ) : (
             <Box
               sx={{
@@ -308,6 +328,7 @@ TagPicker.propTypes = {
   disabledReason: PropTypes.string,
   shown: PropTypes.number,
   maxTagLength: PropTypes.number,
+  emptyLabel: PropTypes.string,
 };
 
 export default TagPicker;

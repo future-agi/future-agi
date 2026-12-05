@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
+import {
   environmentName,
   HARNESS_STAGE,
   terminalStages,
@@ -179,5 +183,7 @@ export function harnessEnvToRow(item) {
       sent(item, "last_run") === NOT_PROVIDED
         ? NOT_PROVIDED
         : lastRunOf(item.last_run),
+    benchmarkRelease: benchmarkReleaseFromApi(item?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(item?.upstream_update),
   };
 }
