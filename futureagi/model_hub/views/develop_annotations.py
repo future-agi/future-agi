@@ -69,7 +69,10 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    resolve_view_organization,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -116,13 +119,12 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        organization = getattr(self.request, "organization", None)
-        if not organization:
-            from accounts.utils import get_user_organization
-
-            organization = get_user_organization(self.request.user)
+        # No organization means no tasks, never every organization's tasks.
+        organization = resolve_view_organization(self)
         if organization:
             queryset = queryset.filter(organization=organization)
+        else:
+            queryset = queryset.none()
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
@@ -183,16 +185,21 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
             queryset = AnnotationsLabels.all_objects.select_related("project").filter(
                 deleted=True
             )
-            org = getattr(self.request, "organization", None)
+            # Same organization rule as the mixin: no organization, no rows.
+            org = resolve_view_organization(self)
             if org is not None:
                 queryset = queryset.filter(organization=org)
+            else:
+                queryset = queryset.none()
         elif include_archived:
             queryset = AnnotationsLabels.all_objects.select_related("project")
-            # Re-apply the mixin's organization filter manually since we
-            # bypassed its get_queryset.
-            org = getattr(self.request, "organization", None)
+            # Re-apply the mixin's organization rule manually since we
+            # bypassed its get_queryset: no organization, no rows.
+            org = resolve_view_organization(self)
             if org is not None:
                 queryset = queryset.filter(organization=org)
+            else:
+                queryset = queryset.none()
         else:
             # Get base queryset with automatic filtering from mixin
             queryset = super().get_queryset().select_related("project")
