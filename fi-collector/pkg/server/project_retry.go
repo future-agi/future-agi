@@ -157,6 +157,8 @@ func projectPreparationRejection(err error) *rejection {
 		return rejectProjectUnavailable
 	case errors.Is(err, auth.ErrTooManyNewProjects):
 		return rejectNewProjects
+	case errors.Is(err, auth.ErrTooManyNewProjectVersions):
+		return rejectNewProjectVersions
 	default:
 		return &rejection{reason: "project", msg: "auth stamp: " + err.Error()}
 	}

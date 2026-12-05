@@ -67695,7 +67695,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["sync", "upload", "credentials", "manual"],
+          enum: ["sync", "upload", "credentials", "manual", "move"],
         },
         archive_artifact_id: {
           title: "Archive artifact id",
@@ -67710,6 +67710,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         settings: {
           $ref: "#/definitions/HarnessAgentConfigChange",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["vapi", "retell", "retell_chat", "livekit", "livekit_bridge"],
+        },
+        assistant_id: {
+          title: "Assistant id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
         secret_values: {
           title: "Secret values",

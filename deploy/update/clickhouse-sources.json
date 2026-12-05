@@ -383,6 +383,11 @@
       "sha256": "cf223922d2adee0986181592b24d9bc20c9330ad407775297949e729b1d265a7"
     },
     {
+      "pattern": "fi-collector/pkg/auth/project_version_pg_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the test creates the project-version table in a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN; the statements run through pgx there and are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
+      "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
+    },
+    {
       "pattern": "fi-collector/pkg/server/observed_direct_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse authentication fixtures, not a shipping entrypoint.",
       "sha256": "738a20917592a930e1eb122fd4a6ec1641f0fe36f45d13cb92dd5c8ad328a70d"
@@ -391,6 +396,11 @@
       "pattern": "fi-collector/pkg/server/observed_integration_test.go",
       "reason": "Inspected testing.T disposable local stack fixtures, not a shipping entrypoint.",
       "sha256": "8c3c09c59b71eab7e175f0afec5dcaa9e2ad329ce5c1ef5d96077df672d74c7e"
+    },
+    {
+      "pattern": "fi-collector/pkg/server/project_version_clickhouse_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse fixture, not a shipping entrypoint: observedDatabases creates a per-test database and drops it in t.Cleanup; the test runs the first statement of the shipped 015 traces schema (CREATE TABLE IF NOT EXISTS traces) inside that database only, then reads the spans and traces rows back.",
+      "sha256": "ed0c995fb15e07c9422e04950c9b96a716cbd370cba0304c9a71731912f3a696"
     },
     {
       "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
