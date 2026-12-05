@@ -35,7 +35,7 @@ func TestNoSession(t *testing.T) {
 		{"int negative", pcommon.NewValueInt(-1), false},
 		{"double non-zero", pcommon.NewValueDouble(0.5), false},
 		{"bool true", pcommon.NewValueBool(true), false},
-		{"empty bytes", pcommon.NewValueBytes(), false},
+		{"empty bytes", pcommon.NewValueBytes(), true},
 		{"bytes", nonEmptyBytes, false},
 		{"empty slice", pcommon.NewValueSlice(), false},
 		{"slice", nonEmptySlice, false},

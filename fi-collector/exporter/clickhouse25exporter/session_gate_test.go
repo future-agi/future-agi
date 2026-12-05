@@ -39,6 +39,7 @@ func TestSessionGate_NoSessionValues_NoSession(t *testing.T) {
 		}},
 		{"bool false", func(a pcommon.Map) { a.PutBool(attrSessionID, false) }},
 		{"valueless", func(a pcommon.Map) { a.PutEmpty(attrSessionID) }},
+		{"empty bytes", func(a pcommon.Map) { a.PutEmptyBytes(attrSessionID) }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -68,8 +69,8 @@ func TestSessionGate_NoSessionValues_NoSession(t *testing.T) {
 
 func TestSessionGate_RealValues_Stamp(t *testing.T) {
 	// Values outside the no-session set keep stamping exactly as before,
-	// including the strings "0" and "false". Empty bytes and an empty slice
-	// are not covered by the rule, so they still stamp.
+	// including the strings "0" and "false". An empty slice
+	// is not covered by the rule, so it still stamps.
 	cases := []sessionCase{
 		{"normal id", func(a pcommon.Map) { a.PutStr(attrSessionID, "sess-123") }},
 		{"string zero", func(a pcommon.Map) { a.PutStr(attrSessionID, "0") }},
@@ -77,7 +78,6 @@ func TestSessionGate_RealValues_Stamp(t *testing.T) {
 		{"int non-zero", func(a pcommon.Map) { a.PutInt(attrSessionID, 42) }},
 		{"double non-zero", func(a pcommon.Map) { a.PutDouble(attrSessionID, 1.5) }},
 		{"bool true", func(a pcommon.Map) { a.PutBool(attrSessionID, true) }},
-		{"empty bytes", func(a pcommon.Map) { a.PutEmptyBytes(attrSessionID) }},
 		{"empty slice", func(a pcommon.Map) { a.PutEmptySlice(attrSessionID) }},
 	}
 	for _, c := range cases {

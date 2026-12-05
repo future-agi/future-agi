@@ -9,10 +9,12 @@ import "go.opentelemetry.io/collector/pdata/pcommon"
 //   - a valueless (Empty) attribute;
 //   - the empty string "";
 //   - the number 0, stored as an int or a double (including -0);
-//   - the boolean false.
+//   - the boolean false;
+//   - empty bytes.
 //
-// Every other value is a session, including the strings "0" and "false" and
-// bytes, slice and map values. An absent attribute is checked by the caller.
+// Every other value is a session, including the strings "0" and "false",
+// non-empty bytes and slice and map values. An absent attribute is checked by
+// the caller.
 // The rule applies to newly ingested spans only; stored rows are not changed.
 func NoSession(v pcommon.Value) bool {
 	switch v.Type() {
@@ -26,6 +28,8 @@ func NoSession(v pcommon.Value) bool {
 		return v.Double() == 0
 	case pcommon.ValueTypeBool:
 		return !v.Bool()
+	case pcommon.ValueTypeBytes:
+		return v.Bytes().Len() == 0
 	default:
 		return false
 	}
