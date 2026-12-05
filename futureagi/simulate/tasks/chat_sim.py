@@ -716,6 +716,8 @@ def monitor_chat_timeout_call_executions():
                 now,
             )
         )
+        # Before the abandoned pass, so it cannot close them as never started.
+        _roll_up_chat_runs(_restore_stranded_retry_claims(now))
         _roll_up_chat_runs(
             _fail_native_chats(
                 _abandoned_unstarted_chats(
@@ -822,6 +824,29 @@ def _abandoned_unstarted_chats(cutoff):
         )
         .filter(run_last_activity_at__lte=cutoff)
     )
+
+
+def _restore_stranded_retry_claims(now) -> list[Any]:
+    """Put back FAILED with no start, as its own release would, up to 50 failed
+    starts whose retry claim was left PENDING with no message since (its
+    initiate died before releasing it). They keep the failure's reason and end,
+    so stay retryable. Returns their (id, test_execution_id)."""
+    # Lazy import to avoid circular dependency
+    from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT, _messages_since
+
+    stranded = _native_text_calls().filter(
+        ~Exists(_messages_since(OuterRef("started_at"))),
+        status=CallExecution.CallStatus.PENDING,
+        started_at__lte=now - CHAT_START_CLAIM_TIMEOUT,
+        ended_at__isnull=False,
+    )
+    oldest = stranded.order_by("created_at", "id")
+    rows = list(oldest.values_list("id", "test_execution_id")[:50])
+    # Decided again in the update, so a claim that moved on since is kept.
+    stranded.filter(id__in=[row[0] for row in rows]).update(
+        status=CallExecution.CallStatus.FAILED, started_at=None
+    )
+    return rows
 
 
 def _fail_native_chats(stale, ended_reason: str, now) -> list[Any]:

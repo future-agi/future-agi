@@ -1738,6 +1738,21 @@ def _text_call(execution, scenario, status, **fields):
     )
 
 
+def _stranded_retry_claim(execution, scenario, *, created_minutes, started_minutes):
+    """A failed start whose retry claim was left PENDING (its initiate died
+    before its release): it keeps the failure's reason and end time."""
+    call = _text_call(
+        execution,
+        scenario,
+        CallExecution.CallStatus.PENDING,
+        ended_reason="provider down",
+        ended_at=timezone.now() - timedelta(minutes=started_minutes + 1),
+    )
+    _backdate(call, created_minutes=created_minutes, started_minutes=started_minutes)
+    call.refresh_from_db()
+    return call
+
+
 @pytest.mark.integration
 @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
 class TestMonitorChatTimeoutCallExecutions:
@@ -2152,6 +2167,183 @@ class TestMonitorChatTimeoutCallExecutions:
         row.refresh_from_db()
         assert row.status == CallExecution.CallStatus.PENDING
         mock_monitor.assert_not_called()
+
+    def test_a_stranded_retry_claim_is_restored_to_its_failed_start(
+        self, mock_monitor, test_execution, scenario
+    ):
+        from simulate.views.chat_simulation import _is_retryable_failed_start
+
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=30, started_minutes=16
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.started_at is None
+        assert call.completed_at is None
+        assert call.ended_reason == "provider down"
+        assert call.ended_at == claim.ended_at
+        assert _is_retryable_failed_start(call)
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
+
+    def test_a_retry_claim_younger_than_the_claim_timeout_is_kept(
+        self, mock_monitor, test_execution, scenario
+    ):
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=30, started_minutes=10
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.PENDING
+        assert call.started_at == claim.started_at
+        assert call.ended_at == claim.ended_at
+        mock_monitor.assert_not_called()
+
+    def test_a_retry_claim_with_a_message_since_its_start_is_kept(
+        self, mock_monitor, test_execution, scenario, organization, workspace
+    ):
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=30, started_minutes=20
+        )
+        ChatMessageModel.objects.create(
+            call_execution=claim,
+            role=ChatRole.USER,
+            messages=["hello"],
+            content=[{"role": "user", "content": "hello"}],
+            session_id="test-session-123",
+            organization=organization,
+            workspace=workspace,
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.PENDING
+        assert call.started_at == claim.started_at
+        mock_monitor.assert_not_called()
+
+    def test_a_stale_first_start_claim_is_not_restored(
+        self, mock_monitor, test_execution, scenario
+    ):
+        # A first initiate's claim keeps no failure end: nothing to put back.
+        claim = _text_call(test_execution, scenario, CallExecution.CallStatus.PENDING)
+        _backdate(claim, created_minutes=30, started_minutes=20)
+        claim.refresh_from_db()
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.PENDING
+        assert call.started_at == claim.started_at
+        assert call.ended_at is None
+        mock_monitor.assert_not_called()
+
+    def test_the_abandoned_pass_keeps_a_restored_claims_failure_reason(
+        self, mock_monitor, test_execution, scenario
+    ):
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=130, started_minutes=125
+        )
+        unstarted = _text_call(
+            test_execution, scenario, CallExecution.CallStatus.PENDING
+        )
+        _backdate(unstarted, created_minutes=130)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.ended_reason == "provider down"
+        assert call.ended_at == claim.ended_at
+        assert call.completed_at is None
+        assert call.started_at is None
+        # The same sweep's abandoned pass still closed the run's other row.
+        unstarted.refresh_from_db()
+        assert unstarted.status == CallExecution.CallStatus.FAILED
+        assert "never started" in unstarted.ended_reason
+        mock_monitor.assert_called_with(args=(str(test_execution.id),))
+
+    def test_a_restored_claim_no_longer_holds_its_quiet_run_open(
+        self, mock_monitor, test_execution, scenario
+    ):
+        # Accepted: the restore clears the claim's start, as its own release
+        # would, so a run quiet for two hours before the retry has its other
+        # never-started rows closed in the same sweep.
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=180, started_minutes=16
+        )
+        unstarted = _text_call(
+            test_execution, scenario, CallExecution.CallStatus.PENDING
+        )
+        _backdate(unstarted, created_minutes=180)
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.ended_reason == "provider down"
+        assert call.completed_at is None
+        unstarted.refresh_from_db()
+        assert unstarted.status == CallExecution.CallStatus.FAILED
+        assert unstarted.completed_at is not None
+        mock_monitor.assert_called_with(args=(str(test_execution.id),))
+
+    def test_a_stranded_retry_claim_of_an_externally_driven_chat_is_kept(
+        self, mock_monitor, test_execution, run_test, scenario, agent_definition
+    ):
+        # An ALK call or a hosted run's call is closed by its own runner.
+        alk = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=30, started_minutes=16
+        )
+        CallExecution.objects.filter(id=alk.id).update(
+            call_metadata={"external_runner": "alk"}
+        )
+        hosted = _stranded_retry_claim(
+            _hosted_run(run_test, agent_definition),
+            scenario,
+            created_minutes=30,
+            started_minutes=16,
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        for claim in (alk, hosted):
+            call = CallExecution.objects.get(id=claim.id)
+            assert call.status == CallExecution.CallStatus.PENDING
+            assert call.started_at == claim.started_at
+        mock_monitor.assert_not_called()
+
+    def test_messages_from_before_the_retry_claim_do_not_keep_it(
+        self, mock_monitor, test_execution, scenario, organization, workspace
+    ):
+        # An attempt before a rerun left its messages; they predate the claim.
+        claim = _stranded_retry_claim(
+            test_execution, scenario, created_minutes=30, started_minutes=16
+        )
+        message = ChatMessageModel.objects.create(
+            call_execution=claim,
+            role=ChatRole.USER,
+            messages=["hello"],
+            content=[{"role": "user", "content": "hello"}],
+            session_id="test-session-123",
+            organization=organization,
+            workspace=workspace,
+        )
+        ChatMessageModel.objects.filter(id=message.id).update(
+            created_at=timezone.now() - timedelta(minutes=20)
+        )
+
+        monitor_chat_timeout_call_executions._original_func()
+
+        call = CallExecution.objects.get(id=claim.id)
+        assert call.status == CallExecution.CallStatus.FAILED
+        assert call.started_at is None
+        assert call.ended_reason == "provider down"
+        mock_monitor.assert_called_once_with(args=(str(test_execution.id),))
 
 
 # ============================================================================
@@ -5604,6 +5796,170 @@ class TestChatSendMessageViewInitiateOnce:
             assert _is_retryable_failed_start(call_execution)
         else:
             assert call_execution.status == CallExecution.CallStatus.PENDING
+
+    def test_a_retry_claims_a_stranded_claim_the_sweep_restored_after_its_read(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The retry read the stranded claim; the chat timeout sweep then put
+        # the failed start back before the retry's claim UPDATE.
+        from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT
+
+        self._fail_start(call_execution)
+        stranded_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.PENDING, started_at=stranded_at
+        )
+        stale = CallExecution.objects.get(id=call_execution.id)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.FAILED, started_at=None
+        )
+
+        with patch(
+            "simulate.views.chat_simulation.get_object_or_404", return_value=stale
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.started_at > stranded_at
+
+    def _read_stranded_retry_claim(self, call_execution):
+        """The retry's read of a stranded retry claim: PENDING on a start older
+        than the claim timeout, the failure's end kept. Returns the read and
+        the failure's end time."""
+        from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT
+
+        failed_at = self._fail_start(call_execution)
+        stranded_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.PENDING, started_at=stranded_at
+        )
+        return CallExecution.objects.get(id=call_execution.id), failed_at
+
+    def _initiate_after_read(self, auth_client, call_execution, stale):
+        """Initiate on `stale`, the call as the view read it."""
+        with patch(
+            "simulate.views.chat_simulation.get_object_or_404", return_value=stale
+        ):
+            return self._initiate(auth_client, call_execution)
+
+    @pytest.mark.parametrize("restored_first", [True, False])
+    def test_a_retry_does_not_claim_a_stranded_claim_the_abandoned_pass_closed(
+        self, auth_client, chat_service, call_execution, restored_first
+    ):
+        # The retry read the stranded claim; the abandoned pass then closed
+        # the call (after the restore put the failed start back, or before).
+        stale, _ = self._read_stranded_retry_claim(call_execution)
+        closed_at = timezone.now()
+        closed = {
+            "status": CallExecution.CallStatus.FAILED,
+            "completed_at": closed_at,
+            "ended_reason": "Chat abandoned",
+        }
+        if restored_first:
+            closed["started_at"] = None
+        CallExecution.objects.filter(id=call_execution.id).update(**closed)
+        call_execution.refresh_from_db()
+        before = call_execution.started_at
+
+        response = self._initiate_after_read(auth_client, call_execution, stale)
+
+        assert response.status_code == 409, response.content
+        chat_service.create_session.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at == before
+        assert call_execution.completed_at == closed_at
+        assert call_execution.ended_reason == "Chat abandoned"
+
+    @pytest.mark.parametrize(
+        "taken_status",
+        [CallExecution.CallStatus.PENDING, CallExecution.CallStatus.ONGOING],
+    )
+    def test_a_retry_does_not_claim_a_stranded_claim_another_initiate_took(
+        self, auth_client, chat_service, call_execution, taken_status
+    ):
+        # The retry read the stranded claim; the sweep put the failed start
+        # back and another initiate then claimed it (PENDING on its claim)
+        # or started the chat (ONGOING).
+        stale, failed_at = self._read_stranded_retry_claim(call_execution)
+        taken_at = timezone.now()
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=taken_status, started_at=taken_at
+        )
+
+        response = self._initiate_after_read(auth_client, call_execution, stale)
+
+        assert response.status_code == 409, response.content
+        chat_service.create_session.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == taken_status
+        assert call_execution.started_at == taken_at
+        assert call_execution.completed_at is None
+        assert call_execution.ended_at == failed_at
+
+    def test_a_failed_initiate_on_a_restored_stranded_claim_restores_it(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The retry claims the failed start the sweep put back after its read
+        # (the second claim); initiate_chat then fails before any write of its
+        # own. The release puts the failed start back, as for the first claim.
+        from simulate.views.chat_simulation import _is_retryable_failed_start
+
+        stale, failed_at = self._read_stranded_retry_claim(call_execution)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.FAILED, started_at=None
+        )
+        during_claim = []
+
+        def claim_seen_then_stopped(**kwargs):
+            row = CallExecution.objects.get(id=kwargs["call_execution"].id)
+            during_claim.append((row.status, row.started_at, kwargs["claimed_at"]))
+            raise RuntimeError("provider down again")
+
+        with patch(
+            "simulate.views.chat_simulation.initiate_chat",
+            side_effect=claim_seen_then_stopped,
+        ):
+            response = self._initiate_after_read(auth_client, call_execution, stale)
+
+        assert response.status_code == 500, response.content
+        [(row_status, row_start, claimed_at)] = during_claim
+        assert row_status == CallExecution.CallStatus.PENDING
+        assert row_start == claimed_at
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at is None
+        assert call_execution.completed_at is None
+        assert call_execution.ended_reason == "provider down"
+        assert call_execution.ended_at == failed_at
+        assert _is_retryable_failed_start(call_execution)
+
+    def test_a_retry_does_not_claim_a_restored_claim_whose_run_failed_since(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The retry read the stranded claim and its open run; the sweep put
+        # the failed start back and the run's roll-up then failed the run (its
+        # last open call). The run check passed on the earlier read.
+        stale, failed_at = self._read_stranded_retry_claim(call_execution)
+        assert stale.test_execution.status == TestExecution.ExecutionStatus.PENDING
+        CallExecution.objects.filter(id=call_execution.id).update(
+            status=CallExecution.CallStatus.FAILED, started_at=None
+        )
+        TestExecution.objects.filter(id=stale.test_execution_id).update(
+            status=TestExecution.ExecutionStatus.FAILED
+        )
+
+        response = self._initiate_after_read(auth_client, call_execution, stale)
+
+        assert response.status_code == 409, response.content
+        chat_service.create_session.assert_not_called()
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at is None
+        assert call_execution.completed_at is None
+        assert call_execution.ended_at == failed_at
 
     def test_a_send_during_a_retry_claim_is_refused_without_a_write(
         self, auth_client, chat_service, call_execution
