@@ -590,6 +590,21 @@ class ProductionCatalogContractTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, key):
                         compose("deploy/docker-compose.production.yml", **env)
 
+    def test_all_production_workers_use_production_settings_and_pinned_images(self):
+        env = dict(self.env, COMPOSE_PROFILES="*")
+        services = compose("deploy/docker-compose.production.yml", **env)["services"]
+        self.assertIn("worker-sql-workbench", services)
+        for name, service in services.items():
+            if name.startswith("worker"):
+                with self.subTest(service=name):
+                    self.assertEqual(service["environment"]["ENV_TYPE"], "production")
+                    self.assertEqual(service["restart"], "always")
+                    self.assertTrue(service["image"].endswith(":contract-test"), service["image"])
+                    repository = service["image"].rpartition(":")[0]
+                    self.assertIn(repository, ("futureagi/future-agi", "futureagi/future-agi-simulation-runner"),
+                                  service["image"])
+                    self.assertNotIn("build", service)
+
     def test_production_pins_cover_bootstrap_and_specialized_workers(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]
         expected = {

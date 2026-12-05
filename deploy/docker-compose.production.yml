@@ -102,8 +102,7 @@ services:
   worker-tasks-xl:
     <<: *production-worker
   worker-sql-workbench:
-    environment:
-      BASE_URL: *production-base-url
+    <<: *production-worker
   worker-exact-aggregation:
     <<: *production-worker
   worker-trace-ingestion:
