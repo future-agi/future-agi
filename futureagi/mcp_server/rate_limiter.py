@@ -77,6 +77,24 @@ redis.call('EXPIRE', window_key, math.max(duration * 2, 1))
 return {1, '0'}
 """
 
+# Read-only companion of _SINGLE_WINDOW_LUA. It counts the entries the
+# admitting script would keep after pruning (scores above now - duration,
+# passed in as an exclusive bound) and changes nothing.
+_SINGLE_WINDOW_PEEK_LUA = """
+local window_key = KEYS[1]
+local floor      = ARGV[1]
+local limit      = tonumber(ARGV[2])
+local now        = ARGV[3]
+
+if redis.call('ZCOUNT', window_key, floor, '+inf') >= limit then
+  local oldest = redis.call(
+    'ZRANGEBYSCORE', window_key, floor, '+inf', 'WITHSCORES', 'LIMIT', 0, 1
+  )
+  return {0, tostring(oldest[2] or now)}
+end
+return {1, '0'}
+"""
+
 _MINUTE_EXCEEDED, _DAY_EXCEEDED, _ALLOWED = 0, 1, 2
 
 # Used only by the explicitly enabled test fallback. Production uses Redis Lua.
@@ -283,6 +301,36 @@ def check_sliding_window(
     except (ConnectionInterrupted, RedisError) as exc:
         _fallback_or_raise("redis_script_execution_failed", exc)
     return _check_single_locked(window_key, limit, duration, resolved_now)
+
+
+def peek_sliding_window(
+    window_key: str,
+    limit: int,
+    duration: int,
+    now: float | None = None,
+) -> tuple[bool, float]:
+    """Report whether ``check_sliding_window`` would admit one more request.
+
+    Uses the same window (entries newer than ``now - duration``) and the same
+    ``>= limit`` refusal, but records nothing and prunes nothing.
+    Returns ``(allowed, oldest_timestamp)``.
+    """
+    resolved_now = time.time() if now is None else now
+    try:
+        script = _redis_script(_SINGLE_WINDOW_PEEK_LUA)
+        if script is not None:
+            allowed, oldest = script(
+                keys=[window_key],
+                args=[f"({resolved_now - duration!r}", limit, repr(resolved_now)],
+            )
+            return bool(int(allowed)), float(oldest or 0)
+    except (ConnectionInterrupted, RedisError) as exc:
+        _fallback_or_raise("redis_script_execution_failed", exc)
+    with _fallback_lock:
+        timestamps = _prune_window(window_key, duration, resolved_now)
+    if len(timestamps) >= limit:
+        return False, min(timestamps)
+    return True, 0.0
 
 
 def check_rate_limit(organization_id: str, tier: str) -> None:

@@ -35,13 +35,16 @@ from mcp_server.serializers.contracts import (
     MCPOAuthTokenResponseSerializer,
 )
 from mcp_server.throttles import (
+    MCPOAuthTokenClientAuthFailureGlobalThrottle,
     MCPOAuthTokenClientAuthFailureThrottle,
     MCPOAuthTokenClientThrottle,
     MCPOAuthTokenIPThrottle,
     MCPOAuthTokenLockoutThrottle,
     MCPOAuthTokenThrottled,
     clear_invalid_token_attempts,
+    is_known_client_source,
     log_token_warning,
+    mark_known_client_source,
     record_invalid_token_attempt,
 )
 from tfc.utils.api_contracts import validated_request
@@ -282,8 +285,9 @@ class MCPOAuthTokenView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
     # The per-IP throttle caps every request from one address. The per-client
-    # throttles run inside _authenticate_client, once the outcome of client
-    # authentication is known.
+    # throttles run inside _authenticate_client: the shared failure budget is
+    # checked before the secret, and the others count once the outcome of
+    # client authentication is known.
     throttle_classes = [
         MCPOAuthTokenLockoutThrottle,
         MCPOAuthTokenIPThrottle,
@@ -344,10 +348,8 @@ class MCPOAuthTokenView(APIView):
             body["error_description"] = error_description
         return Response(body, status=status)
 
-    def _enforce_throttle(self, request, throttle):
-        """Raise an OAuth-shaped 429 when ``throttle`` refuses this request."""
-        if throttle.allow_request(request, self):
-            return
+    def _refuse_throttled(self, request, throttle):
+        """Raise an OAuth-shaped 429 with ``throttle``'s retry delay."""
         retry_after = max(int(throttle.wait() or 1), 1)
         log_token_warning(
             request,
@@ -357,18 +359,48 @@ class MCPOAuthTokenView(APIView):
         )
         raise MCPOAuthTokenThrottled(retry_after)
 
+    def _enforce_throttle(self, request, throttle):
+        """Raise an OAuth-shaped 429 when ``throttle`` refuses this request."""
+        if throttle.allow_request(request, self):
+            return
+        self._refuse_throttled(request, throttle)
+
     def _client_auth_failed(self, request, *, reason):
-        # Failed client authentication counts only toward a budget keyed on
-        # client_id and source address, never the shared per-client budget.
-        self._enforce_throttle(request, MCPOAuthTokenClientAuthFailureThrottle())
-        return self._invalid_token_response(
+        # Record the invalid attempt first, so a 429 below still counts
+        # toward the lockout.
+        response = self._invalid_token_response(
             request,
             error="invalid_client",
             status=401,
             reason=reason,
         )
+        # Failed client authentication counts toward the per-client budget
+        # shared by all addresses and the per-client, per-address budget,
+        # never the per-client budget for authenticated requests. Both are
+        # counted before either refusal is raised.
+        failure_throttles = [
+            MCPOAuthTokenClientAuthFailureGlobalThrottle(),
+            MCPOAuthTokenClientAuthFailureThrottle(),
+        ]
+        refused = [
+            throttle
+            for throttle in failure_throttles
+            if not throttle.allow_request(request, self)
+        ]
+        if refused:
+            self._refuse_throttled(
+                request, max(refused, key=lambda throttle: throttle.wait() or 0)
+            )
+        return response
 
     def _authenticate_client(self, request, client_id, client_secret):
+        # Once a client's shared failure budget is used up, only addresses that
+        # authenticated this client before get their secret checked. The peek
+        # does not count this request.
+        failure_budget = MCPOAuthTokenClientAuthFailureGlobalThrottle()
+        within_budget = failure_budget.peek_request(request, self)
+        if not within_budget and not is_known_client_source(request):
+            self._refuse_throttled(request, failure_budget)
         client, error_response = _get_active_oauth_client(client_id, protocol="oauth")
         if error_response is not None:
             return None, error_response
@@ -378,6 +410,7 @@ class MCPOAuthTokenView(APIView):
             return None, self._client_auth_failed(
                 request, reason="invalid_client_secret"
             )
+        mark_known_client_source(request)
         # The shared per-client budget counts only requests that proved they
         # hold the client secret.
         self._enforce_throttle(request, MCPOAuthTokenClientThrottle())

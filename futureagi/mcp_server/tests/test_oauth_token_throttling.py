@@ -16,9 +16,12 @@ from rest_framework.test import APIRequestFactory
 
 import mcp_server.throttles as throttles
 from mcp_server import rate_limiter
+from mcp_server.constants import (
+    DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE,
+)
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
-from mcp_server.oauth_utils import hash_client_secret
+from mcp_server.oauth_utils import hash_client_secret, verify_client_secret
 from mcp_server.throttles import (
     MCPOAuthTokenIPThrottle,
     _invalid_attempt_key,
@@ -76,6 +79,26 @@ def _create_auth_code(user, workspace, client):
         redirect_uri="https://example.com/callback",
         scope=["evaluations"],
     )
+
+
+def _use_up_client_failure_budget(api_client, payload, attempts=10):
+    """Send wrong secrets from distinct addresses until the shared cap refuses."""
+    for index in range(attempts):
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": f"wrong-secret-{index}"},
+            remote_addr=f"203.0.113.{110 + index}",
+        )
+        assert response.status_code == 401
+        assert response.data["error"] == "invalid_client"
+
+    refused = _post_token(
+        api_client,
+        {**payload, "client_secret": "wrong-secret"},
+        remote_addr="203.0.113.130",
+    )
+    assert refused.status_code == 429
+    assert refused.data["error"] == "slow_down"
 
 
 class _SlowCache:
@@ -137,6 +160,7 @@ def test_authorization_code_attempts_are_throttled_by_ip(api_client, oauth_clien
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
 )
 def test_wrong_secret_refresh_attempts_across_ips_do_not_use_client_budget(
@@ -148,16 +172,30 @@ def test_wrong_secret_refresh_attempts_across_ips_do_not_use_client_budget(
         "client_id": oauth_client_app.client_id,
     }
 
+    # This address authenticated the client before the failed attempts.
+    signed_in = _post_token(
+        api_client,
+        {**payload, "client_secret": CLIENT_SECRET},
+        remote_addr="198.51.100.20",
+    )
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    # The shared failure budget allows two failures, then refuses the rest.
     for index in range(5):
         response = _post_token(
             api_client,
             {**payload, "client_secret": f"wrong-secret-{index}"},
             remote_addr=f"203.0.113.{21 + index}",
         )
-        assert response.status_code == 401
-        assert response.data["error"] == "invalid_client"
+        if index < 2:
+            assert response.status_code == 401
+            assert response.data["error"] == "invalid_client"
+        else:
+            assert response.status_code == 429
+            assert response.data["error"] == "slow_down"
 
-    # The client that holds the secret still reaches grant validation; the
+    # The address that signed in before still reaches grant validation; the
     # failed attempts above did not count toward its per-client budget.
     authenticated = _post_token(
         api_client,
@@ -172,6 +210,7 @@ def test_wrong_secret_refresh_attempts_across_ips_do_not_use_client_budget(
     MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
     MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="2/min",
     MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
 )
 def test_wrong_secret_code_attempts_across_ips_do_not_block_code_exchange(
@@ -185,14 +224,28 @@ def test_wrong_secret_code_attempts_across_ips_do_not_block_code_exchange(
         "redirect_uri": auth_code.redirect_uri,
     }
 
+    # This address authenticated the client before the failed attempts.
+    signed_in = _post_token(
+        api_client,
+        {**payload, "code": "not-issued-code", "client_secret": CLIENT_SECRET},
+        remote_addr="198.51.100.30",
+    )
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    # The shared failure budget allows two failures, then refuses the rest.
     for index in range(5):
         response = _post_token(
             api_client,
             {**payload, "client_secret": f"wrong-secret-{index}"},
             remote_addr=f"203.0.113.{31 + index}",
         )
-        assert response.status_code == 401
-        assert response.data["error"] == "invalid_client"
+        if index < 2:
+            assert response.status_code == 401
+            assert response.data["error"] == "invalid_client"
+        else:
+            assert response.status_code == 429
+            assert response.data["error"] == "slow_down"
 
     exchange = _post_token(
         api_client,
@@ -274,6 +327,177 @@ def test_authenticated_client_is_throttled_by_its_own_rate_across_ips(
     assert third.data["error"] == "slow_down"
     assert third.data["error_description"] == "Too many token requests"
     assert int(third["Retry-After"]) > 0
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_wrong_secrets_across_addresses_share_one_client_failure_budget(
+    api_client, oauth_client_app
+):
+    assert DEFAULT_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE == "10/min"
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+    }
+    statuses = []
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        # 6 addresses x 3 wrong secrets each: only the first 10 failures in
+        # the window get their secret checked.
+        for address_index in range(6):
+            for attempt in range(3):
+                response = _post_token(
+                    api_client,
+                    {
+                        **payload,
+                        "client_secret": f"wrong-secret-{address_index}-{attempt}",
+                    },
+                    remote_addr=f"203.0.113.{80 + address_index}",
+                )
+                statuses.append(response.status_code)
+
+        assert verify.call_count == 10
+        assert statuses == [401] * 10 + [429] * 8
+
+        # A further address is refused before its secret is checked.
+        new_address = _post_token(
+            api_client,
+            {**payload, "client_secret": "wrong-secret"},
+            remote_addr="203.0.113.99",
+        )
+        assert new_address.status_code == 429
+        assert new_address.data["error"] == "slow_down"
+        assert int(new_address["Retry-After"]) > 0
+        assert verify.call_count == 10
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_known_address_exchanges_code_while_client_failure_budget_is_used_up(
+    api_client, user, workspace, oauth_client_app
+):
+    auth_code = _create_auth_code(user, workspace, oauth_client_app)
+    payload = {
+        "grant_type": "authorization_code",
+        "code": auth_code.code,
+        "client_id": oauth_client_app.client_id,
+        "redirect_uri": auth_code.redirect_uri,
+    }
+    known_address = "198.51.100.40"
+
+    signed_in = _post_token(
+        api_client,
+        {**payload, "code": "not-issued-code", "client_secret": CLIENT_SECRET},
+        remote_addr=known_address,
+    )
+    assert signed_in.status_code == 400
+    assert signed_in.data["error"] == "invalid_grant"
+
+    _use_up_client_failure_budget(api_client, payload)
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        exchange = _post_token(
+            api_client,
+            {**payload, "client_secret": CLIENT_SECRET},
+            remote_addr=known_address,
+        )
+
+    assert verify.call_count == 1
+    assert exchange.status_code == 200
+    assert exchange.data["access_token"]
+    assert exchange.data["refresh_token"]
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=100,
+)
+def test_new_address_is_refused_while_client_failure_budget_is_used_up(
+    api_client, oauth_client_app
+):
+    """A new address waits for the window even with the correct secret.
+
+    This is the accepted trade-off of the shared failure budget. Once a
+    client's repeated failed sign-ins use it up, only addresses that have
+    authenticated this client before get their secret checked. Other
+    addresses get a 429 with Retry-After until the window frees up.
+    """
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+    }
+    _use_up_client_failure_budget(api_client, payload)
+
+    with patch(
+        "mcp_server.views.oauth.verify_client_secret", wraps=verify_client_secret
+    ) as verify:
+        response = _post_token(
+            api_client,
+            {**payload, "client_secret": CLIENT_SECRET},
+            remote_addr="198.51.100.50",
+        )
+
+    assert verify.call_count == 0
+    assert response.status_code == 429
+    assert response.data["error"] == "slow_down"
+    assert response.data["error_description"] == "Too many token requests"
+    assert int(response["Retry-After"]) > 0
+
+
+@override_settings(
+    MCP_OAUTH_TOKEN_IP_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_THROTTLE_RATE="2/min",
+    MCP_OAUTH_TOKEN_CLIENT_AUTH_FAILURE_GLOBAL_THROTTLE_RATE="100/min",
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_LIMIT=3,
+    MCP_OAUTH_TOKEN_INVALID_ATTEMPT_WINDOW_SECONDS=300,
+    MCP_OAUTH_TOKEN_INVALID_LOCKOUT_SECONDS=60,
+)
+def test_per_address_failure_refusal_still_records_invalid_attempt(
+    api_client, oauth_client_app
+):
+    payload = {
+        "grant_type": "refresh_token",
+        "refresh_token": "bad-refresh-token",
+        "client_id": oauth_client_app.client_id,
+        "client_secret": "wrong-secret",
+    }
+
+    with patch(
+        "mcp_server.views.oauth.record_invalid_token_attempt",
+        wraps=record_invalid_token_attempt,
+    ) as record:
+        first = _post_token(api_client, payload, remote_addr="203.0.113.140")
+        second = _post_token(api_client, payload, remote_addr="203.0.113.140")
+        third = _post_token(api_client, payload, remote_addr="203.0.113.140")
+
+    assert first.status_code == 401
+    assert second.status_code == 401
+    # The per-address failure budget refuses the third attempt, which is
+    # still recorded and reaches the invalid-attempt limit.
+    assert third.status_code == 429
+    assert third.data["error_description"] == "Too many token requests"
+    assert record.call_count == 3
+
+    fourth = _post_token(api_client, payload, remote_addr="203.0.113.140")
+    assert fourth.status_code == 429
+    assert fourth.data["error_description"] == "Too many invalid token attempts"
 
 
 @override_settings(
