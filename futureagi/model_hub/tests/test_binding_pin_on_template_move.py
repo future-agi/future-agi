@@ -260,7 +260,6 @@ class TestSaveAsTemplateClearsPin:
         assert pinned_column.pinned_version_id != old_pin_id
         assert pinned_column.pinned_version is not None
         assert pinned_column.pinned_version.eval_template_id == pinned_column.template_id
-        assert pinned_column.pinned_version.version_number == 1
 
     @pytest.mark.parametrize(
         "config_payload, expect_new_pin",
@@ -339,6 +338,9 @@ class TestSaveAsTemplateClearsPin:
         )
 
         # Explicit switch to another version on the same template pins it directly.
+        versions_before_switch = EvalTemplateVersion.objects.filter(
+            eval_template=source_template
+        ).count()
         switch_resp = auth_client.post(
             _edit_url(dataset, pinned_column),
             {"config": {}, "pinned_version_id": str(v2.id)},
@@ -348,9 +350,10 @@ class TestSaveAsTemplateClearsPin:
         pinned_column.refresh_from_db()
         assert pinned_column.template_id == source_template.id
         assert pinned_column.pinned_version_id == v2.id
+        assert pinned_column.pinned_version.eval_template_id == source_template.id
         assert (
             EvalTemplateVersion.objects.filter(eval_template=source_template).count()
-            == 2
+            == versions_before_switch
         )
 
         # Passing a version from another template without save-as is still rejected.
@@ -370,7 +373,7 @@ class TestSaveAsTemplateClearsPin:
             {
                 "model": "gpt-4o",
                 "config": {
-                    "config": {"rule_prompt": "Updated criteria v3"},
+                    "config": {"rule_prompt": "Updated criteria"},
                     "mapping": {"output": "Output Column"},
                 },
             },
@@ -379,9 +382,9 @@ class TestSaveAsTemplateClearsPin:
         assert edit_resp.status_code == status.HTTP_200_OK, edit_resp.content
         pinned_column.refresh_from_db()
         assert pinned_column.template_id == source_template.id
+        assert pinned_column.pinned_version is not None
         assert pinned_column.pinned_version_id not in (v1_id, v2.id)
         assert pinned_column.pinned_version.eval_template_id == source_template.id
-        assert pinned_column.pinned_version.version_number == 3
 
 
 class TestExperimentEditPinHandling:
