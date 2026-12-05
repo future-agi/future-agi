@@ -2986,6 +2986,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(job)
         job.name = request.validated_data["name"]
         # The list sorts and reports "last updated" from this column, so a
         # rename that left it alone would show a stale time on the row it just

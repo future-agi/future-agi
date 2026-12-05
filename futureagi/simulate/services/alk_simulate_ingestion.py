@@ -102,6 +102,12 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
         "alk_visual_artifacts",
+        # Server-owned benchmark grading verdicts and artifacts — callers must
+        # never forge official benchmark scores via call_metadata.
+        "benchmark_grader",
+        "benchmark_verdict",
+        "benchmark_trial_artifacts",
+        "hosted_harness_receipt",
     }
 )
 
@@ -968,6 +974,39 @@ def ingest_alk_sim_result(
         )
         _claim_result_digest(call_execution, payload)
         _apply_payload(call_execution, payload)
+
+    from simulate.models import HostedHarnessJob
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    harness_run = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=call_execution.test_execution_id,
+            deleted=False,
+        )
+        .select_related("environment")
+        .first()
+    )
+    if harness_run is not None:
+        benchmark_env = harness_run.environment or harness_run
+        if is_public_benchmark_environment(benchmark_env):
+            benchmark_artifacts = (
+                payload.get("benchmark_artifacts")
+                if isinstance(payload.get("benchmark_artifacts"), dict)
+                else (
+                    payload.get("benchmark_trial_artifacts")
+                    if isinstance(payload.get("benchmark_trial_artifacts"), dict)
+                    else None
+                )
+            )
+            grade_benchmark_trial(
+                benchmark_env,
+                call_execution,
+                artifacts=benchmark_artifacts,
+                trusted_runner_receipt=False,
+            )
 
     eval_dispatched = False
     if call_execution.status == CallExecution.CallStatus.COMPLETED:
