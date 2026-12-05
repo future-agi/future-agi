@@ -66,6 +66,10 @@ func newFallbackAdmissionServerWith(t *testing.T, stream, orgChains bool, chains
 
 	cfg := probeConfig(primary.URL)
 	cfg.Providers["shared"] = config.ProviderConfig{BaseURL: shared.URL, APIFormat: "openai", Models: []string{"fallback", "allowed-fallback"}}
+	// A router makes the gateway's failover policy apply, so the primary's
+	// 503 starts the fallback walk. No model has routing targets, so
+	// "primary" is still called directly.
+	cfg.Routing.DefaultStrategy = "round-robin"
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:     "synthetic",
