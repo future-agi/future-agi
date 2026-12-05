@@ -48,6 +48,64 @@ class OwnedSessionAcceptanceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate session case"):
             check(suite)
 
+    def assert_check_error(self, suite, expected):
+        with self.assertRaises(ValueError) as ctx:
+            check(suite)
+        self.assertEqual(str(ctx.exception), expected)
+
+    def test_deficit_only(self):
+        module, count = next(iter(EXPECTED.items()))
+        suite = passing_report()
+        suite.remove(suite[0])
+        self.assert_check_error(
+            suite, f"{module}: expected {count} passed cases, got {count - 1}"
+        )
+
+    def test_surplus_only(self):
+        module, count = list(EXPECTED.items())[-1]
+        suite = passing_report()
+        ET.SubElement(
+            suite, "testcase", classname=module + ".TestSuite", name="test_extra"
+        )
+        self.assert_check_error(
+            suite, f"{module}: expected {count} passed cases, got {count + 1}"
+        )
+
+    def test_module_absent(self):
+        for module, count in EXPECTED.items():
+            with self.subTest(module=module):
+                suite = passing_report()
+                for case in list(suite):
+                    if case.get("classname").startswith(module + "."):
+                        suite.remove(case)
+                self.assert_check_error(
+                    suite, f"{module}: expected {count} passed cases, got 0"
+                )
+
+    def test_empty_suite(self):
+        module, count = next(iter(EXPECTED.items()))
+        self.assert_check_error(
+            ET.Element("testsuite"),
+            f"{module}: expected {count} passed cases, got 0",
+        )
+
+    def test_bad_classname(self):
+        module = next(iter(EXPECTED))
+        for classname, name in (
+            ("tracer.tests.test_unlisted", "test_0"),
+            # Shares a manifest module's prefix but not its dotted boundary.
+            (module + "X.TestSuite", "test_0"),
+            (module.rsplit(".", 1)[0], "test_0"),
+            ("", "test_0"),
+            (module + ".TestSuite", ""),
+        ):
+            with self.subTest(classname=classname, name=name):
+                suite = passing_report()
+                ET.SubElement(suite, "testcase", classname=classname, name=name)
+                self.assert_check_error(
+                    suite, f"Unexpected session case: {classname}::{name}"
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,10 +15,18 @@ from tracer.tests.owned_session_db import (  # noqa: F401
     owned_session_db,
     test_owned_session_create_guard,
     test_owned_session_database_guard,
+    test_owned_session_database_url_guard,
+    test_owned_session_drop_leftover_guard,
+    test_owned_session_fixture_clickhouse_identity_guard,
+    test_owned_session_fixture_postgres_identity_guard,
     test_owned_session_fixture_target_guard,
+    test_owned_session_name_pattern_guard,
     test_owned_session_postgres_guard,
     test_owned_session_preflight_guard,
+    test_owned_session_preflight_legacy_ch_guard,
+    test_owned_session_preflight_settings_module_guard,
     test_owned_session_refuses_connection_overrides,
+    test_owned_session_refuses_each_ch_url_override,
     test_preexisting_session_database_is_not_adopted,
 )
 from tracer.tests.owned_session_history import (

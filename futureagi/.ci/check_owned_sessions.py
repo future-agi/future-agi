@@ -10,7 +10,7 @@ EXPECTED = {
     "tracer.tests.test_ch25_session_bulkselect_and_scorecol_sliceF": 11,
     "tracer.tests.test_ch25_session_eval_candidate_and_target_sliceC": 9,
     "tracer.tests.test_ch25_session_trace_ids_sliceD": 13,
-    "tracer.tests.test_ch25_trace_session_fields_reader": 30,
+    "tracer.tests.test_ch25_trace_session_fields_reader": 68,
 }
 
 

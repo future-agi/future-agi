@@ -3,7 +3,7 @@
 import os
 import re
 import uuid
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from unittest.mock import MagicMock, Mock
 from urllib.parse import urlsplit
 
@@ -352,3 +352,291 @@ def test_preexisting_session_database_is_not_adopted(owned_session_db, monkeypat
 def test_owned_session_refuses_connection_overrides(env):
     with pytest.raises(RuntimeError, match="Refusing"):
         _reject_overrides(env)
+
+
+_LOCAL_PG_URL = "postgres://test_user:test_password@localhost:15432/test_tfc"
+
+
+def _forbid_io(monkeypatch):
+    """Fail the test if a guard lets PostgreSQL or ClickHouse I/O start."""
+
+    def reached(*args, **kwargs):
+        pytest.fail("DB or CH I/O reached")
+
+    pg = MagicMock()
+    pg.cursor.side_effect = reached
+    monkeypatch.setattr(__name__ + ".connection", pg)
+    for helper in (
+        "_ch_test_http_port",
+        "_ch_test_native_port",
+        "_ch_test_native_client",
+        "_open_ch_test_http_client",
+        "_ch_test_apply_v2_schema",
+    ):
+        monkeypatch.setattr(f"{__name__}.{helper}", reached)
+
+
+def test_owned_session_preflight_settings_module_guard(monkeypatch):
+    monkeypatch.setitem(settings.DATABASES["default"], "NAME", "test_tfc")
+    preflight_owned_session_settings()  # All the unchanged settings must be safe.
+    _forbid_io(monkeypatch)
+    monkeypatch.setattr(settings, "SETTINGS_MODULE", "tfc.settings.settings")
+    with pytest.raises(RuntimeError, match="Owned sessions require tfc.settings.test"):
+        preflight_owned_session_settings()
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        pytest.param("CH_HOST", "remote.invalid", id="ch-host"),
+        pytest.param("CH_DATABASE", "default", id="ch-database"),
+    ],
+)
+def test_owned_session_preflight_legacy_ch_guard(key, value, monkeypatch):
+    from tracer.services.clickhouse.v2 import get_v2_config
+
+    monkeypatch.setitem(settings.DATABASES["default"], "NAME", "test_tfc")
+    preflight_owned_session_settings()  # All the unchanged settings must be safe.
+    _forbid_io(monkeypatch)
+    monkeypatch.setitem(settings.CLICKHOUSE, key, value)
+    # The CH25 pair is still safe, so only the legacy pair can refuse.
+    cfg = get_v2_config()
+    assert cfg["host"] in _LOCAL_HOSTS and cfg["database"] == "test_tfc"
+    with pytest.raises(
+        RuntimeError, match="Refusing an external ClickHouse host or database override"
+    ):
+        preflight_owned_session_settings()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param(key, id=key)
+        for key in (
+            "CH_URL",
+            "CH25_URL",
+            "CH25_CONNECTION_URL",
+            "FI_CH_URL",
+            "CLICKHOUSE_URL",
+            "CLICKHOUSE_DSN",
+            "CLICKHOUSE_CONNECTION_URL",
+            "FI_OBSERVED_CATALOG_CH_URL",
+        )
+    ],
+)
+def test_owned_session_refuses_each_ch_url_override(key, monkeypatch):
+    _forbid_io(monkeypatch)
+    env = {"FI_TEST_PG_PORT": "15432", "DATABASE_URL": _LOCAL_PG_URL}
+    _reject_overrides(env)  # The safe baseline passes.
+    # Even a local-looking value is refused: the owned database does not exist yet.
+    with pytest.raises(
+        RuntimeError, match=rf"\ARefusing {key} in owned session mode\Z"
+    ):
+        _reject_overrides({**env, key: "http://localhost:18123/test_tfc"})
+
+
+@pytest.mark.parametrize(
+    "url,pg_port",
+    [
+        pytest.param(
+            "mysql://test_user:test_password@localhost:15432/test_tfc",
+            "15432",
+            id="scheme",
+        ),
+        pytest.param(
+            "postgres://test_user:test_password@remote.invalid:15432/test_tfc",
+            "15432",
+            id="host",
+        ),
+        pytest.param(
+            "postgres://test_user:test_password@localhost:15432/postgres",
+            "15432",
+            id="path",
+        ),
+        pytest.param(
+            "postgres://test_user:test_password@localhost:15432/test_tfc_other",
+            "15432",
+            id="path-suffix",
+        ),
+        pytest.param(
+            "postgres://test_user:test_password@localhost:5432/test_tfc",
+            "15432",
+            id="port",
+        ),
+        pytest.param(_LOCAL_PG_URL, "25432", id="port-env"),
+        pytest.param(
+            "postgres://test_user:test_password@localhost/test_tfc",
+            "15432",
+            id="port-missing",
+        ),
+        pytest.param(_LOCAL_PG_URL + "?host=remote.invalid", "15432", id="query"),
+        pytest.param(_LOCAL_PG_URL + "#remote", "15432", id="fragment"),
+    ],
+)
+def test_owned_session_database_url_guard(url, pg_port, monkeypatch):
+    _forbid_io(monkeypatch)
+    # Each case changes one component of an accepted URL.
+    for valid in (
+        _LOCAL_PG_URL,
+        "postgresql://test_user:test_password@127.0.0.1:15432/test_tfc",
+    ):
+        _reject_overrides({"FI_TEST_PG_PORT": "15432", "DATABASE_URL": valid})
+    with pytest.raises(RuntimeError, match=r"\ARefusing external PostgreSQL URL\Z"):
+        _reject_overrides({"FI_TEST_PG_PORT": pg_port, "DATABASE_URL": url})
+
+
+def _stub_active_postgres(monkeypatch, current):
+    pg = MagicMock()
+    pg.settings_dict = {**settings.DATABASES["default"], "NAME": "test_tfc_test"}
+    cursor = pg.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = (current,)
+    monkeypatch.setattr(__name__ + ".connection", pg)
+
+
+def test_owned_session_fixture_postgres_identity_guard(monkeypatch):
+    monkeypatch.setenv("FI_OWNED_SESSION_TESTS", "1")
+    _stub_active_postgres(monkeypatch, "test_tfc")
+    monkeypatch.setattr(
+        __name__ + "._ch_test_http_port",
+        lambda env: pytest.fail("CH port lookup reached"),
+    )
+    with pytest.raises(RuntimeError, match="Unexpected active PostgreSQL database"):
+        next(owned_session_db.__wrapped__(Mock(), monkeypatch))
+
+
+class _SchemaReached(Exception):
+    """Raised by the schema stub once every earlier fixture check has passed."""
+
+
+@pytest.mark.parametrize(
+    "current,http_uuid,expected",
+    [
+        pytest.param(None, "admin-uuid", _SchemaReached, id="control"),
+        pytest.param("test_tfc", "admin-uuid", RuntimeError, id="current-database"),
+        pytest.param(None, "other-uuid", RuntimeError, id="database-uuid"),
+    ],
+)
+def test_owned_session_fixture_clickhouse_identity_guard(
+    current, http_uuid, expected, monkeypatch
+):
+    # Stub every PG and CH client; only the fixture's own checks run for real.
+    monkeypatch.setenv("FI_OWNED_SESSION_TESTS", "1")
+    monkeypatch.setenv("FI_CH_TEST_SIDECAR_HTTP_PORT", "18123")
+    monkeypatch.setenv("FI_CH_TEST_SIDECAR_NATIVE_PORT", "19000")
+    _stub_active_postgres(monkeypatch, "test_tfc_test")
+    registry = set()
+    monkeypatch.setattr(__name__ + "._created", registry)
+    statements = []
+    opened = {}
+
+    def admin_execute(sql, params=None):
+        statements.append(sql)
+        if sql.startswith("SELECT toString(uuid)"):
+            return [("admin-uuid",)]
+        if sql.startswith("SELECT name FROM system.databases"):
+            return []
+        return None
+
+    admin = Mock()
+    admin.execute.side_effect = admin_execute
+    client = Mock()
+    client.query.return_value.result_rows = [(http_uuid,)]
+
+    def native_client(*, owned_database, environ):
+        opened["native"] = owned_database
+        return nullcontext(admin)
+
+    def http_client(*, database, environ):
+        opened["http"] = database
+        client.command.return_value = database if current is None else current
+        return client
+
+    def apply_schema(database, *, environ):
+        raise _SchemaReached(database)
+
+    monkeypatch.setattr(__name__ + "._ch_test_native_client", native_client)
+    monkeypatch.setattr(__name__ + "._open_ch_test_http_client", http_client)
+    monkeypatch.setattr(__name__ + "._ch_test_apply_v2_schema", apply_schema)
+    refused = expected is RuntimeError
+    match = "Unexpected active ClickHouse database" if refused else None
+    with pytest.raises(expected, match=match):
+        next(owned_session_db.__wrapped__(Mock(), monkeypatch))
+    name = opened["native"]
+    assert opened["http"] == name and _OWNED_NAME.fullmatch(name)
+    # The created database is still dropped and unregistered on refusal.
+    assert statements[0] == f"CREATE DATABASE {name}"
+    assert f"DROP DATABASE {name} SYNC" in statements
+    assert not registry
+
+
+@pytest.mark.parametrize(
+    "leftover",
+    [
+        pytest.param([], id="control"),
+        pytest.param([(_PREFIX + "1" * 32,)], id="leftover"),
+    ],
+)
+def test_owned_session_drop_leftover_guard(leftover, monkeypatch):
+    name = _PREFIX + "0" * 32
+    statements = []
+
+    def execute(sql, params=None):
+        statements.append(sql)
+        if sql.startswith("SELECT name FROM system.databases"):
+            assert params == {"prefix": _PREFIX}
+            return leftover
+        return None
+
+    admin = Mock()
+    admin.execute.side_effect = execute
+    registry = {name}
+    monkeypatch.setattr(__name__ + "._created", registry)
+    if leftover:
+        with pytest.raises(
+            AssertionError, match="Owned session database was left behind"
+        ):
+            _drop_owned(admin, "localhost", name)
+    else:
+        _drop_owned(admin, "localhost", name)
+    assert statements[0] == f"DROP DATABASE {name} SYNC" and len(statements) == 2
+    assert not registry
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(_PREFIX, id="bare-prefix"),
+        pytest.param(_PREFIX + "0" * 31, id="short"),
+        pytest.param(_PREFIX + "0" * 33, id="long"),
+        pytest.param(_PREFIX + "A" * 32, id="uppercase-hex"),
+        pytest.param(_PREFIX + "g" * 32, id="non-hex"),
+        pytest.param(_PREFIX + "0" * 32 + "\n", id="trailing-newline"),
+        pytest.param(_PREFIX + "0" * 32 + " ", id="trailing-space"),
+        pytest.param(_PREFIX + "0" * 32 + "_x", id="name-suffix"),
+        pytest.param(_PREFIX + "0" * 32 + "; DROP DATABASE default", id="statement"),
+        pytest.param(_PREFIX.upper() + "0" * 32, id="uppercase-prefix"),
+        pytest.param(" " + _PREFIX + "0" * 32, id="leading-space"),
+        pytest.param("x" + _PREFIX + "0" * 32, id="embedded-prefix"),
+    ],
+)
+def test_owned_session_name_pattern_guard(name, monkeypatch):
+    registry = set()
+    monkeypatch.setattr(__name__ + "._created", registry)
+    # Control: a well-formed name on the same local host is accepted.
+    control = Mock()
+    valid = _PREFIX + uuid.uuid4().hex
+    _create_owned(control, "localhost", valid)
+    control.execute.assert_called_once_with(f"CREATE DATABASE {valid}")
+    _require_owned("localhost", valid)
+
+    admin = Mock()
+    admin.execute.return_value = []
+    with pytest.raises(RuntimeError, match="Refusing unexpected database creation"):
+        _create_owned(admin, "localhost", name)
+    assert name not in registry
+    # Grant registration so only the name pattern can refuse the drop.
+    registry.add(name)
+    with pytest.raises(RuntimeError, match="Refusing unowned"):
+        _drop_owned(admin, "localhost", name)
+    admin.execute.assert_not_called()
+    assert name in registry
