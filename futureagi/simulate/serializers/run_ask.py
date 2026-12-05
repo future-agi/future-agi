@@ -11,6 +11,7 @@ from simulate.services.ask_engine import (
     MAX_DEFINITION_LENGTH,
     MAX_LABEL_LENGTH,
     MAX_QUESTION_LENGTH,
+    SENDABLE_KINDS,
     AnswerType,
 )
 from simulate.services.ask_selection import MAX_CALLS, MAX_QUESTIONS
@@ -184,6 +185,31 @@ class AskLaunchRequestSerializer(AskCheckRequestSerializer):
 class AskRefusalSerializer(serializers.Serializer):
     code = serializers.CharField()
     message = serializers.CharField()
+
+
+class AskEvaluationInputSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    # The server's name for the key, or the key itself.
+    label = serializers.CharField()  # type: ignore[assignment]  # a serializer field, not Field.label
+    # What the input starts on, or null where nothing is a sure suggestion.
+    kind = serializers.ChoiceField(
+        choices=[kind.value for kind in SENDABLE_KINDS], allow_null=True
+    )
+
+
+class AskEvaluationSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    # Empty when the evaluation has none.
+    description = serializers.CharField(allow_blank=True)
+    # Set when the evaluation is applied to this run's environment.
+    eval_config_id = serializers.UUIDField(allow_null=True)
+    inputs = AskEvaluationInputSerializer(many=True)
+
+
+class AskEvaluationsResponseSerializer(serializers.Serializer):
+    evaluations = AskEvaluationSerializer(many=True)
+    # Why nothing can be asked with an evaluation (the check's own refusal), or null.
+    unavailable = AskRefusalSerializer(allow_null=True)
 
 
 class AskKindCountsSerializer(serializers.Serializer):

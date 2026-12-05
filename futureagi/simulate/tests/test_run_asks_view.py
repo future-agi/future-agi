@@ -35,6 +35,7 @@ from simulate.services import ask_engine as engine
 from simulate.services.ask_selection import LaunchRefused
 
 CHECK = "/simulate/v3/test-executions/{}/asks/check/"
+EVALUATIONS = "/simulate/v3/test-executions/{}/asks/evaluations/"
 ASKS = "/simulate/v3/test-executions/{}/asks/"
 ASK = "/simulate/v3/test-executions/{}/asks/{}/"
 STOP = "/simulate/v3/test-executions/{}/asks/{}/stop/"
@@ -976,11 +977,12 @@ def test_no_ask_route_takes_instant_evals_licence_gate():
     from tracer.views._license import InstantEvalLicenseRequired
 
     routes = _ask_routes()
-    # List and launch, check, detail, stop.
+    # List and launch, check, the evaluations to ask with, detail, stop.
     assert {(method, route.rsplit("asks/", 1)[1]) for method, route, _ in routes} == {
         ("get", ""),
         ("post", ""),
         ("post", "check/"),
+        ("get", "evaluations/"),
         ("get", "<uuid:ask_id>/"),
         ("post", "<uuid:ask_id>/stop/"),
     }
@@ -1325,6 +1327,7 @@ def test_a_run_of_another_organisation_is_not_found_on_every_route_and_starts_no
         _check(auth_client, run),
         _launch(auth_client, run, requested=len(calls)),
         auth_client.get(ASKS.format(run.id)),
+        auth_client.get(EVALUATIONS.format(run.id)),
         auth_client.get(ASK.format(run.id, ask.id)),
         auth_client.post(STOP.format(run.id, ask.id), {}, format="json"),
     ]
