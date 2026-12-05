@@ -193341,9 +193341,6 @@
         },
         "AgentPromptOptimiserRun": {
             "required": [
-                "agent_optimiser",
-                "agent_optimiser_run",
-                "test_execution",
                 "optimiser_type",
                 "model"
             ],
@@ -193358,17 +193355,20 @@
                 "agent_optimiser": {
                     "title": "Agent optimiser",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "agent_optimiser_run": {
                     "title": "Agent optimiser run",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "test_execution": {
                     "title": "Test execution",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "optimiser_type": {
                     "title": "Optimiser type",
@@ -193397,11 +193397,13 @@
                         "running",
                         "completed",
                         "failed"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "result": {
                     "title": "Result",
                     "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "configuration": {

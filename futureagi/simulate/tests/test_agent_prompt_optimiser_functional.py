@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.evals_metric import EvalTemplate
@@ -189,6 +190,20 @@ def hidden_fixture(organization, workspace, user):
     )
     return _create_agent_prompt_optimiser_fixture(
         organization, other_workspace, "hidden"
+    )
+
+
+@pytest.fixture
+def other_org_fixture(user):
+    other_organization = Organization.objects.create(name="Other Organization")
+    other_workspace = Workspace.objects.create(
+        name="Other Organization Workspace",
+        organization=other_organization,
+        is_active=True,
+        created_by=user,
+    )
+    return _create_agent_prompt_optimiser_fixture(
+        other_organization, other_workspace, "other-org"
     )
 
 
@@ -417,16 +432,116 @@ class TestAgentPromptOptimiserCRUD:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_partial_update_persists_status_change(self, auth_client, active_fixture):
+    def test_partial_update_persists_model_change(self, auth_client, active_fixture):
         response = auth_client.patch(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.FAILED},
+            {"model": "gpt-4o"},
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
         active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.FAILED
+        assert active_fixture.run.model == "gpt-4o"
+
+    @pytest.mark.parametrize(
+        ("field", "source"),
+        [
+            ("test_execution", "hidden"),
+            ("agent_optimiser_run", "hidden"),
+            ("agent_optimiser", "hidden"),
+            ("test_execution", "other_org"),
+            ("agent_optimiser_run", "other_org"),
+            ("agent_optimiser", "other_org"),
+        ],
+    )
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_update_keeps_linked_records_when_body_names_others(
+        self,
+        auth_client,
+        active_fixture,
+        hidden_fixture,
+        other_org_fixture,
+        method,
+        field,
+        source,
+    ):
+        run = active_fixture.run
+        sources = {"hidden": hidden_fixture, "other_org": other_org_fixture}
+        other_run = sources[source].run
+        original_ids = (
+            run.test_execution_id,
+            run.agent_optimiser_id,
+            run.agent_optimiser_run_id,
+        )
+        other_id = getattr(other_run, f"{field}_id")
+        assert other_id != getattr(run, f"{field}_id")
+
+        body = {field: str(other_id)}
+        if method == "put":
+            # A full body so the request is valid and only the link id is ignored.
+            body.update(
+                {
+                    "optimiser_type": run.optimiser_type,
+                    "model": run.model,
+                    "configuration": run.configuration,
+                }
+            )
+
+        response = getattr(auth_client, method)(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            body,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert (
+            run.test_execution_id,
+            run.agent_optimiser_id,
+            run.agent_optimiser_run_id,
+        ) == original_ids
+
+    def test_partial_update_keeps_status_and_result(self, auth_client, active_fixture):
+        run = active_fixture.run
+        original_status = run.status
+        original_result = run.result
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "result": {"history": [], "best_prompt": "replaced"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert run.status == original_status
+        assert run.result == original_result
+
+    def test_partial_update_ignores_fixed_fields_but_applies_model(
+        self, auth_client, active_fixture, hidden_fixture
+    ):
+        run = active_fixture.run
+        original_test_execution_id = run.test_execution_id
+        original_status = run.status
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {
+                "model": "gpt-4o",
+                "status": AgentPromptOptimiserRun.Status.FAILED,
+                "test_execution": str(hidden_fixture.test_execution.id),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        run.refresh_from_db()
+        assert run.model == "gpt-4o"
+        assert run.status == original_status
+        assert run.test_execution_id == original_test_execution_id
 
     def test_update_missing_run_returns_404(self, auth_client):
         response = auth_client.patch(
@@ -466,18 +581,20 @@ class TestAgentPromptOptimiserCRUD:
         original_optimiser_type = active_fixture.run.optimiser_type
         original_configuration = active_fixture.run.configuration
         original_result = active_fixture.run.result
+        original_status = active_fixture.run.status
+        assert original_model != "gpt-4o"
 
         response = auth_client.patch(
             f"/simulate/api/agent-prompt-optimiser/{active_fixture.run.id}/",
-            {"status": AgentPromptOptimiserRun.Status.COMPLETED},
+            {"model": "gpt-4o"},
             format="json",
         )
 
         assert response.status_code == status.HTTP_200_OK
         active_fixture.run.refresh_from_db()
-        assert active_fixture.run.status == AgentPromptOptimiserRun.Status.COMPLETED
+        assert active_fixture.run.model == "gpt-4o"
         assert active_fixture.run.name == original_name
-        assert active_fixture.run.model == original_model
+        assert active_fixture.run.status == original_status
         assert active_fixture.run.optimiser_type == original_optimiser_type
         assert active_fixture.run.configuration == original_configuration
         assert active_fixture.run.result == original_result

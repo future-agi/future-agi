@@ -28624,9 +28624,9 @@ export type AgentPromptOptimiserRunApiConfiguration = {
 
 export interface AgentPromptOptimiserRunApi {
   readonly id?: string;
-  agent_optimiser: string;
-  agent_optimiser_run: string;
-  test_execution: string;
+  readonly agent_optimiser?: string;
+  readonly agent_optimiser_run?: string;
+  readonly test_execution?: string;
   optimiser_type: AgentPromptOptimiserRunApiOptimiserType;
   /**
    * LLM model used for the optimiser run
@@ -28634,8 +28634,8 @@ export interface AgentPromptOptimiserRunApi {
    * @maxLength 255
    */
   model: string;
-  status?: AgentPromptOptimiserRunApiStatus;
-  result?: AgentPromptOptimiserRunApiResult;
+  readonly status?: AgentPromptOptimiserRunApiStatus;
+  readonly result?: AgentPromptOptimiserRunApiResult;
   configuration?: AgentPromptOptimiserRunApiConfiguration;
 }
 
