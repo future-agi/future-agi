@@ -169,6 +169,29 @@ test("an unmatched route is counted, not reported as drift", () => {
   });
 });
 
+test("a templated {seg} path segment matches a {param} route", () => {
+  withTempDir((dir) => {
+    const { status, stderr, report } = replay(dir, [
+      line("GET", "/widgets/{seg}/", 200, { id: 7, price: "xxxx" }),
+      line("GET", "/widgets/{seg}/", 200, { id: 8, price: 10 }),
+      line("DELETE", "/widgets/{seg}/", 204, null),
+      line("GET", "/nowhere/{seg}/", 200, {}),
+    ]);
+    assert.equal(status, 0, stderr);
+    assert.equal(report.totals.records, 4);
+    assert.equal(report.totals.passed, 1);
+    assert.equal(report.totals.skipped_no_schema, 1);
+    assert.equal(report.totals.drift_records, 1);
+    assert.deepEqual(
+      report.drift.map(({ key, example_path }) => ({ key, example_path })),
+      [{ key: "GET /widgets/{id}/ 200 price", example_path: "/widgets/{seg}/" }],
+    );
+    assert.deepEqual(report.unmatched, [
+      { method: "GET", path: "/nowhere/{seg}/", count: 1 },
+    ]);
+  });
+});
+
 test("malformed lines are counted and the rest still replays", () => {
   withTempDir((dir) => {
     const { status, stderr, report } = replay(dir, [

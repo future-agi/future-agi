@@ -571,6 +571,12 @@ jobs:
         if: matrix.group == 1 && matrix.suite == 'main'
         run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest
 
+      - name: Exercise API response recording with the installed shard pytest
+        # The plan job's bare python3 skips this class (no Django or pytest);
+        # here a real Django test client writes a templated, redacted record.
+        if: matrix.group == 1 && matrix.suite == 'main'
+        run: uv run --no-sync python -I .ci/test_contract_record.py PluginProtocolTest
+
       - name: Check capability fixtures before the legacy EE decorator (one process)
         if: matrix.group == 1 && matrix.suite == 'main'
         run: |
@@ -666,16 +672,21 @@ jobs:
       - name: Upload the recorded API responses (report-only drift job)
         # .ci/contract_record.py's JSON test-client responses, for "API
         # response drift (report)". Kept out of shard-receipt, which the
-        # required collection jobs download whole. Bodies can hold fixture
-        # data: short retention, dev pushes only (not PRs, the merge queue or
-        # Retarget proof). A missing file is ignored; the step carries no
-        # error override, which test_db_dump.py forbids in the shard job.
+        # required collection jobs download whole. The repository is
+        # public, so the recorder writes no raw value: paths are templated
+        # to contract route words and {seg}, every body string is redacted
+        # to its shape, and a record any secret pattern matches is dropped
+        # (ruling gilfoyle-1205-drift-artifacts-r2). Still kept one day, dev
+        # pushes only (not PRs, the merge queue or Retarget proof); the
+        # drift job reads it in the same run. A missing file is ignored;
+        # the step carries no error override, which test_db_dump.py forbids
+        # in the shard job.
         if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: contract-responses-${{ matrix.suite }}-${{ matrix.group }}
           path: ${{ runner.temp }}/contract-record
-          retention-days: 3
+          retention-days: 1
           overwrite: true
           if-no-files-found: ignore
 
@@ -1275,7 +1286,8 @@ jobs:
 
   contract-drift:
     # Report-only, step 1 of the API response drift gate. Each shard records
-    # the JSON responses its tests received (.ci/contract_record.py); this
+    # the shape of the JSON responses its tests received, redacted and with
+    # templated paths (.ci/contract_record.py); this
     # job replays them through the frontend's own validateContractedResponse
     # against the committed contract and summarises the mismatches. Drift
     # never fails it, and it is not a dependency of "Backend Tests Pass".

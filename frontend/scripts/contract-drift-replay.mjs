@@ -5,7 +5,12 @@
 //
 // Backend CI's shards record one JSON line per JSON response their tests
 // received (futureagi/.ci/contract_record.py):
-//   {"method": "GET", "path": "/accounts/2fa/status/", "status": 200, "body": ...}
+//   {"method": "GET", "path": "/model-hub/experiments/v2/{seg}/", "status": 200, "body": ...}
+// The records are redacted before they leave the runner: each path segment
+// that is not a contract route word is "{seg}", which findOpenApiEndpoint
+// matches like any concrete id (a {param} compiles to [^/]+, and URL
+// parsing percent-encodes the braces), and each body string is replaced by
+// a value of the same shape.
 // Each record becomes the axios-like response validateContractedResponse
 // (src/api/contracts/openapi-contract.js) checks in the browser, so the replay
 // applies exactly the frontend's rules (x-* extensions, nullability, formats,
@@ -337,6 +342,8 @@ export function markdownSummary(report) {
       `Recorder (${recorder.files} processes): ${recorder.recorded || 0} recorded, ` +
         `${recorder.too_large || 0} over the size cap, ${recorder.file_cap || 0} past the file cap, ` +
         `${recorder.decode_errors || 0} undecodable, ${recorder.unserializable || 0} unserializable, ` +
+        `${recorder.dropped_secret || 0} dropped by the secret check, ` +
+        `${recorder.no_contract || 0} unrecorded (contract unreadable), ` +
         `${recorder.errors || 0} recorder errors.`,
     );
   }
