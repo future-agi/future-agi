@@ -24177,6 +24177,23 @@ export interface SDKStandaloneEvalV2RequestApi {
   config?: SDKStandaloneEvalV2RequestApiConfig;
 }
 
+export type SDKEvaluationFailedResponseApiErrors = { [key: string]: string[] };
+
+export type SDKEvaluationFailedResponseApiCompletedResultsItem = {
+  [key: string]: unknown;
+};
+
+export interface SDKEvaluationFailedResponseApi {
+  status: boolean;
+  result?: string;
+  message?: string;
+  errors?: SDKEvaluationFailedResponseApiErrors;
+  code?: string;
+  completed_results?: SDKEvaluationFailedResponseApiCompletedResultsItem[];
+  /** @minimum 0 */
+  failed_index?: number;
+}
+
 export type SDKSimulationAnalyticsResultApiEvalResultsItem = {
   [key: string]: unknown;
 };
@@ -29036,6 +29053,23 @@ export interface AgentPromptOptimiserTrialScenarioRowApi {
   readonly eval_scores?: AgentPromptOptimiserTrialScenarioRowApiEvalScores;
 }
 
+export interface AgentPromptOptimiserNotMeasuredApi {
+  /**
+   * The listed row's id; absent when no eval of the call was graded.
+   * @minLength 1
+   */
+  id?: string;
+  /**
+   * The call execution's id.
+   * @minLength 1
+   */
+  row_id: string;
+  /** @minLength 1 */
+  eval: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
 export interface AgentPromptOptimiserTrialScenariosResultApi {
   /** @minLength 1 */
   readonly trial_name?: string;
@@ -29046,6 +29080,7 @@ export interface AgentPromptOptimiserTrialScenariosResultApi {
   readonly score_percentage_change?: number;
   readonly table?: readonly AgentPromptOptimiserTrialScenarioRowApi[];
   readonly column_config?: readonly AgentPromptOptimiserColumnConfigApi[];
+  readonly not_measured?: readonly AgentPromptOptimiserNotMeasuredApi[];
 }
 
 export interface AgentPromptOptimiserTrialScenariosResponseApi {

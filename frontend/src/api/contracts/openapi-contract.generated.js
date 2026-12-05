@@ -37082,7 +37082,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKStandaloneEvalResponse",
           },
           400: {
-            $ref: "#/definitions/SDKErrorResponse",
+            $ref: "#/definitions/SDKEvaluationFailedResponse",
           },
           402: {
             $ref: "#/definitions/SDKEvaluationDenialResponse",
@@ -107148,6 +107148,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SDKEvaluationFailedResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        completed_results: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        failed_index: {
+          title: "Failed index",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     SDKGetEvalsResponse: {
       required: ["status", "result"],
       type: "object",
@@ -125650,6 +125696,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/AgentPromptOptimiserColumnConfig",
+          },
+          readOnly: true,
+        },
+        not_measured: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentPromptOptimiserNotMeasured",
           },
           readOnly: true,
         },
@@ -169780,6 +169833,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           readOnly: true,
           "x-nullable": true,
+        },
+      },
+    },
+    AgentPromptOptimiserNotMeasured: {
+      required: ["row_id", "eval", "reason"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          description:
+            "The listed row's id; absent when no eval of the call was graded.",
+          type: "string",
+          minLength: 1,
+        },
+        row_id: {
+          title: "Row id",
+          description: "The call execution's id.",
+          type: "string",
+          minLength: 1,
+        },
+        eval: {
+          title: "Eval",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          minLength: 1,
         },
       },
     },

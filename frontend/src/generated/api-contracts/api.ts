@@ -1377,6 +1377,7 @@ import type {
   SDKErrorResponseApi,
   SDKEvalTemplateResponseApi,
   SDKEvaluationDenialResponseApi,
+  SDKEvaluationFailedResponseApi,
   SDKGetEvalsResponseApi,
   SDKSimulationAnalyticsResponseApi,
   SDKSimulationMetricsResponseApi,
@@ -77311,7 +77312,7 @@ export type sdkApiV1NewEvalCreateResponse200 = {
 };
 
 export type sdkApiV1NewEvalCreateResponse400 = {
-  data: SDKErrorResponseApi;
+  data: SDKEvaluationFailedResponseApi;
   status: 400;
 };
 
