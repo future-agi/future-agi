@@ -4,10 +4,11 @@ These tests execute validators/assertion wiring, not Docker or qualification.
 """
 import ast
 import copy
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 import inspect
 import io
 import json
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -143,6 +144,87 @@ class QualificationAssertionTests(unittest.TestCase):
             self.assert_suite(cases, suite, omitted)
             driver.verify_restored_source.assert_called_once_with()
             driver.witnesses.assert_absent.assert_called_once_with('target')
+
+    def test_same_volume_objects_reads_the_binding_that_source_ready_recaptured(self):
+        # The real verify ends with observe_source, which re-captures
+        # self.binding; the volume comparison must see that restored binding.
+        for suite, omitted in (('failure_restore', ('failure_after_migration',)),
+                               ('interruption_restore', ('updater_process_terminated', 'fresh_recovery_process',
+                                                         'durable_boundaries'))):
+            for recaptured_matches in (True, False):
+                driver, cases = driver_fixture()
+                restored = copy.deepcopy(driver._primary_snapshot['binding'])
+                if not recaptured_matches:
+                    restored['volume_root_ids'] = 'replaced-by-restore'
+                stale = copy.deepcopy(driver._primary_snapshot['binding'])
+                stale['volumes'] = 'captured-before-recovery'
+                driver.binding = SimpleNamespace(raw=json.dumps(stale))
+                observed = driver.verify_restored_source.return_value
+                def verify(driver=driver, restored=restored, observed=observed):
+                    driver.binding = SimpleNamespace(raw=json.dumps(restored))
+                    return observed
+                driver.verify_restored_source.side_effect = verify
+                with self.subTest(suite=suite, recaptured_matches=recaptured_matches), \
+                     mock.patch.object(ProductHarness, 'migration_inventory', return_value=driver._source_migrations):
+                    if recaptured_matches:
+                        driver.restore_assertions(suite)
+                        self.assert_suite(cases, suite, omitted)
+                    else:
+                        with self.assertRaisesRegex(p.RehearsalError, 'replaced original volume objects'):
+                            driver.restore_assertions(suite)
+                        self.assertEqual(cases.failed, (suite, 'same_volume_objects'))
+                    driver.verify_restored_source.assert_called_once_with()
+
+    def test_an_incomplete_shipping_restore_is_reported_before_any_source_verify(self):
+        driver, cases = driver_fixture()
+        driver.ledger.phase = 'restoring'
+        with self.assertRaisesRegex(p.RehearsalError, 'did not reach restored'):
+            driver.restore_assertions('failure_restore')
+        self.assertEqual(cases.failed, ('failure_restore', 'shipping_restore'))
+        driver.verify_restored_source.assert_not_called()
+
+    def interruption_driver(self, temp):
+        driver, cases = driver_fixture()
+        driver.evidence_root = Path(temp)
+        def interrupted():
+            (driver.output/'interruption-summary.json').write_text(json.dumps(
+                {'boundaries': [{'killed_pid': 101, 'recovery_pid': 202}]}))
+        driver.interruption_restore = mock.Mock(side_effect=interrupted)
+        held = {'locked': False}
+        @contextmanager
+        def locks():
+            held['locked'] = True
+            try:
+                yield
+            finally:
+                held['locked'] = False
+        driver.locks = locks
+        return driver, cases, held
+
+    def test_interruption_suite_verifies_the_restored_source_once_under_the_locks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            driver, cases, held = self.interruption_driver(temp)
+            under_lock = []
+            observed = driver.verify_restored_source.return_value
+            driver.verify_restored_source.side_effect = lambda: (under_lock.append(held['locked']), observed)[1]
+            with mock.patch.object(q, 'validate_interruption_results', return_value=None), \
+                 mock.patch.object(ProductHarness, 'migration_inventory', return_value=driver._source_migrations):
+                driver.interruption_suite()
+        self.assertEqual(under_lock, [True])
+        self.assert_suite(cases, 'interruption_restore')
+
+    def test_a_failed_restored_source_verify_latches_interruption_source_ready(self):
+        with tempfile.TemporaryDirectory() as temp:
+            driver, cases, _ = self.interruption_driver(temp)
+            driver.verify_restored_source.side_effect = p.RehearsalError('restored A HTTP failed')
+            with mock.patch.object(q, 'validate_interruption_results', return_value=None), \
+                 mock.patch.object(ProductHarness, 'migration_inventory', return_value=driver._source_migrations), \
+                 self.assertRaisesRegex(p.RehearsalError, 'restored A HTTP failed'):
+                driver.interruption_suite()
+        self.assertEqual(cases.failed, ('interruption_restore', 'source_ready'))
+        driver.verify_restored_source.assert_called_once_with()
+        with self.assertRaisesRegex(p.ManualRelease, 'suite_failed'):
+            cases.complete()
 
     def test_real_absence_oracle_returns_true_and_void_callback_checks_it(self):
         from scripts.update_rehearsal_shipping import ProductWitnesses
