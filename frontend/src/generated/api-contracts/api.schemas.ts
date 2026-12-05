@@ -35275,6 +35275,27 @@ export interface HarnessValidationErrorApi {
   failed_actions: HarnessValidationErrorApiFailedActionsItem[];
 }
 
+/**
+ * Scenarios kept as written with a validation warning (such as a judged rule conflict).
+ */
+export interface HarnessKeptAsWrittenScenarioApi {
+  /**
+   * Scenario key kept as written.
+   * @minLength 1
+   */
+  key: string;
+  /**
+   * Warning code explaining why validation kept this scenario as written.
+   * @minLength 1
+   */
+  warning: string;
+  /**
+   * Human-readable warning shown before saving the validated version.
+   * @minLength 1
+   */
+  warning_text: string;
+}
+
 export interface HarnessDraftValidationApi {
   /** ready: certified, Save may go ahead; check_unavailable: the check failed on our side for a cause that repeats, so Save may go ahead uncertified, as a run may; failed: the agent failed the check; outdated: the changes or their decisions moved since they were validated, so Validate again. */
   state: HarnessDraftValidationApiState;
@@ -35288,6 +35309,8 @@ export interface HarnessDraftValidationApi {
   affected_scenarios?: string[];
   /** Scenarios certifying left out of the suite. */
   dropped_scenarios?: string[];
+  /** Scenarios kept as written with a validation warning (such as a judged rule conflict). */
+  kept_as_written_scenarios?: HarnessKeptAsWrittenScenarioApi[];
 }
 
 /**
@@ -36857,6 +36880,7 @@ export type HarnessRunPlanApiBlockedCode =
 
 export const HarnessRunPlanApiBlockedCode = {
   production_only: "production_only",
+  all_cases_blocked: "all_cases_blocked",
 } as const;
 
 /**

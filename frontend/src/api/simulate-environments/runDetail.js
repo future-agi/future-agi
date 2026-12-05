@@ -234,7 +234,17 @@ export function useRunDetail(
                 : summary?.outcomes?.passed > 0
                   ? "passed"
                   : "failed",
-      runState: runStateFor(execution.status, execution.stop),
+      runState: (() => {
+        const base = runStateFor(execution.status, execution.stop);
+        const outcomes = summary?.outcomes;
+        const allErrored =
+          base === "finished" &&
+          (outcomes?.error ?? 0) > 0 &&
+          (outcomes?.passed ?? 0) === 0 &&
+          (outcomes?.failed ?? 0) === 0 &&
+          (execution?.connected_calls ?? 0) === 0;
+        return allErrored ? "error" : base;
+      })(),
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),

@@ -474,7 +474,11 @@ def provider_sync(
         "chat"
         if connector == "retell_chat"
         or (parent.configuration_snapshot or {}).get("agent_type") == "text"
+        or definition.agent_type == "text"
         else "voice"
+    )
+    payload_connector = (
+        "retell_chat" if provider == "retell" and modality == "chat" else connector
     )
     profile = read_profile(
         provider,
@@ -534,12 +538,12 @@ def provider_sync(
             prompt=document_prompt(document) or None,
             agent_payload=(
                 connected_payload(
-                    connector,
+                    payload_connector,
                     target=assistant_id,
                     inbound=definition.inbound,
                     speaks_first=definition.target_speaks_first,
                 )
-                if parent_source is None
+                if parent_source is None or payload_connector != connector
                 else None
             ),
             trigger=Trigger.PROVIDER_SYNC,
@@ -1240,9 +1244,11 @@ def set_production(version: AgentVersion) -> list[Any]:
         Status.PASSED,
         Status.LEGACY,
     ):
+        from simulate.services.harness_agent_versions import version_not_ready_message
+
         raise HostedHarnessError(
             "version_not_ready",
-            "This version has not passed its check yet",
+            version_not_ready_message(runtime),
             status_code=409,
             details={"preflight_status": runtime.preflight_status},
         )
@@ -1409,11 +1415,23 @@ def build_preflight(
         )
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        check(
-            "version",
-            ready,
-            f"{label} is ready" if ready else f"{label} is {runtime.preflight_status}",
-        )
+        if ready:
+            version_message = f"{label} is ready"
+        elif runtime.preflight_status == Status.PENDING:
+            version_message = f"{label} is still checking — wait for the check to pass before building"
+        elif runtime.preflight_status == Status.FAILED:
+            from simulate.services.agent_version_steps import check_failure
+
+            failure = check_failure(runtime)
+            detail = str((failure or {}).get("message") or "").strip()
+            version_message = (
+                f"{label} check failed: {detail}"
+                if detail
+                else f"{label} check failed — fix the issue and retry the check"
+            )
+        else:
+            version_message = f"{label} was {runtime.preflight_status}"
+        check("version", ready, version_message)
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = CodeArchive.no_workspace_objects.filter(

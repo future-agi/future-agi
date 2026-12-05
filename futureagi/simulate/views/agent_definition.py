@@ -566,6 +566,15 @@ class CreateAgentDefinitionView(APIView):
                 else None
             )
             if found is not None:
+                # Re-verify submitted credentials before reporting an existing agent so a
+                # rejected key is never silently accepted as 200 OK.
+                if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                    connect_document(
+                        provider or "",
+                        assistant_id=assistant_id or "",
+                        api_key=api_key or "",
+                        agent_type=validated["agent_type"],
+                    )
                 if project_selection.has_any:
                     with transaction.atomic():
                         apply_production_project_selection(
@@ -1048,10 +1057,23 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 Retell = load_extra("retell", "voice").Retell
                 client = Retell(api_key=api_key)
 
-                assistant_raw = client.agent.retrieve(
-                    agent_id=assistant_id
-                ).model_dump_json()
-                assistant_json = json.loads(assistant_raw)
+                assistant_json = None
+                try:
+                    assistant_raw = client.agent.retrieve(
+                        agent_id=assistant_id
+                    ).model_dump_json()
+                    assistant_json = json.loads(assistant_raw)
+                except Exception:
+                    # Retell Chat agents live on /get-chat-agent/{id}, not /get-agent/{id}.
+                    chat_resp = requests.get(
+                        f"https://api.retellai.com/get-chat-agent/{assistant_id}",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
+                    )
+                    if chat_resp.ok:
+                        assistant_json = chat_resp.json()
+                    else:
+                        raise
                 name = assistant_json.get("agent_name")
                 response_engine = assistant_json.get("response_engine") or {}
                 engine_type = response_engine.get("type")

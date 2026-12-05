@@ -720,7 +720,10 @@ class TestConnectMakesACheckedVersion:
                 _connect_vapi(auth_client, "Harbor build", reserve_project=True)
             )
 
-        assert _check_of(auth_client, version) == (False, "v1 is pending")
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking — wait for the check to pass before building",
+        )
 
         _pass_check(version)
 
@@ -829,7 +832,10 @@ class TestConnectMakesACheckedVersion:
         assert detail["source"] == "livekit"
         assert detail["found_check"]["required"] is False
 
-        assert _check_of(auth_client, version) == (False, "v1 is pending")
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking — wait for the check to pass before building",
+        )
         _pass_check(version)
         assert version.status == AgentVersion.StatusChoices.ACTIVE
         assert _check_of(auth_client, version) == (True, "v1 is ready")
@@ -1161,7 +1167,10 @@ class TestConnectMakesACheckedVersion:
         ).json()
         assert detail["source"] == "phone"
 
-        assert _check_of(auth_client, version) == (False, "v1 is pending")
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking — wait for the check to pass before building",
+        )
         _pass_check(version)
         assert _check_of(auth_client, version) == (True, "v1 is ready")
 

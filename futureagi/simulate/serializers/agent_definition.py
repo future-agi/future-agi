@@ -394,19 +394,20 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     )
 
             if not is_livekit:
-                # If contact_number is provided, enforce format/length.
+                # If contact_number is provided, enforce E.164 format/length.
                 if contact_number and contact_number.strip():
-                    cleaned = contact_number.lstrip("+")
-                    if not re.match(r"^\d+$", cleaned):
+                    cleaned = contact_number.strip().lstrip("+")
+                    if (
+                        not re.match(r"^\d+$", cleaned)
+                        or len(cleaned) < 7
+                        or len(cleaned) > 15
+                    ):
                         raise serializers.ValidationError(
                             {
-                                "contact_number": "Contact number must contain only digits"
-                            }
-                        )
-                    if len(cleaned) < 10 or len(cleaned) > 12:
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": "Contact number must be between 10 and 12 digits"
+                                "contact_number": (
+                                    "Enter a valid phone number in E.164 format with"
+                                    " country code (e.g. +14155550199)."
+                                )
                             }
                         )
 

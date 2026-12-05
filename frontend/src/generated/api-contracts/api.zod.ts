@@ -77720,6 +77720,35 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .array(zod.string().min(1))
         .optional()
         .describe("Scenarios certifying left out of the suite."),
+      kept_as_written_scenarios: zod
+        .array(
+          zod
+            .object({
+              key: zod
+                .string()
+                .min(1)
+                .describe("Scenario key kept as written."),
+              warning: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Warning code explaining why validation kept this scenario as written.",
+                ),
+              warning_text: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Human-readable warning shown before saving the validated version.",
+                ),
+            })
+            .describe(
+              "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+            ),
+        )
+        .optional()
+        .describe(
+          "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+        ),
     })
     .nullable(),
   candidates: zod
@@ -78659,6 +78688,35 @@ export const SimulateApiHarnessEnvironmentsDraftsValidateDraftsResponse =
         .array(zod.string().min(1))
         .optional()
         .describe("Scenarios certifying left out of the suite."),
+      kept_as_written_scenarios: zod
+        .array(
+          zod
+            .object({
+              key: zod
+                .string()
+                .min(1)
+                .describe("Scenario key kept as written."),
+              warning: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Warning code explaining why validation kept this scenario as written.",
+                ),
+              warning_text: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Human-readable warning shown before saving the validated version.",
+                ),
+            })
+            .describe(
+              "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+            ),
+        )
+        .optional()
+        .describe(
+          "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+        ),
     }),
     candidates: zod
       .object({
@@ -85561,7 +85619,7 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
       "False when every selected scenario needs a blocked tool: the run would be refused.",
     ),
   blocked_code: zod
-    .enum(["production_only"])
+    .enum(["production_only", "all_cases_blocked"])
     .nullable()
     .describe("Why the run would be refused; null when it is runnable."),
   held_back: zod

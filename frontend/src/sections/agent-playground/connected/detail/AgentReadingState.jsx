@@ -26,6 +26,7 @@ import { LabeledField } from "./bits";
 import {
   STEP_LABEL,
   failureText,
+  isReadingFailure,
   isStalled,
   missingCredentials,
 } from "./versionLabels";
@@ -210,7 +211,11 @@ export default function AgentReadingState({ agent }) {
         sx={{ mb: 1.5, "& .MuiAlert-message": { flexGrow: 1 } }}
         action={canRetry ? retryButton : null}
       >
-        {`Couldn't read ${newest.label}: ${failureText(newest.checkFailure)}`}
+        {`${
+          isReadingFailure(newest.checkFailure)
+            ? `Couldn't read ${newest.label}`
+            : `Check failed for ${newest.label}`
+        }: ${failureText(newest.checkFailure)}`}
         {missing.length > 0 && (
           <CredentialsForm agentId={agent.id} names={missing} />
         )}

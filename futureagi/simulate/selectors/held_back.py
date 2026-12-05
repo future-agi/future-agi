@@ -234,6 +234,10 @@ CAUSE_WORDS = {
         "Stopped — the agent refused the connection. "
         "Check that it listens on the port it was given, then push a new agent version."
     ),
+    "chat_target_failed": (
+        "Stopped — your agent started but returned no reply to the test message. "
+        "Verify your entrypoint reads input and outputs a response locally, then retry."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
     "unknown": (
         "We couldn't run this agent version in its environment, and the run recorded no cause. "

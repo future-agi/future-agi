@@ -5,6 +5,7 @@ records what it did on the version's side row and can run again."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -373,9 +374,112 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
+_PROVIDER_TARGET_REASON_MESSAGES: dict[str, str] = {
+    "not_found": (
+        "Couldn't find this agent on the provider. Check the agent ID, channel"
+        " (Voice vs Chat), and API key."
+    ),
+    "auth_rejected": (
+        "Provider rejected credentials while looking up this agent. Check your"
+        " API key and permissions."
+    ),
+    "worker_not_joined": (
+        "LiveKit agent didn't join the test room in time. Confirm your LiveKit"
+        " worker is running and matches the agent name."
+    ),
+    "unreachable": (
+        "Provider didn't answer when looking up this agent. Retry the check."
+    ),
+    "provider_error": (
+        "Provider returned an error while checking this agent. Retry the check."
+    ),
+}
+
+_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "preflight_error": "The agent check couldn't complete. Retry the check.",
+}
+
+
+def preflight_failure_message(
+    report: Mapping[str, Any] | None,
+    *,
+    failed_check: Mapping[str, Any] | None = None,
+) -> str:
+    """Human-readable failure message for a failed preflight report, using only
+    secret-safe fields (never echoing positive check labels like 'Provider agent reachable')."""
+    data = report or {}
+    error_code = str(data.get("error") or "")
+    if error_code:
+        return _REPORT_ERROR_MESSAGES.get(
+            error_code, "The agent check couldn't complete. Retry the check."
+        )
+    missing = sorted(str(name) for name in data.get("missing") or [] if name)
+    if missing:
+        return "Missing credentials: " + ", ".join(missing)
+    failed = failed_check
+    if failed is None:
+        failed = next(
+            (
+                check
+                for check in data.get("checks") or []
+                if isinstance(check, Mapping) and check.get("status") == "failed"
+            ),
+            None,
+        )
+    if failed is None:
+        return "The agent check failed. Fix the configuration and retry."
+    check_id = str(failed.get("id") or "")
+    label = str(failed.get("label") or "").strip()
+    check_missing = sorted(str(name) for name in failed.get("missing") or [] if name)
+    invalid = sorted(str(name) for name in data.get("invalid") or [] if name)
+    unverified = sorted(str(name) for name in data.get("unverified") or [] if name)
+    reason_code = str(failed.get("reason_code") or "")
+
+    if check_id == "credentials_valid":
+        if invalid:
+            return (
+                f"Provider rejected credentials ({', '.join(invalid)})."
+                " Replace with a valid key and retry."
+            )
+        if unverified:
+            return (
+                f"Couldn't verify credentials with the provider"
+                f" ({', '.join(unverified)}). Retry the check."
+            )
+        return "Provider didn't accept these credentials. Check your API key and retry."
+    if check_id == "provider_target":
+        if reason_code in _PROVIDER_TARGET_REASON_MESSAGES:
+            return _PROVIDER_TARGET_REASON_MESSAGES[reason_code]
+        return (
+            "Couldn't reach this agent on the provider. Verify the agent ID,"
+            " channel, and that the agent is running."
+        )
+    if check_id == "phone_routing":
+        return (
+            "Phone number didn't route to the agent. Check the number, SIP trunk,"
+            " and dispatch rule."
+        )
+    if check_id == "platform_dialer":
+        return "Platform outbound dialer is not configured on this deployment."
+    if check_id == "source":
+        return (
+            "Couldn't reach the agent's source repository or archive. Check access"
+            " and retry."
+        )
+    if check_id == "credentials_present":
+        if check_missing:
+            return "Missing required target credentials: " + ", ".join(check_missing)
+        return "Required target credentials are missing."
+    if check_id == "credential_files":
+        if check_missing:
+            return "Missing required credential files: " + ", ".join(check_missing)
+        return "Required credential file is missing."
+    return f"{label} check failed." if label else "Agent check failed."
+
+
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
     """Why a version's check failed, for the page: its reading's failure when it
-    has one, else the check's own error code."""
+    has one, else the check's own error code and human-readable failure message."""
     if runtime is None or runtime.preflight_status not in (
         Status.FAILED,
         Status.DISCARDED,
@@ -398,7 +502,11 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "retryable": bool(reading.get("retryable")),
         }
     if report.get("error"):
-        return {"code": str(report["error"]), "message": "", "retryable": True}
+        return {
+            "code": str(report["error"]),
+            "message": preflight_failure_message(report),
+            "retryable": True,
+        }
     missing = sorted(str(name) for name in report.get("missing") or [])
     if missing:
         return {
@@ -418,7 +526,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
     if failed is not None:
         return {
             "code": f"{failed.get('id') or 'check'}_failed",
-            "message": str(failed.get("label") or ""),
+            "message": preflight_failure_message(report, failed_check=failed),
             "retryable": True,
         }
     return None

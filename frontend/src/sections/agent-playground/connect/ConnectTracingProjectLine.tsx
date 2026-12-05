@@ -466,7 +466,8 @@ export function HostedObservabilityRow({
     [projectList.data],
   );
 
-  const slug = agentName.trim() ? observeSlugOf(agentName) : "agent";
+  const hasTypedName = Boolean(agentName.trim() || value.projectName?.trim());
+  const slug = agentName.trim() ? observeSlugOf(agentName) : "";
   const projectLabel = useMemo(() => {
     if (value.mode === "existing" && value.projectId) {
       const match = options.find((o) => o.id === value.projectId);
@@ -507,21 +508,25 @@ export function HostedObservabilityRow({
             sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
           >
             {observabilityEnabled ? (
-              <>
-                {"Pull its production calls into tracing project "}
-                <Box
-                  component="span"
-                  sx={{
-                    fontFamily: MONO,
-                    fontWeight: 600,
-                    color: "text.primary",
-                  }}
-                >
-                  {projectLabel}
-                </Box>
-                {isExisting ? "." : " — created when you connect."}
-              </>
-            ) : (
+              isExisting || hasTypedName ? (
+                <>
+                  {"Pull its production calls into tracing project "}
+                  <Box
+                    component="span"
+                    sx={{
+                      fontFamily: MONO,
+                      fontWeight: 600,
+                      color: "text.primary",
+                    }}
+                  >
+                    {projectLabel}
+                  </Box>
+                  {isExisting ? "." : " — created when you connect."}
+                </>
+              ) : (
+                "Pull its production calls into a new tracing project named after this agent — created when you connect."
+              )
+            ) : isExisting || hasTypedName ? (
               <>
                 {"Off — tracing project "}
                 <Box
@@ -538,6 +543,8 @@ export function HostedObservabilityRow({
                   ? " is linked when you connect. Turn observability on later to pull calls in."
                   : " is still created when you connect. Turn observability on later to pull calls in."}
               </>
+            ) : (
+              "Off — a new tracing project named after this agent is still created when you connect. Turn observability on later to pull calls in."
             )}
           </Typography>
         </Box>
