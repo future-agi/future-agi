@@ -122,6 +122,8 @@ export function harnessJobToRow(item) {
 const ENV_AGENT_TYPE = {
   voice: AGENT_TYPES.VOICE,
   chat: AGENT_TYPES.CHAT,
+  browser: "browser",
+  computer: "computer",
 };
 
 // The value the API sent for `key`, null included, or NOT_PROVIDED when the
@@ -154,7 +156,7 @@ export function harnessEnvToRow(item) {
     design: item?.source_kind === "design",
     // §1 always reports status and agent_type, so these are passed through
     // rather than defaulted — inventing "building"/"chat" for a missing value
-    // would hide a real data gap. `agent_type` is one of two modalities.
+    // would hide a real data gap. `agent_type` is voice, chat or browser.
     status: envStatusFor(item?.stage, item?.status),
     // Still building, but waiting on the person to approve its sources or design.
     awaitingApproval:

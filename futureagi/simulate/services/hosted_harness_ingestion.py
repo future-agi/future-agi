@@ -37,6 +37,10 @@ from simulate.models import (
 from simulate.models.chat_message import ChatMessageModel
 from simulate.services.call_provider import record_harness_target
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
+from simulate.services.harness_storage import (
+    TRIAL_MEDIA_PREFIX,
+    presigned_private_url,
+)
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
@@ -54,7 +58,12 @@ from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import get_object_url, get_storage_client
+from tfc.utils.storage_client import (
+    DEFAULT_PRESIGN_EXPIRY,
+    PRIVATE_PREFIXES,
+    get_object_url,
+    get_storage_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +129,10 @@ _ARTIFACT_KINDS = {
     "tool_trace",
     # The world's records at a trial's end with its action log, kept so a fixed check can grade it again.
     "world_state",
+    # Visual media from browser/desktop trials (screenshots & replay videos). Kept under a
+    # private storage prefix and served only via short-lived presigned URLs.
+    "screenshot",
+    "video",
     "result",
     "build",
     "trace",
@@ -149,6 +162,20 @@ _RECORDING_ARTIFACT_KINDS = {
     "recording_customer",
     "recording_assistant",
 }
+_PRIVATE_MEDIA_ARTIFACT_KINDS = frozenset({"screenshot", "video"})
+
+
+def artifact_read_url(
+    object_key: str, *, expires: timedelta = DEFAULT_PRESIGN_EXPIRY
+) -> str:
+    """Return a browser-reachable read URL for a stored harness artifact.
+
+    Objects under ``PRIVATE_PREFIXES`` (such as trial screenshots and replay videos)
+    receive a short-lived presigned URL instead of a permanent unsigned object URL.
+    """
+    if object_key.startswith(PRIVATE_PREFIXES):
+        return presigned_private_url(object_key, expires=expires)
+    return get_object_url(UPLOAD_BUCKET_NAME, object_key)
 
 
 def _normalized_artifact_content_type(
@@ -465,7 +492,12 @@ def ingest_artifact(
         kind=kind, supplied=content_type, header=temporary.read(12)
     )
     temporary.seek(0)
-    object_key = f"alk-harness/{attempt.job.organization_id}/{attempt.job_id}/{digest}"
+    prefix = (
+        TRIAL_MEDIA_PREFIX
+        if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS
+        else "alk-harness/"
+    )
+    object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
     try:
         get_storage_client().put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
@@ -1109,14 +1141,25 @@ def _apply_receipt_to_call(
             artifact.id != tool_trace.id for artifact in artifacts
         ):
             artifacts.append(tool_trace)
-        metadata["hosted_harness_artifacts"] = {
-            artifact.kind: {
+        def _artifact_entry(artifact: HostedHarnessArtifact) -> dict[str, Any]:
+            entry: dict[str, Any] = {
                 "sha256": artifact.sha256,
                 "object_key": artifact.object_key,
                 "content_type": artifact.content_type,
-                "url": get_object_url(UPLOAD_BUCKET_NAME, artifact.object_key),
             }
-            for artifact in artifacts
+            if (
+                artifact.object_key.startswith(PRIVATE_PREFIXES)
+                or artifact.kind in _PRIVATE_MEDIA_ARTIFACT_KINDS
+            ):
+                # Never persist a permanent unsigned URL for private visual media;
+                # authenticated read paths mint a short-lived presigned URL via artifact_read_url().
+                entry["private"] = True
+            else:
+                entry["url"] = get_object_url(UPLOAD_BUCKET_NAME, artifact.object_key)
+            return entry
+
+        metadata["hosted_harness_artifacts"] = {
+            artifact.kind: _artifact_entry(artifact) for artifact in artifacts
         }
         combined = next(
             (item for item in artifacts if item.kind == "recording_combined"), None

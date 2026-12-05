@@ -566,6 +566,8 @@ def create_selected_harness_run(
     # read from storage before the environment is locked.
     gated: Any = None
     generated: set[str] | None = None
+    # The pins the unpaired browser check was made for before the lock, if it was.
+    paired: ResolvedPins | None = None
     if existing is None:
         early = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
@@ -581,6 +583,9 @@ def create_selected_harness_run(
             # Refused before any validation starts, as a failed or validating
             # pairing is.
             values_gate(early.runtime, generated=generated)
+            # Once, here, before the lock: it reads the agent's contract from storage.
+            refuse_unpaired_pins(environment, early)
+            paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
         if planned is not None:
@@ -658,6 +663,11 @@ def create_selected_harness_run(
             values_gate(runtime, generated=generated)
         if unreadable is not None:
             raise unreadable
+        if resolved is not None and (
+            paired is None or not _same_pair(resolved, paired)
+        ):
+            # Checked before the lock unless the pins moved since, or were not resolved then.
+            refuse_unpaired_pins(environment, resolved)
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -1454,6 +1464,39 @@ def all_run_keys(
     left_out = set(hidden)
     ordered = dict.fromkeys(found)
     return [key for key in ordered if key not in left_out]
+
+
+def refuse_unpaired_pins(
+    environment: HostedHarnessJob, pins: ResolvedPins | None
+) -> None:
+    """Refuse pins that pair an agent needing a browser with an environment version naming no
+    sites: only a compatible pair runs.
+
+    It reads the pinned agent's stored contract, from storage, so a caller makes it once for a
+    run's pins, before the row lock; only a recheck after the pins moved runs under it.
+    """
+    if pins is None:
+        return
+    from simulate.services.browser_sites import (
+        browser_sites_at_pin,
+        refuse_unpaired_browser_agent,
+    )
+
+    refuse_unpaired_browser_agent(
+        getattr(pins.agent_version, "id", None),
+        browser_sites_at_pin(environment.payload),
+    )
+
+
+def _same_pair(one: ResolvedPins, other: ResolvedPins) -> bool:
+    """Whether two resolutions pin the same agent and environment versions."""
+    return (
+        getattr(one.agent_version, "id", None),
+        getattr(one.environment_version, "id", None),
+    ) == (
+        getattr(other.agent_version, "id", None),
+        getattr(other.environment_version, "id", None),
+    )
 
 
 def exclude_from_suite(
