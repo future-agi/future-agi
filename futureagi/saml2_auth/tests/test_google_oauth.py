@@ -447,6 +447,7 @@ def test_personal_email_signup_redirects_with_work_email_message(
     assert query["denied"] == ["true"]
     reason = urlsafe_base64_decode(query["reason"][0])
     assert reason == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    assert query["reason_code"] == ["work_email_required"]
     assert "sso_token" not in query
     assert AuthToken.objects.count() == before
     assert User.objects.count() == users
@@ -846,6 +847,10 @@ def _denial_message(response):
     return urlsafe_base64_decode(query["reason"][0]).decode()
 
 
+def _reason_code(response):
+    return parse_qs(urlparse(response["Location"]).query).get("reason_code")
+
+
 def _denied(provider, reason):
     return [("oauth_callback_denied", {"provider": provider, "reason": reason})]
 
@@ -871,6 +876,7 @@ def test_google_callback_without_code_is_a_denial_not_an_error(
     before = AuthToken.objects.count()
     response = APIClient().get(reverse("auth0_callback"), query)
     assert _denial_message(response) == message
+    assert _reason_code(response) == [reason]
     assert _logged(view_log, "error") == []
     assert _logged(view_log, "warning") == _denied("auth0", reason)
     assert AuthToken.objects.count() == before
@@ -892,6 +898,7 @@ def test_google_callback_authorize_error_stays_an_error(
     before = AuthToken.objects.count()
     response = APIClient().get(reverse("auth0_callback"), {"error": error})
     assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+    assert _reason_code(response) == ["oauth_callback_failed"]
     assert _logged(view_log, "warning") == []
     assert _logged(view_log, "error") == [
         ("oauth_authorize_failed", {"provider": "auth0", "error_code": logged_code})
@@ -911,6 +918,7 @@ def test_google_callback_reused_code_is_a_denial_not_an_error(
     before = AuthToken.objects.count()
     client, response = _callback()
     assert _denial_message(response) == views.OAUTH_CODE_REJECTED_MESSAGE
+    assert _reason_code(response) == ["code_rejected"]
     assert "_auth_user_id" not in client.session
     assert AuthToken.objects.count() == before
     assert _logged(view_log, "error") == []
@@ -949,6 +957,7 @@ def test_inactive_account_is_a_denial_not_an_error(
     before = AuthToken.objects.count()
     response = APIClient().get(reverse(callback), {"code": CODE})
     assert _denial_message(response) == views.OAUTH_ACCOUNT_INACTIVE_MESSAGE
+    assert _reason_code(response) == ["account_inactive"]
     assert AuthToken.objects.count() == before
     provider = "auth0" if callback == "auth0_callback" else "github"
     assert _logged(view_log, "error") == []
@@ -969,6 +978,7 @@ def test_marketplace_state_for_existing_account_is_a_denial_not_an_error(
         {"code": CODE, "state": marketplace.encode_oauth_state(marker)},
     )
     assert _denial_message(response) == views.OAUTH_ACCOUNT_EXISTS_MESSAGE
+    assert _reason_code(response) == ["account_exists"]
     assert AuthToken.objects.count() == before
     assert _logged(view_log, "error") == []
     assert _logged(view_log, "warning") == _denied("auth0", "account_exists")
@@ -984,6 +994,7 @@ def test_google_unverified_email_is_a_denial_not_an_error(
     before = AuthToken.objects.count()
     client, response = _callback()
     _assert_denied(client, response, before)
+    assert _reason_code(response) == ["email_unverified"]
     assert _logged(view_log, "error") == []
     assert _logged(view_log, "warning") == _denied("auth0", "email_unverified")
 
@@ -1038,7 +1049,8 @@ def test_google_token_response_without_id_token_is_logged(
     identity_server["id_token"] = None
     before = AuthToken.objects.count()
     response = APIClient().get(reverse("auth0_callback"), {"code": CODE})
-    assert _denial_message(response) == "Unable to Process your request currently"
+    assert _denial_message(response) == views.OAUTH_FAILED_MESSAGE
+    assert _reason_code(response) == ["oauth_callback_failed"]
     assert AuthToken.objects.count() == before
     assert _logged(view_log, "error") == [
         ("oauth_id_token_missing", {"provider": "auth0"})

@@ -187,10 +187,21 @@ def _saml_denial_redirect(reason):
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
+OAUTH_DENIED_WORK_EMAIL = "work_email_required"
+
+
 def _work_email_required_redirect(provider, exc):
-    logger.info("oauth_signup_rejected_personal_email", provider=provider)
+    logger.info(
+        "oauth_signup_rejected_personal_email",
+        provider=provider,
+        reason_code=OAUTH_DENIED_WORK_EMAIL,
+        email_class="personal",
+    )
     encoded = urlsafe_base64_encode(str(exc).encode())
-    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+    return HttpResponseRedirect(
+        f"{default_error_next_url}&reason={encoded}"
+        f"&reason_code={OAUTH_DENIED_WORK_EMAIL}"
+    )
 
 
 OAUTH_FAILED_MESSAGE = "Unable to process OAuth callback"
@@ -246,14 +257,17 @@ class OAuthStageFailed(Exception):
         self.fields = fields
 
 
-def _oauth_error_redirect(message):
+def _oauth_error_redirect(message, reason_code=None):
     encoded = urlsafe_base64_encode(message.encode())
-    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+    url = f"{default_error_next_url}&reason={encoded}"
+    if reason_code:
+        url += f"&reason_code={reason_code}"
+    return HttpResponseRedirect(url)
 
 
 def _oauth_denied_redirect(provider, exc):
     logger.warning("oauth_callback_denied", provider=provider, reason=exc.reason)
-    return _oauth_error_redirect(exc.message)
+    return _oauth_error_redirect(exc.message, reason_code=exc.reason)
 
 
 def _code_refused(response):
@@ -1044,23 +1058,27 @@ class Auth0CallbackView(APIView):
             # A 200 from the token endpoint without an ID token used to end
             # here with no log line at all.
             logger.error("oauth_id_token_missing", provider="auth0")
-            encoded = urlsafe_base64_encode(b"Unable to Process your request currently")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("auth0", exc)
         except OAuthDenied as exc:
             return _oauth_denied_redirect("auth0", exc)
         except OAuthStageFailed as exc:
             logger.error(exc.event, provider="auth0", **exc.fields)
-            return _oauth_error_redirect(OAUTH_FAILED_MESSAGE)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
                 provider="auth0",
                 error_class=type(exc).__name__,
             )
-            return _oauth_error_redirect(OAUTH_FAILED_MESSAGE)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
 
 
 class GithubCallbackView(APIView):
