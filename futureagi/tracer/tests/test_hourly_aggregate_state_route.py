@@ -44,6 +44,7 @@ import tracer
 from tracer.services.clickhouse import graph_dispatch
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -250,6 +251,27 @@ def test_state_source_scopes_by_the_predicate_it_is_given():
         # one reason the route never publishes ``query_exact``.
         assert "is_deleted" not in rendered
         assert "PREWHERE" not in rendered
+
+
+@pytest.mark.unit
+def test_trace_count_source_splits_the_window_like_the_span_states():
+    """Whole hours from the rollup, edge hours from raw roots, same bounds."""
+
+    rendered = trace_count_state_source("project_id IN %(project_ids)s")
+    assert "FROM trace_count_rollup\n" in rendered
+    assert "FROM spans\n" in rendered
+    assert "WHERE project_id IN %(project_ids)s" in rendered
+    assert f"hour >= {_ALIGNED_START}" in rendered
+    assert f"hour < {_ALIGNED_END}" in rendered
+    assert _EDGE_KEY_BOUNDS in rendered
+    assert _EDGE_LOWER in rendered
+    assert _EDGE_UPPER in rendered
+    # The raw half repeats the rollup view's body and the rollup's hour type.
+    assert "uniqExactState(trace_id) AS uniq_traces_state" in rendered
+    assert "is_deleted = 0" in rendered
+    assert "(parent_span_id = '' OR parent_span_id IS NULL)" in rendered
+    assert "toDateTime(toStartOfHour(start_time), 'UTC') AS hour" in rendered
+    assert "GROUP BY project_id, hour\n" in rendered
 
 
 @pytest.mark.unit
