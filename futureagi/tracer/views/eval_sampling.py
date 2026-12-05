@@ -248,6 +248,9 @@ class SamplingPreviewMixin:
             return _error("Sampling preview failed unexpectedly.", 500)
         return self._gm.success_response(result)
 
+    # The POST body describes a sample to preview; it does not save a task.
+    sampling_preview._read_query_post = True
+
     @action(
         detail=False,
         methods=["get"],
