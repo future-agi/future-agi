@@ -1,13 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
-import {
-  Alert,
-  Button,
-  Head,
-  Ic,
-  Wait,
-} from "src/sections/auth/signal/parts";
+import { Alert, Button, Head, Ic, Wait } from "src/sections/auth/signal/parts";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import { safeOAuthRedirectUrl } from "src/utils/oauth-redirect";
@@ -211,7 +205,9 @@ export default function OAuthConsent() {
       {!loading && error && (
         <>
           <Alert>{error}</Alert>
-          <p className="sg-sub sg-center">Please close this window and try again.</p>
+          <p className="sg-sub sg-center">
+            Please close this window and try again.
+          </p>
         </>
       )}
 

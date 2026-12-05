@@ -75,7 +75,11 @@ export default function OnboardingProfileForm({
             control={userForm.control}
             render={({ field, fieldState: { error } }) => (
               <div className="sg-field">
-                <div className="sg-opts" role="radiogroup" aria-label="Your role">
+                <div
+                  className="sg-opts"
+                  role="radiogroup"
+                  aria-label="Your role"
+                >
                   {AVAILABLE_ROLES.map((r) => (
                     <label
                       key={r.value}

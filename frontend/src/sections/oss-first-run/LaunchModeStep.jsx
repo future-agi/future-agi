@@ -36,7 +36,7 @@ export default function LaunchModeStep({ value, onChange, onContinue }) {
           );
         })}
       </div>
-      <div className="sg-note">{MODE_NOTE[value]}</div>
+      {value && <div className="sg-note">{MODE_NOTE[value]}</div>}
       <Button onClick={onContinue} disabled={!value}>
         Continue
       </Button>

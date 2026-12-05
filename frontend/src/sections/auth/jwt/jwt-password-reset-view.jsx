@@ -9,12 +9,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useLocation, useNavigate } from "react-router";
 import { useParams } from "src/routes/hooks";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
-import {
-  Alert,
-  Button,
-  Head,
-  RHFField,
-} from "src/sections/auth/signal/parts";
+import { Alert, Button, Head, RHFField } from "src/sections/auth/signal/parts";
 
 export default function ResetPasswordView() {
   const [errorMsg, setErrorMsg] = useState("");
@@ -27,7 +22,6 @@ export default function ResetPasswordView() {
     newPassword: "",
     repeatPassword: "",
   };
-
 
   const { handleSubmit, control, reset, watch, trigger } = useForm({
     mode: "onChange",
@@ -103,7 +97,11 @@ export default function ResetPasswordView() {
 
   return (
     <AuthSignalLayout mode="login" stepKey="reset">
-      <form onSubmit={onSubmit} className="sg-body" style={{ animation: "none" }}>
+      <form
+        onSubmit={onSubmit}
+        className="sg-body"
+        style={{ animation: "none" }}
+      >
         <Head
           title="Reset password"
           sub={resetEmail ? `For ${resetEmail}` : undefined}

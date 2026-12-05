@@ -25,5 +25,4 @@ PasswordSentView.propTypes = {
   setRegisterSuccess: PropTypes.func,
   isSubmitting: PropTypes.bool,
   errorMsg: PropTypes.string,
-  password: PropTypes.object,
 };

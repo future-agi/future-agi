@@ -19,7 +19,12 @@ function InCard() {
       data-testid="card"
       style={{ backdropFilter: "blur(14px)", transform: "translateY(6px)" }}
     >
-      <Select label="Data region" value={value} options={OPTIONS} onChange={setValue} />
+      <Select
+        label="Data region"
+        value={value}
+        options={OPTIONS}
+        onChange={setValue}
+      />
     </section>
   );
 }
@@ -60,6 +65,21 @@ describe("Signal Select menu", () => {
     render(<InCard />);
     fireEvent.mouseDown(screen.getByRole("combobox"));
     fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("closes on Tab and points the trigger at the highlighted option", () => {
+    render(<InCard />);
+    const trigger = screen.getByRole("combobox");
+    fireEvent.mouseDown(trigger);
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = screen.getByRole("listbox");
+    expect(trigger).toHaveAttribute("aria-controls", menu.id);
+    const active = document.getElementById(
+      trigger.getAttribute("aria-activedescendant"),
+    );
+    expect(active).toHaveTextContent("EU (Frankfurt)");
+    fireEvent.keyDown(trigger, { key: "Tab" });
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 });

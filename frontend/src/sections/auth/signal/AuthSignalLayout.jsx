@@ -13,7 +13,6 @@ const SITE_LINKS = [
 ];
 const SELF_HOSTED_LINKS = ["Docs", "GitHub"];
 
-
 export function SignalBrand() {
   return (
     <span className="sg-brand" aria-label="Future AGI">
@@ -59,9 +58,10 @@ export default function AuthSignalLayout({
   // The router loads deployment info before any page renders, so the cached
   // answer is enough here (and pages rendered without a query client still work).
   const queryClient = useContext(QueryClientContext);
-  const deployMode = queryClient?.getQueryData(["deployment-info"])?.data?.result?.mode;
-  const hosted = selfHosted ?? deployMode === "oss";
-  const links = hosted
+  const deployMode = queryClient?.getQueryData(["deployment-info"])?.data
+    ?.result?.mode;
+  const isSelfHosted = selfHosted ?? deployMode === "oss";
+  const links = isSelfHosted
     ? SITE_LINKS.filter((l) => SELF_HOSTED_LINKS.includes(l.label))
     : SITE_LINKS;
 
@@ -74,7 +74,12 @@ export default function AuthSignalLayout({
         </a>
         <nav className="sg-nav" aria-label="Future AGI">
           {links.map((l) => (
-            <a key={l.label} href={l.href} target="_blank" rel="noopener noreferrer">
+            <a
+              key={l.label}
+              href={l.href}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {l.label}
             </a>
           ))}
@@ -90,11 +95,19 @@ export default function AuthSignalLayout({
       {legal && (
         <p className="sg-legal">
           By continuing, you agree to the{" "}
-          <a href="https://futureagi.com/terms" target="_blank" rel="noopener noreferrer">
+          <a
+            href="https://futureagi.com/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Terms of Service
           </a>{" "}
           and{" "}
-          <a href="https://futureagi.com/privacy" target="_blank" rel="noopener noreferrer">
+          <a
+            href="https://futureagi.com/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
             Privacy Policy
           </a>
           .

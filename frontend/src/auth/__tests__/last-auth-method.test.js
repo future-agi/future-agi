@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  clearPendingAuthMethod,
   confirmPendingAuthMethod,
   getLastAuthMethod,
   markAuthMethodPending,
 } from "../last-auth-method";
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.useRealTimers());
 
 describe("last auth method", () => {
   it("does not count a method that was only started", () => {
@@ -37,5 +39,29 @@ describe("last auth method", () => {
   it("does nothing on a session start with no pending method", () => {
     confirmPendingAuthMethod();
     expect(getLastAuthMethod()).toBeNull();
+  });
+
+  it("drops a pending method when the attempt fails", () => {
+    markAuthMethodPending("google");
+    clearPendingAuthMethod();
+    confirmPendingAuthMethod();
+    expect(getLastAuthMethod()).toBeNull();
+  });
+
+  it("ignores a pending method older than 15 minutes", () => {
+    vi.useFakeTimers();
+    markAuthMethodPending("google"); // abandoned on the Google page
+    vi.advanceTimersByTime(16 * 60 * 1000);
+    confirmPendingAuthMethod(); // a later, unrelated session start
+    expect(getLastAuthMethod()).toBeNull();
+  });
+
+  it("confirms only once", () => {
+    markAuthMethodPending("sso");
+    confirmPendingAuthMethod();
+    markAuthMethodPending("passkey"); // cancelled
+    clearPendingAuthMethod();
+    confirmPendingAuthMethod();
+    expect(getLastAuthMethod()).toBe("sso");
   });
 });

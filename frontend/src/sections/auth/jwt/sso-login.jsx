@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -36,6 +36,15 @@ export default function SSOLogin() {
 
   // Off to the identity provider: the card waits while the browser leaves.
   const [redirecting, setRedirecting] = useState(false);
+  // Back from the identity provider: a page restored from the browser's
+  // back-forward cache keeps its state, so show the form again.
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted) setRedirecting(false);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   const { handleSubmit, control, setError } = useForm({
     resolver: zodResolver(SSOSchema),
@@ -98,7 +107,11 @@ export default function SSOLogin() {
 
   return (
     <AuthSignalLayout mode="login" stepKey="sso">
-      <form onSubmit={onSubmit} className="sg-body" style={{ animation: "none" }}>
+      <form
+        onSubmit={onSubmit}
+        className="sg-body"
+        style={{ animation: "none" }}
+      >
         <Tile>{Ic.sso(20)}</Tile>
         <Head
           title="Log in with SSO"
@@ -117,9 +130,7 @@ export default function SSOLogin() {
         </Button>
         <p className="sg-foot">
           Don&apos;t have an account?{" "}
-          <LinkBtn onClick={() => navigate(paths.auth.jwt.register)}>
-            Sign up
-          </LinkBtn>
+          <LinkBtn to={paths.auth.jwt.register}>Sign up</LinkBtn>
         </p>
       </form>
     </AuthSignalLayout>

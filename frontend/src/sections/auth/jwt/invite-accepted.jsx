@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { markAuthMethodPending } from "src/auth/last-auth-method";
 import { useForm } from "react-hook-form";
 import { paths } from "src/routes/paths";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -75,7 +76,6 @@ export default function InviteAcceptedPage() {
     repeatPassword: "",
   };
 
-
   const { handleSubmit, control, watch, trigger } = useForm({
     mode: "onChange",
     defaultValues,
@@ -90,6 +90,7 @@ export default function InviteAcceptedPage() {
       }),
     onSuccess: async (response) => {
       try {
+        markAuthMethodPending("email");
         await login(response);
         if (response?.data?.is_first_login) {
           navigate(paths.auth.jwt.setup_org);
@@ -125,7 +126,9 @@ export default function InviteAcceptedPage() {
           <span className="sg-av">{orgName.charAt(0).toUpperCase()}</span>
           <div>
             <b>{orgName}</b>
-            <span>{invitedBy ? `${invitedBy} invited you` : "You’re invited"}</span>
+            <span>
+              {invitedBy ? `${invitedBy} invited you` : "You’re invited"}
+            </span>
           </div>
         </div>
       )}

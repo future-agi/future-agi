@@ -6,7 +6,13 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { Button, Head, Ic, InlineCode, Or } from "src/sections/auth/signal/parts";
+import {
+  Button,
+  Head,
+  Ic,
+  InlineCode,
+  Or,
+} from "src/sections/auth/signal/parts";
 import { useSetupChecks } from "src/api/ossSetup/oss-setup";
 import { HOST_API } from "src/config-global";
 import {
@@ -274,7 +280,8 @@ export default function ValidationStep({
 
   // An unreachable server shows a spinner, never a wall of failed checks.
   let summaryIcon = { tone: "", icon: <span className="sg-mini" /> };
-  if (reachable && counts.failed) summaryIcon = { tone: "bad", icon: Ic.bad(16) };
+  if (reachable && counts.failed)
+    summaryIcon = { tone: "bad", icon: Ic.bad(16) };
   else if (reachable && counts.warning)
     summaryIcon = { tone: "warn", icon: Ic.warn(16) };
   else if (reachable) summaryIcon = { tone: "ok", icon: Ic.ok(16) };
@@ -299,8 +306,8 @@ export default function ValidationStep({
         title="Pre-flight checks"
         sub={
           <>
-            We&apos;re running through your onboard systems now. Re-run
-            anything that needs attention. The{" "}
+            We&apos;re running through your onboard systems now. Re-run anything
+            that needs attention. The{" "}
             <a
               className="sg-link"
               href="https://docs.futureagi.com/docs/self-hosting"
@@ -343,7 +350,10 @@ export default function ValidationStep({
             disabled={rerunDisabled}
             onClick={handleRevalidate}
           >
-            <span className={revalidating ? "sg-rotating" : undefined} style={{ display: "grid" }}>
+            <span
+              className={revalidating ? "sg-rotating" : undefined}
+              style={{ display: "grid" }}
+            >
               {Ic.refresh(14)}
             </span>
           </button>
@@ -362,13 +372,21 @@ export default function ValidationStep({
         disabled={stillRevealing || !checks.length}
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className={`sg-pf-ic ${summaryIcon.tone}`}>{summaryIcon.icon}</span>
+        <span className={`sg-pf-ic ${summaryIcon.tone}`}>
+          {summaryIcon.icon}
+        </span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <b>Onboard systems</b>
           <span className="s">{summary}</span>
         </div>
         {checks.length > 0 && (
-          <span style={{ display: "grid", transform: showAll ? "rotate(180deg)" : "none", color: "var(--ds-fg-tertiary)" }}>
+          <span
+            style={{
+              display: "grid",
+              transform: showAll ? "rotate(180deg)" : "none",
+              color: "var(--ds-fg-tertiary)",
+            }}
+          >
             {Ic.chev(14)}
           </span>
         )}
@@ -385,7 +403,10 @@ export default function ValidationStep({
           disabled={rerunDisabled}
           onClick={handleRevalidate}
         >
-          <span className={revalidating ? "sg-rotating" : undefined} style={{ display: "grid" }}>
+          <span
+            className={revalidating ? "sg-rotating" : undefined}
+            style={{ display: "grid" }}
+          >
             {Ic.refresh(14)}
           </span>
           {revalidating ? "Re-running…" : "Re-run pre-flight"}
@@ -417,7 +438,11 @@ export default function ValidationStep({
 
   // Plain-language next moves, once nothing stands between the operator and
   // Continue.
-  const nextIcon = { account: Ic.user(14), keys: Ic.key(14), trace: Ic.code(14) };
+  const nextIcon = {
+    account: Ic.user(14),
+    keys: Ic.key(14),
+    trace: Ic.code(14),
+  };
   const renderNextSteps = !blocked && (
     <div className="sg-det">
       <div className="sg-overline">Next up</div>
@@ -458,7 +483,10 @@ export default function ValidationStep({
       </Button>
       {blockedByFailure && !stillRevealing && (
         <>
-          <p className="sg-help sg-center" style={{ color: "var(--ds-status-danger-fg)" }}>
+          <p
+            className="sg-help sg-center"
+            style={{ color: "var(--ds-status-danger-fg)" }}
+          >
             Fix the failed systems to continue with a production launch.
           </p>
           <Or />
@@ -472,7 +500,10 @@ export default function ValidationStep({
       )}
       {/* Once a mode is picked the only moves are forward: there is no Back. */}
       {mode === LAUNCH_MODE.EXPERIMENT && (
-        <Button variant="secondary" onClick={() => onSwitchMode(LAUNCH_MODE.LIVE)}>
+        <Button
+          variant="secondary"
+          onClick={() => onSwitchMode(LAUNCH_MODE.LIVE)}
+        >
           Switch to Production
         </Button>
       )}

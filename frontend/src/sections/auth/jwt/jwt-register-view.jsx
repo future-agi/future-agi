@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { markAuthMethodPending } from "src/auth/last-auth-method";
+import {
+  clearPendingAuthMethod,
+  markAuthMethodPending,
+} from "src/auth/last-auth-method";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
@@ -59,6 +62,15 @@ export default function JwtRegisterView() {
   const [loading, setLoading] = useState(false);
   // Google / GitHub picked: the card waits while we hand over to the provider.
   const [providerWait, setProviderWait] = useState(null);
+  // Back from the Google or GitHub page: a page restored from the browser's
+  // back-forward cache keeps its state, so drop the wait screen.
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted) setProviderWait(null);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
@@ -270,6 +282,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      clearPendingAuthMethod();
       setLoading(false);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -336,6 +349,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      clearPendingAuthMethod();
       setLoading(false);
       if (error?.detail === "User not found") {
         // setError("email", {message: "No account found with this email. Please sign up to create one.", type: "focus"}, { shouldFocus: true })
@@ -388,6 +402,7 @@ export default function JwtRegisterView() {
       if (response.data?.result?.url) {
         window.location.href = response.data.result.url;
       } else {
+        clearPendingAuthMethod();
         setProviderWait(null);
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
@@ -395,6 +410,7 @@ export default function JwtRegisterView() {
         });
       }
     } catch (error) {
+      clearPendingAuthMethod();
       setProviderWait(null);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -499,9 +515,7 @@ export default function JwtRegisterView() {
       </Button>
       <p className="sg-foot">
         Already have an account?{" "}
-        <LinkBtn onClick={() => navigate(paths.auth.jwt.login + search)}>
-          Log in
-        </LinkBtn>
+        <LinkBtn to={paths.auth.jwt.login + search}>Log in</LinkBtn>
       </p>
     </>
   );

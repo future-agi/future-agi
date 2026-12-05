@@ -31,7 +31,11 @@ export default function useSignalCanvas(mode) {
       // focal point; larger screens cover the frame.
       const phone = window.innerWidth <= 760;
       const s = phone ? 1 : Math.max(w / SIGNAL_W, h / SIGNAL_H);
-      const ox = phone ? (mode === "login" ? -860 : -330) : (w - SIGNAL_W * s) / 2;
+      const ox = phone
+        ? mode === "login"
+          ? -860
+          : -330
+        : (w - SIGNAL_W * s) / 2;
       const oy = phone ? -300 : (h - SIGNAL_H * s) / 2;
       ctx.setTransform(s * dpr, 0, 0, s * dpr, ox * dpr, oy * dpr);
     };

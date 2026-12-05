@@ -393,11 +393,16 @@ const SetupOrganization = ({ getStarted = false }) => {
     return { prefilledMembers: prefilled, newMembers: newOnes };
   }, [fields]);
 
-  const continueToDashboard = () => {
+  // Setup is finished: same storage writes as before the "Members added"
+  // screen existed, done the moment setup succeeds.
+  const markSetupDone = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
       localStorage.removeItem("redirectUrl");
     }
+  };
+  const continueToDashboard = () => {
+    markSetupDone();
     redirectAfterOrgSetup(returnTo || paths.dashboard.getstarted);
   };
 
@@ -498,8 +503,10 @@ const SetupOrganization = ({ getStarted = false }) => {
         // A hard redirect would erase a toast before the user can act on it.
         setInviteEmailWarnings(warnings);
       } else if (!getStarted) {
-        if (membersToTrack?.length) setAddedMembers(membersToTrack);
-        else continueToDashboard();
+        if (membersToTrack?.length) {
+          markSetupDone();
+          setAddedMembers(membersToTrack);
+        } else continueToDashboard();
       }
     },
 

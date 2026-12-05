@@ -59,7 +59,11 @@ export default function OrgRemovedPage() {
 
   return (
     <AuthSignalLayout mode="login" stepKey="removed">
-      <form onSubmit={handleSubmit} className="sg-body" style={{ animation: "none" }}>
+      <form
+        onSubmit={handleSubmit}
+        className="sg-body"
+        style={{ animation: "none" }}
+      >
         <Tile>{Ic.userOff(20)}</Tile>
         <Head title="You’re not part of any organization" />
         <Alert kind="info">
@@ -73,7 +77,11 @@ export default function OrgRemovedPage() {
           onChange={(e) => setOrgName(e.target.value)}
           help="Leave blank to auto-generate from your email domain."
         />
-        <Button type="submit" busy={isPending} busyLabel="Creating organization">
+        <Button
+          type="submit"
+          busy={isPending}
+          busyLabel="Creating organization"
+        >
           Create new organization
         </Button>
       </form>

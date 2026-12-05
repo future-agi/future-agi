@@ -250,10 +250,8 @@ export default function TwoFactorVerifyView() {
 
   const backToLogin = (
     <BackLink
-      onClick={() => {
-        sessionStorage.removeItem("2fa_challenge");
-        navigate(paths.auth.jwt.login);
-      }}
+      to={paths.auth.jwt.login}
+      onClick={() => sessionStorage.removeItem("2fa_challenge")}
     >
       Back to log in
     </BackLink>
@@ -261,7 +259,7 @@ export default function TwoFactorVerifyView() {
 
   const link = (to, label, icon) =>
     availableMethods?.includes(to) ? (
-      <LinkBtn key={to} onClick={() => switchMode(to)}>
+      <LinkBtn key={to} disabled={isSubmitting} onClick={() => switchMode(to)}>
         {icon}
         {label}
       </LinkBtn>
@@ -270,7 +268,11 @@ export default function TwoFactorVerifyView() {
   // --------------- TOTP mode ---------------
 
   const renderTotpForm = () => (
-    <form onSubmit={handleTotpSubmit} className="sg-body" style={{ animation: "none" }}>
+    <form
+      onSubmit={handleTotpSubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
       {backToLogin}
       <Tile>{Ic.shield(20)}</Tile>
       <Head
@@ -302,19 +304,21 @@ export default function TwoFactorVerifyView() {
       >
         Verify
       </Button>
-      {!isSubmitting && (
-        <div className="sg-row">
-          {link("recovery", "Use a recovery code")}
-          {link("passkey", "Use a passkey instead", Ic.key(16))}
-        </div>
-      )}
+      <div className="sg-row">
+        {link("recovery", "Use a recovery code")}
+        {link("passkey", "Use a passkey instead", Ic.key(16))}
+      </div>
     </form>
   );
 
   // --------------- Recovery mode ---------------
 
   const renderRecoveryForm = () => (
-    <form onSubmit={handleRecoverySubmit} className="sg-body" style={{ animation: "none" }}>
+    <form
+      onSubmit={handleRecoverySubmit}
+      className="sg-body"
+      style={{ animation: "none" }}
+    >
       {backToLogin}
       <Tile>{Ic.shield(20)}</Tile>
       <Head
@@ -340,12 +344,10 @@ export default function TwoFactorVerifyView() {
       >
         Verify
       </Button>
-      {!isSubmitting && (
-        <div className="sg-row">
-          {link("totp", "Use authenticator app instead")}
-          {link("passkey", "Use a passkey instead", Ic.key(16))}
-        </div>
-      )}
+      <div className="sg-row">
+        {link("totp", "Use authenticator app instead")}
+        {link("passkey", "Use a passkey instead", Ic.key(16))}
+      </div>
     </form>
   );
 
@@ -371,12 +373,10 @@ export default function TwoFactorVerifyView() {
       >
         Verify with passkey
       </Button>
-      {!isSubmitting && (
-        <div className="sg-row">
-          {link("totp", "Use authenticator app instead")}
-          {link("recovery", "Use a recovery code")}
-        </div>
-      )}
+      <div className="sg-row">
+        {link("totp", "Use authenticator app instead")}
+        {link("recovery", "Use a recovery code")}
+      </div>
     </>
   );
 

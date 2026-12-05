@@ -72,13 +72,14 @@ export default function ForgotPasswordView() {
         );
       },
       meta: { errorHandled: true },
-      onError: (error) => {
+      onError: (error, variable) => {
         setErrorMsg(
           typeof error?.result === "string"
             ? error?.result
             : "An unexpected error occurred.",
         );
-        const email = getValues("email");
+        // On a resend the form is already cleared, so use the sent address.
+        const email = variable?.email || getValues("email");
         trackEvent(Events.resetPasswordRequest, {
           [PropertyName.email]: email,
           [PropertyName.status]: false,
@@ -86,14 +87,15 @@ export default function ForgotPasswordView() {
       },
     });
 
-  const onSubmit = handleSubmit(async (data) => {
+  const requestLink = (data) => {
     trackEvent(Events.resetPasswordRequest, {
       [PropertyName.email]: data.email,
       [PropertyName.status]: false,
     });
     setErrorMsg("");
     sendPasswordResetLink(data);
-  });
+  };
+  const onSubmit = handleSubmit(async (data) => requestLink(data));
 
   const backToLogin = () => navigate(paths.auth.jwt.login);
   const notConfigured = /not configured/i.test(errorMsg);
@@ -111,6 +113,7 @@ export default function ForgotPasswordView() {
             </>
           }
         />
+        {errorMsg && <Alert kind="bad">{errorMsg}</Alert>}
         <Button variant="secondary" onClick={backToLogin}>
           Back to log in
         </Button>
@@ -119,7 +122,7 @@ export default function ForgotPasswordView() {
             Didn&apos;t get it?{" "}
             <LinkBtn
               disabled={sendingRequest}
-              onClick={() => sendPasswordResetLink({ email: sentTo })}
+              onClick={() => requestLink({ email: sentTo })}
             >
               {sendingRequest && <span className="sg-mini" />}
               Resend link
@@ -132,8 +135,12 @@ export default function ForgotPasswordView() {
 
   return (
     <AuthSignalLayout mode="login" stepKey="form">
-      <form onSubmit={onSubmit} className="sg-body" style={{ animation: "none" }}>
-        <BackLink onClick={backToLogin}>Back to log in</BackLink>
+      <form
+        onSubmit={onSubmit}
+        className="sg-body"
+        style={{ animation: "none" }}
+      >
+        <BackLink to={paths.auth.jwt.login}>Back to log in</BackLink>
         <Tile>{Ic.lock(20)}</Tile>
         <Head
           title="Forgot password?"

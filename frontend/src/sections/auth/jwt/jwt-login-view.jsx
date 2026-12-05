@@ -29,6 +29,7 @@ import {
 } from "@simplewebauthn/browser";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
+  clearPendingAuthMethod,
   getLastAuthMethod,
   markAuthMethodPending,
 } from "src/auth/last-auth-method";
@@ -51,6 +52,11 @@ import {
 } from "src/hooks/useDeploymentMode";
 
 // ----------------------------------------------------------------------
+
+// Set below and matched when rendering, so both use the same text.
+const NO_ACCOUNT =
+  "No account found with this email. Please sign up to create one";
+const INVALID = "Enter a valid Email and password combination";
 
 export default function JwtLoginView() {
   const { login } = useAuthContext();
@@ -77,7 +83,28 @@ export default function JwtLoginView() {
   );
   // Google / GitHub picked: the card waits while we hand over to the provider.
   const [providerWait, setProviderWait] = useState(null);
+  // Back from the Google or GitHub page: a page restored from the browser's
+  // back-forward cache keeps its state, so drop the wait screen.
+  useEffect(() => {
+    const onShow = (e) => {
+      if (e.persisted) setProviderWait(null);
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+  // Show the "new password set" message once; a refresh shouldn't bring it back.
+  useEffect(() => {
+    if (locationState?.passwordReset) {
+      navigate(`${window.location.pathname}${search}`, {
+        replace: true,
+        state: null,
+      });
+    }
+    // Only on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const passkeyAbandoned = useRef(false);
+  const passkeyAttempt = useRef(0);
   const lastUsed = getLastAuthMethod();
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
@@ -157,6 +184,8 @@ export default function JwtLoginView() {
     const encodedReason = params.get("reason");
 
     if (isDenied === "true") {
+      // Back from a denied Google, GitHub or SSO sign-in.
+      clearPendingAuthMethod();
       if (encodedReason) {
         try {
           const decoded = atob(encodedReason);
@@ -269,6 +298,7 @@ export default function JwtLoginView() {
         }
       }
     } catch (error) {
+      clearPendingAuthMethod();
       const errorCode = error?.result?.error_code || error?.error_code;
       if (errorCode) {
         switch (errorCode) {
@@ -298,7 +328,7 @@ export default function JwtLoginView() {
             break;
 
           case LOGIN_ERROR_CODES.INVALID_CREDENTIALS:
-            setErrorMsg("Enter a valid Email and password combination");
+            setErrorMsg(INVALID);
             break;
 
           case LOGIN_ERROR_CODES.ACCOUNT_DEACTIVATED:
@@ -332,16 +362,14 @@ export default function JwtLoginView() {
         if (message.includes("IP address temporarily blocked")) {
           enqueueSnackbar(message, { variant: "error" });
         } else if (error?.detail === "User not found") {
-          setErrorMsg(
-            "No account found with this email. Please sign up to create one",
-          );
+          setErrorMsg(NO_ACCOUNT);
         } else if (error?.result?.error === "Account deactivated") {
           setErrorMsg(
             error?.result?.message ||
               "Your account has been deactivated. Please contact your organization admin.",
           );
         } else if (error?.result?.error === "Invalid credentials") {
-          setErrorMsg("Enter a valid Email and password combination");
+          setErrorMsg(INVALID);
         } else {
           setErrorMsg(
             typeof error === "string"
@@ -366,6 +394,7 @@ export default function JwtLoginView() {
   const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   const handlePasskeyLogin = async () => {
+    const attempt = ++passkeyAttempt.current;
     try {
       persistReturnTo();
       setNotice(null);
@@ -378,6 +407,12 @@ export default function JwtLoginView() {
         endpoints.passkey.authenticateOptions,
       );
       const options = optionsRes.data;
+      // "All log-in options" was clicked while the options were loading:
+      // don't open the browser prompt.
+      if (passkeyAbandoned.current || attempt !== passkeyAttempt.current) {
+        clearPendingAuthMethod();
+        return;
+      }
 
       // Trigger browser WebAuthn ceremony
       const assertionResponse = await startAuthentication({
@@ -400,6 +435,7 @@ export default function JwtLoginView() {
         localStorage.removeItem("redirectUrl");
       }
     } catch (error) {
+      clearPendingAuthMethod();
       if (passkeyAbandoned.current) {
         // Left on purpose with "All log-in options": nothing to report.
       } else if (error?.name === "NotAllowedError") {
@@ -419,7 +455,8 @@ export default function JwtLoginView() {
         logger.error("Passkey login failed", error);
       }
     } finally {
-      setPasskeyLoading(false);
+      // A newer attempt owns the loading state.
+      if (attempt === passkeyAttempt.current) setPasskeyLoading(false);
     }
   };
 
@@ -458,6 +495,7 @@ export default function JwtLoginView() {
         logger.debug(response.data?.result?.url);
         window.location.href = response.data.result.url;
       } else {
+        clearPendingAuthMethod();
         setProviderWait(null);
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
@@ -465,6 +503,7 @@ export default function JwtLoginView() {
         });
       }
     } catch (error) {
+      clearPendingAuthMethod();
       setProviderWait(null);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -484,9 +523,6 @@ export default function JwtLoginView() {
     }
   };
 
-  const NO_ACCOUNT =
-    "No account found with this email. Please sign up to create one";
-  const INVALID = "Enter a valid Email and password combination";
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = showSocial && browserSupportsWebAuthn();
   const PROVIDER_NAME = { google: "Google", github: "GitHub" };
@@ -590,7 +626,7 @@ export default function JwtLoginView() {
       </Button>
       <p className="sg-foot">
         New to Future AGI?{" "}
-        <LinkBtn onClick={() => navigate(paths.auth.jwt.register + search)}>
+        <LinkBtn to={paths.auth.jwt.register + search}>
           Create an account
         </LinkBtn>
       </p>

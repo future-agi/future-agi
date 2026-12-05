@@ -45,7 +45,6 @@ vi.mock("src/auth/hooks", () => ({
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
 }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/FormTextField/FormTextFieldV2", async () => {
   const { Controller } = await import("react-hook-form");

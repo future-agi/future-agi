@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Controller, useFormContext } from "react-hook-form";
+import { RouterLink } from "src/routes/components";
 
 // ---------------------------------------------------------------- icons
 const sv = (size, children, extra = {}) => (
@@ -275,7 +276,17 @@ export function Alert({ kind = "bad", children, role }) {
   );
 }
 
-export function BackLink({ children, onClick }) {
+// With `to`, renders a real link (open in new tab, link semantics);
+// `onClick` still runs first for any clean-up.
+export function BackLink({ children, onClick, to }) {
+  if (to) {
+    return (
+      <RouterLink href={to} className="sg-back" onClick={onClick}>
+        {Ic.back(14)}
+        {children}
+      </RouterLink>
+    );
+  }
   return (
     <button type="button" className="sg-back" onClick={onClick}>
       {Ic.back(14)}
@@ -288,9 +299,17 @@ export function LinkBtn({
   children,
   onClick,
   disabled,
+  to,
   type = "button",
   ...rest
 }) {
+  if (to) {
+    return (
+      <RouterLink href={to} className="sg-link" onClick={onClick} {...rest}>
+        {children}
+      </RouterLink>
+    );
+  }
   return (
     <button
       type={type}
@@ -375,7 +394,7 @@ export function Provider({ icon, label, last, onClick, busy, ariaLabel }) {
       className={`sg-btn secondary ${last ? "last" : ""}`}
       onClick={onClick}
       disabled={busy}
-      aria-label={ariaLabel || label}
+      aria-label={`${ariaLabel || label}${last ? " (last used)" : ""}`}
     >
       {busy ? <span className="sg-mini" /> : icon}
       {label}
@@ -533,7 +552,8 @@ export function CodeBoxes({
         maxLength={6}
         value={value}
         autoFocus={autoFocus}
-        disabled={dim}
+        readOnly={dim}
+        aria-busy={dim || undefined}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onChange={(e) =>
@@ -620,6 +640,8 @@ export function Select({
   };
   const onKey = (e) => {
     if (e.key === "Escape") return setOpen(false);
+    // Moving focus away closes the menu, like a native select.
+    if (e.key === "Tab") return setOpen(false);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) return openMenu();
@@ -646,6 +668,8 @@ export function Select({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? `${id}-menu` : undefined}
+        aria-activedescendant={open && hl >= 0 ? `${id}-o${hl}` : undefined}
         aria-labelledby={label ? `${id}-l` : undefined}
         aria-label={label ? undefined : ariaLabel}
         disabled={disabled}
@@ -672,6 +696,7 @@ export function Select({
             <div
               className="sg-menu"
               role="listbox"
+              id={`${id}-menu`}
               ref={menu}
               aria-label={label || ariaLabel}
               style={{ ...place, minWidth: Math.max(180, place?.width ?? 0) }}
@@ -680,6 +705,8 @@ export function Select({
                 <button
                   type="button"
                   role="option"
+                  id={`${id}-o${i}`}
+                  tabIndex={-1}
                   aria-selected={o.value === value}
                   key={o.value}
                   className={`sg-menu-i ${o.value === value ? "on" : ""} ${i === hl ? "hl" : ""}`}
