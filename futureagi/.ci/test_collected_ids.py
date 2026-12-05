@@ -377,7 +377,6 @@ class LegsCheckTest(unittest.TestCase):
         self.assert_fails(self.check(uneven, **whole), "in 3 of 4 shards: c.py::five")
 
 
-@unittest.skipUnless(plugin, "the plugin needs pytest")
 @unittest.skipUnless(plugin, "needs pytest")
 class UrlconfPreloadTest(unittest.TestCase):
     def run_hook(self, collectonly=False, configured=True, modules=True):
@@ -426,6 +425,7 @@ class UrlconfPreloadTest(unittest.TestCase):
         self.assertEqual(self.run_hook(configured=False), [])
 
 
+@unittest.skipUnless(plugin, "the plugin needs pytest")
 class RecordTest(unittest.TestCase):
     def test_the_record_keeps_the_collection_order_and_tells_long_ids_apart(self):
         long = "a.py::case[" + "x" * 5000
