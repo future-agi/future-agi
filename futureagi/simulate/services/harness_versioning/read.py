@@ -33,6 +33,7 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
     actors_enabled,
+    default_agent_version_id,
     default_pair,
     versioning_enabled,
     with_actor_digests,
@@ -80,8 +81,17 @@ _PROMPT_KINDS = ("provider", "phone", "livekit")
 SUITE_MEMBERS_PAGE = 50
 
 
-def versioning_flags() -> dict[str, bool]:
-    enabled = versioning_enabled()
+def versioning_flags(job: HostedHarnessJob | None = None) -> dict[str, bool]:
+    """The deployment's flags, or for `job` whether it shows versions. A design or a
+    customize copy has none; a Build from scratch environment gains release-backed
+    versions once an agent is connected onto it (`connect_target`)."""
+    metadata = ((job.payload or {}).get("metadata") or {}) if job is not None else {}
+    unversioned = (
+        job is not None
+        and isinstance(metadata.get("design"), dict)
+        and composition_of(job) is None
+    )
+    enabled = versioning_enabled() and not unversioned
     nudges = bool(getattr(settings, "HARNESS_VERSIONING_NUDGES_ENABLED", False))
     return {"enabled": enabled, "nudges_enabled": enabled and nudges}
 
@@ -677,6 +687,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
+    agent_default = default_agent_version_id(job)
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         benchmark_upstream_update,
@@ -687,7 +698,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             _agent_item(
                 version,
                 runtimes.get(version.id),
-                job.agent_version_id,
+                agent_default,
                 parents,
                 job,
                 lineage,

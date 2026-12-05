@@ -24,7 +24,7 @@ import {
 } from "../../panels/scenarioCountRules";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import { PARALLELISM_COPY } from "../../parallelism.constants";
-import { useConnectMode } from "../connectNewAgent";
+import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import {
   BTN_SX,
@@ -843,6 +843,18 @@ export function FormCard({
   uiOnly = false,
 }) {
   const connect = useConnectMode();
+  // An environment's Connect agent (UI only) finishes with a sample agent.
+  const sampleConnect = connect?.sample ? connect : null;
+  const sample = useUiOnlyBuild(
+    sampleConnect
+      ? [
+          {
+            label: sampleConnect.item.name,
+            detail: "Reached with these details",
+          },
+        ]
+      : [],
+  );
   const { canEdit } = useSimulationAccess();
   const supported = !connect && !uiOnly;
   const reviewingSources = Boolean(build.sources?.selection);
@@ -852,16 +864,18 @@ export function FormCard({
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
   const countOk = isValidScenarioCount(scenarioCount);
-  const footerHint = !supported
-    ? "This setup is unavailable."
-    : hint ||
-      (!countOk
-        ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
-        : !build.readyToSubmit
-          ? build.status === "done" || build.status === "error"
-            ? "Fix what preflight found, then run it again"
-            : "Run preflight first"
-          : null);
+  const footerHint = sampleConnect
+    ? hint || null
+    : !supported
+      ? "This setup is unavailable."
+      : hint ||
+        (!countOk
+          ? `Scenarios to generate: 1 to ${MAX_SCENARIOS.toLocaleString()}`
+          : !build.readyToSubmit
+            ? build.status === "done" || build.status === "error"
+              ? "Fix what preflight found, then run it again"
+              : "Run preflight first"
+            : null);
   const disabled = !canEdit || !!footerHint || build.sources?.blocked;
 
   return (
@@ -887,6 +901,15 @@ export function FormCard({
         )}
         <Stack spacing={1.75}>{children}</Stack>
         <Stack spacing={1.25} sx={{ mt: 1.75 }}>
+          {sampleConnect && (
+            <PreflightRow
+              build={sample}
+              canRun={canRun && canEdit}
+              blockedReason={blockedReason}
+              onRun={sample.runPreflight}
+              readyTitle="Ready to connect"
+            />
+          )}
           {supported && (
             <>
               <ScenarioRow value={scenarioCount} onChange={onScenarioCount} />
@@ -953,13 +976,22 @@ export function FormCard({
           variant="contained"
           color="primary"
           disabled={disabled || build.committing}
-          onClick={build.commitBuild}
+          onClick={
+            sampleConnect
+              ? () =>
+                  sampleConnect.onConnected(
+                    sampleAgentFor(sampleConnect.item, sampleConnect.modality),
+                  )
+              : build.commitBuild
+          }
           startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
-          {reviewingSources
-            ? "Review sources"
-            : "Connect and build environment"}
+          {sampleConnect
+            ? "Connect agent"
+            : reviewingSources
+              ? "Review sources"
+              : "Connect and build environment"}
         </Button>
       </Stack>
     </Box>
