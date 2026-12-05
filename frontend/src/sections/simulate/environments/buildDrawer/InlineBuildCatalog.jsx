@@ -6,7 +6,7 @@ import DrawerCatalog from "./DrawerCatalog";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { clearBuildDrafts } from "./buildDraft";
 import { useReadyEnvironments } from "./readyEnvironments";
-import { useCatalogAvailability } from "./useCatalogAvailability";
+import useConnectWays from "./useConnectWays";
 import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { SCRATCH_ITEM, worldItem } from "./starts/startItems";
 
@@ -17,7 +17,7 @@ import { SCRATCH_ITEM, worldItem } from "./starts/startItems";
  */
 export default function InlineBuildCatalog({ onPickWay, covered = false }) {
   const [view, setView] = useState("catalog");
-  const { availableItems, availabilityNote } = useCatalogAvailability();
+  const { items: availableItems, note: availabilityNote } = useConnectWays();
   const {
     worlds,
     isLoading: worldsLoading,

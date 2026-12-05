@@ -36,6 +36,7 @@ from simulate.models import (
 from simulate.selectors.agent_environments import listed_environment_jobs
 from simulate.selectors.runs import user_runs
 from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkCatalogEntrySerializer,
     HarnessBenchmarkTrialArtifactsSerializer,
     HarnessBenchmarkVerdictSerializer,
 )
@@ -70,11 +71,19 @@ from simulate.services.public_benchmark_runtime import (
     BENCHMARK_JOB_SCHEMA,
     BENCHMARK_OUTPUT,
     BENCHMARK_VERDICT_SCHEMA,
+    GRADER_KIND_LABELS,
+    KNOWN_BENCHMARK_GRADER_KINDS,
+    SOURCE_MODE_BUNDLED_SUITE,
     SOURCE_MODE_PINNED_ARCHIVE,
     TRUSTED_VERDICT_REQUIRED_REASON,
+    VERIFICATION_MODE_BUNDLED_SUITE,
     VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+    WORLD_RUNTIME_CONTAINER_SHELL,
+    WORLD_RUNTIME_FUNCTION_CALLING,
+    WORLD_RUNTIME_SWE_REPO_PATCH,
     WORLD_RUNTIME_TAU2_BENCH,
     WORLD_RUNTIME_TAU_BENCH,
+    WORLD_RUNTIME_VERIFIABLE_REASONING,
     benchmark_job_egress_domains,
     benchmark_job_of,
     benchmark_job_settled,
@@ -206,15 +215,17 @@ def _write_parity_result(
         "known_failure_task": spec.known_failure_task,
         "known_failure_matched": True,
         "reference_agent": "pinned-reference-agent",
-        "verification_mode": VERIFICATION_MODE_LIVE_WORLD_REPLAY,
-        "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
-        "world_runtime": (
-            WORLD_RUNTIME_TAU_BENCH
-            if spec.id in ("tau-bench-retail", "tau-bench-airline")
-            else WORLD_RUNTIME_TAU2_BENCH
-            if spec.id == "tau2-bench"
-            else None
+        "verification_mode": (
+            VERIFICATION_MODE_LIVE_WORLD_REPLAY
+            if spec.family in ("tau-bench", "tau2-bench")
+            else VERIFICATION_MODE_BUNDLED_SUITE
         ),
+        "source_mode": (
+            SOURCE_MODE_PINNED_ARCHIVE
+            if spec.family in ("tau-bench", "tau2-bench")
+            else SOURCE_MODE_BUNDLED_SUITE
+        ),
+        "world_runtime": spec.world_runtime,
         "source_digest": source_digest,
         "fixture_digest": "sha256:" + "1" * 64,
         "rows": rows,
@@ -512,10 +523,10 @@ class TestThinControlPlaneArchitectureInvariants:
     ):
         services_dir = Path(__file__).resolve().parent.parent / "services"
         targets = [
-            services_dir / "public_benchmarks.py",
+            *sorted(services_dir.glob("public_benchmark*.py")),
             *sorted((services_dir / "public_benchmark_runtime").glob("*.py")),
         ]
-        assert len(targets) >= 3
+        assert len(targets) >= 4
 
         forbidden_tokens = (
             "ALK_RUNNER_PYTHON",
@@ -2207,3 +2218,678 @@ class TestTenancyAndRBAC:
             ).status_code
             == 403
         )
+
+
+# =============================================================================================
+# 8. Multi-archetype self-contained benchmark suite (all 22 catalog entries & 12 grader kinds)
+# =============================================================================================
+
+
+class TestMultiArchetypeBenchmarkSuite:
+    EXPECTED_CATALOG_SPECS: dict[str, tuple[str, str, str | None, str]] = {
+        "tau-bench-retail": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU_BENCH,
+            "tau_bench_db_hash",
+        ),
+        "tau-bench-airline": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU_BENCH,
+            "tau_bench_db_hash",
+        ),
+        "tau2-bench": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU2_BENCH,
+            "tau2_dual_control",
+        ),
+        "terminal-bench": (
+            "terminal_cli",
+            "legacy_fixture",
+            None,
+            "terminal_bench_container_tests",
+        ),
+        "tau2-bench-retail": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU2_BENCH,
+            "tau2_dual_control",
+        ),
+        "tau2-bench-airline": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU2_BENCH,
+            "tau2_dual_control",
+        ),
+        "tau2-bench-banking-knowledge": (
+            "customer_service",
+            "stateful_tool_world",
+            WORLD_RUNTIME_TAU2_BENCH,
+            "tau2_dual_control",
+        ),
+        "bfcl-v3-simple": (
+            "function_calling",
+            "function_calling",
+            WORLD_RUNTIME_FUNCTION_CALLING,
+            "bfcl_ast",
+        ),
+        "bfcl-v3-multiple": (
+            "function_calling",
+            "function_calling",
+            WORLD_RUNTIME_FUNCTION_CALLING,
+            "bfcl_ast",
+        ),
+        "bfcl-v3-parallel": (
+            "function_calling",
+            "function_calling",
+            WORLD_RUNTIME_FUNCTION_CALLING,
+            "bfcl_ast",
+        ),
+        "bfcl-v3-multi-turn": (
+            "function_calling",
+            "function_calling",
+            WORLD_RUNTIME_FUNCTION_CALLING,
+            "bfcl_multi_turn_state",
+        ),
+        "toolbench-g1-g3": (
+            "function_calling",
+            "function_calling",
+            WORLD_RUNTIME_FUNCTION_CALLING,
+            "toolbench_exec",
+        ),
+        "reasoning-core-symbolic": (
+            "reasoning_math",
+            "verifiable_reasoning",
+            WORLD_RUNTIME_VERIFIABLE_REASONING,
+            "symbolic_verifier",
+        ),
+        "gsm8k": (
+            "reasoning_math",
+            "verifiable_reasoning",
+            WORLD_RUNTIME_VERIFIABLE_REASONING,
+            "numeric_exact",
+        ),
+        "math-500": (
+            "reasoning_math",
+            "verifiable_reasoning",
+            WORLD_RUNTIME_VERIFIABLE_REASONING,
+            "math_symbolic",
+        ),
+        "humaneval-plus": (
+            "coding_swe",
+            "verifiable_reasoning",
+            WORLD_RUNTIME_VERIFIABLE_REASONING,
+            "code_sandbox_tests",
+        ),
+        "mbpp-plus": (
+            "coding_swe",
+            "verifiable_reasoning",
+            WORLD_RUNTIME_VERIFIABLE_REASONING,
+            "code_sandbox_tests",
+        ),
+        "terminal-bench-2": (
+            "terminal_cli",
+            "container_shell",
+            WORLD_RUNTIME_CONTAINER_SHELL,
+            "terminal_bench_container_tests",
+        ),
+        "endless-terminals": (
+            "terminal_cli",
+            "container_shell",
+            WORLD_RUNTIME_CONTAINER_SHELL,
+            "terminal_bench_container_tests",
+        ),
+        "ctf-security-bench": (
+            "terminal_cli",
+            "container_shell",
+            WORLD_RUNTIME_CONTAINER_SHELL,
+            "ctf_flag_verifier",
+        ),
+        "swe-bench-verified": (
+            "coding_swe",
+            "repo_patch_swe",
+            WORLD_RUNTIME_SWE_REPO_PATCH,
+            "swe_repo_patch_tests",
+        ),
+        "swe-rebench-v2": (
+            "coding_swe",
+            "repo_patch_swe",
+            WORLD_RUNTIME_SWE_REPO_PATCH,
+            "swe_repo_patch_tests",
+        ),
+    }
+
+    def test_catalog_exposes_all_benchmarks_with_valid_schema_and_telecom_alias(
+        self, auth_client
+    ):
+        resp = auth_client.get(BENCHMARKS_URL)
+        assert resp.status_code == 200, resp.content
+        results = resp.json()["results"]
+        by_id = {row["id"]: row for row in results}
+
+        assert len(by_id) >= 22
+        assert set(self.EXPECTED_CATALOG_SPECS) <= set(by_id)
+
+        for bench_id, (
+            expected_category,
+            expected_runner,
+            expected_world,
+            expected_grader,
+        ) in self.EXPECTED_CATALOG_SPECS.items():
+            row = by_id[bench_id]
+            ser = HarnessBenchmarkCatalogEntrySerializer(data=row)
+            assert ser.is_valid(), f"{bench_id}: {ser.errors}"
+            assert row["category"] == expected_category
+            assert row["runner_kind"] == expected_runner
+            assert row["world_runtime"] == expected_world
+            assert row["grader_kind"] == expected_grader
+            assert row["grader_kind"] in KNOWN_BENCHMARK_GRADER_KINDS
+            assert row["grader_kind"] in GRADER_KIND_LABELS
+            assert row["grader_label"]
+            assert row["license"] in ("MIT", "Apache-2.0")
+            assert isinstance(row["default_splits"], dict)
+            assert row["default_splits"]["test"] > 0
+            assert row["determinism"] in ("deterministic", "pinned_nondeterministic")
+
+        # Banking knowledge uses DB/ACTION criteria only -> fully deterministic
+        banking = by_id["tau2-bench-banking-knowledge"]
+        assert banking["determinism"] == "deterministic"
+        assert banking["non_deterministic_pinning"] is None
+        assert banking["test_only"] is True
+        assert banking["rl_allowed"] is False
+
+        # Train-split suites expose RL eligibility accurately
+        for rl_id in (
+            "tau2-bench-retail",
+            "tau2-bench-airline",
+            "toolbench-g1-g3",
+            "reasoning-core-symbolic",
+            "gsm8k",
+            "endless-terminals",
+            "swe-rebench-v2",
+        ):
+            assert by_id[rl_id]["test_only"] is False
+            assert by_id[rl_id]["rl_allowed"] is True
+            assert by_id[rl_id]["default_splits"]["train"] > 0
+
+        # Alias tau2-bench-telecom resolves to canonical tau2-bench
+        alias_spec = get_benchmark_spec("tau2-bench-telecom")
+        assert alias_spec.id == "tau2-bench"
+        assert alias_spec.world_runtime == WORLD_RUNTIME_TAU2_BENCH
+
+    def test_bundled_suite_e2b_flow_passes_runner_kind_and_locks_cleanly(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "swe-bench-verified",
+                "task_selection_mode": "subset",
+                "selected_task_ids": ["swe-verified-1", "swe-verified-2"],
+            },
+            format="json",
+        )
+        assert created.status_code == 201, created.content
+        imp_body = created.json()
+        assert imp_body["category"] == "coding_swe"
+        assert imp_body["runner_kind"] == "repo_patch_swe"
+        assert imp_body["world_runtime"] == WORLD_RUNTIME_SWE_REPO_PATCH
+        assert imp_body["source_mode"] == SOURCE_MODE_BUNDLED_SUITE
+        import_id = imp_body["id"]
+
+        p_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert p_resp.status_code == 202, p_resp.content
+        parity_job = HostedHarnessJob.no_workspace_objects.get(
+            id=p_resp.json()["parity_job_id"]
+        )
+        job_meta = benchmark_job_of(parity_job)
+        assert job_meta is not None
+        assert job_meta["runner_kind"] == "repo_patch_swe"
+
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        complete_benchmark_job(
+            parity_job,
+            _write_parity_result(tmp_path / "swe-parity", benchmark_import=imp),
+        )
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.PARITY_PASSED
+        assert imp.parity_report["verification_mode"] == VERIFICATION_MODE_BUNDLED_SUITE
+
+        lock_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        )
+        assert lock_resp.status_code == 202, lock_resp.content
+        lock_job = HostedHarnessJob.no_workspace_objects.get(
+            id=lock_resp.json()["lock_job_id"]
+        )
+        assert benchmark_job_of(lock_job)["runner_kind"] == "repo_patch_swe"
+        complete_benchmark_job(
+            lock_job,
+            _write_seal_result(tmp_path / "swe-seal", benchmark_import=imp),
+        )
+        imp.refresh_from_db()
+        assert imp.status == BenchmarkImportStatus.LOCKED
+
+    def test_verdict_validation_for_every_new_grader_kind_redacts_secrets_and_fails_closed(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        class _StubCall:
+            def __init__(self):
+                self.pk = None
+                self.call_metadata: dict[str, Any] = {}
+
+        grader_benchmark_pairs: list[tuple[str, str, str]] = [
+            ("bfcl-v3-simple", "bfcl_ast", "bfcl-simple-1"),
+            ("bfcl-v3-multi-turn", "bfcl_multi_turn_state", "bfcl-mt-1"),
+            ("toolbench-g1-g3", "toolbench_exec", "toolbench-1"),
+            ("reasoning-core-symbolic", "symbolic_verifier", "rc-symbolic-1"),
+            ("gsm8k", "numeric_exact", "gsm8k-1"),
+            ("math-500", "math_symbolic", "math500-1"),
+            ("humaneval-plus", "code_sandbox_tests", "humaneval-1"),
+            ("terminal-bench-2", "terminal_bench_container_tests", "tb2-1"),
+            ("ctf-security-bench", "ctf_flag_verifier", "ctf-1"),
+            ("swe-bench-verified", "swe_repo_patch_tests", "swe-verified-1"),
+        ]
+
+        # Lock one lightweight env job once to supply an authentic HostedHarnessJob anchor,
+        # and exercise record_hosted_benchmark_verdict across every new grader_kind via meta.
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="gsm8k",
+            task_selection_mode="subset",
+            selected_task_ids=["gsm8k-1"],
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+
+        for bench_id, grader_kind, task_id in grader_benchmark_pairs:
+            spec = get_benchmark_spec(bench_id)
+            meta = {
+                "benchmark_id": spec.id,
+                "release_id": f"{spec.id}-test-rel",
+                "upstream_revision": spec.default_revision,
+                "grader_kind": grader_kind,
+                "grader_label": spec.grader_label,
+                "runtime_config": dict(spec.upstream_runtime_config),
+            }
+
+            verdict_payload: dict[str, Any] = {
+                "schema_version": BENCHMARK_VERDICT_SCHEMA,
+                "grader_kind": grader_kind,
+                "benchmark_id": spec.id,
+                "upstream_revision": spec.default_revision,
+                "task_id": task_id,
+                "passed": True,
+                "reward": 1.0,
+                "timed_out": False,
+                "errored": False,
+                "grading_status": "graded",
+                "world_runtime": spec.world_runtime,
+                "verification_mode": VERIFICATION_MODE_BUNDLED_SUITE,
+                "reason": "verified in isolated E2B runner",
+                "details": {
+                    "tests_passed": 4,
+                    "tests_total": 4,
+                    "gold_patch": "diff --git a/secret.py b/secret.py",
+                    "test_patch": "diff --git a/test_secret.py b/test_secret.py",
+                    "expected_flag": "FLAG{super_secret}",
+                    "expected_flag_sha256": "deadbeef" * 8,
+                    "expected_answer": "42",
+                    "expected_calls": [{"name": "secret_fn"}],
+                    "expected_state": {"balance": 999},
+                    "hidden_tests": ["assert secret() == 42"],
+                    "verifier_script": "python3 verify.py",
+                    "reference_solution": "return 42",
+                },
+            }
+            if grader_kind == "swe_repo_patch_tests":
+                verdict_payload["fail_to_pass_matched"] = True
+                verdict_payload["pass_to_pass_matched"] = True
+
+            ser = HarnessBenchmarkVerdictSerializer(data=verdict_payload)
+            assert ser.is_valid(), f"{grader_kind}: {ser.errors}"
+
+            # 1. Trusted E2B verdict passes and strips all held-out ground-truth keys
+            c_ok = _StubCall()
+            stored = record_hosted_benchmark_verdict(
+                env_job,
+                c_ok,
+                verdict=verdict_payload,
+                scenario_key=task_id,
+                trusted_runner_receipt=True,
+                meta=meta,
+                spec=spec,
+                save=False,
+            )
+            assert stored is not None
+            assert stored["passed"] is True
+            assert stored["errored"] is False
+            assert stored["grading_status"] == "graded"
+            assert stored["grader_kind"] == grader_kind
+            assert stored["details"] == {"tests_passed": 4, "tests_total": 4}
+            if grader_kind == "swe_repo_patch_tests":
+                assert stored["fail_to_pass_matched"] is True
+                assert stored["pass_to_pass_matched"] is True
+
+            # 2. Mismatched grader_kind fails closed as ungraded (errored=False)
+            c_mismatch = _StubCall()
+            wrong_kind = (
+                "tau_bench_db_hash"
+                if grader_kind != "tau_bench_db_hash"
+                else "bfcl_ast"
+            )
+            v_mismatch = record_hosted_benchmark_verdict(
+                env_job,
+                c_mismatch,
+                verdict={**verdict_payload, "grader_kind": wrong_kind},
+                scenario_key=task_id,
+                trusted_runner_receipt=True,
+                meta=meta,
+                spec=spec,
+                save=False,
+            )
+            assert v_mismatch is not None
+            assert v_mismatch["passed"] is False
+            assert v_mismatch["errored"] is False
+            assert v_mismatch["grading_status"] == "ungraded"
+
+            # 3. Untrusted receipt is NEVER accepted
+            c_untrusted = _StubCall()
+            v_untrusted = record_hosted_benchmark_verdict(
+                env_job,
+                c_untrusted,
+                verdict=verdict_payload,
+                scenario_key=task_id,
+                trusted_runner_receipt=False,
+                meta=meta,
+                spec=spec,
+                save=False,
+            )
+            assert v_untrusted is not None
+            assert v_untrusted["passed"] is False
+            assert v_untrusted["errored"] is False
+            assert v_untrusted["grading_status"] == "ungraded"
+            assert v_untrusted["reason"] == TRUSTED_VERDICT_REQUIRED_REASON
+
+        # 4. Unknown expected grader_kind fails closed even if verdict echoes it
+        c_unknown = _StubCall()
+        v_unknown = record_hosted_benchmark_verdict(
+            env_job,
+            c_unknown,
+            verdict={
+                "schema_version": BENCHMARK_VERDICT_SCHEMA,
+                "grader_kind": "unrecognized_custom_grader",
+                "benchmark_id": "gsm8k",
+                "upstream_revision": "v1.0.0",
+                "passed": True,
+            },
+            trusted_runner_receipt=True,
+            meta={
+                "benchmark_id": "gsm8k",
+                "release_id": "gsm8k-v1-0-0",
+                "upstream_revision": "v1.0.0",
+                "grader_kind": "unrecognized_custom_grader",
+            },
+            save=False,
+        )
+        assert v_unknown is not None
+        assert v_unknown["passed"] is False
+        assert v_unknown["errored"] is False
+        assert v_unknown["grading_status"] == "ungraded"
+
+    def test_verdict_contradictory_non_agent_fault_ungraded_and_redaction(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        from simulate.services.hosted_harness_ingestion import (
+            _sanitize_receipt_for_storage,
+        )
+
+        class _StubCall:
+            def __init__(self):
+                self.pk = None
+                self.call_metadata: dict[str, Any] = {}
+
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="gsm8k",
+            task_selection_mode="subset",
+            selected_task_ids=["gsm8k-1"],
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        meta = {
+            "benchmark_id": "gsm8k",
+            "release_id": "gsm8k-v1-0-0",
+            "upstream_revision": "v1.0.0",
+            "grader_kind": "numeric_exact",
+            "runtime_config": {"max_turns": 4, "timeout_seconds": 60},
+        }
+        base_verdict = {
+            "schema_version": BENCHMARK_VERDICT_SCHEMA,
+            "grader_kind": "numeric_exact",
+            "benchmark_id": "gsm8k",
+            "upstream_revision": "v1.0.0",
+            "task_id": "gsm8k-1",
+        }
+
+        # 1. Contradictory passed=True + errored=True fails closed as ungraded
+        v_contra = record_hosted_benchmark_verdict(
+            env_job,
+            _StubCall(),
+            verdict={**base_verdict, "passed": True, "errored": True},
+            trusted_runner_receipt=True,
+            meta=meta,
+            save=False,
+        )
+        assert v_contra is not None
+        assert v_contra["passed"] is False
+        assert v_contra["errored"] is False
+        assert v_contra["grading_status"] == "ungraded"
+
+        # 2. Non-agent failure_domain downgrades errored=True -> ungraded (errored=False)
+        for domain in ("environment", "grading", "sandbox", "infrastructure"):
+            v_infra = record_hosted_benchmark_verdict(
+                env_job,
+                _StubCall(),
+                verdict={
+                    **base_verdict,
+                    "passed": False,
+                    "errored": True,
+                    "details": {"failure_domain": domain},
+                },
+                trusted_runner_receipt=True,
+                meta=meta,
+                save=False,
+            )
+            assert v_infra is not None
+            assert v_infra["passed"] is False
+            assert v_infra["errored"] is False
+            assert v_infra["grading_status"] == "ungraded"
+
+        # 3. Agent failure_domain preserves errored=True
+        v_agent_err = record_hosted_benchmark_verdict(
+            env_job,
+            _StubCall(),
+            verdict={
+                **base_verdict,
+                "passed": False,
+                "errored": True,
+                "details": {"failure_domain": "agent"},
+            },
+            trusted_runner_receipt=True,
+            meta=meta,
+            save=False,
+        )
+        assert v_agent_err is not None
+        assert v_agent_err["passed"] is False
+        assert v_agent_err["errored"] is True
+        assert v_agent_err["grading_status"] == "graded"
+
+        # 4. grading_status="ungraded" forces errored=False AND passed=False
+        v_ungraded = record_hosted_benchmark_verdict(
+            env_job,
+            _StubCall(),
+            verdict={
+                **base_verdict,
+                "passed": False,
+                "errored": True,
+                "grading_status": "ungraded",
+            },
+            trusted_runner_receipt=True,
+            meta=meta,
+            save=False,
+        )
+        assert v_ungraded is not None
+        assert v_ungraded["passed"] is False
+        assert v_ungraded["errored"] is False
+        assert v_ungraded["grading_status"] == "ungraded"
+
+        # 5. Missing meta["grader_kind"] fails closed cleanly without KeyError
+        v_no_kind = record_hosted_benchmark_verdict(
+            env_job,
+            _StubCall(),
+            verdict={**base_verdict, "passed": True, "errored": False},
+            trusted_runner_receipt=True,
+            meta={
+                "benchmark_id": "gsm8k",
+                "release_id": "gsm8k-v1-0-0",
+                "upstream_revision": "v1.0.0",
+            },
+            save=False,
+        )
+        assert v_no_kind is not None
+        assert v_no_kind["passed"] is False
+        assert v_no_kind["errored"] is False
+        assert v_no_kind["grading_status"] == "ungraded"
+
+        # 6. Case-insensitive redaction in BOTH benchmark_grader AND hosted_harness_receipt
+        leaky_details = {
+            "tests_passed": 3,
+            "Ground_Truth": "42",
+            "GOLD_PATCH": "diff --git a/x.py b/x.py",
+            "Secret_Flag": "FLAG{hidden}",
+            "Verifier_Spec": {"answer": 42},
+            "Held_Out_Tests": ["assert f() == 42"],
+            "Oracle_Command": "pytest secret.py",
+            "Gold_Edits": ["edit1"],
+            "Solution_Code": "return 42",
+            "nested": ({"GOLD_SOLUTION": "secret", "ok": True},),
+        }
+        v_redacted = record_hosted_benchmark_verdict(
+            env_job,
+            _StubCall(),
+            verdict={
+                **base_verdict,
+                "passed": True,
+                "errored": False,
+                "details": leaky_details,
+            },
+            trusted_runner_receipt=True,
+            meta=meta,
+            save=False,
+        )
+        assert v_redacted is not None
+        assert v_redacted["details"] == {"tests_passed": 3, "nested": [{"ok": True}]}
+
+        stored_receipt = _sanitize_receipt_for_storage(
+            {
+                "scenario_key": "gsm8k-1",
+                "status": "passed",
+                "benchmark_verdict": {
+                    **base_verdict,
+                    "passed": True,
+                    "errored": False,
+                    "Gold_Patch": "top-level-secret",
+                    "details": leaky_details,
+                },
+                "benchmark_artifacts": {
+                    "task_id": "gsm8k-1",
+                    "Ground_Truth": "42",
+                    "secret_flag": "FLAG{hidden}",
+                    "nested": [{"gold_patch": "secret", "ok": True}],
+                },
+            }
+        )
+        stored_bv = stored_receipt["benchmark_verdict"]
+        assert "Gold_Patch" not in stored_bv
+        assert stored_bv["details"] == {"tests_passed": 3, "nested": [{"ok": True}]}
+        assert stored_receipt["benchmark_artifacts"] == {
+            "task_id": "gsm8k-1",
+            "nested": [{"ok": True}],
+        }
+
+        # 7. Non-dict details with errored=True fails closed as malformed/ungraded
+        for bad_details in (["not-a-dict"], "raw-string", 123):
+            v_bad_det = record_hosted_benchmark_verdict(
+                env_job,
+                _StubCall(),
+                verdict={
+                    **base_verdict,
+                    "passed": False,
+                    "errored": True,
+                    "details": bad_details,
+                },
+                trusted_runner_receipt=True,
+                meta=meta,
+                save=False,
+            )
+            assert v_bad_det is not None
+            assert v_bad_det["passed"] is False
+            assert v_bad_det["errored"] is False
+            assert v_bad_det["grading_status"] == "ungraded"
+
+        # 8. List-valued details in receipt benchmark_verdict are sanitized safely
+        list_details_receipt = _sanitize_receipt_for_storage(
+            {
+                "scenario_key": "gsm8k-1",
+                "status": "passed",
+                "benchmark_verdict": {
+                    **base_verdict,
+                    "passed": True,
+                    "errored": False,
+                    "details": [{"GOLD_PATCH": "secret", "tests_passed": 2}],
+                },
+            }
+        )
+        assert list_details_receipt["benchmark_verdict"]["details"] == [
+            {"tests_passed": 2}
+        ]
+
+        # 9. compute_run_official_benchmark_score handles missing meta["grader_kind"] cleanly
+        from unittest.mock import patch
+
+        with patch(
+            "simulate.services.public_benchmarks.benchmark_release_metadata",
+            return_value={
+                "benchmark_id": "gsm8k",
+                "benchmark_name": "GSM8K",
+                "release_id": "gsm8k-v1-0-0",
+                "upstream_revision": "v1.0.0",
+                "metric_name": "pass@1",
+                "repeats": 1,
+            },
+        ):
+            missing_kind_score = compute_run_official_benchmark_score(
+                env_job,
+                None,
+                call_rows=[
+                    {
+                        "scenario_key": "gsm8k-1",
+                        "benchmark_grader": {
+                            "grader_kind": "numeric_exact",
+                            "passed": True,
+                            "errored": False,
+                            "grading_status": "graded",
+                        },
+                    }
+                ],
+                selected_keys=["gsm8k-1"],
+            )
+        assert missing_kind_score is not None
+        assert missing_kind_score["score"] is None
+        assert missing_kind_score["grading_status"] == "ungraded"
+        assert missing_kind_score["ungraded_trials"] == 1

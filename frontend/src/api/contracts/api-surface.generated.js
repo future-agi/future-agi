@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1448,
+  endpointCount: 1453,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1875,6 +1875,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/v1/internal/licenses/{grant_id}/status": ["post"],
       "/v1/self-hosted/activations": ["post"],
     },
+    "workspace-config": {
+      "/workspace-config/plans/": ["get", "post"],
+      "/workspace-config/plans/{ref}/": ["get"],
+      "/workspace-config/plans/{ref}/apply/": ["post"],
+      "/workspace-config/plans/{ref}/rollback/": ["post"],
+      "/workspace-config/state/": ["get"],
+    },
   },
 });
 
@@ -3637,4 +3644,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/v1/internal/licenses/{grant_id}/issue": ["post"],
   "/v1/internal/licenses/{grant_id}/status": ["post"],
   "/v1/self-hosted/activations": ["post"],
+  "/workspace-config/plans/": ["get", "post"],
+  "/workspace-config/plans/{ref}/": ["get"],
+  "/workspace-config/plans/{ref}/apply/": ["post"],
+  "/workspace-config/plans/{ref}/rollback/": ["post"],
+  "/workspace-config/state/": ["get"],
 });

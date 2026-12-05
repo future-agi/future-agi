@@ -23,7 +23,6 @@ import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
   createHarnessCustomization,
-  useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
 import {
@@ -31,7 +30,6 @@ import {
   formatInspectDate,
   shortImageDigest,
 } from "src/api/simulate-environments/containerImageWorlds";
-import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
@@ -47,6 +45,7 @@ import ReadyAgentConnectSidebar, {
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
+import { useAdaptedVersion, useFit } from "./useAgentFit";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
 
 const footSx = {
@@ -262,56 +261,6 @@ WorldTab.propTypes = {
   world: PropTypes.object.isRequired,
   onUse: PropTypes.func.isRequired,
 };
-
-/* The version adapted: the agent's active (production) version, else its latest. Versions come a
-   page at a time, newest first, so pages are read until the active one is found. */
-function useAdaptedVersion(agentId) {
-  const {
-    data,
-    isLoading,
-    isFetching,
-    error,
-    refetch,
-    hasNextPage,
-    fetchNextPage,
-  } = useAgentDefinitionVersions({ selectedAgentId: agentId });
-  const rows = useMemo(
-    () => (data?.pages || []).flatMap((p) => p?.results || []),
-    [data],
-  );
-  const active = rows.find((v) => v.is_active || v.status === "active");
-  const more = Boolean(agentId && !active && hasNextPage);
-  useEffect(() => {
-    if (more && !isFetching && !error) fetchNextPage();
-    // A page that lands within one render changes only `rows`.
-  }, [more, rows, isFetching, error, fetchNextPage]);
-  return {
-    version: active || (more ? null : rows[0]) || null,
-    isLoading: Boolean(agentId) && (isLoading || (more && !error)),
-    error,
-    refetch,
-  };
-}
-
-/* How the agent fits the suite, and the last fit read for this suite and version: a pairing
-   that can't be counted keeps its table. */
-function useFit(choice) {
-  const query = useHarnessReleaseFit(choice);
-  const key = `${choice.suiteId}:${choice.agentVersionId}`;
-  const [last, setLast] = useState({ key: null, fit: null });
-  useEffect(() => {
-    if (query.data) setLast({ key, fit: query.data });
-  }, [key, query.data]);
-  const kept = last.key === key ? last.fit : null;
-  return {
-    fit: choice.agentVersionId ? query.data || kept : null,
-    // False while the fit shown counts another pairing than the one asked for.
-    counted: Boolean(query.data && !query.isPlaceholderData),
-    isFetching: Boolean(query.isFetching),
-    error: query.isError ? query.error : null,
-    retry: query.refetch,
-  };
-}
 
 const suiteLabel = (suite) =>
   suite.name.endsWith("_base") ? "Base suite" : suite.name;
@@ -648,7 +597,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(blocked) ||
     submitting;
   const runTip = none
-    ? "Nothing can be measured yet — pair a world tool, or choose another world"
+    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
     : "";
 
   return (
@@ -770,7 +719,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           />
           <Line
             label="Visibility"
-            value="Private to this workspace — the release stays unchanged"
+            value="Private to this workspace. The release stays unchanged."
           />
         </Stack>
         {error && (

@@ -26,10 +26,7 @@ import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
-import {
-  requiresReading,
-  useCatalogAvailability,
-} from "./useCatalogAvailability";
+import useConnectWays, { requiresReading } from "./useConnectWays";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -124,8 +121,11 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
-  const { availableItems, availabilityNote, availabilityPending } =
-    useCatalogAvailability();
+  const {
+    items: availableItems,
+    note: availabilityNote,
+    pending: availabilityPending,
+  } = useConnectWays();
   const {
     worlds,
     isLoading: worldsLoading,

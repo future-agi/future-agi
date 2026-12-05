@@ -2,6 +2,11 @@
 
 from rest_framework import serializers
 
+from simulate.constants.harness_environment import (
+    ADAPTATION_STATES,
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
+)
 from simulate.serializers.harness_image_world import (
     HarnessReleaseContainerImageSerializer,
 )
@@ -149,7 +154,18 @@ def _parallelism_field() -> serializers.IntegerField:
 class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
     """Which agent version is bound, and how its hosted agent is reached (as in a hosted job)."""
 
-    suite_id = serializers.UUIDField()
+    suite_id = serializers.UUIDField(
+        required=False,
+        help_text="The ready environment's suite. Optional with environment_id.",
+    )
+    environment_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Connect the agent onto this finished Build from scratch environment instead of "
+            "making a new one; it is adapted to the suite that environment runs, and replaces "
+            "an agent connected before."
+        ),
+    )
     agent_version_id = serializers.UUIDField()
     agent = HarnessAgentSerializer(
         required=False,
@@ -181,6 +197,13 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
             "the binding is drafted and checked without a session, then the measurable cases run."
         ),
     )
+
+    def validate(self, attrs):
+        if not attrs.get("suite_id") and not attrs.get("environment_id"):
+            raise serializers.ValidationError(
+                {"suite_id": "suite_id or environment_id is required"}
+            )
+        return attrs
 
 
 class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
@@ -221,7 +244,12 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
     personal_data_mode = serializers.ChoiceField(
         choices=("none", "synthetic_replace", "keep"), required=False
     )
-    modality = serializers.ChoiceField(choices=("chat", "voice"), default="chat")
+    modality = serializers.ChoiceField(
+        choices=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
     template_suite_id = serializers.UUIDField(required=False, allow_null=True)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     target_table = serializers.CharField(required=False, max_length=255)
@@ -337,7 +365,7 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     """An adaptation's design, as Review the design shows it before anything is built."""
 
     state = serializers.ChoiceField(
-        choices=("checking", "awaiting_approval", "building", "ready", "failed"),
+        choices=ADAPTATION_STATES,
         help_text=(
             "checking: the mapping is still being checked on every case; awaiting_approval: "
             "Approve and build may be pressed; building: approved; ready: the environment exists."
