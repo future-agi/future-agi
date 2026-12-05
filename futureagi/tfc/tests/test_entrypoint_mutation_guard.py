@@ -262,6 +262,7 @@ def test_entrypoint_exposes_one_shot_bootstrap_service():
         in source
     )
     assert "python manage.py seed_system_evals" in source
+    assert "python manage.py sync_disposable_domains" in source
     assert "python manage.py seed_ready_environments" in source
 
 
