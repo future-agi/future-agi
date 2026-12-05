@@ -70,14 +70,19 @@ beforeEach(() => {
 });
 
 it.each([
-  [true, "Settings sent to the gateway. Reloading does not connect MCP servers."],
+  [
+    true,
+    "Settings sent to the gateway. Reloading does not connect MCP servers.",
+  ],
   [false, "Gateway configuration sync was not confirmed."],
 ])("reports config delivery on reload (synced=%s)", async (synced, message) => {
   mocks.reload.mockImplementationOnce((id, callbacks) =>
     callbacks.onSuccess({ gateway_synced: synced }),
   );
   renderMCP();
-  await userEvent.setup().click(screen.getByRole("button", { name: "Reload Config" }));
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Reload Config" }));
   expect(await screen.findByText(message)).toBeVisible();
 });
 
@@ -127,9 +132,7 @@ describe("MCP guardrails drafts across tabs", () => {
       "test_delete{Enter}",
     );
     await user.type(
-      screen.getByPlaceholderText(
-        "Type or select a configured server ID",
-      ),
+      screen.getByPlaceholderText("Type or select a configured server ID"),
       "test-server{Enter}",
     );
     await user.type(

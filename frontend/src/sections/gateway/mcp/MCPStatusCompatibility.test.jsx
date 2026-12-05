@@ -41,7 +41,9 @@ describe("Gateway MCP status compatibility", () => {
   it("renders configured fallback status rows with id/status fields", () => {
     render(<MCPOverviewTab mcpStatus={configuredStatus} />);
 
-    expect(screen.getByText("Configured servers").parentElement).toHaveTextContent("1");
+    expect(
+      screen.getByText("Configured servers").parentElement,
+    ).toHaveTextContent("1");
     expect(screen.queryByText("Connected servers")).not.toBeInTheDocument();
     expect(screen.getByText("Server Health")).toBeInTheDocument();
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();

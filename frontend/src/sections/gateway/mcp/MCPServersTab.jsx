@@ -68,7 +68,8 @@ const MCPServersTab = ({ config, mcpStatus, gatewayId, onEditServer }) => {
           align="center"
           sx={{ py: 3 }}
         >
-          No MCP servers configured. Choose &quot;Add Server&quot; to save server settings.
+          No MCP servers configured. Choose &quot;Add Server&quot; to save
+          server settings.
         </Typography>
       </Section>
     );
