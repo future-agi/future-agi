@@ -1542,18 +1542,31 @@ def _scenarios(
     from simulate.services.harness_actor_labels import resolved_scenario_actors
     from simulate.services.harness_tool_reach import door_problem
 
+    # A registration pairs with the document holding its exact key first (a document's
+    # own key before another's name), then by the slug, which two keys can share.
+    listed = [
+        doc for doc in (docs if isinstance(docs, list) else []) if isinstance(doc, dict)
+    ]
+    exact: dict[str, dict[str, Any]] = {}
     by_key: dict[str, dict[str, Any]] = {}
-    for doc in docs if isinstance(docs, list) else []:
-        if isinstance(doc, dict):
-            for key in (doc.get("scenario_key"), doc.get("name")):
-                normalized = registration_key(key)
-                if normalized:
-                    by_key.setdefault(normalized, doc)
+    for field in ("scenario_key", "name"):
+        for doc in listed:
+            if doc.get(field):
+                exact.setdefault(str(doc[field]), doc)
+    for doc in listed:
+        for key in (doc.get("scenario_key"), doc.get("name")):
+            normalized = registration_key(key)
+            if normalized:
+                by_key.setdefault(normalized, doc)
     goals = _catalogue_index(catalogue)
     scenarios: list[dict[str, Any]] = []
     for reg in registrations:
         platform_name = getattr(reg.scenario, "name", "") or ""
-        doc = by_key.get(registration_key(reg.scenario_key)) or {}
+        doc = (
+            exact.get(str(reg.scenario_key or ""))
+            or by_key.get(registration_key(reg.scenario_key))
+            or {}
+        )
         cells = rows.get(str(reg.dataset_row_id), {}) if reg.dataset_row_id else {}
         fixture = doc.get("fixture")
         steps = doc.get("steps")
