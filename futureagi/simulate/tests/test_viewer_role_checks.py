@@ -201,6 +201,36 @@ VIEWER_REFUSALS = [
         "/simulate/api/run-groups/",
         "start a run group",
     ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/archive/",
+        "archive scenarios",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}named-suites/",
+        "create a named suite",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "update a named suite",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}named-suites/{ID}/",
+        "delete a named suite",
+    ),
+    (
+        "put",
+        f"{ENVIRONMENT}scenarios/k/quality-review/",
+        "review a scenario",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}scenarios/quality-review/bulk/",
+        "review scenarios",
+    ),
 ]
 
 # A Member can't take these either, so the refusal names who can.

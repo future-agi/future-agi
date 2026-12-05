@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1435,
+  endpointCount: 1446,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -39171,6 +39171,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/agent-fix-runs/{id}/continue/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_continue_run",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixContinue",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/disposition/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_disposition",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixDisposition",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/notify/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_notify",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixNotify",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentFixNotifyResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/agent-fix-runs/{id}/recheck/": {
+      post: {
+        operationId: "simulate_api_agent-fix-runs_recheck",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixRecheckRequest",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-runs/{id}/retry/": {
       post: {
         operationId: "simulate_api_agent-fix-runs_retry",
@@ -39996,6 +40072,97 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{environment_id}/named-suites/": {
+      get: {
+        operationId: "simulate_api_harness-environments_named_suites_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessNamedSuiteListResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "simulate_api_harness-environments_named_suites_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessNamedSuiteCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessNamedSuite",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{environment_id}/named-suites/{suite_id}/":
+      {
+        get: {
+          operationId: "simulate_api_harness-environments_named_suites_read",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessNamedSuite",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+        patch: {
+          operationId:
+            "simulate_api_harness-environments_named_suites_partial_update",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/HarnessNamedSuiteUpdate",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessNamedSuite",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+        delete: {
+          operationId: "simulate_api_harness-environments_named_suites_delete",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/simulate/api/harness-environments/{environment_id}/scenario-tags/": {
       get: {
         operationId: "simulate_api_harness-environments_scenario_tags_list",
@@ -40049,6 +40216,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
           responses: {
             200: {
               $ref: "#/definitions/HarnessScenarioTagsResult",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{environment_id}/scenarios/quality-review/bulk/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_scenario_quality_review_bulk",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/HarnessScenarioQualityReviewBulk",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessScenarioQualityReviewBulkResult",
+            },
+            403: {
+              $ref: "#/definitions/ViewerReadOnlyError",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{environment_id}/scenarios/{scenario_key}/quality-review/":
+      {
+        put: {
+          operationId:
+            "simulate_api_harness-environments_scenario_quality_review_update",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/HarnessScenarioQualityReviewWrite",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/HarnessScenarioQualityReviewResult",
             },
             403: {
               $ref: "#/definitions/ViewerReadOnlyError",
@@ -41825,6 +42040,84 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{id}/scenarios/archive/": {
+      post: {
+        operationId: "simulate_api_harness-environments_archive_scenarios",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessScenarioBulkArchive",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessScenarioBulkArchiveResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/scenarios/history/": {
+      get: {
+        operationId: "simulate_api_harness-environments_scenarios_history",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 25,
+            },
+          },
+          before: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "date-time",
+            },
+          },
+          before_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          kind: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: [
+                  "run",
+                  "suite_version",
+                  "environment_version",
+                  "evidence_import",
+                ],
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessHistoryResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/scenarios/validate/": {
       get: {
         operationId: "simulate_api_harness-environments_validation_status",
@@ -41961,6 +42254,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessScenarioRevisions",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/scenarios/{key}/runs/": {
+      get: {
+        operationId: "simulate_api_harness-environments_scenario_runs",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 25,
+              default: 10,
+            },
+          },
+          suite_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessScenarioRunsResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -42358,6 +42685,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
               schema: {
                 type: "string",
                 enum: ["train", "test"],
+              },
+            },
+            agent_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
+              },
+            },
+            environment_version_id: {
+              required: false,
+              schema: {
+                type: "string",
+                format: "uuid",
               },
             },
           },
@@ -42836,6 +43177,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
+            },
+          },
+          must_pass: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          named_suite_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          quality_review: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+                enum: ["unreviewed", "looks_good", "flagged", "set_aside"],
+              },
             },
           },
           agent_version_id: {
@@ -64246,6 +64610,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        system_prompt: {
+          title: "System prompt",
+          description:
+            "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+          type: "string",
+          default: "",
+          maxLength: 65536,
+        },
         provider: {
           title: "Provider",
           type: "string",
@@ -65523,6 +65895,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixContinue: {
+      required: ["budget_credits"],
+      type: "object",
+      properties: {
+        budget_credits: {
+          title: "Budget credits",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    AgentFixDisposition: {
+      required: ["closed_as"],
+      type: "object",
+      properties: {
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          "x-nullable": true,
+        },
+      },
+    },
     AgentFixEngineReport: {
       required: ["stage"],
       type: "object",
@@ -65599,6 +66000,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Last error",
           type: "string",
           "x-nullable": true,
+        },
+        stopped_at_budget: {
+          $ref: "#/definitions/AgentFixStoppedAtBudget",
         },
       },
     },
@@ -65853,6 +66257,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
         case_ids: {
           description:
             "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
@@ -65973,6 +66382,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     AgentFixLaunchOptions: {
@@ -66074,6 +66488,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixNotify: {
+      type: "object",
+      properties: {
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+          "x-nullable": true,
+        },
+      },
+    },
+    AgentFixNotifyResponse: {
+      required: ["notify_me"],
+      type: "object",
+      properties: {
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+        },
+      },
+    },
     AgentFixPullRequest: {
       required: ["pull_request_url"],
       type: "object",
@@ -66083,6 +66517,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uri",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixRecheckRequest: {
+      type: "object",
+      properties: {
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -66099,6 +66543,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id",
       ],
       type: "object",
@@ -66216,6 +66662,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Retryable",
           type: "boolean",
           readOnly: true,
+        },
+        continuable: {
+          title: "Continuable",
+          type: "boolean",
+          readOnly: true,
+        },
+        lineage_spent_credits: {
+          title: "Lineage spent credits",
+          type: "number",
+          readOnly: true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          readOnly: true,
+        },
+        estimated_seconds_remaining: {
+          title: "Estimated seconds remaining",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          readOnly: true,
+        },
+        agent_moved_on: {
+          title: "Agent moved on",
+          type: "boolean",
+          readOnly: true,
+        },
+        current_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        closed_at: {
+          title: "Closed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        closed_by: {
+          $ref: "#/definitions/HarnessVersionPerson",
         },
         attempt_of_id: {
           title: "Attempt of id",
@@ -66297,6 +66793,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id",
       ],
       type: "object",
@@ -66414,6 +66912,56 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Retryable",
           type: "boolean",
           readOnly: true,
+        },
+        continuable: {
+          title: "Continuable",
+          type: "boolean",
+          readOnly: true,
+        },
+        lineage_spent_credits: {
+          title: "Lineage spent credits",
+          type: "number",
+          readOnly: true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          readOnly: true,
+        },
+        estimated_seconds_remaining: {
+          title: "Estimated seconds remaining",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          readOnly: true,
+        },
+        agent_moved_on: {
+          title: "Agent moved on",
+          type: "boolean",
+          readOnly: true,
+        },
+        current_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+        closed_as: {
+          title: "Closed as",
+          type: "string",
+          enum: ["superseded", "dismissed"],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        closed_at: {
+          title: "Closed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        closed_by: {
+          $ref: "#/definitions/HarnessVersionPerson",
         },
         attempt_of_id: {
           title: "Attempt of id",
@@ -66509,6 +67057,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
           readOnly: true,
+        },
+        recheck_preview: {
+          $ref: "#/definitions/AgentFixRecheckPreview",
         },
       },
     },
@@ -81571,6 +82122,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "number",
           "x-nullable": true,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
         case_ids: {
           description:
             "The import's drafted cases to keep; every other case of the import is discarded.",
@@ -87057,6 +87613,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessHistoryResponse: {
+      required: ["results", "next_before", "next_before_id", "has_more"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessHistoryEntry",
+          },
+        },
+        next_before: {
+          title: "Next before",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        next_before_id: {
+          title: "Next before id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        has_more: {
+          title: "Has more",
+          type: "boolean",
+        },
+      },
+    },
     HarnessHostedAgentRequest: {
       required: [
         "suite_id",
@@ -87565,6 +88149,143 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           pattern: "^sha256:[0-9a-f]{64}$",
           minLength: 1,
+        },
+      },
+    },
+    HarnessNamedSuite: {
+      required: [
+        "id",
+        "name",
+        "description",
+        "version",
+        "scenario_keys",
+        "revs",
+        "updated_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        scenario_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        revs: {
+          title: "Revs",
+          type: "object",
+          additionalProperties: {
+            $ref: "#/definitions/HarnessNamedSuiteMemberRevision",
+          },
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+        },
+      },
+    },
+    HarnessNamedSuiteCreate: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          default: "",
+          maxLength: 500,
+        },
+        scenario_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 500,
+        },
+      },
+    },
+    HarnessNamedSuiteListResponse: {
+      required: ["suites"],
+      type: "object",
+      properties: {
+        suites: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessNamedSuite",
+          },
+        },
+      },
+    },
+    HarnessNamedSuiteUpdate: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+          maxLength: 500,
+        },
+        add_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 500,
+        },
+        remove_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 500,
+        },
+        pin_latest_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 500,
         },
       },
     },
@@ -88584,6 +89305,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioBulkArchive: {
+      required: ["scenario_keys"],
+      type: "object",
+      properties: {
+        scenario_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 50,
+          minItems: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          default: "",
+          maxLength: 255,
+        },
+      },
+    },
+    HarnessScenarioBulkArchiveResponse: {
+      required: ["archived", "skipped"],
+      type: "object",
+      properties: {
+        archived: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioLifecycleResponse",
+          },
+        },
+        skipped: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioBulkArchiveSkipped",
+          },
+        },
+      },
+    },
     HarnessScenarioLifecycleResponse: {
       required: ["scenario_key", "lifecycle"],
       type: "object",
@@ -88683,6 +89444,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         lifecycle_counts: {
           $ref: "#/definitions/HarnessLifecycleCounts",
+        },
+        must_pass_summary: {
+          $ref: "#/definitions/HarnessMustPassSummary",
+        },
+        quality_review_counts: {
+          $ref: "#/definitions/HarnessQualityReviewCounts",
         },
         private_fields: {
           description:
@@ -88802,6 +89569,74 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioQualityReviewBulk: {
+      required: ["scenario_keys", "status"],
+      type: "object",
+      properties: {
+        scenario_keys: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 50,
+          minItems: 1,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["unreviewed", "looks_good", "flagged", "set_aside"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
+    HarnessScenarioQualityReviewBulkResult: {
+      required: ["reviews"],
+      type: "object",
+      properties: {
+        reviews: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioQualityReviewResult",
+          },
+        },
+      },
+    },
+    HarnessScenarioQualityReviewResult: {
+      required: ["scenario_key", "quality_review"],
+      type: "object",
+      properties: {
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        quality_review: {
+          $ref: "#/definitions/HarnessScenarioQualityReview",
+        },
+      },
+    },
+    HarnessScenarioQualityReviewWrite: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["unreviewed", "looks_good", "flagged", "set_aside"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          maxLength: 500,
+        },
+      },
+    },
     HarnessScenarioRecordsResponse: {
       required: ["table", "rows", "available"],
       type: "object",
@@ -88889,6 +89724,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
+        },
+      },
+    },
+    HarnessScenarioRunsResponse: {
+      required: ["scenario_key", "runs", "truncated"],
+      type: "object",
+      properties: {
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioRunDetail",
+          },
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
         },
       },
     },
@@ -121597,6 +122453,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        conflicting_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
       },
       "x-nullable": true,
     },
@@ -121899,6 +122762,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         baseline_spread_pts: {
           title: "Baseline spread pts",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixStoppedAtBudget: {
+      required: ["tried", "of"],
+      type: "object",
+      properties: {
+        tried: {
+          title: "Tried",
+          type: "integer",
+          minimum: 0,
+        },
+        of: {
+          title: "Of",
           type: "integer",
           minimum: 0,
         },
@@ -122267,6 +123147,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+        conflicting_files: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
         cluster_id: {
           title: "Cluster id",
@@ -122744,6 +123631,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        stopped_at_budget: {
+          $ref: "#/definitions/AgentFixStoppedAtBudget",
+        },
       },
       "x-nullable": true,
     },
@@ -122868,12 +123758,41 @@ export const OPENAPI_CONTRACT = Object.freeze({
         verify_change: {
           $ref: "#/definitions/AgentFixVerifyChangeSpec",
         },
+        recheck: {
+          $ref: "#/definitions/AgentFixRecheckSpec",
+        },
+        continued_from_budget_credits: {
+          title: "Continued from budget credits",
+          type: "number",
+          "x-nullable": true,
+        },
+        lineage_budget_credits: {
+          title: "Lineage budget credits",
+          type: "number",
+          "x-nullable": true,
+        },
         diagnosis_override: {
           title: "Diagnosis override",
           type: "string",
           "x-nullable": true,
         },
       },
+    },
+    HarnessVersionPerson: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixCandidateDetail: {
       required: [
@@ -122979,6 +123898,54 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    AgentFixRecheckPreview: {
+      required: [
+        "reuses_baseline",
+        "baseline_run_id",
+        "baseline_run_number",
+        "steps",
+        "scenario_count",
+        "estimated_credits",
+        "target_agent_version",
+      ],
+      type: "object",
+      properties: {
+        reuses_baseline: {
+          title: "Reuses baseline",
+          type: "boolean",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline_run_number: {
+          title: "Baseline run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        steps: {
+          title: "Steps",
+          type: "integer",
+          minimum: 1,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+          minimum: 0,
+        },
+        estimated_credits: {
+          title: "Estimated credits",
+          type: "number",
+          minimum: 0,
+        },
+        target_agent_version: {
+          $ref: "#/definitions/AgentFixCheckedVersion",
+        },
+      },
+      "x-nullable": true,
     },
     AgentFixListEnvironment: {
       description:
@@ -139671,6 +140638,111 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessHistoryEntry: {
+      required: [
+        "id",
+        "kind",
+        "occurred_at",
+        "title",
+        "summary",
+        "actor",
+        "origin",
+        "version_label",
+        "status",
+        "scenario_count",
+        "run_id",
+        "test_execution_id",
+        "run_number",
+        "pass_rate",
+        "outcome_status",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "run",
+            "suite_version",
+            "environment_version",
+            "evidence_import",
+          ],
+        },
+        occurred_at: {
+          title: "Occurred at",
+          type: "string",
+          format: "date-time",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+        },
+        actor: {
+          $ref: "#/definitions/HarnessScenarioActorRef",
+        },
+        origin: {
+          title: "Origin",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version_label: {
+          title: "Version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scenario_count: {
+          title: "Scenario count",
+          type: "integer",
+          "x-nullable": true,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome_status: {
+          title: "Outcome status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessAgent: {
       description:
         "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
@@ -140419,6 +141491,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessNamedSuiteMemberRevision: {
+      required: ["revision", "digest", "suite_version_id", "behind_latest"],
+      type: "object",
+      properties: {
+        revision: {
+          title: "Revision",
+          type: "integer",
+          "x-nullable": true,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+        },
+        suite_version_id: {
+          title: "Suite version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        behind_latest: {
+          title: "Behind latest",
+          type: "boolean",
+        },
+      },
+    },
     HarnessNudgeError: {
       required: ["code"],
       type: "object",
@@ -140532,22 +141629,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
           "x-nullable": true,
-        },
-      },
-      "x-nullable": true,
-    },
-    HarnessVersionPerson: {
-      required: ["id", "name"],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          type: "string",
         },
       },
       "x-nullable": true,
@@ -141656,6 +142737,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioBulkArchiveSkipped: {
+      required: ["scenario_key", "code", "message"],
+      type: "object",
+      properties: {
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          enum: ["scenario_archived", "scenario_unsaved", "scenario_not_found"],
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessScenarioLifecycle: {
       required: [
         "state",
@@ -141812,6 +142914,90 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessMustPassSummary: {
+      description:
+        "Rollup of must-pass scenario protection and latest run health on versioned environments.",
+      required: [
+        "total",
+        "not_protected",
+        "failing_now",
+        "not_proved",
+        "unrun",
+      ],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        not_protected: {
+          title: "Not protected",
+          type: "integer",
+          minimum: 0,
+        },
+        failing_now: {
+          title: "Failing now",
+          type: "integer",
+          minimum: 0,
+        },
+        not_proved: {
+          title: "Not proved",
+          type: "integer",
+          minimum: 0,
+        },
+        unrun: {
+          title: "Unrun",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    HarnessQualityReviewCounts: {
+      description:
+        "Environment-wide quality review spot-check counts across all filtered scenarios.",
+      required: [
+        "total",
+        "unreviewed",
+        "looks_good",
+        "flagged",
+        "set_aside",
+        "stale",
+      ],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        unreviewed: {
+          title: "Unreviewed",
+          type: "integer",
+          minimum: 0,
+        },
+        looks_good: {
+          title: "Looks good",
+          type: "integer",
+          minimum: 0,
+        },
+        flagged: {
+          title: "Flagged",
+          type: "integer",
+          minimum: 0,
+        },
+        set_aside: {
+          title: "Set aside",
+          type: "integer",
+          minimum: 0,
+        },
+        stale: {
+          title: "Stale",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     HarnessRestoredCase: {
       description:
         "Cases the parent suite version had dropped that are back under their keys.",
@@ -141960,6 +143146,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["name", "count"],
       type: "object",
       properties: {
+        key: {
+          title: "Key",
+          description:
+            "Stable group key (batch id or __unbatched__ for group_by=batch).",
+          type: "string",
+          minLength: 1,
+        },
         name: {
           title: "Name",
           type: "string",
@@ -142158,6 +143351,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
         lifecycle: {
           $ref: "#/definitions/HarnessScenarioLifecycle",
         },
+        recent_runs: {
+          description:
+            "Up to 3 newest completed runs that executed this scenario.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioRecentRun",
+          },
+        },
+        provenance_source: {
+          title: "Provenance source",
+          description:
+            "How this scenario entered the suite; null when unknown on legacy builds.",
+          type: "string",
+          enum: [
+            "derived",
+            "manual",
+            "chat",
+            "extend",
+            "rebuild",
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "epoch",
+            "release",
+            "backfill",
+          ],
+          "x-nullable": true,
+        },
+        added_by: {
+          $ref: "#/definitions/HarnessScenarioActorRef",
+        },
+        added_at: {
+          title: "Added at",
+          description:
+            "When this scenario first entered the suite; null when unknown.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        batch: {
+          $ref: "#/definitions/HarnessScenarioBatch",
+        },
+        named_suites: {
+          description: "Versioned named suites that include this scenario.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioNamedSuiteRef",
+          },
+        },
+        quality_review: {
+          $ref: "#/definitions/HarnessScenarioQualityReview",
+        },
       },
     },
     HarnessProvisionPersona: {
@@ -142216,6 +143463,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioQualityReview: {
+      required: ["status", "note", "reviewed_by", "reviewed_at", "stale"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["unreviewed", "looks_good", "flagged", "set_aside"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        reviewed_by: {
+          $ref: "#/definitions/HarnessQualityReviewActor",
+        },
+        reviewed_at: {
+          title: "Reviewed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        stale: {
+          title: "Stale",
+          type: "boolean",
+        },
+      },
+    },
     HarnessScenarioRevision: {
       required: [
         "revision",
@@ -142257,6 +143532,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         lifecycle_on_default_environment: {
           $ref: "#/definitions/HarnessScenarioLifecycle",
+        },
+      },
+    },
+    HarnessScenarioRunDetail: {
+      required: [
+        "test_execution_id",
+        "run_number",
+        "outcome",
+        "passed_trials",
+        "failed_trials",
+        "inconclusive_trials",
+        "total_trials",
+        "suite_version_id",
+        "suite_version_label",
+        "agent_version_label",
+        "stale",
+        "completed_at",
+        "trials",
+      ],
+      type: "object",
+      properties: {
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["passed", "failed", "flaky", "inconclusive"],
+        },
+        passed_trials: {
+          title: "Passed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        failed_trials: {
+          title: "Failed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        inconclusive_trials: {
+          title: "Inconclusive trials",
+          type: "integer",
+          minimum: 0,
+        },
+        total_trials: {
+          title: "Total trials",
+          type: "integer",
+          minimum: 0,
+        },
+        suite_version_id: {
+          title: "Suite version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        suite_version_label: {
+          title: "Suite version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_version_label: {
+          title: "Agent version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        stale: {
+          title: "Stale",
+          type: "boolean",
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        trials: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioTrialOutcome",
+          },
         },
       },
     },
@@ -152160,6 +153524,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         locked_version: {
           $ref: "#/definitions/RunLockedVersionLabel",
+        },
+        unfinished: {
+          $ref: "#/definitions/RunUnfinished",
         },
       },
     },
@@ -166901,6 +168268,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    AgentFixRecheckSpec: {
+      required: [
+        "source_fix_run_id",
+        "source_candidate_id",
+        "target_agent_version_id",
+      ],
+      type: "object",
+      properties: {
+        source_fix_run_id: {
+          title: "Source fix run id",
+          type: "string",
+          format: "uuid",
+        },
+        source_fix_run_number: {
+          title: "Source fix run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        source_candidate_id: {
+          title: "Source candidate id",
+          type: "string",
+          format: "uuid",
+        },
+        target_agent_version_id: {
+          title: "Target agent version id",
+          type: "string",
+          format: "uuid",
+        },
+        target_version_number: {
+          title: "Target version number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        reused_baseline_run_id: {
+          title: "Reused baseline run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        rebased_candidate_version_id: {
+          title: "Rebased candidate version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        rebased_base_commit: {
+          title: "Rebased base commit",
+          type: "string",
+          default: "",
+        },
+      },
+      "x-nullable": true,
+    },
     AgentFixVerifyChangeSpec: {
       required: ["candidate_agent_version_id"],
       type: "object",
@@ -176194,6 +177614,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessScenarioActorRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessJobSourceReview: {
       required: ["id", "state", "revision", "draft_digest", "schema_digest"],
       type: "object",
@@ -176942,6 +178378,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioBatch: {
+      description:
+        "Persisted provenance batch that added this scenario; null for unbatched legacy rows.",
+      required: [
+        "id",
+        "label",
+        "source",
+        "version_label",
+        "added_by",
+        "added_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: [
+            "derived",
+            "manual",
+            "chat",
+            "extend",
+            "rebuild",
+            "session",
+            "call",
+            "trace",
+            "transcript",
+            "dataset",
+            "epoch",
+            "release",
+            "backfill",
+          ],
+        },
+        version_label: {
+          title: "Version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        added_by: {
+          $ref: "#/definitions/HarnessScenarioActorRef",
+        },
+        added_at: {
+          title: "Added at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessScenarioCoverage: {
       type: "object",
       properties: {
@@ -177079,6 +178574,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioNamedSuiteRef: {
+      description: "Versioned named suites that include this scenario.",
+      required: ["id", "name", "version", "behind_latest"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        behind_latest: {
+          title: "Behind latest",
+          type: "boolean",
+        },
+      },
+    },
     HarnessScenarioPersona: {
       type: "object",
       properties: {
@@ -177149,6 +178669,89 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioRecentRun: {
+      description: "Up to 3 newest completed runs that executed this scenario.",
+      required: [
+        "test_execution_id",
+        "run_number",
+        "outcome",
+        "passed_trials",
+        "failed_trials",
+        "inconclusive_trials",
+        "total_trials",
+        "suite_version_id",
+        "suite_version_label",
+        "agent_version_label",
+        "stale",
+        "completed_at",
+      ],
+      type: "object",
+      properties: {
+        test_execution_id: {
+          title: "Test execution id",
+          type: "string",
+          format: "uuid",
+        },
+        run_number: {
+          title: "Run number",
+          type: "integer",
+          "x-nullable": true,
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["passed", "failed", "flaky", "inconclusive"],
+        },
+        passed_trials: {
+          title: "Passed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        failed_trials: {
+          title: "Failed trials",
+          type: "integer",
+          minimum: 0,
+        },
+        inconclusive_trials: {
+          title: "Inconclusive trials",
+          type: "integer",
+          minimum: 0,
+        },
+        total_trials: {
+          title: "Total trials",
+          type: "integer",
+          minimum: 0,
+        },
+        suite_version_id: {
+          title: "Suite version id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        suite_version_label: {
+          title: "Suite version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_version_label: {
+          title: "Agent version label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        stale: {
+          title: "Stale",
+          type: "boolean",
+        },
+        completed_at: {
+          title: "Completed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessScenarioSourceCitation: {
       required: ["filename"],
       type: "object",
@@ -177186,6 +178789,47 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call execution id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    HarnessQualityReviewActor: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessScenarioTrialOutcome: {
+      required: ["trial_index", "call_execution_id", "outcome", "comparable"],
+      type: "object",
+      properties: {
+        trial_index: {
+          title: "Trial index",
+          type: "integer",
+          minimum: 1,
+        },
+        call_execution_id: {
+          title: "Call execution id",
+          type: "string",
+          format: "uuid",
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          minLength: 1,
+        },
+        comparable: {
+          title: "Comparable",
+          type: "boolean",
         },
       },
     },
@@ -182225,6 +183869,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RunUnfinished: {
+      description:
+        "Calls of a settled run that did not finish (the resume and billing rule), by reason; null while the run is live, for a run with none, and for a run without per-call allocations.",
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
+        },
+        reasons: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunUnfinishedReason",
+          },
+          readOnly: true,
+        },
+        resumable: {
+          title: "Resumable",
+          type: "boolean",
+          readOnly: true,
+        },
+      },
+      "x-nullable": true,
     },
     SAML: {
       type: "object",
@@ -193774,6 +195450,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    RunUnfinishedReason: {
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+            "not_started",
+            "other",
+          ],
+          readOnly: true,
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          readOnly: true,
+          minimum: 1,
         },
       },
     },

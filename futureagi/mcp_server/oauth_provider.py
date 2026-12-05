@@ -18,12 +18,16 @@ from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     RefreshToken,
+    RegistrationError,
     TokenError,
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
+
+from mcp_server.oauth_utils import is_allowed_redirect_uri
 
 logger = structlog.get_logger(__name__)
 
@@ -223,6 +227,28 @@ class FutureAGIRefreshToken(RefreshToken):
     access_expires_at: int | None = None
 
 
+def _without_disallowed_redirect_uris(
+    client: OAuthClientInformationFull,
+) -> OAuthClientInformationFull:
+    """The client with redirect URIs of a form no longer allowed left out.
+
+    Clients registered before registration checked the form may hold such a
+    URI. Leaving it out of the loaded client makes the SDK's /authorize refuse
+    it as unregistered, with a JSON error rather than a redirect to it."""
+    registered = client.redirect_uris
+    if not registered:
+        return client
+    kept = [uri for uri in registered if is_allowed_redirect_uri(str(uri))]
+    if len(kept) == len(registered):
+        return client
+    logger.warning(
+        "oauth_client_redirect_uris_dropped",
+        client_id=client.client_id,
+        dropped=len(registered) - len(kept),
+    )
+    return client.model_copy(update={"redirect_uris": kept})
+
+
 def _frontend_base_url() -> str:
     """The UI the consent page lives on: settings.FRONTEND_BASE_URL
     (FRONTEND_URL, else APP_BASE_URL), or the dev UI when neither is set."""
@@ -251,15 +277,29 @@ class FutureAGIOAuthProvider:
         if data is None:
             return None
         try:
-            return OAuthClientInformationFull.model_validate(data)
+            client = OAuthClientInformationFull.model_validate(data)
         except Exception:
             logger.exception("oauth_get_client_failed", client_id=client_id)
             return None
+        return _without_disallowed_redirect_uris(client)
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         client_id = client_info.client_id
         if not client_id:
             raise ValueError("client_id is required")
+        # RFC 7591 section 3.2.2: one unacceptable redirect URI refuses the
+        # whole registration.
+        if not all(
+            is_allowed_redirect_uri(str(uri)) for uri in client_info.redirect_uris or []
+        ):
+            raise RegistrationError(
+                error="invalid_redirect_uri",
+                error_description=(
+                    "Redirect URIs must use https, http on a loopback host "
+                    "(localhost, 127.0.0.1 or [::1]), or a supported app scheme, "
+                    "and must not contain a fragment or user information."
+                ),
+            )
         await sync_to_async(cache.set)(
             f"{CLIENT_PREFIX}{client_id}",
             client_info.model_dump(mode="json"),
@@ -280,6 +320,14 @@ class FutureAGIOAuthProvider:
         client: OAuthClientInformationFull,
         params: AuthorizationParams,
     ) -> str:
+        # get_client already drops such URIs, so the SDK refuses them before
+        # this point; checked again in case a client reaches here another way.
+        if not is_allowed_redirect_uri(str(params.redirect_uri)):
+            logger.warning("oauth_redirect_uri_not_allowed", client_id=client.client_id)
+            raise AuthorizeError(
+                error="invalid_request",
+                error_description="redirect_uri is not allowed",
+            )
         return await self._redirect_to_consent(client, params)
 
     async def _auto_approve(

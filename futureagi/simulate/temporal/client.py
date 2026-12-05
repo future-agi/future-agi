@@ -774,11 +774,17 @@ async def _start_agent_fix_workflow_async(fix_run_id: str) -> str:
     return workflow_id
 
 
-def start_agent_fix_verify_workflow(fix_run_id: str) -> str:
-    return async_to_sync(_start_agent_fix_verify_workflow_async)(fix_run_id)
+def start_agent_fix_verify_workflow(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
+    return async_to_sync(_start_agent_fix_verify_workflow_async)(
+        fix_run_id, needs_recheck_prepare=needs_recheck_prepare
+    )
 
 
-async def _start_agent_fix_verify_workflow_async(fix_run_id: str) -> str:
+async def _start_agent_fix_verify_workflow_async(
+    fix_run_id: str, *, needs_recheck_prepare: bool = False
+) -> str:
     from datetime import timedelta
 
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
@@ -794,7 +800,10 @@ async def _start_agent_fix_verify_workflow_async(fix_run_id: str) -> str:
     workflow_id = f"agent-fix-{fix_run_id}"
     await client.start_workflow(
         AgentFixVerifyWorkflow.run,
-        AgentFixVerifyInput(fix_run_id=fix_run_id),
+        AgentFixVerifyInput(
+            fix_run_id=fix_run_id,
+            needs_recheck_prepare=needs_recheck_prepare,
+        ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
         execution_timeout=timedelta(hours=12),

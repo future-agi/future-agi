@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, TypedDict, cast
 
-from django.db.models import Prefetch, QuerySet
+from django.db.models import OuterRef, Prefetch, QuerySet, Subquery
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
+from simulate.constants.hosted_harness import USER_CANCELED
+from simulate.constants.run_unfinished import UnfinishedReason
 from simulate.models import (
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -19,10 +25,16 @@ from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_tool_reach import production_only
 from simulate.services.harness_usage import is_billable_receipt
+from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 from simulate.services.scenario_faults import scenario_key
 
 # A Run that ended before every call finished: stopped, over its limit, or lost to a crash.
 INTERRUPTED_JOB_STATES = (
+    HostedHarnessJob.State.FAILED,
+    HostedHarnessJob.State.CANCELED,
+)
+_TERMINAL_JOB_STATES = (
+    HostedHarnessJob.State.COMPLETED,
     HostedHarnessJob.State.FAILED,
     HostedHarnessJob.State.CANCELED,
 )
@@ -34,6 +46,32 @@ SETTLED_RUN_STATUSES = (
 )
 # Where a Run's resumes are recorded, on the run itself: the job's payload goes to the sandbox.
 RESUMES = "resumes"
+
+_TTL_EXCEEDED = "ttl_exceeded"
+_TERMINAL_EVENT_LOST = "terminal_event_lost"
+_USAGE_EXHAUSTED = "usage_exhausted"
+_JOB_USAGE_FAILURE_CODES = frozenset({"usage_limit", _USAGE_EXHAUSTED})
+_RECEIPT_START_DOMAINS = frozenset(
+    {"agent", "environment", "simulator", "grading", "artifact"}
+)
+_JOB_START_DOMAINS = frozenset({"agent", "environment", "simulator"})
+
+
+_REASON_ORDER = {reason: index for index, reason in enumerate(UnfinishedReason.values)}
+
+
+@dataclass(frozen=True)
+class UnfinishedReasonCount:
+    reason: UnfinishedReason
+    count: int
+
+
+@dataclass(frozen=True)
+class UnfinishedSummary:
+    count: int
+    total: int
+    reasons: tuple[UnfinishedReasonCount, ...]
+    resumable: bool
 
 
 class ResumePlanTrial(TypedDict):
@@ -115,18 +153,167 @@ def unfinished_executions(job: HostedHarnessJob) -> list[HostedHarnessExecution]
     return unfinished
 
 
+def _run_jobs(execution_ids: list[Any]) -> QuerySet[HostedHarnessJob]:
+    return HostedHarnessJob.no_workspace_objects.filter(
+        test_execution_id__in=execution_ids,
+        environment__isnull=False,
+        fix_run__isnull=True,
+    ).order_by("pk")
+
+
 def _resumable_jobs(execution_ids: list[Any]) -> QuerySet[HostedHarnessJob]:
-    return (
-        HostedHarnessJob.no_workspace_objects.filter(
-            test_execution_id__in=execution_ids,
-            environment__isnull=False,
-            fix_run__isnull=True,
-        )
-        .select_related(
-            "agent_version", "environment_version", "suite_version", "assembled_bundle"
-        )
-        .order_by("pk")
+    return _run_jobs(execution_ids).select_related(
+        "agent_version", "environment_version", "suite_version", "assembled_bundle"
     )
+
+
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _receipt_unfinished_reason(
+    call: Any,
+    failure_domain: str | None,
+    failure_code: str | None,
+) -> UnfinishedReason | None:
+    if failure_code == USER_CANCELED:
+        return UnfinishedReason.STOPPED
+    if failure_code == _USAGE_EXHAUSTED:
+        return UnfinishedReason.USAGE_LIMIT
+    if failure_domain in PLATFORM_FAILURE_DOMAINS:
+        return UnfinishedReason.PLATFORM_ERROR
+    if not call and failure_domain in _RECEIPT_START_DOMAINS:
+        return UnfinishedReason.COULD_NOT_START
+    return None
+
+
+def _job_unfinished_reason(job: dict[str, Any]) -> UnfinishedReason:
+    cancel_reason = _str_or_none(job.get("cancel_reason"))
+    attempt_reason = _str_or_none(job.get("attempt_reason"))
+    failure_code = _str_or_none(job.get("failure_code"))
+    failure_domain = _str_or_none(job.get("failure_domain"))
+    usage_limit_allowed = _str_or_none(job.get("usage_limit_allowed"))
+    state = job.get("state")
+
+    if cancel_reason == USER_CANCELED or attempt_reason == USER_CANCELED:
+        return UnfinishedReason.STOPPED
+    if cancel_reason == _TTL_EXCEEDED or attempt_reason == _TTL_EXCEEDED:
+        return UnfinishedReason.TIMED_OUT
+    if usage_limit_allowed == "false" or failure_code in _JOB_USAGE_FAILURE_CODES:
+        return UnfinishedReason.USAGE_LIMIT
+    if (
+        failure_domain in PLATFORM_FAILURE_DOMAINS
+        or attempt_reason == _TERMINAL_EVENT_LOST
+    ):
+        return UnfinishedReason.PLATFORM_ERROR
+    if state == HostedHarnessJob.State.COMPLETED:
+        return UnfinishedReason.NOT_STARTED
+    if state == HostedHarnessJob.State.FAILED and failure_domain in _JOB_START_DOMAINS:
+        return UnfinishedReason.COULD_NOT_START
+    return UnfinishedReason.OTHER
+
+
+def unfinished_summaries(
+    executions: Iterable[TestExecution],
+) -> dict[Any, UnfinishedSummary | None]:
+    """Unfinished calls of each settled hosted run, grouped by reason, in at most two queries."""
+    execution_list = list(executions)
+    summaries: dict[Any, UnfinishedSummary | None] = {
+        execution.id: None for execution in execution_list
+    }
+    settled_ids = [
+        execution.id
+        for execution in execution_list
+        if execution.status in SETTLED_RUN_STATUSES
+    ]
+    if not settled_ids:
+        return summaries
+
+    attempt_reason_subquery = HostedHarnessAttempt.no_workspace_objects.filter(
+        job=OuterRef("pk"),
+        attempt_number=OuterRef("current_attempt_number"),
+    ).values("terminal_reason")[:1]
+    job_rows = list(
+        _run_jobs(settled_ids)
+        .filter(state__in=_TERMINAL_JOB_STATES)
+        .annotate(
+            failure_domain=KeyTextTransform("domain", "failure"),
+            failure_code=KeyTextTransform("code", "failure"),
+            usage_limit_allowed=KeyTextTransform(
+                "allowed",
+                KeyTransform("usage_limit", KeyTransform("metadata", "payload")),
+            ),
+            attempt_reason=Subquery(attempt_reason_subquery),
+        )
+        .values(
+            "id",
+            "test_execution_id",
+            "state",
+            "cancel_reason",
+            "failure_domain",
+            "failure_code",
+            "usage_limit_allowed",
+            "attempt_reason",
+        )
+        .order_by()
+    )
+    if not job_rows:
+        return summaries
+
+    jobs_by_id = {row["id"]: row for row in job_rows}
+    job_fallback_reason = {
+        job_id: _job_unfinished_reason(row) for job_id, row in jobs_by_id.items()
+    }
+    totals: Counter[Any] = Counter()
+    reasons_by_job: dict[Any, Counter[UnfinishedReason]] = {}
+
+    for row in (
+        HostedHarnessExecution.no_workspace_objects.filter(job_id__in=list(jobs_by_id))
+        .values(
+            "job_id",
+            "receipt__status",
+            "receipt__body__call",
+            "receipt__body__failure__domain",
+            "receipt__body__failure__code",
+        )
+        .order_by()
+    ):
+        job_id = row["job_id"]
+        totals[job_id] += 1
+        receipt_status = row["receipt__status"]
+        if receipt_status is None or receipt_status == "skipped":
+            reason = job_fallback_reason[job_id]
+        else:
+            call = row["receipt__body__call"]
+            failure_domain = _str_or_none(row["receipt__body__failure__domain"])
+            if is_billable_receipt(receipt_status, call, failure_domain):
+                continue
+            failure_code = _str_or_none(row["receipt__body__failure__code"])
+            reason = (
+                _receipt_unfinished_reason(call, failure_domain, failure_code)
+                or job_fallback_reason[job_id]
+            )
+        reasons_by_job.setdefault(job_id, Counter())[reason] += 1
+
+    for job_id, job_row in jobs_by_id.items():
+        total = totals.get(job_id, 0)
+        reason_counts = reasons_by_job.get(job_id)
+        if not total or not reason_counts:
+            continue
+        ordered_reasons = tuple(
+            UnfinishedReasonCount(reason=reason, count=count)
+            for reason, count in sorted(
+                reason_counts.items(),
+                key=lambda item: (-item[1], _REASON_ORDER[item[0]]),
+            )
+        )
+        summaries[job_row["test_execution_id"]] = UnfinishedSummary(
+            count=sum(reason_counts.values()),
+            total=total,
+            reasons=ordered_reasons,
+            resumable=job_row["state"] in INTERRUPTED_JOB_STATES,
+        )
+    return summaries
 
 
 def resumable_job(test_execution: TestExecution) -> HostedHarnessJob | None:

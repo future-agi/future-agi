@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -160,6 +160,12 @@ class HostedHarnessError(Exception):
         if self.status_code == 429 and retry_after:
             return {"Retry-After": str(int(retry_after))}
         return {}
+
+
+def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:
+    """Whether ``error`` is a hosted harness refusal answered with a 4xx: an outcome
+    of the request, to log below ERROR so it raises no error event."""
+    return isinstance(error, HostedHarnessError) and 400 <= error.status_code < 500
 
 
 class NothingToLaunch(HostedHarnessError):
@@ -1705,8 +1711,32 @@ def _unpinned_agent_version(environment: HostedHarnessJob) -> Any:
     )
 
 
-def not_pickable(piece: str) -> HostedHarnessError:
+# Why a pick was refused, for the server log only: the response never says.
+PICK_OUT_OF_LINEAGE = "out_of_lineage"
+PICK_NOT_PASSED = "not_passed"
+PICK_HELD_BY_OTHER_ENV = "held_by_other_env"
+PICK_DISCARDED = "discarded"
+
+
+def log_pick_refusal(job_id: Any, piece: str, reason: str) -> None:
+    """One line per refused pick. The job id is its only identifier: no version
+    id, name or other detail of the version refused."""
+    logger.info(
+        "harness_pick_refused",
+        job_id=str(job_id),
+        piece=piece,
+        reason=reason,
+    )
+
+
+def not_pickable(
+    piece: str, *, job_id: Any = None, reason: str | None = None
+) -> HostedHarnessError:
     # Every refused pick of a piece reads the same, so its reason is not revealed.
+    # The site that decides the refusal passes ``job_id`` and ``reason`` to log it
+    # once; a site that only re-wraps a refusal already logged passes neither.
+    if reason is not None:
+        log_pick_refusal(job_id, piece, reason)
     return HostedHarnessError(
         "version_not_pickable",
         f"This {piece} version can't be picked for this environment",
@@ -1760,7 +1790,7 @@ def require_active_pick(
         # The model is HarnessSuiteVersion here; mypy checks both models.
         versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
     if not versions.exists():
-        raise not_pickable(piece)
+        raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
 def _check_picks(
@@ -2275,6 +2305,10 @@ def rerun_calls_in_run(
     from simulate.services.call_rerun import clear_call_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
     from simulate.temporal.client import (
         hosted_harness_gateway_workflow_running,
         start_hosted_harness_gateway_workflow,
@@ -2297,19 +2331,26 @@ def rerun_calls_in_run(
         raise HostedHarnessError(
             "call_selection_empty", "select at least one call", status_code=400
         )
-    job_id = (
+    saved = (
         HostedHarnessJob.no_workspace_objects.filter(
             test_execution_id=test_execution.id
         )
-        .values_list("id", flat=True)
+        .values_list("id", "payload")
         .first()
     )
-    if job_id is None:
+    if saved is None:
         raise HostedHarnessError(
             "run_not_rerunnable",
             "this run has no saved harness job to re-run",
             status_code=409,
         )
+    job_id, saved_payload = saved
+    # Paused platform telephony refuses the re-run before any call row is reset, with
+    # `auto` resolved from the credential names as the launch resolves it.
+    credential_names = (saved_payload.get("agent") or {}).get("secret_refs") or {}
+    refuse_while_platform_telephony_paused(
+        saved_payload, _effective_connector(saved_payload, credential_names)
+    )
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -3738,8 +3779,9 @@ def provision_job_scenarios(
 
 
 def _bound_definition(job: HostedHarnessJob):
-    """The live agent of the environment's pinned version, in its own workspace."""
+    """The live agent of the environment's pinned version, in the job's scope."""
     from simulate.models import AgentDefinition, AgentVersion
+    from simulate.services.voice_binding import workspace_scope_q
 
     definition_id = (
         AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -3751,9 +3793,9 @@ def _bound_definition(job: HostedHarnessJob):
     if not definition_id:
         return None
     return AgentDefinition.no_workspace_objects.filter(
+        workspace_scope_q(job.workspace, job.organization_id),
         id=definition_id,
         organization_id=job.organization_id,
-        workspace_id=job.workspace_id,
         deleted=False,
     ).first()
 

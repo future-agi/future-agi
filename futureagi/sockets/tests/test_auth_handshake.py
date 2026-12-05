@@ -10,10 +10,17 @@ from tfc.middleware.jwt_auth import (
     JWTAuthMiddleware,
 )
 
+SUBPROTOCOL_PATHS = [
+    "/ws/connect/",
+    "/ws/falcon-ai/",
+    "/ws/prompt-stream/",
+    "/ws/simulation-updates/",
+]
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root_path", ["", "/api", "/api/"])
-@pytest.mark.parametrize("path", ["/ws/connect/", "/ws/falcon-ai/"])
+@pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_new_and_legacy_handshakes_deliver_the_same_scope(
     path, root_path, monkeypatch
 ):
@@ -50,8 +57,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("root_path", ["", "/api/"])
 @pytest.mark.parametrize("offer", [[], ["bearer.invalid"]], ids=["missing", "rejected"])
+@pytest.mark.parametrize("path", SUBPROTOCOL_PATHS)
 async def test_rejected_handshake_selects_the_protocol_then_closes(
-    offer, root_path, monkeypatch
+    path, offer, root_path, monkeypatch
 ):
     inner = AsyncMock()
     middleware = JWTAuthMiddleware(inner)
@@ -59,7 +67,7 @@ async def test_rejected_handshake_selects_the_protocol_then_closes(
     monkeypatch.setattr(middleware, "get_user_from_token", validate)
     socket = WebsocketCommunicator(
         middleware,
-        f"{root_path.rstrip('/')}/ws/connect/?token=legacy",
+        f"{root_path.rstrip('/')}{path}?token=legacy",
         subprotocols=["fi.auth.v1", *offer],
     )
     socket.scope["root_path"] = root_path
