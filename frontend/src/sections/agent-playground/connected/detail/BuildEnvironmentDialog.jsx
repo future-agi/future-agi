@@ -281,8 +281,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.observeProject !== undefined ||
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
-  const lacksTracingProject =
-    projectStateKnown && !waitingForDetail && !effectiveProject;
   const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
   const versions = useMemo(
     () =>
@@ -332,8 +330,8 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const warned =
     !blocked &&
     (preflight.data.checks ?? []).some((check) => check.status === "warning");
-  const reason = lacksTracingProject
-    ? "Link a tracing project first"
+  const reason = !canEdit
+    ? "You don't have permission to build an environment."
     : !name.trim()
       ? "Name it first"
       : !scenarioCount
@@ -348,8 +346,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 ? "Fix what the preflight found first"
                 : "";
   const canBuild =
-    !lacksTracingProject &&
-    !waitingForDetail &&
+    canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&

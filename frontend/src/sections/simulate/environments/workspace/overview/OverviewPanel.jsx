@@ -22,10 +22,12 @@ import {
   degradeReasonCopy,
 } from "../../parallelism.constants";
 import SideDrawer from "../../components/SideDrawer";
-import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
+import {
+  AGENT_VERSIONS_PARAM,
+  CONNECT_PARAM,
+} from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
 import ConnectAgentDrawer from "../agents/ConnectAgentDrawer";
-import { connectDesignEnvAgent } from "src/api/simulate-environments/designEnvironment";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
@@ -41,6 +43,7 @@ import SourceReadCard from "./SourceReadCard";
 import SourceToSandboxMap from "./SourceToSandboxMap";
 import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
+import BenchmarkReleaseCard from "./BenchmarkReleaseCard";
 import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
@@ -84,17 +87,19 @@ export default function OverviewPanel({
   backedWorld,
   waits = {},
 }) {
-  const { env, fromDesign } = useApprovedDesign(builtEnv);
-  const counts = fromDesign
+  const { env, fromDesign: fromReview } = useApprovedDesign(builtEnv);
+  const counts = fromReview
     ? { ...builtCounts, hardRules: env.rules.length }
     : builtCounts;
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const reduce = usePrefersReducedMotion();
-  // An environment built from a design connects its agent once it's saved.
+  // An environment built from a design connects its agent once it's saved:
+  // the browser-only design stub, or one the builder made on the server.
   const design = env.designBuild;
-  // Picked in place, saved as v1 or not.
-  const canConnect = !!design && !env.testSubject;
+  const fromDesign = Boolean(design || env.fromDesign);
+  // Only one the builder made on the server can take an agent.
+  const canConnect = Boolean(env.fromDesign) && !env.testSubject;
   // Also open while the URL asks for it, so it opens on a mounted Overview too.
   const [params, setParams] = useSearchParams();
   const agentDrawerShown =
@@ -104,6 +109,15 @@ export default function OverviewPanel({
     if (!params.has(AGENT_VERSIONS_PARAM)) return;
     const next = new URLSearchParams(params);
     next.delete(AGENT_VERSIONS_PARAM);
+    setParams(next, { replace: true });
+  };
+  const connectShown = connectOpen || params.has(CONNECT_PARAM);
+  const closeConnect = () => {
+    setConnectOpen(false);
+    if (!params.has(CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(CONNECT_PARAM);
+    next.delete("github");
     setParams(next, { replace: true });
   };
   // Agent versions are managed on real data, so only while versioning is on.
@@ -176,7 +190,7 @@ export default function OverviewPanel({
           environment only has the agent left to connect. It leads the tab so
           it's seen on landing. */}
       <Collapse
-        in={design ? !env.testSubject : !agentConnected && !hasDerivedWorld}
+        in={fromDesign ? !env.testSubject : !agentConnected && !hasDerivedWorld}
         timeout={reduce ? 0 : undefined}
         unmountOnExit
       >
@@ -185,7 +199,9 @@ export default function OverviewPanel({
           envState={envState}
           onGo={onGo}
           scenarioCount={counts?.scenarios}
-          connect={design ? { onClick: () => setConnectOpen(true) } : undefined}
+          connect={
+            canConnect ? { onClick: () => setConnectOpen(true) } : undefined
+          }
         />
       </Collapse>
       <Stack
@@ -230,7 +246,7 @@ export default function OverviewPanel({
             !surface && waits.contract && !waits.contract.stopped ? (
               <FactSkeleton />
             ) : (
-              surface?.label ?? "-"
+              surface?.label ?? (fromDesign ? "Not decided yet" : "-")
             )
           }
         />
@@ -332,11 +348,18 @@ export default function OverviewPanel({
         />
       )}
 
+      {/* Locked public benchmark release card (T26, Screen 8): shows frozen
+          release metadata and explicit Test-only / RL state. */}
+      {env.benchmarkRelease && (
+        <BenchmarkReleaseCard release={env.benchmarkRelease} />
+      )}
+
       {/* The locked-version card: lock the default versions so scores on
           them stay comparable. Real data only, so only while versioning is
           on, and not while the environment builds (Vel's placement: after
-          the summary). */}
-      {canManageVersions && !buildMode && (
+          the summary). Skipped for locked public benchmarks whose release is
+          already immutable. */}
+      {canManageVersions && !buildMode && !env.benchmarkRelease?.isLocked && (
         <LockedVersionCard envId={env.id} onGo={onGo} />
       )}
 
@@ -453,12 +476,12 @@ export default function OverviewPanel({
         )
       )}
 
-      {design && (
+      {env.fromDesign && (
         <ConnectAgentDrawer
-          open={connectOpen && canConnect}
+          open={connectShown && canConnect}
           env={env}
-          onClose={() => setConnectOpen(false)}
-          onPick={(agent) => connectDesignEnvAgent(env.id, agent)}
+          resumeWay={params.get(CONNECT_PARAM)}
+          onClose={closeConnect}
         />
       )}
 

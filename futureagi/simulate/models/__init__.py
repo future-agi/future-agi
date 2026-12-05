@@ -21,10 +21,19 @@ from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
 from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .harness_benchmark import (
+    BenchmarkAccessStatus,
+    BenchmarkImportStatus,
+    BenchmarkTaskSelectionMode,
+    HarnessBenchmarkImport,
+    HarnessPrivateBenchmarkListing,
+)
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
+from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
     HarnessDesignDocument,
@@ -33,6 +42,7 @@ from .harness_release import (
     HarnessSuiteRelease,
     HostedAgentSpec,
 )
+from .harness_scenario_batches import HarnessScenarioBatch, ScenarioSource
 from .harness_scenario_tags import HarnessScenarioTags
 from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
@@ -106,7 +116,12 @@ __all__ = [
     "AgentBehaviourUnit",
     "AgentTool",
     "AgentTelephony",
+    "BenchmarkAccessStatus",
+    "BenchmarkImportStatus",
+    "BenchmarkTaskSelectionMode",
     "ComponentEvaluation",
+    "HarnessBenchmarkImport",
+    "HarnessPrivateBenchmarkListing",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
     "HarnessAgentBinding",
@@ -123,6 +138,12 @@ __all__ = [
     "HarnessLockedVersion",
     "HarnessLockedVersionMember",
     "HarnessNudge",
+    "HarnessNamedSuite",
+    "HarnessNamedSuiteMember",
+    "HarnessScenarioBatch",
+    "ScenarioSource",
+    "HarnessScenarioQualityReview",
+    "QualityReviewStatus",
     "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",

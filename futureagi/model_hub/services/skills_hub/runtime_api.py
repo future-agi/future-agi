@@ -553,26 +553,51 @@ class RuntimeFacts:
         self.metrics_cache[cache_key] = result
         return result
 
-    def consumers(self):
-        skills = (
+    def consumer_skill_ids(self):
+        return (
             [self.resource.pk]
             if self.resource
             else [s.pk for s in self.skills.values()]
         )
-        return [
-            {
-                "label": "",
-                "channel": row.channel,
-                "sdk_version": row.sdk_version,
-                "tracing_mode": row.tracing_mode,
-                "can_record": can_record(
-                    row.sdk_version, row.tracing_mode, row.sdk_language
-                ),
-            }
-            for row in HubSkillUsageDaily.objects.filter(skill_id__in=skills).order_by(
-                "-last_at"
-            )[:100]
-        ]
+
+    def consumers(self, start=None):
+        start = start or self.start
+        # Only fetches inside the read window: the diagnosis copy names it.
+        # last_at is the newest fetch in its daily bucket, so last_at >= start
+        # drops buckets on the start day whose fetches all came before start.
+        rows = HubSkillUsageDaily.objects.filter(
+            skill_id__in=self.consumer_skill_ids(),
+            day__gte=start.astimezone(UTC).date(),
+            day__lte=self.end.astimezone(UTC).date(),
+            last_at__gte=start,
+        )
+        # One entry per consumer and channel: the newest bucket carries its
+        # current SDK version and tracing mode.
+        result, seen = [], set()
+        for row in rows.order_by("-last_at", "-id").iterator(chunk_size=100):
+            key = (row.consumer_key, row.channel)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(
+                {
+                    "label": "",
+                    "channel": row.channel,
+                    "sdk_version": row.sdk_version,
+                    "tracing_mode": row.tracing_mode,
+                    "can_record": can_record(
+                        row.sdk_version, row.tracing_mode, row.sdk_language
+                    ),
+                }
+            )
+            if len(result) == 100:
+                break
+        return result
+
+    def fetched_ever(self):
+        return HubSkillUsageDaily.objects.filter(
+            skill_id__in=self.consumer_skill_ids()
+        ).exists()
 
     def links(
         self,
@@ -1088,6 +1113,8 @@ def usage(*, principal, workspace, query):
         readable_projects=len(facts.projects),
         consumers=consumers,
         loads=len(facts.loads),
+        # No fetch in this window is not the same as never fetched.
+        fetched_ever=not consumers and facts.fetched_ever(),
     )
     result = {
         "rows": rows,
@@ -1221,6 +1248,13 @@ def usage(*, principal, workspace, query):
         )
         linked = {str(row.child_skill_id): row for row in dependencies}
         summary_loads = facts.loads
+        # links_summary is always the last 7 days, fetches included.
+        summary_can_record = diagnosis["can_record"]
+        if facts.end - facts.start != timedelta(days=7):
+            summary_can_record = any(
+                row["can_record"]
+                for row in facts.consumers(facts.end - timedelta(days=7))
+            )
         if facts.projects and facts.end - facts.start != timedelta(days=7):
             builder = SkillRuntimeQueryBuilder(
                 project_ids=facts.projects,
@@ -1272,7 +1306,7 @@ def usage(*, principal, workspace, query):
                         if str(row["skill_id"]) == key
                     }
                 ),
-                "can_record": bool(summary_loads) or diagnosis["can_record"],
+                "can_record": bool(summary_loads) or summary_can_record,
             }
             for key, dependency in linked.items()
         ]
