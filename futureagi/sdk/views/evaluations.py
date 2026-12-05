@@ -473,11 +473,11 @@ class StandaloneEvalView_v2(APIView):
         if stored is not None:
             # A replay never runs, meters or emits usage.
             try:
-                return replay_response(
-                    self._gm, claim, stored, organization, workspace
-                )
+                return replay_response(self._gm, claim, stored, organization, workspace)
             except Exception as e:
-                logger.exception(f"Error in replaying standalone eval: {str(e)}")
+                logger.error(
+                    "sdk_eval_idempotency_replay_failed", error_type=type(e).__name__
+                )
                 return self._gm.internal_server_error_response(
                     get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
                 )

@@ -142,7 +142,7 @@ IDEMPOTENCY_HEADER_PARAMETER = openapi.Parameter(
     description=(
         "Optional opaque key: 1 to 255 printable ASCII characters (0x20-0x7E; "
         "spaces allowed inside, leading and trailing spaces ignored), for "
-        "example a UUID or \"order-42/retry\". Keys are case-sensitive. An "
+        'example a UUID or "order-42/retry". Keys are case-sensitive. An '
         "empty or whitespace-only value is treated as no key. A retry with "
         "the same key and body within 24 hours returns the original result "
         "without running or billing again. Any other value is a 400 "
@@ -306,9 +306,7 @@ def compare_and_delete_claim(cache_key, owner, started_at):
         if current.get("owner") != owner:
             return False
         stored_start = current.get("started_at")
-        if not isinstance(stored_start, int | float) or isinstance(
-            stored_start, bool
-        ):
+        if not isinstance(stored_start, int | float) or isinstance(stored_start, bool):
             return False
         if now - stored_start > IDEMPOTENCY_RELEASE_WINDOW_SECONDS:
             return False
@@ -651,9 +649,7 @@ def replay_response(gm, claim, stored, organization, workspace):
     error = stored.get("error") or {}
     if error.get("kind") == "denial" and isinstance(error.get("body"), dict):
         body = dict(error["body"])
-        body["completed_results"] = _sync_results(
-            rows, stored.get("value_types") or []
-        )
+        body["completed_results"] = _sync_results(rows, stored.get("value_types") or [])
         return Response(body, status=status)
 
     if error.get("code") == CODE_ORIGINAL_FAILED and not eval_ids:

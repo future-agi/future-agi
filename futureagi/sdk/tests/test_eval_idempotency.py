@@ -659,9 +659,7 @@ def test_compare_and_delete_with_a_wrong_owner_deletes_nothing():
     claim = _held_claim()
     before = cache.get(claim.cache_key)
 
-    deleted = compare_and_delete_claim(
-        claim.cache_key, uuid4().hex, claim.started_at
-    )
+    deleted = compare_and_delete_claim(claim.cache_key, uuid4().hex, claim.started_at)
 
     assert deleted is False
     assert cache.get(claim.cache_key) == before
@@ -1118,8 +1116,7 @@ def test_server_error_past_the_window_replays_as_409_original_failed(
 
         _assert_original_failed_409(retry)
         assert (
-            run_single.call_count + run_batched.call_count + run_async.call_count
-            == 1
+            run_single.call_count + run_batched.call_count + run_async.call_count == 1
         )
     assert _counts(billing, workflow, eval_template) == (0, 0, 0, 0, 0)
 
@@ -1609,9 +1606,7 @@ def test_opaque_non_uuid_key_is_honoured(
 
 
 @pytest.mark.django_db
-def test_surrounding_spaces_are_ignored(
-    sdk_client, eval_template, billing, workflow
-):
+def test_surrounding_spaces_are_ignored(sdk_client, eval_template, billing, workflow):
     body = _body(eval_template, "single")
 
     first = _post(sdk_client, body, "order-42")
@@ -1622,7 +1617,9 @@ def test_surrounding_spaces_are_ignored(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("header", ["", "   ", "\t \t"], ids=["empty", "spaces", "tabs"])
+@pytest.mark.parametrize(
+    "header", ["", "   ", "\t \t"], ids=["empty", "spaces", "tabs"]
+)
 def test_empty_or_whitespace_key_runs_like_base(
     sdk_client, eval_template, billing, workflow, header, monkeypatch
 ):
@@ -1887,9 +1884,7 @@ def test_every_write_uses_the_24h_ttl_and_stores_no_eval_data(
     assert IDEMPOTENCY_TTL_SECONDS == 24 * 60 * 60
     writes = spy.add.call_args_list + spy.set.call_args_list
     assert writes
-    assert all(
-        call.kwargs.get("timeout") == IDEMPOTENCY_TTL_SECONDS for call in writes
-    )
+    assert all(call.kwargs.get("timeout") == IDEMPOTENCY_TTL_SECONDS for call in writes)
     # The done record is written with the full 24 h TTL.
     [done_write] = [
         call for call in spy.set.call_args_list if call.args[1]["state"] == "done"
