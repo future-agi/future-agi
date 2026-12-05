@@ -113,9 +113,21 @@ BrowserBlocked.propTypes = {
   trialState: PropTypes.object,
 };
 
+/* An earlier attempt's refusals, as the server says the latest attempt's
+   from its state: a door trial's from its record, unless the record says
+   it could not read them; a trial with no door keeps them in its file. */
+const attemptBlocked = (trialState) => {
+  if (trialState?.recorded === false) return { blocked_source: "file" };
+  const unread = (trialState?.state_changes || []).some(
+    (one) => one?.who === "agent" && one.browser_blocked_unreadable === true,
+  );
+  return { blocked_source: unread ? "unreadable" : "record" };
+};
+
 /* What the trial's browser did, read from the trial's own stored file
    when this entry is opened. The server keeps it for the latest attempt
-   only, so an earlier attempt asks nothing. */
+   only, so an earlier attempt asks nothing and shows what its own state
+   holds: a door trial's refusals. */
 export default function TrialBrowserPanel({
   callExecutionId,
   attempt = null,
@@ -126,9 +138,15 @@ export default function TrialBrowserPanel({
   });
   if (attempt)
     return (
-      <Typography sx={{ ...quiet, p: 2 }} data-testid="browser-latest-only">
-        {C.latestOnly}
-      </Typography>
+      <Stack spacing={1.5} sx={{ p: 2 }}>
+        <Typography sx={quiet} data-testid="browser-latest-only">
+          {C.latestOnly}
+        </Typography>
+        <BrowserBlocked
+          data={attemptBlocked(trialState)}
+          trialState={trialState}
+        />
+      </Stack>
     );
   if (isLoading)
     return (

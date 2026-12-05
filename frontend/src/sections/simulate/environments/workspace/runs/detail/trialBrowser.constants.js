@@ -5,7 +5,8 @@ export const TRIAL_BROWSER_COPY = {
   tab: "Browser",
   loadFailed:
     "This trial's browser could not be loaded. Try again in a moment.",
-  latestOnly: "The browser is kept for the latest attempt only.",
+  latestOnly:
+    "The browser's screenshots and record are kept for the latest attempt only.",
   states: {
     not_kept: "The browser's record was not kept.",
     unreadable: "The list of screenshots could not be read.",
