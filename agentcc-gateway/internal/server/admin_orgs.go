@@ -134,12 +134,24 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
 		return
 	}
-	cfg, err := gatewayContractOrgConfigToTenant(&contractCfg)
-	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config: "+err.Error()))
+	if err := h.applyOrgConfig(orgID, &contractCfg); err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config"))
 		return
 	}
 
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status": "ok",
+		"org_id": orgID,
+	})
+}
+
+func (h *OrgConfigHandlers) applyOrgConfig(orgID string, contractCfg *gatewayadmin.OrgConfig) error {
+	cfg, err := gatewayContractOrgConfigToTenant(contractCfg)
+	if err != nil {
+		return err
+	}
 	h.store.Set(orgID, cfg)
 
 	// Evict cached provider instances so they pick up new API keys.
@@ -150,13 +162,7 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 	if h.onConfigChange != nil {
 		h.onConfigChange(orgID)
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"status": "ok",
-		"org_id": orgID,
-	})
+	return nil
 }
 
 // GetOrgConfig handles GET /-/orgs/{org_id}/config — get an org config.

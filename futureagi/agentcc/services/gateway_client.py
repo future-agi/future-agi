@@ -186,36 +186,27 @@ class GatewayClient:
 
     # --- Chat Completions (for playground testing) ---
 
-    def send_chat_completion(
-        self, prompt, model, api_key, system_prompt=None, cache_control=None
-    ):
-        """Send a real chat completion request through the gateway.
-
-        Returns (status_code, body_dict, headers_dict) — does NOT raise on
-        guardrail blocks (446) or warnings (246) so the caller can inspect them.
-        """
-        url = f"{self.base_url}/v1/chat/completions"
-        messages = []
+    def run_playground(self, *, org_id, prompt, model, config, system_prompt=""):
+        """Run once; return the chat status and guardrail headers even on a block."""
+        url = f"{self.base_url}/-/orgs/{org_id}/playground"
+        body = {"prompt": prompt, "model": model}
         if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
-        body = {"model": model, "messages": messages}
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        }
-        if cache_control:
-            headers["Cache-Control"] = cache_control
+            body["system_prompt"] = system_prompt
+        if config is not None:
+            body["config"] = config
         try:
             with httpx.Client(timeout=30.0) as client:
-                resp = client.post(url, json=body, headers=headers)
-            resp_body = resp.json() if resp.content else {}
-            resp_headers = dict(resp.headers)
-            return resp.status_code, resp_body, resp_headers
-        except httpx.ConnectError as e:
-            raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
-        except httpx.TimeoutException as e:
-            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+                resp = client.post(url, json=body, headers=self._headers())
+        except httpx.RequestError as e:
+            raise GatewayClientError("Playground gateway request failed") from e
+        if resp.headers.get("x-playground-chat") != "1":
+            # Admin errors (including a missing route during a mixed rollout)
+            # are not chat verdicts. Never echo a credential-bearing envelope.
+            raise GatewayClientError(
+                f"Playground unavailable (gateway returned {resp.status_code})",
+                status_code=resp.status_code,
+            )
+        return resp.status_code, resp.json() if resp.content else {}, dict(resp.headers)
 
     # --- Batch API ---
 

@@ -442,24 +442,16 @@ class TestPlatformKeyMetadata:
         assert platform_key_metadata({}, str(org_id)) == {"org_id": str(org_id)}
 
 
-@pytest.mark.unit
-class TestPlaygroundKeyMetadata:
-    """The playground creates its short-lived key through the gateway client
-    directly, not through the API serializers or auth_bridge, so the platform
-    keeps setting its guardrail override on that key."""
-
-    def test_playground_key_keeps_policy_override(self):
-        from agentcc.views.gateway import AgentccGatewayViewSet
-
-        org_id = str(uuid.uuid4())
-        client = MagicMock()
-        client.create_key.return_value = {"id": "gw-playground", "key": "synthetic"}
-
-        AgentccGatewayViewSet()._create_playground_api_key(client, org_id)
-
-        metadata = client.create_key.call_args.kwargs["metadata"]
-        assert metadata["allow_policy_override"] == "true"
-        assert metadata["org_id"] == org_id
+@pytest.mark.integration
+def test_playground_caller_cannot_supply_key_metadata(auth_client):
+    with patch("agentcc.views.gateway.get_gateway_client") as client:
+        response = auth_client.post(
+            "/agentcc/gateways/default/test-playground/",
+            {"prompt": "hello", "metadata": {"allow_policy_override": "true"}},
+            format="json",
+        )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    client.assert_not_called()
 
 
 @pytest.mark.integration

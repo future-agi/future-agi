@@ -727,6 +727,8 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		if onOrgConfigChange != nil {
 			orgHandlers.SetOnConfigChange(onOrgConfigChange)
 		}
+		s.registerInternalInspection("internal.playground.chat", "delegates to authenticated chat HTTP dispatch")
+		router.Handle("POST", "/-/orgs/{org_id}/playground", s.playground(orgHandlers))
 		router.Handle("PUT", "/-/orgs/{org_id}/config", orgHandlers.SetOrgConfig)
 		router.Handle("GET", "/-/orgs/{org_id}/config", orgHandlers.GetOrgConfig)
 		router.Handle("DELETE", "/-/orgs/{org_id}/config", orgHandlers.DeleteOrgConfig)

@@ -47,6 +47,7 @@ func (p *keywordR2Observer) snapshot() []models.GuardrailResult {
 }
 
 type keywordR2Fixture struct {
+	server   *Server
 	gateway  *httptest.Server
 	observer *keywordR2Observer
 	mu       sync.Mutex
@@ -98,6 +99,7 @@ func newKeywordR2Fixture(t *testing.T) *keywordR2Fixture {
 	keys := auth.NewKeyStore(cfg.Auth)
 	srv := New(cfg, "", pr, pipeline.NewEngine(authplugin.New(keys, true), f.observer), keys, engine, nil, nil, testModelDBPtr(), store, gr.InvalidateDynamicCache)
 	srv.ready.Store(true)
+	f.server = srv
 	f.gateway = httptest.NewServer(srv.httpServer.Handler)
 	t.Cleanup(f.gateway.Close)
 	return f

@@ -1618,17 +1618,26 @@ def validate_org_config(config):
         raise OrgConfigRejected(_not_sendable_message(e)) from None
 
 
-def push_org_config(org_id, config, *, replica_only=False):
+def playground_org_config(org_id):
+    """Config for the replica that will run chat; never test a failed build as None."""
+    config = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    ).first()
+    if config is None:
+        return None
+    built = _built_for_push(org_id, config)
+    if built is None:
+        raise OrgConfigRejected("Could not build playground configuration")
+    return built[0]
+
+
+def push_org_config(org_id, config):
     """
     Push an org config to the gateway.
 
     Args:
         org_id: Organization UUID string
         config: AgentccOrgConfig instance
-        replica_only: report whether the one replica the push reaches took
-            it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced only when the
-            bulk sync also serves the org to every other replica.
 
     Returns:
         True on success, False on failure.
@@ -1645,8 +1654,6 @@ def push_org_config(org_id, config, *, replica_only=False):
         # the bulk sync, which leaves out an org over the per-org limit and
         # one its last run named unbuilt (over the response budget, say):
         # for those, running gateways are not up to date.
-        if replica_only:
-            return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False

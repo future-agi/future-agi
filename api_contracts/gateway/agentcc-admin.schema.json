@@ -736,6 +736,18 @@
         }
       }
     },
+    "PlaygroundRequest": {
+      "type": "object",
+      "description": "One non-streaming test on the addressed organization. The receiving gateway applies config when present, authenticates a local request-lifetime key, and returns the chat response with X-Playground-Chat: 1.",
+      "additionalProperties": false,
+      "required": ["prompt", "model"],
+      "properties": {
+        "prompt": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "system_prompt": { "type": "string" },
+        "config": { "$ref": "#/$defs/OrgConfig" }
+      }
+    },
     "CreateKeyRequest": {
       "type": "object",
       "additionalProperties": false,
