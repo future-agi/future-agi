@@ -2,13 +2,14 @@ name: E2E CI
 
 on:
   pull_request:
-    # Only these three activity types. A run started by any other one (a body
-    # or title edit, a label) becomes this workflow's newest suite for the
-    # head commit, and GitHub then ignores the older suite's required check,
-    # so the PR cannot be enqueued (#4332, #4001). A retarget starts no run:
-    # the merge queue re-tests every dev merge, but a PR moved onto main is
-    # not re-tested until a push (see e2e/README.md).
-    types: [opened, synchronize, reopened]
+    # Only these activity types. A run started by any other one (a body or
+    # title edit, a label) becomes this workflow's newest suite for the head
+    # commit, and GitHub then ignores the older suite's required check, so the
+    # PR cannot be enqueued (#4332, #4001). A retarget starts no run: the merge
+    # queue re-tests every dev merge, but a PR moved onto main is not re-tested
+    # until a push (see e2e/README.md). A draft's runs skip the heavy jobs;
+    # ready_for_review starts the full run, which becomes the newest suite.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
   push:
     branches: [dev, main]
@@ -482,10 +483,21 @@ jobs:
           fi
           echo "journeys=$journeys" >> "$GITHUB_OUTPUT"
           echo "Registered Skills journeys for this run: $journeys"
+      # Draft pull requests: the plan above is unchanged, but every job that
+      # builds, boots or tests carries the draft condition and skips. "E2E
+      # Tests Pass" still runs and fails on every draft's run, never skipped:
+      # its check sits on the head commit, which another pull request can
+      # share, and a skipped required check counts as passing. Marking the
+      # pull request ready for review starts a full run, which becomes the
+      # newest suite for the head commit.
+      - name: Draft pull request, heavy suites wait for ready for review
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft
+        run: |
+          echo "::notice title=Draft pull request::E2E Tests Pass fails and the E2E legs, Skills cohorts and Error Feed are skipped while this pull request is a draft. Mark it ready for review to start the full run."
 
   skill-packages:
     needs: changes
-    if: needs.changes.outputs.any == 'true'
+    if: needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -560,6 +572,7 @@ jobs:
           if-no-files-found: error
   application-wheels:
     needs: skill-packages
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -614,6 +627,7 @@ jobs:
     # installs it with --require-hashes against the same uv.lock sha256. It
     # runs beside the changes job, so it adds nothing to the critical path.
     name: Fetch and verify lock wheels
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     # The script stops retrying after 180 s; the step below caps a stalled
     # transfer at 4 minutes.
@@ -658,6 +672,7 @@ jobs:
     needs: [changes, lock-wheels]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
       && (needs.lock-wheels.result == 'success'
       || !contains(fromJSON(needs.changes.outputs.stacks), 'distributed')) }}
     strategy:
@@ -1425,7 +1440,7 @@ jobs:
     needs: [changes, lock-wheels, skill-packages, application-wheels]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
-    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && needs.skill-packages.result == 'success' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -1737,7 +1752,7 @@ jobs:
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.any == 'true'
+    if: needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -2032,7 +2047,8 @@ jobs:
     needs: [changes, skill-packages, application-wheels]
     if: >-
       needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     permissions:
       contents: read
     uses: ./.github/workflows/skills-e2e-journeys.yml
@@ -2049,7 +2065,7 @@ jobs:
   skills-receipts:
     name: Skills E2E receipts
     needs: [changes, skill-packages, application-wheels, skills, campaign-executor, skills-journeys]
-    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -2096,7 +2112,7 @@ jobs:
   error-feed:
     name: Error Feed E2E
     needs: [changes, lock-wheels]
-    if: needs.changes.outputs.error_feed_needed == 'true'
+    if: needs.changes.outputs.error_feed_needed == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
     # 170 for the suite and 20 for receipts and teardown.
@@ -2262,7 +2278,7 @@ jobs:
       contents: read
       actions: read
     needs: [changes, e2e]
-    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     strategy:
       fail-fast: false
       matrix:
@@ -2370,7 +2386,7 @@ jobs:
     # A job's condition cannot read its matrix: any stack restoring starts
     # the job, and each stack's steps check their own. Not when the change
     # needs no E2E: no leg ran.
-    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && contains(needs.changes.outputs.db || '', '"restore":true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && contains(needs.changes.outputs.db || '', '"restore":true') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     strategy:
       fail-fast: false
       matrix:
@@ -2399,6 +2415,9 @@ jobs:
   e2e-tests:
     name: E2E Tests Pass
     needs: [changes, e2e, report, skills-receipts, error-feed]
+    # Never skipped, a draft's run included: a skipped required check counts
+    # as passing for every pull request on this head commit. On a draft the
+    # suites skipped, so the last step fails the gate.
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2451,6 +2470,12 @@ jobs:
             true/success|false/skipped) echo "Error Feed: $NEEDED/$ERROR_FEED" ;;
             *) echo "::error::Unexpected Error Feed result: ${NEEDED:-<none>}/$ERROR_FEED"; exit 1 ;;
           esac
+
+      - name: Fail while the pull request is a draft
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          echo "::error title=Draft pull request::The suites are skipped while this pull request is a draft. Mark it ready for review to run them."
+          exit 1
 
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run

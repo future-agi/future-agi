@@ -808,8 +808,35 @@ all of them passed, so they cannot be skipped on every shard unseen. A manual ru
 `E2E Tests Pass` passes in two cases only: every shard and the `report` job succeeded, or the
 `changes` job found nothing that needs the suite. A skipped `report` job does not pass.
 
+**Draft pull requests.** A draft's runs of Backend CI and E2E CI (and of Frontend Develop,
+Standalone install CI and Update CI) skip the heavy jobs: shards, legs, builds, installs and
+rehearsals. So do the Update rehearsal milestones, the Update real boot smoke, Helm chart CI's
+kind installs, Frontend image CI, Model serving CI and the Collector tests (none of them
+required). Lint, contracts and the planning jobs still run. Update CI's Real rehearsals are
+skipped by the `changes` job's decision (`scripts/update-rehearsal-decision.sh`), not by a
+condition of their own: on a draft into any base but `main` it runs neither unless the
+`update-rehearsal` label is set, and a draft into `main` is judged as before. AgentCC Gateway CI
+is deliberately not gated: its one job also runs the generated-contract check, which must keep
+running on drafts.
+
+On a draft, the required aggregators `Backend Tests Pass` and `E2E Tests Pass` (and
+`Frontend Develop Pass`) report red with a "Draft pull request" error. This is by design, not a
+failure to fix: on every attempt of a draft's run, into any base, the gate runs and fails rather
+than skips. Its check sits on the head commit, which another pull request can share, and GitHub
+counts a skipped required check as passing; a failing one blocks every pull request on that head
+instead. GitHub itself refuses to merge a draft pull request or add it to the merge queue, so the
+red check costs nothing while the pull request stays a draft. Marking the pull request ready for
+review (`ready_for_review`) starts a full run, which becomes the newest suite for the head commit
+and supersedes the draft's red result. It cancels a draft's run still in progress, or, in the
+workflows that cancel only on a push (milestones, boot smoke, Collector), waits for it. Until it
+reports, the draft's failed gate is the head's result, so nothing merges early. A ready flip made
+with the workflow token starts no run; push to start one. Merge-group, push, scheduled and manual
+runs are unchanged. `e2e/scripts/draft-skip.test.mjs` pins which jobs a draft skips, that the
+gates fail on a draft and the AgentCC Gateway CI decision.
+
 **Why edits and labels start no run.** Backend CI, Python lint and E2E CI start only on `opened`,
-`synchronize` and `reopened`. A run for any other activity type becomes the workflow's newest
+`synchronize` and `reopened` (Backend CI and E2E CI also on `ready_for_review`, above). A run for
+any other activity type becomes the workflow's newest
 suite for the head commit. GitHub then ignores the required check of the older, real suite, so the
 merge queue refuses the PR, although the real run is green. Blacksmith edits every new PR's body
 about 4 s after it opens, which is how #4332 (green run 45070958943, then skipped run 45070969031)
@@ -833,9 +860,11 @@ another pull request or stale. A green verdict is **proved against the base tip 
 not at merge time: the base can move after it. A receipt is written by the producing run's own
 workflow, which for a pull request comes from that pull request's merge commit, so this check has
 the same trust as the required checks. If `CI_SCOPE_MODE` ever narrows the suites, a retargeted
-pull request whose suite was not selected records no receipt and stays red into main. Until the
-repository owner makes it required on main, push a commit after a retarget into main if it is
-red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
+pull request whose suite was not selected records no receipt and stays red into main. A draft's
+runs record no receipt either, and this check does not run again on `ready_for_review`: a pull
+request retargeted into main while it was a draft stays red after it is marked ready, until its
+next push or edit. Until the repository owner makes it required on main, push a commit after a
+retarget into main if it is red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
 Real rehearsals).
 
 To rebalance after flows were added or got slower, download the `e2e-merged-results-distributed`

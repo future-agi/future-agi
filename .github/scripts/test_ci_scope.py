@@ -658,18 +658,40 @@ class CandidateScope(unittest.TestCase):
         # becomes its workflow's newest suite for the head commit, and GitHub
         # then ignores the older suite's required check, so the PR cannot be
         # enqueued (#4332, #4001). These workflows therefore never start on
-        # one, and nothing in them depends on such an event.
-        for workflow, job, check in (
-            ("backend-ci", "backend-tests", "Backend Tests Pass"),
-            ("e2e-ci", "e2e-tests", "E2E Tests Pass"),
-            ("python-lint", "python-lint-pass", "Python Lint Pass"),
+        # one, and nothing in them depends on such an event. Backend CI and
+        # E2E CI also start on ready_for_review: a draft's runs skip their
+        # heavy jobs, and marking it ready starts the full run. Their gate is
+        # never skipped: it runs and fails on a draft's run.
+        draft_gate = "    if: ${{ always() }}\n"
+        for workflow, job, check, types, condition in (
+            (
+                "backend-ci",
+                "backend-tests",
+                "Backend Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                draft_gate,
+            ),
+            (
+                "e2e-ci",
+                "e2e-tests",
+                "E2E Tests Pass",
+                "opened, synchronize, reopened, ready_for_review",
+                draft_gate,
+            ),
+            (
+                "python-lint",
+                "python-lint-pass",
+                "Python Lint Pass",
+                "opened, synchronize, reopened",
+                "    if: ${{ always() }}\n",
+            ),
         ):
             text = (SCRIPTS.parent / "workflows" / (workflow + ".yml")).read_text()
             with self.subTest(workflow=workflow):
                 self.assertRegex(
                     text,
                     r"(?m)^  pull_request:\n(?:    #.*\n)*"
-                    r"    types: \[opened, synchronize, reopened\]\n",
+                    rf"    types: \[{re.escape(types)}\]\n",
                 )
                 for expression in (
                     "github.event.action",
@@ -682,7 +704,7 @@ class CandidateScope(unittest.TestCase):
                     rf"(?ms)^  {job}:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text
                 )[1]
                 self.assertRegex(block, rf"(?m)^    name: {check}( #.*)?$")
-                self.assertIn("    if: ${{ always() }}\n", block)
+                self.assertIn(condition, block)
                 suffix = (
                     "-candidate"
                     if workflow == "python-lint"
@@ -736,7 +758,7 @@ class CandidateScope(unittest.TestCase):
         )
         text = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
         self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled]",
+            "  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]",
             text,
         )
         self.assertIn(metadata + " && github.run_id || 'candidate'", text)

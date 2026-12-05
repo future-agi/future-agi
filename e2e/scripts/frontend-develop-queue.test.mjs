@@ -19,10 +19,11 @@ test('only frontend quality, build, selection and verdict can run on a merge gro
   assert.equal(workflow.concurrency.group, "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.event.merge_group.head_sha || github.run_id }}");
   assert.equal(workflow.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
   const profiling = "github.event_name == 'workflow_dispatch' && inputs.profile_shards";
+  const notDraft = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, job.if])), {
     changes: undefined,
-    'quality-and-tests': "needs.changes.outputs.frontend == 'true'",
-    'build-check': "needs.changes.outputs.frontend == 'true'",
+    'quality-and-tests': `needs.changes.outputs.frontend == 'true' && ${notDraft}`,
+    'build-check': `needs.changes.outputs.frontend == 'true' && ${notDraft}`,
     'frontend-develop-pass': '${{ always() }}',
     coverage: "github.event_name != 'pull_request' && github.event_name != 'merge_group'",
     'performance-tests': "github.event_name == 'pull_request'",

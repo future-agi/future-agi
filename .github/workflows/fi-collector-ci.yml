@@ -2,6 +2,11 @@ name: Collector and compose CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the collector, integration, benchmark and replicated tests (compose
+    # still runs), and marking it ready starts the full run. Merge-group runs
+    # are unchanged.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Every base branch, so stacked PRs into feature branches get CI too.
     paths:
       - "fi-collector/**"
@@ -65,6 +70,7 @@ concurrency:
 
 jobs:
   collector:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -106,6 +112,7 @@ jobs:
         run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/otlpbench
 
   integration:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -228,6 +235,7 @@ jobs:
           retention-days: 7
 
   otlp-benchmark-smoke:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 16
     env:
@@ -366,6 +374,7 @@ jobs:
           retention-days: 7
 
   replicated:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

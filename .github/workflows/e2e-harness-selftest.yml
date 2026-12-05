@@ -25,6 +25,16 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      # The draft-skip pins (e2e/scripts/draft-skip.test.mjs) read these too.
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/standalone-ci.yml"
+      - ".github/workflows/update-rehearsal-milestones.yml"
+      - ".github/workflows/update-real-boot-smoke.yml"
+      - ".github/workflows/helm-ci.yml"
+      - ".github/workflows/frontend-image-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - ".github/workflows/agentcc-gateway-ci.yml"
   push:
     branches: [dev, main]
     paths:
@@ -48,6 +58,15 @@ on:
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
+      - ".github/workflows/update-ci.yml"
+      - ".github/workflows/standalone-ci.yml"
+      - ".github/workflows/update-rehearsal-milestones.yml"
+      - ".github/workflows/update-real-boot-smoke.yml"
+      - ".github/workflows/helm-ci.yml"
+      - ".github/workflows/frontend-image-ci.yml"
+      - ".github/workflows/model-serving-ci.yml"
+      - ".github/workflows/fi-collector-ci.yml"
+      - ".github/workflows/agentcc-gateway-ci.yml"
   workflow_dispatch:
 
 permissions:
