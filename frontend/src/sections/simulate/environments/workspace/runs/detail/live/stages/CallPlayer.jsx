@@ -1,5 +1,13 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { alpha, useTheme } from "@mui/material/styles";
 import {
   Box,
@@ -16,8 +24,10 @@ import MultiTrackAudioPlayer, {
   MemoizedBarsIcon,
 } from "src/components/multi-track-audio-player/MultiTrackAudioPlayer";
 import useStereoChannels from "src/hooks/use-stereo-channels";
+import { liveTrialEvidenceKey } from "src/api/simulate-environments/liveRun";
 import {
   FINAL_LIVE_TRIAL_STATES,
+  LIVE_LISTEN_UNAVAILABLE_REASON,
   LIVE_TRIAL_VERDICT,
   isTerminalLiveRunStatus,
 } from "src/api/simulate-environments/liveRun.constants";
@@ -55,6 +65,24 @@ import { createLivekitListenClient } from "./livekitListenClient";
 
 const VAPI_PCM_SAMPLE_RATE = 16000;
 const NEAR_BOTTOM_THRESHOLD_PX = 48;
+const MAX_LISTEN_EXPIRY_TIMEOUT_MS = 2147483647;
+const LISTEN_LIVE_EXPIRED_TOOLTIP =
+  "Live listen link expired — refreshing availability";
+
+function parseListenExpiresAtMs(expiresAt) {
+  if (expiresAt == null || expiresAt === "") return null;
+  if (typeof expiresAt !== "string") return Number.NaN;
+  const trimmed = expiresAt.trim();
+  if (!trimmed) return null;
+  return Date.parse(trimmed);
+}
+
+function isListenCapabilityExpiredAt(expiresAt, nowMs = Date.now()) {
+  const expiresAtMs = parseListenExpiresAtMs(expiresAt);
+  if (expiresAtMs === null) return false;
+  if (Number.isNaN(expiresAtMs)) return true;
+  return nowMs >= expiresAtMs;
+}
 
 function decodeInt16PcmToFloat32(arrayBuffer) {
   const int16Samples = new Int16Array(arrayBuffer);
@@ -533,9 +561,12 @@ export default function CallPlayer({
   const [showTranscript, setShowTranscript] = useState(false);
   const [activeMarkerId, setActiveMarkerId] = useState(null);
   const [focusedTurnId, setFocusedTurnId] = useState(null);
+  const queryClient = useContext(QueryClientContext);
   const [listenStatus, setListenStatus] = useState(LISTEN_LIVE_STATUS.IDLE);
   const [listenMuted, setListenMuted] = useState(false);
+  const [listenExpiryTick, setListenExpiryTick] = useState(0);
 
+  const refreshedExpiredListenRef = useRef(null);
   const multitrackRef = useRef(null);
   const wavesurferCleanupRef = useRef(null);
   const listenSocketRef = useRef(null);
@@ -590,6 +621,7 @@ export default function CallPlayer({
     setFocusedTurnId(null);
     focusSeekAnchorRef.current = null;
     isNearBottomRef.current = true;
+    refreshedExpiredListenRef.current = null;
     multitrackRef.current = null;
     if (wavesurferCleanupRef.current) {
       wavesurferCleanupRef.current();
@@ -653,12 +685,75 @@ export default function CallPlayer({
       ? LISTEN_LIVE_MODE.VAPI_WS
       : null;
 
+  const rawListenExpiresAt = listenConfig?.expires_at ?? null;
+  const listenExpiresAtMs = parseListenExpiresAtMs(rawListenExpiresAt);
+  const isListenExpired =
+    listenExpiryTick >= 0 && isListenCapabilityExpiredAt(rawListenExpiresAt);
+
   const canListenLive = Boolean(
     isCallLive &&
       !isRunTerminal &&
       listenConfig?.available &&
+      !isListenExpired &&
       activeListenMode !== null,
   );
+
+  const requestExpiredListenRefresh = useCallback(
+    (expiredMarker) => {
+      if (!queryClient || !isCallLive || isRunTerminal) return;
+      const executionId = run?.test_execution_id;
+      const callExecutionId = trial?.call_execution_id;
+      if (!executionId || !callExecutionId) return;
+      const refreshKey = `${trialKey}:${String(expiredMarker ?? "")}`;
+      if (refreshedExpiredListenRef.current === refreshKey) return;
+      refreshedExpiredListenRef.current = refreshKey;
+      queryClient.invalidateQueries({
+        queryKey: liveTrialEvidenceKey(executionId, callExecutionId),
+      });
+    },
+    [
+      isCallLive,
+      isRunTerminal,
+      queryClient,
+      run?.test_execution_id,
+      trial?.call_execution_id,
+      trialKey,
+    ],
+  );
+
+  useEffect(() => {
+    if (!isCallLive || isRunTerminal || !listenConfig?.available) {
+      return undefined;
+    }
+    if (isListenExpired) {
+      requestExpiredListenRefresh(rawListenExpiresAt);
+      return undefined;
+    }
+    if (listenExpiresAtMs === null || Number.isNaN(listenExpiresAtMs)) {
+      return undefined;
+    }
+    const remainingMs = listenExpiresAtMs - Date.now();
+    if (remainingMs <= 0) {
+      setListenExpiryTick((tick) => tick + 1);
+      requestExpiredListenRefresh(rawListenExpiresAt);
+      return undefined;
+    }
+    const timeoutId = setTimeout(
+      () => {
+        setListenExpiryTick((tick) => tick + 1);
+      },
+      Math.min(remainingMs, MAX_LISTEN_EXPIRY_TIMEOUT_MS),
+    );
+    return () => clearTimeout(timeoutId);
+  }, [
+    isCallLive,
+    isListenExpired,
+    isRunTerminal,
+    listenConfig?.available,
+    listenExpiresAtMs,
+    rawListenExpiresAt,
+    requestExpiredListenRefresh,
+  ]);
 
   useEffect(() => {
     if (
@@ -688,6 +783,11 @@ export default function CallPlayer({
       return;
     }
     if (!canListenLive || !activeListenMode) return;
+    if (isListenCapabilityExpiredAt(rawListenExpiresAt)) {
+      setListenExpiryTick((tick) => tick + 1);
+      requestExpiredListenRefresh(rawListenExpiresAt);
+      return;
+    }
 
     if (activeListenMode === LISTEN_LIVE_MODE.LIVEKIT) {
       if (!rawLivekitUrl || !rawLivekitToken) return;
@@ -718,7 +818,37 @@ export default function CallPlayer({
 
     const WebSocketImpl =
       typeof window !== "undefined" ? window.WebSocket : undefined;
-    if (typeof WebSocketImpl !== "function") {
+    const AudioContextImpl =
+      typeof window !== "undefined"
+        ? window.AudioContext || window.webkitAudioContext
+        : undefined;
+    if (
+      typeof WebSocketImpl !== "function" ||
+      typeof AudioContextImpl !== "function"
+    ) {
+      setListenStatus(LISTEN_LIVE_STATUS.ERROR);
+      return;
+    }
+
+    let audioContext;
+    let gainNode = null;
+    try {
+      audioContext = new AudioContextImpl({
+        sampleRate: VAPI_PCM_SAMPLE_RATE,
+      });
+      if (typeof audioContext.createGain === "function") {
+        gainNode = audioContext.createGain();
+        gainNode.gain.value = listenMutedRef.current ? 0 : 1;
+        gainNode.connect(audioContext.destination);
+      }
+    } catch {
+      if (audioContext && typeof audioContext.close === "function") {
+        try {
+          audioContext.close();
+        } catch {
+          // Ignore AudioContext cleanup errors on failed setup.
+        }
+      }
       setListenStatus(LISTEN_LIVE_STATUS.ERROR);
       return;
     }
@@ -728,37 +858,20 @@ export default function CallPlayer({
     try {
       socket = new WebSocketImpl(rawListenUrl);
     } catch {
+      try {
+        audioContext.close?.();
+      } catch {
+        // Ignore AudioContext close errors.
+      }
       setListenStatus(LISTEN_LIVE_STATUS.ERROR);
       return;
     }
 
+    audioContextRef.current = audioContext;
+    audioGainRef.current = gainNode;
+    nextPcmTimeRef.current = audioContext.currentTime ?? 0;
     socket.binaryType = "arraybuffer";
     listenSocketRef.current = socket;
-
-    const AudioContextImpl =
-      typeof window !== "undefined"
-        ? window.AudioContext || window.webkitAudioContext
-        : undefined;
-    if (typeof AudioContextImpl === "function") {
-      try {
-        const audioContext = new AudioContextImpl({
-          sampleRate: VAPI_PCM_SAMPLE_RATE,
-        });
-        audioContextRef.current = audioContext;
-        if (typeof audioContext.createGain === "function") {
-          const gainNode = audioContext.createGain();
-          gainNode.gain.value = listenMutedRef.current ? 0 : 1;
-          gainNode.connect(audioContext.destination);
-          audioGainRef.current = gainNode;
-        } else {
-          audioGainRef.current = null;
-        }
-        nextPcmTimeRef.current = audioContext.currentTime;
-      } catch {
-        audioContextRef.current = null;
-        audioGainRef.current = null;
-      }
-    }
 
     socket.onopen = () => {
       if (listenSocketRef.current !== socket) return;
@@ -806,9 +919,11 @@ export default function CallPlayer({
     activeListenMode,
     canListenLive,
     listenStatus,
+    rawListenExpiresAt,
     rawListenUrl,
     rawLivekitToken,
     rawLivekitUrl,
+    requestExpiredListenRefresh,
     stopLiveListen,
   ]);
 
@@ -1172,8 +1287,14 @@ export default function CallPlayer({
     listenStatus === LISTEN_LIVE_STATUS.LISTENING ||
     listenStatus === LISTEN_LIVE_STATUS.CONNECTING;
 
+  const isListenExpiredReason =
+    isListenExpired ||
+    listenConfig?.reason === LIVE_LISTEN_UNAVAILABLE_REASON.EXPIRED;
+
   const listenTooltipTitle = !canListenLive
-    ? CALL_PLAYER_COPY.listenLiveTooltipUnavailable
+    ? isListenExpiredReason
+      ? LISTEN_LIVE_EXPIRED_TOOLTIP
+      : CALL_PLAYER_COPY.listenLiveTooltipUnavailable
     : isListeningActive
       ? CALL_PLAYER_COPY.listenLiveTooltipActive
       : CALL_PLAYER_COPY.listenLiveTooltipEnabled;
