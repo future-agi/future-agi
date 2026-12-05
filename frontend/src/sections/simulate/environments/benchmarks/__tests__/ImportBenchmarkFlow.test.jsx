@@ -44,6 +44,7 @@ const CATALOG = [
     name: "Terminal-Bench",
     family: "terminal",
     domain: "CLI & DevOps",
+    category: "terminal_cli",
     modality: "text",
     agent_type: "chat",
     description:
@@ -104,6 +105,7 @@ const CATALOG = [
     name: "τ²-bench",
     family: "tau2",
     domain: "Dual-control Support",
+    category: "customer_service",
     modality: "text",
     agent_type: "chat",
     description:
@@ -843,7 +845,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       await screen.findByText("Live upstream world replay"),
     ).toBeInTheDocument();
     expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+      "data-world-runtime",
       "tau_bench_world",
     );
 
@@ -855,7 +857,7 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
     expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
-      "title",
+      "data-world-runtime",
       "tau_bench_world",
     );
   });
@@ -1455,5 +1457,560 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
     expect(navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/env-tbench-locked-1",
     );
+  });
+
+  it("renders category filter pills for the full authentic multi-category catalog, keeps custom private benchmarks under All, and pins selected cards when hidden by filter", async () => {
+    const user = userEvent.setup();
+    const makeEntry = ({
+      id,
+      name,
+      category,
+      runnerKind,
+      family,
+      domain,
+      upstream,
+      graderKind,
+      graderLabel,
+      worldRuntime,
+      sourceMode = "bundled_reference_suite",
+      accessStatus = "available",
+      accessLabel = "Public",
+      accessNote = "",
+    }) => ({
+      id,
+      name,
+      category,
+      runner_kind: runnerKind,
+      family,
+      domain,
+      modality: "tool",
+      agent_type: "tool_agent",
+      description: `${name} reference suite.`,
+      summary: `${name} reference suite.`,
+      upstream,
+      upstream_url: `https://${upstream}`,
+      license: "MIT",
+      source_mode: sourceMode,
+      world_runtime: worldRuntime,
+      default_revision: "v1.0.0",
+      latest_revision: "v1.0.0",
+      available_revisions: [
+        {
+          revision: "v1.0.0",
+          label: "v1.0.0 (default)",
+          release_prefix: `${id}-1.0.0`,
+          released_at: "2026-11-01",
+        },
+      ],
+      grader_kind: graderKind,
+      grader_label: graderLabel,
+      metric_name: "pass@1",
+      default_repeats: 1,
+      upstream_total_tasks: 20,
+      default_splits: { train: 0, test: 20 },
+      test_only: true,
+      rl_allowed: false,
+      rl_message: "Scores agents, never trains them.",
+      access_status: accessStatus,
+      access_label: accessLabel,
+      access_note: accessNote,
+      default_runtime_config: { max_turns: 20, timeout_seconds: 120 },
+      upstream_runtime_config: { max_turns: 20, timeout_seconds: 120 },
+      known_failure_task: `${id}-fail-01`,
+      sample_tasks: [],
+      subset_presets: [],
+      determinism: "deterministic",
+      deterministic_checks: [],
+      llm_judged_checks: [],
+      determinism_note: "",
+      non_deterministic_pinning: null,
+    });
+
+    const authenticCatalog = [
+      // Customer & Tool Worlds (6)
+      makeEntry({
+        id: "tau-bench-retail",
+        name: "τ-bench · Retail",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau-bench",
+        domain: "retail",
+        upstream: "github.com/sierra-research/tau-bench",
+        graderKind: "tau_bench_db_hash",
+        graderLabel: "τ-bench DB-hash grader",
+        worldRuntime: "tau_bench_world",
+      }),
+      makeEntry({
+        id: "tau-bench-airline",
+        name: "τ-bench · Airline",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau-bench",
+        domain: "airline",
+        upstream: "github.com/sierra-research/tau-bench",
+        graderKind: "tau_bench_db_hash",
+        graderLabel: "τ-bench DB-hash grader",
+        worldRuntime: "tau_bench_world",
+      }),
+      makeEntry({
+        id: "tau2-bench",
+        name: "τ²-bench",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau2-bench",
+        domain: "telecom",
+        upstream: "github.com/sierra-research/tau2-bench",
+        graderKind: "tau2_dual_control",
+        graderLabel: "τ²-bench dual-control grader",
+        worldRuntime: "tau2_bench_world",
+      }),
+      makeEntry({
+        id: "tau2-bench-retail",
+        name: "τ²-bench · Retail",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau2-bench",
+        domain: "retail",
+        upstream: "github.com/sierra-research/tau2-bench",
+        graderKind: "tau2_dual_control",
+        graderLabel: "τ²-bench dual-control grader",
+        worldRuntime: "tau2_bench_world",
+      }),
+      makeEntry({
+        id: "tau2-bench-airline",
+        name: "τ²-bench · Airline",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau2-bench",
+        domain: "airline",
+        upstream: "github.com/sierra-research/tau2-bench",
+        graderKind: "tau2_dual_control",
+        graderLabel: "τ²-bench dual-control grader",
+        worldRuntime: "tau2_bench_world",
+      }),
+      makeEntry({
+        id: "tau2-bench-banking-knowledge",
+        name: "τ²-bench · Banking Knowledge",
+        category: "customer_service",
+        runnerKind: "stateful_tool_world",
+        family: "tau2-bench",
+        domain: "banking_knowledge",
+        upstream: "github.com/sierra-research/tau2-bench",
+        graderKind: "tau2_dual_control",
+        graderLabel: "τ²-bench dual-control grader",
+        worldRuntime: "tau2_bench_world",
+      }),
+      // Function Calling (5)
+      makeEntry({
+        id: "bfcl-v3-simple",
+        name: "BFCL v3 · Simple",
+        category: "function_calling",
+        runnerKind: "function_calling",
+        family: "bfcl",
+        domain: "bfcl_simple",
+        upstream: "github.com/ShishirPatil/gorilla",
+        graderKind: "bfcl_ast",
+        graderLabel: "BFCL AST grader",
+        worldRuntime: "function_calling_world",
+      }),
+      makeEntry({
+        id: "bfcl-v3-multiple",
+        name: "BFCL v3 · Multiple",
+        category: "function_calling",
+        runnerKind: "function_calling",
+        family: "bfcl",
+        domain: "bfcl_multiple",
+        upstream: "github.com/ShishirPatil/gorilla",
+        graderKind: "bfcl_ast",
+        graderLabel: "BFCL AST grader",
+        worldRuntime: "function_calling_world",
+      }),
+      makeEntry({
+        id: "bfcl-v3-parallel",
+        name: "BFCL v3 · Parallel",
+        category: "function_calling",
+        runnerKind: "function_calling",
+        family: "bfcl",
+        domain: "bfcl_parallel",
+        upstream: "github.com/ShishirPatil/gorilla",
+        graderKind: "bfcl_ast",
+        graderLabel: "BFCL AST grader",
+        worldRuntime: "function_calling_world",
+      }),
+      makeEntry({
+        id: "bfcl-v3-multi-turn",
+        name: "BFCL v3 · Multi-Turn",
+        category: "function_calling",
+        runnerKind: "function_calling",
+        family: "bfcl",
+        domain: "bfcl_multi_turn",
+        upstream: "github.com/ShishirPatil/gorilla",
+        graderKind: "bfcl_multi_turn_state",
+        graderLabel: "BFCL multi-turn state grader",
+        worldRuntime: "function_calling_world",
+      }),
+      makeEntry({
+        id: "toolbench-g1-g3",
+        name: "ToolBench · G1–G3",
+        category: "function_calling",
+        runnerKind: "function_calling",
+        family: "toolbench",
+        domain: "toolbench",
+        upstream: "github.com/OpenBMB/ToolBench",
+        graderKind: "toolbench_exec",
+        graderLabel: "ToolBench API execution grader",
+        worldRuntime: "function_calling_world",
+      }),
+      // Reasoning & Math (3)
+      makeEntry({
+        id: "reasoning-core-symbolic",
+        name: "Reasoning Core · Symbolic",
+        category: "reasoning_math",
+        runnerKind: "verifiable_reasoning",
+        family: "reasoning-core",
+        domain: "reasoning_symbolic",
+        upstream: "github.com/sileod/reasoning-core",
+        graderKind: "symbolic_verifier",
+        graderLabel: "Symbolic verifier",
+        worldRuntime: "verifiable_reasoning_world",
+      }),
+      makeEntry({
+        id: "gsm8k",
+        name: "GSM8K",
+        category: "reasoning_math",
+        runnerKind: "verifiable_reasoning",
+        family: "gsm8k",
+        domain: "gsm8k",
+        upstream: "github.com/openai/grade-school-math",
+        graderKind: "numeric_exact",
+        graderLabel: "Canonical numeric verifier",
+        worldRuntime: "verifiable_reasoning_world",
+      }),
+      makeEntry({
+        id: "math-500",
+        name: "MATH-500",
+        category: "reasoning_math",
+        runnerKind: "verifiable_reasoning",
+        family: "math",
+        domain: "math500",
+        upstream: "github.com/hendrycks/math",
+        graderKind: "math_symbolic",
+        graderLabel: "Symbolic math verifier",
+        worldRuntime: "verifiable_reasoning_world",
+      }),
+      // Coding & SWE (4) — note HumanEval+/MBPP+ run on verifiable_reasoning_world
+      makeEntry({
+        id: "humaneval-plus",
+        name: "HumanEval+",
+        category: "coding_swe",
+        runnerKind: "verifiable_reasoning",
+        family: "evalplus",
+        domain: "humaneval",
+        upstream: "github.com/evalplus/evalplus",
+        graderKind: "code_sandbox_tests",
+        graderLabel: "Isolated code test harness",
+        worldRuntime: "verifiable_reasoning_world",
+      }),
+      makeEntry({
+        id: "mbpp-plus",
+        name: "MBPP+",
+        category: "coding_swe",
+        runnerKind: "verifiable_reasoning",
+        family: "evalplus",
+        domain: "mbpp",
+        upstream: "github.com/evalplus/evalplus",
+        graderKind: "code_sandbox_tests",
+        graderLabel: "Isolated code test harness",
+        worldRuntime: "verifiable_reasoning_world",
+      }),
+      makeEntry({
+        id: "swe-bench-verified",
+        name: "SWE-bench Verified",
+        category: "coding_swe",
+        runnerKind: "repo_patch_swe",
+        family: "swe-bench",
+        domain: "swe_verified",
+        upstream: "github.com/SWE-bench/SWE-bench",
+        graderKind: "swe_repo_patch_tests",
+        graderLabel: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        worldRuntime: "swe_repo_patch_world",
+      }),
+      makeEntry({
+        id: "swe-rebench-v2",
+        name: "SWE-rebench v2",
+        category: "coding_swe",
+        runnerKind: "repo_patch_swe",
+        family: "swe-bench",
+        domain: "swe_rebench",
+        upstream: "github.com/SWE-rebench/SWE-bench-fork",
+        graderKind: "swe_repo_patch_tests",
+        graderLabel: "SWE FAIL_TO_PASS / PASS_TO_PASS",
+        worldRuntime: "swe_repo_patch_world",
+      }),
+      // Terminal & CLI (4)
+      makeEntry({
+        id: "terminal-bench",
+        name: "Terminal-Bench",
+        category: "terminal_cli",
+        runnerKind: "container_shell",
+        family: "terminal-bench",
+        domain: "terminal",
+        upstream: "github.com/laude-institute/terminal-bench",
+        graderKind: "terminal_bench_container_tests",
+        graderLabel: "Terminal-Bench container test grader",
+        worldRuntime: "container_shell_world",
+      }),
+      makeEntry({
+        id: "terminal-bench-2",
+        name: "Terminal-Bench 2.0",
+        category: "terminal_cli",
+        runnerKind: "container_shell",
+        family: "terminal-bench",
+        domain: "tb2",
+        upstream: "github.com/harbor-framework/terminal-bench-2",
+        graderKind: "terminal_bench_container_tests",
+        graderLabel: "Terminal test suite",
+        worldRuntime: "container_shell_world",
+      }),
+      makeEntry({
+        id: "endless-terminals",
+        name: "Endless Terminals",
+        category: "terminal_cli",
+        runnerKind: "container_shell",
+        family: "endless-terminals",
+        domain: "endless",
+        upstream: "github.com/kanishkg/endless-terminals",
+        graderKind: "terminal_bench_container_tests",
+        graderLabel: "Terminal test suite",
+        worldRuntime: "container_shell_world",
+      }),
+      makeEntry({
+        id: "ctf-security-bench",
+        name: "CTF Security Bench",
+        category: "terminal_cli",
+        runnerKind: "container_shell",
+        family: "ctf-security",
+        domain: "ctf",
+        upstream: "github.com/future-agi/ctf-security-bench",
+        graderKind: "ctf_flag_verifier",
+        graderLabel: "CTF flag verifier",
+        worldRuntime: "container_shell_world",
+      }),
+      // Private custom listing (category: "custom" stays under All only)
+      makeEntry({
+        id: "org-private-custom",
+        name: "Org Private Custom Bench",
+        category: "custom",
+        runnerKind: "custom_private",
+        family: "private",
+        domain: "org_private",
+        upstream: "github.com/customer-org/private-evals",
+        graderKind: "custom_private",
+        graderLabel: "Private repository grader",
+        worldRuntime: null,
+        accessStatus: "needs_access",
+        accessLabel: "Listed · Needs access",
+        accessNote: "Request repository access from your workspace admin.",
+      }),
+    ];
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: authenticCatalog } });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderDialog();
+
+    expect(await screen.findByText("SWE-bench Verified")).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(23);
+    expect(screen.getByRole("status")).toHaveTextContent("23 benchmarks shown");
+
+    // Private category: "custom" entry appears under All without adding to domain categories.
+    expect(screen.getByText("Org Private Custom Bench")).toBeInTheDocument();
+    const allPill = screen.getByRole("button", { name: "All (23)" });
+    const customerPill = screen.getByRole("button", {
+      name: "Customer & Tool Worlds (6)",
+    });
+    const fnPill = screen.getByRole("button", {
+      name: "Function Calling (5)",
+    });
+    const swePill = screen.getByRole("button", { name: "Coding & SWE (4)" });
+    const cliPill = screen.getByRole("button", {
+      name: "Terminal & CLI (4)",
+    });
+    const mathPill = screen.getByRole("button", {
+      name: "Reasoning & Math (3)",
+    });
+    expect(allPill).toHaveAttribute("aria-pressed", "true");
+
+    // Function Calling (5)
+    await user.click(fnPill);
+    expect(fnPill).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.getByText("BFCL v3 · Simple")).toBeInTheDocument();
+    expect(screen.getAllByText(/BFCL AST grader/)).toHaveLength(3);
+    expect(
+      screen.getByText(/BFCL multi-turn state grader/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/ToolBench API execution grader/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("SWE-bench Verified")).toBeNull();
+
+    // Coding & SWE (4) — includes HumanEval+, MBPP+, SWE-bench Verified, SWE-rebench v2
+    await user.click(swePill);
+    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(screen.getByText("HumanEval+")).toBeInTheDocument();
+    expect(screen.getByText("SWE-bench Verified")).toBeInTheDocument();
+    expect(screen.getAllByText(/Isolated code test harness/)).toHaveLength(2);
+    expect(
+      screen.getAllByText(/SWE FAIL_TO_PASS \/ PASS_TO_PASS/),
+    ).toHaveLength(2);
+
+    // Terminal & CLI (4)
+    await user.click(cliPill);
+    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(screen.getByText("Terminal-Bench 2.0")).toBeInTheDocument();
+    expect(screen.getByText("Endless Terminals")).toBeInTheDocument();
+    expect(screen.getByText("CTF Security Bench")).toBeInTheDocument();
+    expect(screen.getByText(/CTF flag verifier/)).toBeInTheDocument();
+
+    // Reasoning & Math (3)
+    await user.click(mathPill);
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getByText("Reasoning Core · Symbolic")).toBeInTheDocument();
+    expect(screen.getByText("GSM8K")).toBeInTheDocument();
+    expect(screen.getByText("MATH-500")).toBeInTheDocument();
+    expect(screen.getByText(/Symbolic verifier/)).toBeInTheDocument();
+    expect(screen.getByText(/Canonical numeric verifier/)).toBeInTheDocument();
+    expect(screen.getByText(/Symbolic math verifier/)).toBeInTheDocument();
+
+    // Customer & Tool Worlds (6)
+    await user.click(customerPill);
+    expect(screen.getAllByRole("radio")).toHaveLength(6);
+    expect(screen.getByText("τ-bench · Retail")).toBeInTheDocument();
+    expect(
+      screen.getByText("τ²-bench · Banking Knowledge"),
+    ).toBeInTheDocument();
+
+    // Back to All (23)
+    await user.click(allPill);
+    expect(screen.getAllByRole("radio")).toHaveLength(23);
+
+    // P1-1: Select SWE-bench Verified, then switch category so it is hidden by filter ->
+    // pinned selected card remains visible with "Selected · hidden by filter" and Continue stays enabled.
+    await user.click(
+      screen.getByRole("radio", { name: "Select SWE-bench Verified" }),
+    );
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+
+    await user.click(fnPill);
+    expect(screen.getByText("SWE-bench Verified")).toBeInTheDocument();
+    expect(screen.getByText("Selected · hidden by filter")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "5 benchmarks matched · 1 selected shown",
+    );
+    expect(
+      screen.getByRole("radio", { name: "Select SWE-bench Verified" }),
+    ).toBeChecked();
+    expect(screen.getAllByRole("radio")).toHaveLength(6); // 1 pinned + 5 function calling
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+
+    // Even under an empty-search state, the pinned selected card stays visible above the empty notice.
+    const searchInput = screen.getByLabelText("Search benchmarks");
+    await user.type(searchInput, "no-such-benchmark-xyz");
+    expect(
+      screen.getByText("No benchmarks match your current filter."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Selected · hidden by filter")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "0 benchmarks matched · 1 selected shown",
+    );
+    expect(
+      screen.getByRole("radio", { name: "Select SWE-bench Verified" }),
+    ).toBeChecked();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("filters via instant search (name, category label, grader, upstream), updates pill counts, keeps needs_access disabled, handles Escape & focus retention, and hides zero-count pills on small catalogs", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    // Small 3-entry CATALOG: only Customer & Tool Worlds (1) and Terminal & CLI (1) appear (plus All (3)).
+    renderDialog({ onClose });
+    expect(await screen.findByText("Terminal-Bench")).toBeInTheDocument();
+
+    expect(screen.getByRole("button", { name: "All (3)" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Customer & Tool Worlds (1)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Terminal & CLI (1)" }),
+    ).toBeInTheDocument();
+    // Zero-count category pills are hidden on small catalogs.
+    expect(
+      screen.queryByRole("button", { name: /^Function Calling/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Coding & SWE/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Reasoning & Math/ }),
+    ).toBeNull();
+
+    const searchInput = screen.getByLabelText("Search benchmarks");
+
+    // Search matching private needs_access entry keeps it disabled & unselectable.
+    await user.type(searchInput, "Org Private");
+    expect(screen.getByRole("button", { name: "All (1)" })).toBeInTheDocument();
+    const privateRadio = screen.getByRole("radio", {
+      name: "Select Org Private Evaluation Suite",
+    });
+    expect(privateRadio).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+
+    // Escape clears search without closing the dialog!
+    await user.keyboard("{Escape}");
+    expect(searchInput).toHaveValue("");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+
+    // Search by category label ("worlds" -> "Customer & Tool Worlds") updates post-search pill counts and live region.
+    await user.type(searchInput, "worlds");
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getByText("τ²-bench")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 benchmark shown");
+    expect(
+      screen.getByRole("button", { name: "Customer & Tool Worlds (1)" }),
+    ).toBeInTheDocument();
+
+    // Clear search button clears query AND retains focus on search input.
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(searchInput).toHaveValue("");
+    expect(searchInput).toHaveFocus();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+
+    // Search by grader label and upstream repo.
+    await user.type(searchInput, "τ²-bench hybrid grader");
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getByText("τ²-bench")).toBeInTheDocument();
+
+    await user.clear(searchInput);
+    await user.type(searchInput, "laude-institute/terminal-bench");
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getByText("Terminal-Bench")).toBeInTheDocument();
+
+    // Empty-search state + Clear filters restores full list.
+    await user.clear(searchInput);
+    await user.type(searchInput, "no-such-benchmark-xyz");
+    expect(
+      screen.getByText("No benchmarks match your current filter."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("0 benchmarks shown");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(searchInput).toHaveValue("");
   });
 });
