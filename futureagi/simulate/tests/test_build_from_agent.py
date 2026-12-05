@@ -2033,6 +2033,57 @@ def test_an_agent_whose_type_cannot_run_the_connector_is_not_recorded(user, work
     assert version_recording_plan(version.agent_definition, version) is None
 
 
+@pytest.mark.parametrize(
+    ("agent_type", "said"),
+    [
+        (AgentDefinition.AgentTypeChoices.VOICE, "text"),
+        (AgentDefinition.AgentTypeChoices.TEXT, "voice"),
+    ],
+)
+def test_a_run_of_another_type_than_the_connected_agent_is_refused(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+    agent_type,
+    said,
+):
+    AgentDefinition.objects.filter(id=agent.id).update(agent_type=agent_type)
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _provision(environment, modality=said)
+
+    assert refused.value.code == "scenario_provision_failed"
+    assert "can't run" in refused.value.message
+    environment.refresh_from_db()
+    assert environment.run_test_id is None
+    assert _agent_state(agent.id) == before
+
+
+def test_a_run_of_the_connected_agents_type_binds_to_it(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    AgentDefinition.objects.filter(id=agent.id).update(
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE
+    )
+    environment = _job(_post(client, workspace, _creation(agent)))
+    before = _agent_state(agent.id)
+
+    _provision(environment, modality="voice")
+
+    environment.refresh_from_db()
+    run_test = RunTest.no_workspace_objects.get(id=environment.run_test_id)
+    assert run_test.agent_definition_id == agent.id
+    assert _agent_state(agent.id) == before
+
+
 def test_a_livekit_agent_with_no_workspace_builds_from_the_dialogs_request(
     auth_client, client, user, workspace, gates, settings
 ):
