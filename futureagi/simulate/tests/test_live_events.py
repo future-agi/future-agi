@@ -1171,7 +1171,11 @@ def test_constant_query_count_read_only_and_postgres_indexes(
     )
 
     with connection.cursor() as cursor:
+        # Refresh stats and disable seq/bitmap scans so Postgres evaluates the
+        # direct ordered index scan cost on our tiny 1k-row fixture table.
+        cursor.execute("ANALYZE simulate_hosted_harness_event")
         cursor.execute("SET LOCAL enable_seqscan = off")
+        cursor.execute("SET LOCAL enable_bitmapscan = off")
         run_plan = run_qs.explain()
         scenario_plan = scenario_qs.explain()
 
