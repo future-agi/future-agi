@@ -356,6 +356,38 @@ def values_made_by_environment(names: Iterable[str], generated: set[str]) -> Non
         )
 
 
+# What a reading records for an agent that drives a web browser: a chat agent whose
+# contract needs a browser, and nothing here can name the sites it would visit.
+BROWSER_NEED = "browser"
+
+
+def browser_gate(runtime: HarnessAgentVersionRuntime | None) -> None:
+    """Before a build or rebuild spends anything: refuse a version whose stored
+    reading says its agent needs a browser. The kit refuses such a build only after
+    its sandbox started and read the agent again. A version with no stored reading
+    is let through."""
+    from simulate.services.agent_setup import stored_agent
+
+    if runtime is None:
+        return
+    document = stored_agent(
+        runtime.agent_version_id, with_raw_setup=True, include_stale=True
+    )
+    extension = (document or {}).get("extension")
+    contract = extension.get("contract") if isinstance(extension, Mapping) else None
+    if not isinstance(contract, Mapping):
+        return
+    needs = contract.get("environment_needs")
+    if isinstance(needs, list) and BROWSER_NEED in needs:
+        raise HostedHarnessError(
+            "agent_type_unsupported",
+            "Browser agents aren't supported yet, so this version can't be built"
+            " into an environment.",
+            status_code=409,
+            details={"environment_needs": [BROWSER_NEED]},
+        )
+
+
 # The bounds the scan path puts on names it takes from the sandbox
 # (FoundAgentSerializer.env_names): only a name the credentials form can save, and a list a
 # warning can carry.
