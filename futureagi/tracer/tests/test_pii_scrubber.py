@@ -1454,6 +1454,143 @@ class TestUnscrubbedBatchRetry:
 
 
 # ---------------------------------------------------------------------------
+# OTel GenAI attributes that hold text or personal data
+# ---------------------------------------------------------------------------
+# The adapter keeps every ``gen_ai.*`` attribute; these groups hold model or
+# user text.
+GENAI_TEXT_KEY_GROUPS = {
+    "transcripts": (
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+    ),
+    "retrieval": ("gen_ai.retrieval.query", "gen_ai.retrieval.documents"),
+    "reranker": (
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+    ),
+    "computer_use": ("gen_ai.computer_use.text", "gen_ai.computer_use.result"),
+    "evaluation_and_guardrail": (
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
+    ),
+    "descriptions": (
+        "gen_ai.agent.description",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+    ),
+}
+# The phone numbers of the two ends of a voice call.
+GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
+# Structural attributes: ids, model names and counts are never scanned.
+GENAI_STRUCTURAL_KEYS = (
+    "gen_ai.request.model",
+    "gen_ai.usage.input_tokens",
+    "gen_ai.response.id",
+)
+# Names other conventions use for text-bearing attributes covered above.
+GENAI_TEXT_KEY_ALIASES = (
+    "llm.tools",
+    "audio.transcript",
+    "retrieval.documents",
+    "reranker.query",
+    "reranker.input_documents",
+    "reranker.output_documents",
+)
+# Caller ids the analyser does not recognise as a phone number.
+UNRECOGNISED_CALLER_IDS = ("anonymous", "ext 42")
+
+
+class TestGenAiTextKeys:
+    """A project with redaction on stores each text-bearing ``gen_ai.*``
+    attribute as its token, and its structural ones as sent."""
+
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+    PHONE = "555-123-4567"
+
+    @staticmethod
+    def _scrubbed(attributes):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = [{"project_name": "proj", "attributes": dict(attributes)}]
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        return spans[0]["attributes"]
+
+    @pytest.mark.parametrize(
+        "keys",
+        list(GENAI_TEXT_KEY_GROUPS.values()),
+        ids=list(GENAI_TEXT_KEY_GROUPS),
+    )
+    def test_each_key_in_the_group_is_stored_as_its_token(self, keys):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in keys)
+        stored = self._scrubbed(
+            {**dict.fromkeys(keys, self.RAW), "gen_ai.operation.name": "chat"}
+        )
+
+        assert stored == {
+            **dict.fromkeys(keys, self.SCRUBBED),
+            "gen_ai.operation.name": "chat",
+        }
+
+    def test_document_lists_are_stored_as_tokens(self):
+        keys = (
+            "gen_ai.retrieval.documents",
+            "gen_ai.reranker.input_documents",
+            "gen_ai.reranker.output_documents",
+        )
+        documents = json.dumps([{"content": self.RAW, "score": 0.9}])
+        stored = self._scrubbed(dict.fromkeys(keys, documents))
+
+        for key in keys:
+            assert "<EMAIL_ADDRESS>" in stored[key]
+            assert "jane.doe@example.com" not in stored[key]
+
+    @pytest.mark.parametrize("alias", GENAI_TEXT_KEY_ALIASES)
+    def test_alias_names_are_stored_as_tokens(self, alias):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert _is_content_key(alias)
+        stored = self._scrubbed({alias: self.RAW})
+
+        assert stored == {alias: self.SCRUBBED}
+
+    # A bare number with no separators or context is masked as well.
+    @pytest.mark.parametrize("number", [PHONE, "5551234567"])
+    def test_call_phone_numbers_are_stored_as_tokens(self, number):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert all(_is_content_key(key) for key in GENAI_PHONE_KEYS)
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, number))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    @pytest.mark.parametrize("caller_id", UNRECOGNISED_CALLER_IDS)
+    def test_unrecognised_caller_ids_are_stored_as_tokens(self, caller_id):
+        from tracer.utils.pii_scrubber import scrub_pii_in_string
+
+        # A scan leaves the value as sent, so only the phone-number rule masks it.
+        assert scrub_pii_in_string(caller_id, strict=True) == caller_id
+        stored = self._scrubbed(dict.fromkeys(GENAI_PHONE_KEYS, caller_id))
+
+        assert stored == dict.fromkeys(GENAI_PHONE_KEYS, "<PHONE_NUMBER>")
+
+    def test_structural_keys_are_stored_as_sent(self):
+        from tracer.utils.pii_scrubber import _is_content_key
+
+        assert not any(_is_content_key(key) for key in GENAI_STRUCTURAL_KEYS)
+        # Values a scan would change, so an unchanged value shows it was skipped.
+        attributes = dict.fromkeys(GENAI_STRUCTURAL_KEYS, self.RAW)
+        stored = self._scrubbed({**attributes, "gen_ai.retrieval.query": self.RAW})
+
+        assert stored == {**attributes, "gen_ai.retrieval.query": self.SCRUBBED}
+
+
+# ---------------------------------------------------------------------------
 # Exact content keys in any letter case
 # ---------------------------------------------------------------------------
 class TestExactContentKeysInAnyCase:
