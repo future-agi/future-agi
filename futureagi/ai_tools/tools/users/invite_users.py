@@ -52,6 +52,10 @@ class InviteUsersTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            require_workspace_role,
+        )
         from accounts.utils import generate_password
         from tfc.constants.levels import Level
         from tfc.constants.roles import RoleMapping
@@ -109,6 +113,10 @@ class InviteUsersTool(BaseTool):
         ]
 
         role = params.role
+        try:
+            require_workspace_role(role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
         if role in [r.value for r in organization_level_roles]:
             # An invite grants at most the inviter's own organization level.
             if not can_invite_at_level(

@@ -137,7 +137,7 @@ def _system_prompt(member, organization, workspace):
         memories=_load_memories(member, organization, workspace),
         tools=[],
         context="",
-        workspace_name=workspace.name if workspace else "No workspace",
+        workspace_name=workspace.name if workspace else None,
         user_email=member.email,
     )
 

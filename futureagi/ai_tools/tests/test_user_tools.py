@@ -3,6 +3,7 @@ import uuid
 import pytest
 from rest_framework import status
 
+from accounts.services.workspace_membership import WORKSPACE_ROLE_VALUES
 from ai_tools.tests.conftest import run_tool
 
 # ===================================================================
@@ -596,6 +597,147 @@ def test_an_unknown_role_is_refused_before_anything_changes(tool_context):
     )
 
     assert result.error_code == "VALIDATION_ERROR", result.content
+
+
+def _add_member(actor, tool_context, target, role):
+    return run_tool(
+        "add_workspace_member",
+        {
+            "workspace_id": str(tool_context.workspace.id),
+            "user_id": str(target.id),
+            "role": role,
+        },
+        actor,
+    )
+
+
+@pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])
+def test_adding_a_member_with_an_unknown_role_changes_nothing(tool_context, role):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_member(actor, tool_context, target, role)
+
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert seat.role == OrganizationRoles.WORKSPACE_MEMBER
+
+
+@pytest.mark.parametrize("role", sorted(WORKSPACE_ROLE_VALUES))
+def test_adding_a_member_accepts_each_known_role(tool_context, role):
+    """An organization role is stored as its workspace role, with a level."""
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_member(actor, tool_context, target, role)
+
+    assert not result.is_error, result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    stored_for_organization_role = {
+        "Owner": "workspace_admin",
+        "Admin": "workspace_admin",
+        "Member": "workspace_member",
+        "Viewer": "workspace_viewer",
+    }
+    expected = stored_for_organization_role.get(role, role)
+    assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
+    assert seat.level <= Level.WORKSPACE_ADMIN
+    assert result.data["role"] == expected
+
+
+def test_an_admin_cannot_add_a_member_as_owner(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_member(actor, tool_context, target, "Owner")
+
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_member", Level.WORKSPACE_MEMBER)
+
+
+def test_an_admin_adding_a_member_as_admin_stores_the_workspace_role(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(tool_context)
+
+    result = _add_member(actor, tool_context, target, "Admin")
+
+    assert not result.is_error, result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=target, workspace=tool_context.workspace
+    )
+    assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
+
+
+@pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])
+def test_an_invite_with_an_unknown_role_creates_nothing(tool_context, role):
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": role}, actor)
+
+    assert result.error_code == "VALIDATION_ERROR", result.content
+    assert not User.objects.filter(email=email).exists()
+
+
+@pytest.mark.parametrize("role", sorted(WORKSPACE_ROLE_VALUES))
+def test_an_invite_accepts_each_known_role(tool_context, role):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles, RoleMapping
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": role}, actor)
+
+    assert not result.is_error, result.content
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user__email=email, workspace=tool_context.workspace
+    )
+    organization_roles = {"Owner", "Admin", "Member", "Viewer"}
+    expected = (
+        RoleMapping.get_workspace_role(role) if role in organization_roles else role
+    )
+    assert seat.role == expected
 
 
 # ===================================================================

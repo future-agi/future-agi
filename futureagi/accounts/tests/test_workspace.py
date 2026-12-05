@@ -11,6 +11,7 @@ from rest_framework import status
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.workspace_membership import WORKSPACE_ROLE_VALUES
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -118,6 +119,50 @@ def second_workspace(db, user, organization):
         invited_by=user,
     )
     return ws
+
+
+# The workspace role a membership stores when an organization role is requested.
+STORED_FOR_ORGANIZATION_ROLE = {
+    "Owner": "workspace_admin",
+    "Admin": "workspace_admin",
+    "Member": "workspace_member",
+    "Viewer": "workspace_viewer",
+}
+
+
+@pytest.fixture
+def workspace_admin_client(api_client, member_user, second_workspace):
+    """An organization Member who is an admin of ``second_workspace`` only."""
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=second_workspace,
+        user=member_user,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
+    )
+    api_client.force_authenticate(user=member_user)
+    return api_client
+
+
+def _organization_member(organization, workspace, email):
+    """An organization Member with no seat in any workspace."""
+    set_workspace_context(workspace=workspace)
+    member = User.objects.create_user(
+        email=email,
+        password="targetpassword123",
+        name="Target User",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    return member
 
 
 # =============================================================================
@@ -799,6 +844,194 @@ class TestWorkspaceMembersAddAPI:
         # camelCase: addedUsers
         added = response.json()["result"]["added_users"]
         assert any(u["email"] == member_user.email for u in added)
+
+    @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", "", 8])
+    def test_add_member_with_an_unknown_role_is_refused(
+        self, auth_client, second_workspace, member_user, role
+    ):
+        """An unknown role is a 400 and no membership is written."""
+        response = auth_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Unknown workspace role" in str(response.json())
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=member_user
+        ).exists()
+
+    def test_an_unknown_role_leaves_an_existing_member_unchanged(
+        self, auth_client, workspace, member_user
+    ):
+        """The existing member's role is checked before it is overwritten."""
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {
+                "users": [
+                    {"email": member_user.email, "role": OrganizationRoles.MEMBER},
+                    {"email": member_user.email, "role": "superuser"},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=workspace, user=member_user
+        )
+        assert membership.role == OrganizationRoles.WORKSPACE_MEMBER
+
+    @pytest.mark.parametrize("role", sorted(WORKSPACE_ROLE_VALUES))
+    def test_add_member_accepts_each_known_role(
+        self, auth_client, second_workspace, member_user, role
+    ):
+        """An organization role is stored as its workspace role, with a level."""
+        response = auth_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=second_workspace, user=member_user
+        )
+        expected = STORED_FOR_ORGANIZATION_ROLE.get(role, role)
+        assert membership.role == expected
+        assert membership.level == Level.STRING_TO_LEVEL[expected]
+        assert membership.level <= Level.WORKSPACE_ADMIN
+
+    @pytest.mark.parametrize("role", ["Owner", "Admin", "Member", "Viewer"])
+    def test_a_workspace_admin_cannot_assign_an_organization_role(
+        self, workspace_admin_client, second_workspace, organization, workspace, role
+    ):
+        """Only organization owners and admins name organization roles."""
+        target = _organization_member(organization, workspace, "target@futureagi.com")
+
+        response = workspace_admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": target.email, "role": role}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+        assert "organization-level roles" in str(response.json())
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=target
+        ).exists()
+
+    def test_a_workspace_admin_still_adds_with_a_workspace_role(
+        self, workspace_admin_client, second_workspace, organization, workspace
+    ):
+        target = _organization_member(organization, workspace, "target@futureagi.com")
+
+        response = workspace_admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {
+                "users": [
+                    {
+                        "email": target.email,
+                        "role": OrganizationRoles.WORKSPACE_ADMIN,
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=second_workspace, user=target
+        )
+        assert (membership.role, membership.level) == (
+            OrganizationRoles.WORKSPACE_ADMIN,
+            Level.WORKSPACE_ADMIN,
+        )
+
+    def test_an_organization_role_refused_for_one_user_writes_nothing(
+        self, workspace_admin_client, second_workspace, organization, workspace
+    ):
+        """The check runs for every user before the first one is written."""
+        first = _organization_member(organization, workspace, "first@futureagi.com")
+        second = _organization_member(organization, workspace, "second@futureagi.com")
+
+        response = workspace_admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {
+                "users": [
+                    {
+                        "email": first.email,
+                        "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    },
+                    {"email": second.email, "role": OrganizationRoles.OWNER},
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user__in=[first, second]
+        ).exists()
+
+    def test_an_organization_admin_assigning_admin_stores_the_workspace_role(
+        self, admin_client, second_workspace, member_user
+    ):
+        response = admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": OrganizationRoles.ADMIN}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=second_workspace, user=member_user
+        )
+        assert (membership.role, membership.level) == (
+            OrganizationRoles.WORKSPACE_ADMIN,
+            Level.WORKSPACE_ADMIN,
+        )
+        added = response.json()["result"]["added_users"]
+        assert added[0]["role"] == OrganizationRoles.WORKSPACE_ADMIN
+
+    def test_an_organization_admin_cannot_assign_owner(
+        self, admin_client, second_workspace, member_user
+    ):
+        response = admin_client.post(
+            f"/accounts/workspaces/{second_workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": OrganizationRoles.OWNER}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+        assert not WorkspaceMembership._base_manager.filter(
+            workspace=second_workspace, user=member_user
+        ).exists()
+
+    def test_an_existing_member_gets_an_explicit_level(
+        self, auth_client, workspace, member_user
+    ):
+        """A membership saved with no level gets one when it is written again."""
+        membership = WorkspaceMembership.no_workspace_objects.get(
+            workspace=workspace, user=member_user
+        )
+        assert membership.level is None
+
+        response = auth_client.post(
+            f"/accounts/workspaces/{workspace.id}/members/",
+            {"users": [{"email": member_user.email, "role": OrganizationRoles.MEMBER}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        membership.refresh_from_db()
+        assert (membership.role, membership.level) == (
+            OrganizationRoles.WORKSPACE_MEMBER,
+            Level.WORKSPACE_MEMBER,
+        )
+        added = response.json()["result"]["added_users"]
+        assert added[0]["action"] == "already_member"
 
 
 # =============================================================================
