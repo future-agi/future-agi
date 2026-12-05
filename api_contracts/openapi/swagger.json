@@ -69243,15 +69243,15 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "",
+                        "description": "One entry per input, in order. A batch item refused as too large to grade is its own entry with status not_graded (a graded entry has no status) and error_code input_too_large_not_sent: output and eval_id null, runtime 0, and reason saying why. It was not sent to the model or charged, and the batch went on. Read each entry's status.",
                         "schema": {
                             "$ref": "#/definitions/SDKStandaloneEvalResponse"
                         }
                     },
                     "400": {
-                        "description": "",
+                        "description": "The evaluation could not be graded; code and message say why. A single input too large to grade has code input_too_large_not_sent and was not sent or charged. In a batch, items are graded in order and the batch stops at the first that fails for another reason: completed_results holds the earlier items' entries (graded ones were charged) and failed_index the item that failed, which was not charged. Later items were not run.",
                         "schema": {
-                            "$ref": "#/definitions/SDKErrorResponse"
+                            "$ref": "#/definitions/SDKEvaluationFailedResponse"
                         }
                     },
                     "402": {
@@ -71216,6 +71216,139 @@
                 }
             ]
         },
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": {
+            "get": {
+                "operationId": "simulate_agent_version_preflight_logs",
+                "description": "GET /simulate/agent-definitions/<agent_id>/versions/<version_id>/logs/.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/": {
             "post": {
                 "operationId": "simulate_agent-definitions_versions_production_create",
@@ -71716,6 +71849,133 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "scan_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/agents/scan/{scan_id}/logs/": {
+            "get": {
+                "operationId": "simulate_agent_scan_logs",
+                "description": "GET /simulate/agents/scan/<scan_id>/logs/.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -73252,6 +73512,133 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/agent-fix-runs/{id}/logs/": {
+            "get": {
+                "operationId": "simulate_api_agent-fix-runs_logs",
+                "description": "Normalized sandbox logs for one Epoch run.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "default": {
@@ -78620,6 +79007,133 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/logs/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_logs",
+                "description": "Normalized build sandbox logs for one environment.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/nudges/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_nudges",
@@ -81293,6 +81807,133 @@
                     "simulate"
                 ],
                 "x-runtime-request-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-jobs/{id}/logs/": {
+            "get": {
+                "operationId": "simulate_api_harness-jobs_logs",
+                "description": "Normalized sandbox logs for one harness job (build or run).",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -89120,6 +89761,133 @@
                 }
             ]
         },
+        "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": {
+            "get": {
+                "operationId": "simulate_v3_call_execution_sandbox_logs",
+                "description": "GET /simulate/v3/call-executions/<call_execution_id>/sandbox-logs/.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "call_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/v3/call-executions/{call_execution_id}/workers/": {
             "get": {
                 "operationId": "simulate_v3_call_execution_workers",
@@ -89673,6 +90441,133 @@
                 "tags": [
                     "simulate"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_sandbox_logs",
+                "description": "GET /simulate/v3/test-executions/<test_execution_id>/sandbox-logs/.",
+                "parameters": [
+                    {
+                        "name": "attempt",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1,
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "level",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    },
+                    {
+                        "name": "q",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    },
+                    {
+                        "name": "world",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 64
+                    },
+                    {
+                        "name": "trial_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "download",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "json"
+                        ],
+                        "x-nullable": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulateSandboxLogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -182899,6 +183794,54 @@
                 }
             }
         },
+        "SDKEvaluationFailedResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "errors": {
+                    "title": "Errors",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "completed_results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "failed_index": {
+                    "title": "Failed index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "SDKSimulationAnalyticsResult": {
             "required": [
                 "run_test_name",
@@ -187890,6 +188833,495 @@
                     "title": "Message",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                }
+            }
+        },
+        "SimulateSandboxLogHost": {
+            "required": [
+                "kind",
+                "label",
+                "where"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "sandbox",
+                        "platform",
+                        "endpoint",
+                        "builtin"
+                    ]
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string"
+                },
+                "where": {
+                    "title": "Where",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "SimulateSandboxLogSpan": {
+            "required": [
+                "start_ms",
+                "end_ms",
+                "world",
+                "err_turn"
+            ],
+            "type": "object",
+            "properties": {
+                "start_ms": {
+                    "title": "Start ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "end_ms": {
+                    "title": "End ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "world": {
+                    "title": "World",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "err_turn": {
+                    "title": "Err turn",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "SimulateSandboxLogEntry": {
+            "required": [
+                "id",
+                "ts",
+                "ts_ms",
+                "level",
+                "source",
+                "message",
+                "world",
+                "trial_key",
+                "turn_index",
+                "detail"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ts": {
+                    "title": "Ts",
+                    "type": "string"
+                },
+                "ts_ms": {
+                    "title": "Ts ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "level": {
+                    "title": "Level",
+                    "type": "string",
+                    "enum": [
+                        "debug",
+                        "info",
+                        "warn",
+                        "error"
+                    ]
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "system",
+                        "world"
+                    ]
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                },
+                "world": {
+                    "title": "World",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "trial_key": {
+                    "title": "Trial key",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "turn_index": {
+                    "title": "Turn index",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SimulateSandboxLogStep": {
+            "required": [
+                "id",
+                "name",
+                "summary",
+                "status",
+                "start_ms",
+                "duration_ms",
+                "duration_share_pct",
+                "error_count",
+                "warning_count",
+                "entries"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "done",
+                        "failed",
+                        "warning",
+                        "running",
+                        "pending"
+                    ]
+                },
+                "start_ms": {
+                    "title": "Start ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "duration_ms": {
+                    "title": "Duration ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "duration_share_pct": {
+                    "title": "Duration share pct",
+                    "type": "number",
+                    "minimum": 0.0
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "warning_count": {
+                    "title": "Warning count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SimulateSandboxLogEntry"
+                    }
+                }
+            }
+        },
+        "SimulateSandboxLogResponse": {
+            "required": [
+                "sandbox_id",
+                "scope",
+                "title",
+                "available",
+                "unavailable_reason",
+                "live",
+                "outcome",
+                "status_line",
+                "exit_code",
+                "cpu",
+                "memory_gb",
+                "disk_gb",
+                "kept_days",
+                "total_duration_ms",
+                "slowest_step_id",
+                "error_count",
+                "warning_count",
+                "started_at",
+                "finished_at",
+                "cleaned_at",
+                "host",
+                "span",
+                "trial_spans",
+                "turn_error_markers",
+                "truncated",
+                "total_entries",
+                "returned_entries",
+                "next_cursor",
+                "steps"
+            ],
+            "type": "object",
+            "properties": {
+                "sandbox_id": {
+                    "title": "Sandbox id",
+                    "type": "string"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "run",
+                        "trial",
+                        "build",
+                        "connect",
+                        "scan",
+                        "epoch"
+                    ]
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string"
+                },
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "unavailable_reason": {
+                    "title": "Unavailable reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "live": {
+                    "title": "Live",
+                    "type": "boolean"
+                },
+                "outcome": {
+                    "title": "Outcome",
+                    "type": "string",
+                    "enum": [
+                        "passed",
+                        "failed",
+                        "warning",
+                        "stopped",
+                        "running"
+                    ]
+                },
+                "status_line": {
+                    "title": "Status line",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "exit_code": {
+                    "title": "Exit code",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "cpu": {
+                    "title": "Cpu",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "memory_gb": {
+                    "title": "Memory gb",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "disk_gb": {
+                    "title": "Disk gb",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "kept_days": {
+                    "title": "Kept days",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "total_duration_ms": {
+                    "title": "Total duration ms",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "slowest_step_id": {
+                    "title": "Slowest step id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "warning_count": {
+                    "title": "Warning count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "cleaned_at": {
+                    "title": "Cleaned at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "host": {
+                    "$ref": "#/definitions/SimulateSandboxLogHost"
+                },
+                "span": {
+                    "$ref": "#/definitions/SimulateSandboxLogSpan"
+                },
+                "trial_spans": {
+                    "title": "Trial spans",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/SimulateSandboxLogSpan"
+                    }
+                },
+                "turn_error_markers": {
+                    "title": "Turn error markers",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "total_entries": {
+                    "title": "Total entries",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "returned_entries": {
+                    "title": "Returned entries",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SimulateSandboxLogStep"
+                    }
+                }
+            }
+        },
+        "ApiErrorResponse": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
                     "x-nullable": true
                 },
                 "error": {
@@ -194451,6 +195883,38 @@
                 }
             }
         },
+        "AgentPromptOptimiserNotMeasured": {
+            "required": [
+                "row_id",
+                "eval",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "description": "The listed row's id; absent when no eval of the call was graded.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "description": "The call execution's id.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval": {
+                    "title": "Eval",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentPromptOptimiserTrialScenariosResult": {
             "type": "object",
             "properties": {
@@ -194495,6 +195959,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentPromptOptimiserColumnConfig"
+                    },
+                    "readOnly": true
+                },
+                "not_measured": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentPromptOptimiserNotMeasured"
                     },
                     "readOnly": true
                 }
@@ -235198,77 +236669,6 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/RunTrace"
-                    }
-                }
-            }
-        },
-        "ApiErrorResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean",
-                    "default": false
-                },
-                "type": {
-                    "title": "Type",
-                    "type": "string",
-                    "enum": [
-                        "validation_error",
-                        "authentication_error",
-                        "payment_required",
-                        "entitlement_error",
-                        "permission_error",
-                        "not_found",
-                        "conflict",
-                        "client_error",
-                        "rate_limit",
-                        "server_error",
-                        "service_unavailable",
-                        "timeout",
-                        "api_error"
-                    ],
-                    "x-nullable": true
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "detail": {
-                    "title": "Detail",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "attr": {
-                    "title": "Attr",
-                    "type": "string",
-                    "x-nullable": true
-                },
-                "details": {
-                    "title": "Details",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "minLength": 1
-                        }
                     }
                 }
             }
