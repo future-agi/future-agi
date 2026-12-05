@@ -18,7 +18,7 @@ from typing import Any, Literal, NotRequired, Required, TypedDict
 
 import jsonpatch
 
-from simulate.services.harness_versioning import archives, hashing
+from simulate.services.harness_versioning import archives, hashing, world_sqlite
 from simulate.services.harness_versioning.diffs import _CONTRACT_IGNORED_FIELDS
 
 # Kinds in the order a review lists them.
@@ -506,27 +506,15 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
             handle.write(data)
             handle.flush()
             try:
-                connection = sqlite3.connect(f"file:{handle.name}?mode=ro", uri=True)
-                try:
-                    names = [
-                        row[0]
-                        for row in connection.execute(
-                            "select name from sqlite_master where type = 'table' and name not like 'sqlite_%'"
-                        )
-                    ]
+                with world_sqlite.open_world(handle.name) as connection:
                     tables = {}
-                    for name in names:
-                        quoted = '"' + name.replace('"', '""') + '"'
-                        keys = [
-                            row[1]
-                            for row in connection.execute(
-                                "select * from pragma_table_info(?)", (name,)
-                            )
-                            if row[5]
-                        ]
+                    for name in world_sqlite.table_names(connection):
+                        info = world_sqlite.table_columns(connection, name)
+                        keys = [row[1] for row in info if row[5]]
                         tables[name] = {}
                         # A table name cannot be a parameter: it is quoted, and read from the
-                        # file's own sqlite_master, never from a request.
+                        # file's own sqlite_schema, never from a request.
+                        quoted = world_sqlite.quoted(name)
                         rows = connection.execute(f"select * from {quoted}")  # noqa: S608
                         columns = [one[0] for one in rows.description]
                         for index, row in enumerate(rows):
@@ -540,8 +528,6 @@ def _world_tables(path: str, data: bytes | None) -> dict[str, dict[str, str]] | 
                                 repr(sorted(record.items())).encode()
                             ).hexdigest()
                     return tables
-                finally:
-                    connection.close()
             except sqlite3.DatabaseError:
                 return None
     return None
