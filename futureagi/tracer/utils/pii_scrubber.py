@@ -431,12 +431,40 @@ def _without_overlaps(text: str, hits) -> list[PiiFinding]:
     return sorted(kept, key=lambda f: f.start)
 
 
-_MEDIA_PREFIXES = (
-    "data:image/",
-    "data:audio/",
-    "data:video/",
-    "data:application/octet-stream",
+# Media sent inline: a base64 data URI of image, audio or video media or of
+# application/octet-stream, with optional ``;name=value`` parameters. Names,
+# values and subtypes are MIME tokens, which hold no ";", ",", "=", "@" or
+# whitespace, so a bare ";base64" can never be read as a parameter. The payload
+# is the standard base64 alphabet with at most two "=" of padding; its length
+# is checked in ``_media_payload_start``. No run of characters can take the
+# character that ends it, so each run is possessive (giving one back never
+# helps), each parameter ends at a ";" and the match is linear in the length
+# of the text.
+_MIME_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]++"
+_MEDIA_DATA_URI = re.compile(
+    rf"data:(?:(?:image|audio|video)/{_MIME_TOKEN}|application/octet-stream)"
+    rf"(?:;{_MIME_TOKEN}={_MIME_TOKEN})*"
+    r";base64,(?P<payload>[A-Za-z0-9+/]++={0,2})"
 )
+
+
+def _media_payload_start(text: str) -> int | None:
+    """Where the base64 payload starts if the whole of *text* is one base64
+    data URI of media, else None.
+
+    Only a full match counts: text that merely starts like a data URI can carry
+    anything after its prefix, so it is scanned like any other text."""
+    match = _MEDIA_DATA_URI.fullmatch(text)
+    if match is None:
+        return None
+    if (match.end("payload") - match.start("payload")) % 4:
+        return None
+    return match.start("payload")
+
+
+def _is_media_data_uri(text: str) -> bool:
+    """True if the whole of *text* is one base64 data URI of media."""
+    return _media_payload_start(text) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -539,9 +567,16 @@ def _dumps_json(value: Any) -> str:
 
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
-        # Skip base64-encoded media data
-        if value.startswith(_MEDIA_PREFIXES):
-            return value
+        # Inline media: only a string that is wholly one base64 data URI. Its
+        # payload is kept as sent; the part before it (its type and parameters)
+        # is scanned like any other text.
+        payload_start = _media_payload_start(value)
+        if payload_start is not None:
+            header = value[:payload_start]
+            scrubbed_header = _scrub_value(header, strict, cache)
+            if scrubbed_header == header:
+                return value
+            return scrubbed_header + value[payload_start:]
         # Attempt JSON parse — attribute values are often JSON-encoded.
         try:
             parsed, repeated_keys = _loads_json(value)
@@ -594,7 +629,9 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
 
     Handles str (including JSON-encoded strings), dict, list, and integers
     that could be a phone or card number (see ``_may_be_pii_number``).
-    Skips binary/media data (base64 images, audio, video). A JSON-encoded
+    A string that is wholly one base64 data URI of image, audio, video or
+    octet-stream media keeps its payload as sent; only the part before the
+    payload is scanned (see ``_media_payload_start``). A JSON-encoded
     string with nothing to redact is returned as the same object; one with
     something redacted is encoded again, keeping non-ASCII characters.
     *strict* is passed to ``scrub_pii_in_string``.
