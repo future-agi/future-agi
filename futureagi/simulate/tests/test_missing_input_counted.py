@@ -293,6 +293,44 @@ def test_an_empty_input_on_a_regrade_keeps_the_harness_verdict(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "before", ["nothing", "harness_row", "placeholder_holding_one"]
+)
+def test_record_missing_eval_input_returns_what_it_stored(
+    before, eval_config, call_execution
+):
+    """It returns the row the call now holds for the eval when it wrote one (its
+    own row, or the harness row put back from a placeholder), and None when the
+    harness row kept its place and nothing was written."""
+    from simulate.utils.processing_outcomes import record_missing_eval_input
+    from simulate.utils.verdicts import pending_placeholder
+
+    key = str(eval_config.id)
+    call_execution.eval_outputs = {
+        "nothing": {},
+        "harness_row": {key: dict(HARNESS_ROW)},
+        "placeholder_holding_one": {key: pending_placeholder(dict(HARNESS_ROW))},
+    }[before]
+    call_execution.save(update_fields=["eval_outputs"])
+    with pytest.raises(MissingEvalInputError) as refused:
+        validate_eval_inputs(eval_config.eval_template, {"summary": ""})
+
+    returned = record_missing_eval_input(call_execution, eval_config, refused.value)
+
+    call_execution.refresh_from_db()
+    stored = call_execution.eval_outputs[key]
+    if before == "nothing":
+        assert stored["reason_code"] == INPUT_MISSING
+        assert returned == stored
+    elif before == "harness_row":
+        assert stored == HARNESS_ROW
+        assert returned is None
+    else:
+        assert stored == HARNESS_ROW
+        assert returned == HARNESS_ROW
+
+
+@pytest.mark.django_db
 def test_the_explanation_summary_leaves_out_a_call_whose_input_was_missing(
     eval_config, call_execution
 ):
