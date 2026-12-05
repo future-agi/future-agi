@@ -1,0 +1,34 @@
+name: Standalone staged update rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/update-standalone-rehearsal.yml
+      - bin/update
+      - deploy/update/**
+      - deploy/tests/update_e2e/rehearse_real_standalone.sh
+      - deploy/tests/update_e2e/standalone_pg_dump.sh
+      - deploy/tests/update_e2e/standalone_rehearsal_env.sh
+      - scripts/generate_update_manifest.py
+
+permissions:
+  contents: read
+
+jobs:
+  standalone-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rehearse the real install, rollback and two-step update
+        env:
+          REHEARSAL_BASE: ${{ runner.temp }}/standalone-rehearsal
+          REHEARSAL_PROJECT: fagi-real-rehearsal-ci
+        run: |
+          install -d -m 0700 "$REHEARSAL_BASE"
+          deploy/tests/update_e2e/rehearse_real_standalone.sh
+      # Do not upload the work directory: it contains credentials and dumps.
