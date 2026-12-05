@@ -100,6 +100,7 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
+from simulate.services.agent_fix_tree import tree_blocker
 from simulate.services.harness_environment import (
     environment_name,
     environment_ref,
@@ -2144,6 +2145,9 @@ def launch_blocker(
             # Its issue's page shows it, as the issue's own refusal links it.
             details={"cluster_id": issue.cluster_id},
         )
+    # From GitHub's listing alone: the form asks this too, and never fetches the code.
+    if blocked := tree_blocker(source_run):
+        return blocked
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")
         if not decision["allowed"]:

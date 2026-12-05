@@ -63,6 +63,7 @@ from simulate.services.agent_fix_notify import (
     dedupe_notify_user_ids,
     notify_fix_run_completed,
 )
+from simulate.services.agent_fix_tree import require_tree_within_limits
 from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
 from simulate.services.harness_agent_versions import (
     discard_agent_version,
@@ -315,6 +316,9 @@ def launch_fix_run(
     if variations:
         # The builder's turn that writes the variations bills as authoring.
         require_harness_authoring(str(environment.organization_id))
+    # Last, as it may read the stored archive: no candidate of a tree over the limits
+    # could be compared with it, so the base version's runs would be paid for nothing.
+    require_tree_within_limits(source_run)
     return create_fix_run(
         source_run,
         base_version_id=base_version_id,
@@ -396,6 +400,7 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
             raise blocked
         _require_variation_room(source_run, len(failing_targets(original)))
         require_harness_authoring(str(original.organization_id))
+    require_tree_within_limits(source_run)
     # The models the failed fix lost recently, with when: the retry's first launch starts
     # without them. Its last error stays with it.
     lost_models = recent_lost_models(original.engine_notes)
@@ -462,6 +467,7 @@ def continue_fix_run(
             raise blocked
         _require_variation_room(source_run, len(failing_targets(original)))
         require_harness_authoring(str(original.organization_id))
+    require_tree_within_limits(source_run)
 
     max_total_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
     new_total_usd = Decimal(budget_credits) / Decimal(100)
