@@ -3,8 +3,8 @@ package indirect
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"regexp/syntax"
@@ -21,7 +21,8 @@ const (
 
 	// DefaultMaxScanBytes bounds the text read from one message. Longer text is
 	// scanned as its first and last halves of this budget, where appended and
-	// prepended payloads sit; the middle of an oversized message is not read.
+	// prepended payloads sit; the middle of an oversized message is not read
+	// unless on_oversize is "unavailable", which refuses to score it instead.
 	DefaultMaxScanBytes = 256 << 10
 	minMaxScanBytes     = 1 << 10
 	maxMaxScanBytes     = 16 << 20
@@ -32,13 +33,16 @@ const (
 	// run is hidden ASCII, which renders as nothing to a human reviewer.
 	hiddenTagRunThreshold = 10
 	maxStructuredDepth    = 2
-	maxJSONFragments      = 64
+	// Deeper nesting is not a chat message; the scan drops it and starts over.
+	maxJSONNesting = 64
+
+	oversizeScanEnds    = "scan_ends"
+	oversizeUnavailable = "unavailable"
 )
 
 var (
 	defaultScanRoles = []string{"tool", "function"}
 	knownScanRoles   = map[string]bool{"tool": true, "function": true, "system": true, "developer": true, "assistant": true}
-	errRealtime      = errors.New("indirect-prompt-injection inspects tool and retrieved context, which realtime sessions do not carry")
 )
 
 // IndirectInjectionGuardrail detects prompt injection payloads in untrusted
@@ -56,7 +60,10 @@ type IndirectInjectionGuardrail struct {
 	threshold    float64 // weighted evidence for a score of 1.0
 	scanRoles    map[string]bool
 	maxScanBytes int
-	configErr    error
+	// refuseOversize reports an oversized message as unavailable instead of
+	// scoring its first and last bytes.
+	refuseOversize bool
+	configErr      error
 }
 
 type detector struct {
@@ -72,6 +79,7 @@ type segment struct {
 	lower      string
 	hiddenTags bool
 	truncated  bool
+	size       int
 }
 
 type segmentResult struct {
@@ -92,6 +100,9 @@ type segmentResult struct {
 //   - scan_roles:     subset of tool, function, system, developer, assistant
 //     (default: tool, function); assistant also reads its tool-call arguments
 //   - max_scan_bytes: bytes read per message (default 256 KiB)
+//   - on_oversize:    "scan_ends" (default) scores the first and last halves
+//     of the budget; "unavailable" fails the check instead, so a block rule
+//     reports guardrail_unavailable rather than a verdict on part of the text
 func New(cfg map[string]interface{}) *IndirectInjectionGuardrail {
 	g := &IndirectInjectionGuardrail{
 		threshold:    3,
@@ -182,6 +193,17 @@ func (g *IndirectInjectionGuardrail) applyConfig(cfg map[string]interface{}) err
 		}
 	}
 
+	if value, present := cfg["on_oversize"]; present {
+		s, _ := value.(string)
+		switch s {
+		case oversizeScanEnds:
+		case oversizeUnavailable:
+			g.refuseOversize = true
+		default:
+			fail(fmt.Errorf("%s on_oversize must be %s or %s", guardrailName, oversizeScanEnds, oversizeUnavailable))
+		}
+	}
+
 	return firstErr
 }
 
@@ -224,13 +246,15 @@ func wholeNumber(value interface{}) (int, bool) {
 // ValidateConfig reports a configuration error found when the rule was built.
 func (g *IndirectInjectionGuardrail) ValidateConfig() error { return g.configErr }
 
-// RealtimeReady refuses blocking realtime use: a realtime unit is only the
-// spoken text, so this check would always pass without inspecting anything.
+// RealtimeReady accepts realtime sessions. A realtime unit is spoken text,
+// never tool output, so the rule has nothing to read there and passes, the way
+// a key-policy check is skipped for a direction with no readable text. Only an
+// unusable config refuses the session, as unavailable, like it does on HTTP.
 func (g *IndirectInjectionGuardrail) RealtimeReady() error {
 	if g.configErr != nil {
-		return g.configErr
+		return fmt.Errorf("%w: %v", guardrails.ErrRealtimeUnavailable, g.configErr)
 	}
-	return errRealtime
+	return nil
 }
 
 func (g *IndirectInjectionGuardrail) Name() string            { return guardrailName }
@@ -247,7 +271,8 @@ func (g *IndirectInjectionGuardrail) Check(ctx context.Context, input *guardrail
 
 	var hits []segmentResult
 	categoryHits := make(map[string]int)
-	scanned, truncated := 0, 0
+	scanned, truncated, largest := 0, 0, 0
+	truncatedSource := ""
 	for _, item := range g.scanItems(input.Request.Messages) {
 		// Decoding and lowercasing a large result is work too, so it waits
 		// for this check rather than happening for every message up front.
@@ -264,7 +289,14 @@ func (g *IndirectInjectionGuardrail) Check(ctx context.Context, input *guardrail
 		seg := g.newSegment(item.source, item.index, text)
 		scanned++
 		if seg.truncated {
+			if g.refuseOversize {
+				return &guardrails.CheckResult{Err: fmt.Errorf("%s: %s (messages[%d]) is %d bytes, over max_scan_bytes %d",
+					guardrailName, seg.source, seg.index, seg.size, g.maxScanBytes)}
+			}
 			truncated++
+			if seg.size > largest {
+				largest, truncatedSource = seg.size, fmt.Sprintf("%s (messages[%d])", seg.source, seg.index)
+			}
 		}
 		var cats []string
 		weighted := 0.0
@@ -289,6 +321,11 @@ func (g *IndirectInjectionGuardrail) Check(ctx context.Context, input *guardrail
 		}
 	}
 
+	if truncated > 0 {
+		slog.Warn("indirect-prompt-injection read only the first and last bytes of oversized messages",
+			"truncated_segments", truncated, "largest_bytes", largest, "largest_source", truncatedSource,
+			"max_scan_bytes", g.maxScanBytes)
+	}
 	if len(hits) == 0 {
 		return &guardrails.CheckResult{Pass: true, Score: 0}
 	}
@@ -424,6 +461,7 @@ func (g *IndirectInjectionGuardrail) newSegment(source string, index int, text s
 		lower:      "\n" + strings.ToLower(bounded),
 		hiddenTags: hidden,
 		truncated:  truncated,
+		size:       len(text),
 	}
 }
 
@@ -696,13 +734,16 @@ func structuredHit(text string, depth int) bool {
 	if depth > maxStructuredDepth || !strings.Contains(text, "role") {
 		return false
 	}
-	for _, fragment := range jsonFragments(text) {
+	found := false
+	scanJSONSpans(text, func(span []byte) (valid, stop bool) {
 		var decoded interface{}
-		if json.Unmarshal([]byte(fragment), &decoded) == nil && spoofedRole(decoded, depth) {
-			return true
+		if json.Unmarshal(span, &decoded) != nil {
+			return false, false
 		}
-	}
-	return false
+		found = spoofedRole(decoded, depth)
+		return true, found
+	})
+	return found
 }
 
 func spoofedRole(value interface{}, depth int) bool {
@@ -749,33 +790,115 @@ func suspiciousContent(value interface{}) bool {
 	return false
 }
 
-// jsonFragments returns the top-level {...} and [...] spans of text, in one
-// linear pass, capped so a hostile result cannot make Check parse forever.
-func jsonFragments(text string) []string {
-	var fragments []string
-	start, depth := -1, 0
+type jsonFrame struct {
+	start   int
+	open    byte
+	hasRole bool
+	decoded [][2]int // nested spans already decoded, in order
+}
+
+// scanJSONSpans calls decode, innermost first, with each balanced {...} or
+// [...] span of text that holds a "role" key itself, not only inside a nested
+// span, so nothing caps how many spans come before the one that matters. A
+// nested span that decoded cleanly is passed to its parent as 0, so each byte
+// is decoded about once however deep the nesting. Only a role key marks a
+// span: content parts that merely say "role" stay whole for the parent's
+// content check. decode reports whether the span was valid JSON and whether
+// to stop.
+//
+// It recovers from the prose around JSON: quotes outside brackets are
+// ignored, a raw control character inside a string (which JSON never allows)
+// drops the open spans, and a closing bracket of the wrong kind closes the
+// unclosed spans inside it.
+func scanJSONSpans(text string, decode func(span []byte) (valid, stop bool)) {
+	var stack []jsonFrame
 	inString, escaped := false, false
-	for i := 0; i < len(text) && len(fragments) < maxJSONFragments; i++ {
+	for i := 0; i < len(text); i++ {
 		ch := text[i]
-		switch {
-		case escaped:
-			escaped = false
-		case inString && ch == '\\':
-			escaped = true
-		case ch == '"':
-			inString = !inString
-		case inString:
-		case ch == '{' || ch == '[':
-			if depth == 0 {
-				start = i
+		if len(stack) == 0 {
+			if ch == '{' || ch == '[' {
+				stack = append(stack, jsonFrame{start: i, open: ch})
 			}
-			depth++
-		case (ch == '}' || ch == ']') && depth > 0:
-			depth--
-			if depth == 0 {
-				fragments = append(fragments, text[start:i+1])
+			continue
+		}
+		if ch == 'r' && roleKeyAt(text, i) {
+			stack[len(stack)-1].hasRole = true
+		}
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case ch == '\\':
+				escaped = true
+			case ch == '"':
+				inString = false
+			case ch < 0x20:
+				stack, inString = stack[:0], false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{', '[':
+			if len(stack) == maxJSONNesting {
+				stack = stack[:0]
+			}
+			stack = append(stack, jsonFrame{start: i, open: ch})
+		case '}', ']':
+			open := byte('{')
+			if ch == ']' {
+				open = '['
+			}
+			j := len(stack) - 1
+			for j >= 0 && stack[j].open != open {
+				j--
+			}
+			if j < 0 {
+				stack = stack[:0]
+				continue
+			}
+			frame := stack[j]
+			stack = stack[:j]
+			done := frame.decoded
+			if frame.hasRole {
+				valid, stop := decode(spliceDecoded(text, frame.start, i+1, frame.decoded))
+				if stop {
+					return
+				}
+				if valid {
+					done = [][2]int{{frame.start, i + 1}}
+				}
+			}
+			if len(stack) > 0 {
+				parent := &stack[len(stack)-1]
+				parent.decoded = append(parent.decoded, done...)
 			}
 		}
 	}
-	return fragments
+}
+
+// roleKeyAt reports whether text[i:] is a role key: role":, or role\": when
+// the JSON is itself carried in a string.
+func roleKeyAt(text string, i int) bool {
+	rest, ok := strings.CutPrefix(text[i:], "role")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimPrefix(rest, `\`)
+	rest, ok = strings.CutPrefix(rest, `"`)
+	return ok && strings.HasPrefix(strings.TrimLeft(rest, " \t\r\n"), ":")
+}
+
+// spliceDecoded returns text[start:end] with each already-decoded nested span
+// replaced by 0.
+func spliceDecoded(text string, start, end int, decoded [][2]int) []byte {
+	out := make([]byte, 0, end-start)
+	at := start
+	for _, d := range decoded {
+		out = append(out, text[at:d[0]]...)
+		out = append(out, '0')
+		at = d[1]
+	}
+	return append(out, text[at:end]...)
 }
