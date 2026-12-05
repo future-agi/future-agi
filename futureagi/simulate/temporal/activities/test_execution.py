@@ -690,6 +690,15 @@ async def finalize_test_execution(input: FinalizeInput) -> None:
                 ]
             )
 
+        try:
+            from asgiref.sync import sync_to_async
+
+            from simulate.services.harness_usage import finalize_native_run_cost
+
+            await sync_to_async(finalize_native_run_cost)(input.test_execution_id)
+        except Exception as e:
+            activity.logger.warning(f"Failed to finalize native run cost: {str(e)}")
+
         activity.logger.info(f"Finalized test execution: {input.test_execution_id}")
 
     except TestExecution.DoesNotExist:
