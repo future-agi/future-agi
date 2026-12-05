@@ -535,6 +535,37 @@ describe("The change explainer route", () => {
     expect(paths.dashboard.insightsHub.why("p1", "e1")).toBe(URL);
   });
 
+  it.each([
+    ["off", { whyExplainer: false }],
+    ["not passed", {}],
+  ])("has no list of explanations when the flag is %s", (_label, options) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    expect(matches?.[matches.length - 1]?.route).toBe(CATCH_ALL);
+  });
+
+  it("opens the list of explanations under Reports, in the Insights gate, when on", () => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    const route = matches?.[matches.length - 1]?.route;
+    expect(route.path).toBe("reports/why");
+    expect(route.element.type).toBe(CapabilityGate);
+    expect(route.element.props.feature).toBe("insights");
+    expect(paths.dashboard.insightsHub.whyList("p1")).toBe(
+      "/dashboard/insights/p1/reports/why",
+    );
+    // One explanation still opens its own page.
+    expect(leaf({ whyExplainer: true }).path).toBe(
+      "reports/why/:explanationId",
+    );
+  });
+
   it("leaves the Reports tab where it is when on", () => {
     const routes = [
       ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),

@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +31,13 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
 vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => state.deployment,
 }));
+vi.mock("src/utils/copyToClipboard", () => ({
+  copyToClipboard: vi.fn(async () => true),
+}));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("../whyApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useWhyExplanation: (id, { enabled }) => {
@@ -33,6 +46,8 @@ vi.mock("../whyApi", async (importOriginal) => ({
   },
 }));
 
+import { enqueueSnackbar } from "notistack";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { setInsightsHubOverride } from "../../insightsHubFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
@@ -115,6 +130,8 @@ beforeEach(() => {
   state.fetches = 0;
   state.deployment = { isCloud: false };
   vi.mocked(trackEvent).mockClear();
+  vi.mocked(copyToClipboard).mockClear().mockResolvedValue(true);
+  vi.mocked(enqueueSnackbar).mockClear();
 });
 
 afterEach(() => {
@@ -836,5 +853,64 @@ describe("States", () => {
     renderPage();
     expect(screen.getByText("not found page")).toBeInTheDocument();
     expect(state.fetches).toBe(0);
+  });
+});
+
+describe("Share", () => {
+  const SESSION = "SESSION-TEXT refund for order 4411";
+
+  it("copies a three-line summary with the page's link", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Summary copied", {
+        variant: "success",
+      }),
+    );
+    const [text] = vi.mocked(copyToClipboard).mock.calls[0];
+    const lines = text.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe("Why did Task completion drop?");
+    expect(lines[1]).toBe("Prompt v2.4 · 30 of 31 points · Likely");
+    expect(lines[2]).toMatch(/\/dashboard\/insights\/p1\/reports\/why\/e1$/);
+  });
+
+  it("copies no session text", async () => {
+    const base = explanation().result;
+    state.query = loaded(
+      explanation({
+        result: {
+          verdict: { ...base.verdict, sentence: SESSION },
+          example_pair: {
+            before: { label: "a", turns: [{ role: "user", text: SESSION }] },
+            after: { label: "b", turns: [{ role: "agent", text: SESSION }] },
+          },
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() => expect(copyToClipboard).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(copyToClipboard).mock.calls[0][0]).not.toContain(
+      "SESSION-TEXT",
+    );
+  });
+
+  it("says when the summary could not be copied", async () => {
+    vi.mocked(copyToClipboard).mockResolvedValue(false);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Could not copy the summary",
+        { variant: "error" },
+      ),
+    );
+  });
+
+  it("is not offered before the explanation has an answer", () => {
+    state.query = loaded(explanation({ status: "running" }));
+    renderPage();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
   });
 });

@@ -496,6 +496,9 @@ const InsightsHubPickProject = lazyWithRetry(
 const WhyPage = lazyWithRetry(
   () => import("src/sections/insights-hub/why/WhyPage"),
 );
+const WhyListPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/why/WhyListPage"),
+);
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
 );
@@ -633,9 +636,10 @@ const DashboardRoutes = () => {
   );
 };
 
-// `whyExplainer`: whether the change explainer route is registered. The
-// Router passes useWhyExplainerRoute(); with it false (the default) the
-// explainer's URLs reach the 404, as before the page existed.
+// `whyExplainer`: whether the change explainer routes (the list and one
+// explanation) are registered. The Router passes useWhyExplainerRoute();
+// with it false (the default) their URLs reach the 404, as before the pages
+// existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
@@ -1579,10 +1583,18 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
-            // A saved change explanation, a page of Reports in the same
-            // Insights gate.
+            // The saved change explanations and each one, pages of Reports
+            // in the same Insights gate.
             ...(whyExplainer
               ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyListPage />
+                      </CapabilityGate>
+                    ),
+                  },
                   {
                     path: `${HUB_TABS.REPORTS}/why/:explanationId`,
                     element: (

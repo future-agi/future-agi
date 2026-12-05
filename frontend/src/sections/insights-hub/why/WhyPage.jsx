@@ -21,34 +21,36 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import ContentSkeleton from "src/components/content-skeleton";
 import Iconify from "src/components/iconify";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { errorStatus } from "src/sections/projects/requestErrors";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
 import ChipPopover from "./ChipPopover";
 import Hero from "./Hero";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
+import { shareText } from "./whyList";
 import {
   OPEN_STATUSES,
   changeIsWorse,
   changeOf,
   formatAmount,
   formatValue,
-  formatWhen,
   isFinalError,
   metricLabel,
   questionOf,
   shownConfidence,
   snapshotNotes,
   stripSources,
-  timeOf,
   unitOf,
   useWhyExplanation,
+  windowText,
 } from "./whyApi";
 
 // /dashboard/insights/:observeId/reports/why/:explanationId: one saved
@@ -64,7 +66,7 @@ const PREVIEWS = ["loading", "error", "empty"];
 const GONE = "This explanation doesn't exist or you don't have access";
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 
-function Frame({ observeId, title, badge, children }) {
+function Frame({ observeId, title, badge, actions, children }) {
   return (
     <Box sx={{ px: 2, pb: 3, maxWidth: 1152 }}>
       <Stack
@@ -87,6 +89,7 @@ function Frame({ observeId, title, badge, children }) {
           {title}
         </Typography>
         {badge}
+        {actions && <Box sx={{ ml: "auto", flexShrink: 0 }}>{actions}</Box>}
       </Stack>
       {children}
     </Box>
@@ -97,7 +100,31 @@ Frame.propTypes = {
   observeId: PropTypes.string,
   title: PropTypes.node.isRequired,
   badge: PropTypes.node,
+  actions: PropTypes.node,
   children: PropTypes.node,
+};
+
+// Copies the question, the headline with how sure, and the link: three
+// lines with no session text.
+function ShareButton({ explanation, link }) {
+  const share = async () => {
+    const copied = await copyToClipboard(shareText(explanation, link));
+    enqueueSnackbar(copied ? "Summary copied" : "Could not copy the summary", {
+      variant: copied ? "success" : "error",
+    });
+  };
+  return (
+    <Tooltip title="Copy a summary and link">
+      <IconButton size="small" aria-label="Share" onClick={share}>
+        <Iconify icon="solar:share-linear" />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+ShareButton.propTypes = {
+  explanation: PropTypes.object.isRequired,
+  link: PropTypes.string.isRequired,
 };
 
 function Loading({ label }) {
@@ -133,17 +160,6 @@ function LicenseSettings() {
   );
 }
 
-const dayOf = (iso) => formatWhen(iso).split(",")[0];
-
-// "Nov 18 – Dec 1" from the explanation's window, or "". The window's end
-// is exclusive, so its last day is the day of the moment before it.
-function windowText(request) {
-  const start = dayOf(request?.window?.start);
-  const end = timeOf(request?.window?.end);
-  const last = end === null ? "" : dayOf(new Date(end - 1).toISOString());
-  return start && last ? `${start} – ${last}` : "";
-}
-
 // Measure, scope and window, read-only on a saved explanation; then, as
 // small text on the right, when its numbers are from and whether the
 // change has recovered since.
@@ -151,7 +167,11 @@ function ScopeRow({ explanation }) {
   const items = [
     { key: "measure", tip: "Measure", text: metricLabel(explanation) },
     { key: "scope", tip: "Scope", text: "Whole project" },
-    { key: "window", tip: "Window", text: windowText(explanation?.request) },
+    {
+      key: "window",
+      tip: "Window",
+      text: windowText(explanation?.request?.window),
+    },
   ].filter((item) => item.text);
   const notes = snapshotNotes(explanation);
   return (
@@ -311,8 +331,13 @@ export default function WhyPage() {
   // The flag turned out off while the route was still registered.
   if (!flag.enabled) return <Navigate to="/404" replace />;
 
-  const frame = (content, badge = null) => (
-    <Frame observeId={observeId} title={questionOf(explanation)} badge={badge}>
+  const frame = (content, badge = null, actions = null) => (
+    <Frame
+      observeId={observeId}
+      title={questionOf(explanation)}
+      badge={badge}
+      actions={actions}
+    >
       {content}
     </Frame>
   );
@@ -387,6 +412,8 @@ export default function WhyPage() {
   }
   if (!completed) return frame(<NothingToExplain />);
 
+  const pagePath = paths.dashboard.insightsHub.why(projectId, explanationId);
+  const link = `${globalThis.location?.origin ?? ""}${pagePath}`;
   return frame(
     <>
       <ScopeRow explanation={explanation} />
@@ -405,5 +432,6 @@ export default function WhyPage() {
       />
     </>,
     <DeltaBadge result={result} worse={worse} />,
+    <ShareButton explanation={explanation} link={link} />,
   );
 }

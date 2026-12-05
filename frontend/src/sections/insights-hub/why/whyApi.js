@@ -382,6 +382,20 @@ export function formatWhen(value) {
   return `${day}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+const dayOf = (value) => formatWhen(value).split(",")[0];
+
+/**
+ * "Nov 18 – Dec 1" from an explanation's window `{start, end}`, or "". The
+ * window's end is exclusive, so its last day is the day of the moment
+ * before it.
+ */
+export function windowText(range) {
+  const start = dayOf(range?.start);
+  const end = timeOf(range?.end);
+  const last = end === null ? "" : dayOf(new Date(end - 1).toISOString());
+  return start && last ? `${start} – ${last}` : "";
+}
+
 export function unitOf(result) {
   const unit = result?.series?.unit;
   return isText(unit) ? unit : "";

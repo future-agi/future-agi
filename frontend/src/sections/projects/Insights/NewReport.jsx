@@ -19,6 +19,7 @@ import {
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import { WhyTemplateOption } from "src/sections/insights-hub/why/WhyReportsEntry";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
 import {
@@ -614,6 +615,8 @@ export default function NewReport({
       <Step number={1} title="What do you want to learn?">
         <Stack spacing={2}>
           <LensPicker value={draft.lens} onChange={setLens} disabled={busy} />
+          {/* In the Insights hub, with the whyExplainer flag on. */}
+          <WhyTemplateOption disabled={busy} />
           <TextField
             label="Question"
             placeholder="What do you want this report to answer?"

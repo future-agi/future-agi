@@ -147,6 +147,9 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+      // A project's saved change explanations, under Reports (whyExplainer
+      // flag).
+      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
       // One saved change explanation, under Reports (whyExplainer flag).
       why: (id, explanationId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
