@@ -12,7 +12,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from accounts.utils import get_request_organization
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
     ConnectionStatus,
@@ -201,6 +200,14 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     "Workspace context is required to create an integration."
                 )
 
+            # The connection belongs to the organization authentication
+            # resolved for this request, and the workspace must be in it.
+            organization = getattr(request, "organization", None)
+            if organization is None or workspace.organization_id != organization.id:
+                return _error_response(
+                    "Organization context is required to create an integration."
+                )
+
             ensure_services_loaded()
 
             # 1. Validate credentials against the platform
@@ -218,9 +225,6 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if not validation.get("valid"):
                 return _error_response(validation.get("error", "Invalid credentials."))
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
             is_action_only = data["platform"] in ACTION_ONLY_PLATFORMS
             if (
                 is_action_only
@@ -254,17 +258,15 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 try:
                     project = Project.objects.get(
                         id=project_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                     )
                 except Project.DoesNotExist:
                     return _error_response("Selected project not found.")
             else:
                 project_name = data.get("new_project_name") or ext_project_name
-                _org = get_request_organization(request)
                 project = get_or_create_project(
                     project_name=project_name,
-                    organization_id=str(_org.id) if _org else None,
+                    organization_id=str(organization.id),
                     project_type="observe",
                     user_id=str(request.user.id),
                     workspace_id=str(workspace.id),

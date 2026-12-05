@@ -365,10 +365,12 @@ def _inject_fi_credentials(checks, org_id):
       know their own platform's API key.
     - base_url present and matches this platform's BASE_URL → same as above,
       force-inject (heals user-typed wrong keys for the local platform).
-    - base_url points at a *different* environment (e.g. local gateway
-      explicitly targeting https://dev.api.futureagi.com) → respect whatever
-      api_key/secret_key the user provided. Local keys would 401 against the
-      remote env, so auto-injecting would break this case.
+    - base_url points elsewhere → respect whatever api_key/secret_key the
+      user provided. Settings saves allow https://api.futureagi.com there,
+      as on a self-hosted install that calls Future AGI's API, or another
+      https path or port on BASE_URL's host (services/outbound_settings.py);
+      local keys would 401 against Future AGI's API, so auto-injecting would
+      break that case. Older saved versions may name another host.
     """
     fi_check = checks.get("futureagi-eval")
     if fi_check is None:

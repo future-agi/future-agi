@@ -43,6 +43,8 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "auto").strip().lower()
     if connector == "auto":
+        # Sized as the stored connector: ``auto`` resolves to LiveKit from a LiveKit
+        # URL, never to Vapi or Retell from credential names.
         config = agent.get("config") or {}
         config_keys = (
             {str(key).lower() for key in config}
@@ -52,10 +54,6 @@ def configured_capacity(payload: Mapping[str, Any]) -> SandboxCapacity:
         aliases = {str(key).upper() for key in (agent.get("secret_refs") or {})}
         if "LIVEKIT_URL" in aliases or "livekit_url" in config_keys:
             connector = "livekit"
-        elif "VAPI_API_KEY" in aliases:
-            connector = "vapi"
-        elif "RETELL_API_KEY" in aliases:
-            connector = "retell"
     capacity = select_capacity(
         runtime,
         scenario_count=int(payload.get("scenario_count") or 1),

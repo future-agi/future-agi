@@ -56,12 +56,12 @@ export default function SourceReviewDesign({ requirements, modality, review }) {
 
       <Stack spacing={3} sx={{ mt: 3 }}>
         <PlanRow label="Sources" count="">
-          <Box sx={{ px: 1.5, py: 1.5 }}>
+          <Box sx={{ py: 1.5 }}>
             {actionsEl && cloneElement(review, { actionsEl })}
           </Box>
         </PlanRow>
         <PlanRow label="Design" count="">
-          <PlanLine empty>
+          <PlanLine empty flush>
             After you approve the sources, the builder drafts the records,
             tools, rules, people and scenarios. Nothing is built until you
             approve the design.

@@ -100,6 +100,8 @@ import type {
   AgentFixCheckRunRequestApi,
   AgentFixCodingAgentBriefApi,
   AgentFixCodingAgentChangesApi,
+  AgentFixContinueApi,
+  AgentFixDispositionApi,
   AgentFixEngineReportApi,
   AgentFixEngineStateApi,
   AgentFixIssueCreateApi,
@@ -110,7 +112,10 @@ import type {
   AgentFixLaunchApi,
   AgentFixLaunchOptionsApi,
   AgentFixMakeDefaultApi,
+  AgentFixNotifyApi,
+  AgentFixNotifyResponseApi,
   AgentFixPullRequestApi,
+  AgentFixRecheckRequestApi,
   AgentFixRunApi,
   AgentFixRunDetailApi,
   AgentFixRunListApi,
@@ -688,6 +693,13 @@ import type {
   HarnessAgentPolicyResponseApi,
   HarnessAgentVersionCreateApi,
   HarnessArtifactUploadResponseApi,
+  HarnessBenchmarkCatalogListApi,
+  HarnessBenchmarkImportApi,
+  HarnessBenchmarkImportCreateApi,
+  HarnessBenchmarkImportForbiddenApi,
+  HarnessBenchmarkLockRequestApi,
+  HarnessBenchmarkParityCheckRequestApi,
+  HarnessBenchmarkParityFixRequestApi,
   HarnessCapabilityCasePageApi,
   HarnessCapabilityRecheckApi,
   HarnessCapabilityRecheckResponseApi,
@@ -741,6 +753,7 @@ import type {
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
+  HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
   HarnessIngressRequestApi,
@@ -754,6 +767,10 @@ import type {
   HarnessLockRefusalApi,
   HarnessLockVersionApi,
   HarnessManifestApi,
+  HarnessNamedSuiteApi,
+  HarnessNamedSuiteCreateApi,
+  HarnessNamedSuiteListResponseApi,
+  HarnessNamedSuiteUpdateApi,
   HarnessNudgeAnswerApi,
   HarnessNudgeApi,
   HarnessPreflightApi,
@@ -774,14 +791,21 @@ import type {
   HarnessScenarioAmendApi,
   HarnessScenarioAmendResponseApi,
   HarnessScenarioArchiveApi,
+  HarnessScenarioBulkArchiveApi,
+  HarnessScenarioBulkArchiveResponseApi,
   HarnessScenarioLifecycleResponseApi,
   HarnessScenarioListResponseApi,
   HarnessScenarioOperationApi,
   HarnessScenarioOperationResponseApi,
+  HarnessScenarioQualityReviewBulkApi,
+  HarnessScenarioQualityReviewBulkResultApi,
+  HarnessScenarioQualityReviewResultApi,
+  HarnessScenarioQualityReviewWriteApi,
   HarnessScenarioRecordsResponseApi,
   HarnessScenarioRestoreApi,
   HarnessScenarioRevisionsApi,
   HarnessScenarioRunningValidationApi,
+  HarnessScenarioRunsResponseApi,
   HarnessScenarioTagsApi,
   HarnessScenarioTagsChangeApi,
   HarnessScenarioTagsChangeResultApi,
@@ -810,6 +834,7 @@ import type {
   HarnessStartingRecordReworkWriteApi,
   HarnessStartingRecordsApi,
   HarnessSuiteMemberApi,
+  HarnessSuiteMemberPageApi,
   HarnessUnlockForbiddenApi,
   HarnessUnlockVersionApi,
   HarnessUsageRequestApi,
@@ -1478,10 +1503,13 @@ import type {
   SimulateApiHarnessEnvironmentsRunPlanParams,
   SimulateApiHarnessEnvironmentsRunsRunReportParams,
   SimulateApiHarnessEnvironmentsScenarioRecordsParams,
+  SimulateApiHarnessEnvironmentsScenarioRunsParams,
+  SimulateApiHarnessEnvironmentsScenariosHistoryParams,
   SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne,
   SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwo,
   SimulateApiHarnessEnvironmentsUploadFileBody,
   SimulateApiHarnessEnvironmentsValidationStatusParams,
+  SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffParams,
   SimulateApiHarnessJobsConversationConversationHistoryParams,
   SimulateApiHarnessJobsReadParams,
@@ -1686,6 +1714,7 @@ import type {
   SkillsLabelOutListResponseApi,
   SkillsLabelOutResponseApi,
   SkillsLatestLoadResultResponseApi,
+  SkillsLimitsResponseApi,
   SkillsManifestResponseApi,
   SkillsMigrationExportResponseApi,
   SkillsMigrationReviewResponseApi,
@@ -1924,6 +1953,7 @@ import type {
   TracerProjectListProjectsParams,
   TracerProjectProjectSdkCode200,
   TracerProjectProjectSdkCodeParams,
+  TracerProjectReadParams,
   TracerProjectVersionGetProjectVersionIds200,
   TracerProjectVersionGetProjectVersionIdsParams,
   TracerProjectVersionGetRunInsights200,
@@ -66142,6 +66172,103 @@ export const modelHubSkillsIntakeReviewCreate = async (
   );
 };
 
+export type modelHubSkillsLimitsListResponse200 = {
+  data: SkillsLimitsResponseApi;
+  status: 200;
+};
+
+export type modelHubSkillsLimitsListResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsLimitsListResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsLimitsListResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsLimitsListResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsLimitsListResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsLimitsListResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsLimitsListResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsLimitsListResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsLimitsListResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsLimitsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428
+  >;
+};
+
+export type modelHubSkillsLimitsListResponseSuccess =
+  modelHubSkillsLimitsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsLimitsListResponseError = (
+  | modelHubSkillsLimitsListResponse400
+  | modelHubSkillsLimitsListResponse401
+  | modelHubSkillsLimitsListResponse403
+  | modelHubSkillsLimitsListResponse404
+  | modelHubSkillsLimitsListResponse409
+  | modelHubSkillsLimitsListResponse410
+  | modelHubSkillsLimitsListResponse413
+  | modelHubSkillsLimitsListResponse422
+  | modelHubSkillsLimitsListResponse428
+  | modelHubSkillsLimitsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsLimitsListResponse =
+  | modelHubSkillsLimitsListResponseSuccess
+  | modelHubSkillsLimitsListResponseError;
+
+export const getModelHubSkillsLimitsListUrl = () => {
+  return `/model-hub/skills/limits/`;
+};
+
+export const modelHubSkillsLimitsList = async (
+  options?: RequestInit,
+): Promise<modelHubSkillsLimitsListResponse> => {
+  return apiMutator<modelHubSkillsLimitsListResponse>(
+    getModelHubSkillsLimitsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubSkillsLoadsListResponse200 = {
   data: SkillsLatestLoadResultResponseApi;
   status: 200;
@@ -81170,8 +81297,8 @@ export const getSimulateApiAgentFixRunsListUrl = (
 };
 
 /**
- * A user's epochs: an environment's, or without ``environment_id``, those
-of every environment in the workspace; newest first.
+ * A user's epochs: an environment's, an agent's, or those of every
+environment in the workspace; newest first.
  */
 export const simulateApiAgentFixRunsList = async (
   params?: SimulateApiAgentFixRunsListParams,
@@ -81783,6 +81910,190 @@ export const simulateApiAgentFixRunsCandidatesPullRequest = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentFixShipApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsContinueRunResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsContinueRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsContinueRunResponseSuccess =
+  simulateApiAgentFixRunsContinueRunResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsContinueRunResponseError =
+  simulateApiAgentFixRunsContinueRunResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsContinueRunResponse =
+  | simulateApiAgentFixRunsContinueRunResponseSuccess
+  | simulateApiAgentFixRunsContinueRunResponseError;
+
+export const getSimulateApiAgentFixRunsContinueRunUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/continue/`;
+};
+
+/**
+ * Continue an out-of-budget Epoch with a higher total lineage budget.
+ */
+export const simulateApiAgentFixRunsContinueRun = async (
+  id: string,
+  agentFixContinueApi: AgentFixContinueApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsContinueRunResponse> => {
+  return apiMutator<simulateApiAgentFixRunsContinueRunResponse>(
+    getSimulateApiAgentFixRunsContinueRunUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixContinueApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsDispositionResponse200 = {
+  data: AgentFixRunApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsDispositionResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsDispositionResponseSuccess =
+  simulateApiAgentFixRunsDispositionResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsDispositionResponseError =
+  simulateApiAgentFixRunsDispositionResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsDispositionResponse =
+  | simulateApiAgentFixRunsDispositionResponseSuccess
+  | simulateApiAgentFixRunsDispositionResponseError;
+
+export const getSimulateApiAgentFixRunsDispositionUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/disposition/`;
+};
+
+/**
+ * Mark a finished unshipped Epoch superseded or dismissed, or reopen it.
+ */
+export const simulateApiAgentFixRunsDisposition = async (
+  id: string,
+  agentFixDispositionApi: AgentFixDispositionApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsDispositionResponse> => {
+  return apiMutator<simulateApiAgentFixRunsDispositionResponse>(
+    getSimulateApiAgentFixRunsDispositionUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixDispositionApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsNotifyResponse200 = {
+  data: AgentFixNotifyResponseApi;
+  status: 200;
+};
+
+export type simulateApiAgentFixRunsNotifyResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiAgentFixRunsNotifyResponseSuccess =
+  simulateApiAgentFixRunsNotifyResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsNotifyResponseError =
+  simulateApiAgentFixRunsNotifyResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsNotifyResponse =
+  | simulateApiAgentFixRunsNotifyResponseSuccess
+  | simulateApiAgentFixRunsNotifyResponseError;
+
+export const getSimulateApiAgentFixRunsNotifyUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/notify/`;
+};
+
+/**
+ * Subscribe, unsubscribe, or toggle the completion email for the current user.
+ */
+export const simulateApiAgentFixRunsNotify = async (
+  id: string,
+  agentFixNotifyApi: AgentFixNotifyApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsNotifyResponse> => {
+  return apiMutator<simulateApiAgentFixRunsNotifyResponse>(
+    getSimulateApiAgentFixRunsNotifyUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixNotifyApi),
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsRecheckResponse201 = {
+  data: AgentFixRunApi;
+  status: 201;
+};
+
+export type simulateApiAgentFixRunsRecheckResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type simulateApiAgentFixRunsRecheckResponseSuccess =
+  simulateApiAgentFixRunsRecheckResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsRecheckResponseError =
+  simulateApiAgentFixRunsRecheckResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsRecheckResponse =
+  | simulateApiAgentFixRunsRecheckResponseSuccess
+  | simulateApiAgentFixRunsRecheckResponseError;
+
+export const getSimulateApiAgentFixRunsRecheckUrl = (id: string) => {
+  return `/simulate/api/agent-fix-runs/${id}/recheck/`;
+};
+
+/**
+ * Re-check a stale winner's patch on the environment's current agent version.
+ */
+export const simulateApiAgentFixRunsRecheck = async (
+  id: string,
+  agentFixRecheckRequestApi: AgentFixRecheckRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsRecheckResponse> => {
+  return apiMutator<simulateApiAgentFixRunsRecheckResponse>(
+    getSimulateApiAgentFixRunsRecheckUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixRecheckRequestApi),
     },
   );
 };
@@ -83336,6 +83647,408 @@ export const simulateApiHarnessAdaptationsDesign = async (
   );
 };
 
+export type simulateApiHarnessBenchmarksListResponse200 = {
+  data: HarnessBenchmarkCatalogListApi;
+  status: 200;
+};
+
+export type simulateApiHarnessBenchmarksListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiHarnessBenchmarksListResponseSuccess =
+  simulateApiHarnessBenchmarksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksListResponseError = (
+  | simulateApiHarnessBenchmarksListResponse404
+  | simulateApiHarnessBenchmarksListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksListResponse =
+  | simulateApiHarnessBenchmarksListResponseSuccess
+  | simulateApiHarnessBenchmarksListResponseError;
+
+export const getSimulateApiHarnessBenchmarksListUrl = () => {
+  return `/simulate/api/harness-benchmarks/`;
+};
+
+/**
+ * List public benchmarks plus private repo benchmarks scoped to caller's org.
+ */
+export const simulateApiHarnessBenchmarksList = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksListResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksListResponse>(
+    getSimulateApiHarnessBenchmarksListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponse201 = {
+  data: HarnessBenchmarkImportApi;
+  status: 201;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponse403 = {
+  data: HarnessBenchmarkImportForbiddenApi;
+  status: 403;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404>;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponseSuccess =
+  simulateApiHarnessBenchmarksCreateImportResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksCreateImportResponseError = (
+  | simulateApiHarnessBenchmarksCreateImportResponse400
+  | simulateApiHarnessBenchmarksCreateImportResponse403
+  | simulateApiHarnessBenchmarksCreateImportResponse404
+  | simulateApiHarnessBenchmarksCreateImportResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksCreateImportResponse =
+  | simulateApiHarnessBenchmarksCreateImportResponseSuccess
+  | simulateApiHarnessBenchmarksCreateImportResponseError;
+
+export const getSimulateApiHarnessBenchmarksCreateImportUrl = () => {
+  return `/simulate/api/harness-benchmarks/imports/`;
+};
+
+/**
+ * Create a configured public benchmark import (Steps 1–2).
+ */
+export const simulateApiHarnessBenchmarksCreateImport = async (
+  harnessBenchmarkImportCreateApi: HarnessBenchmarkImportCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksCreateImportResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksCreateImportResponse>(
+    getSimulateApiHarnessBenchmarksCreateImportUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessBenchmarkImportCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksRetrieveImportResponse200 = {
+  data: HarnessBenchmarkImportApi;
+  status: 200;
+};
+
+export type simulateApiHarnessBenchmarksRetrieveImportResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksRetrieveImportResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiHarnessBenchmarksRetrieveImportResponseSuccess =
+  simulateApiHarnessBenchmarksRetrieveImportResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksRetrieveImportResponseError = (
+  | simulateApiHarnessBenchmarksRetrieveImportResponse404
+  | simulateApiHarnessBenchmarksRetrieveImportResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksRetrieveImportResponse =
+  | simulateApiHarnessBenchmarksRetrieveImportResponseSuccess
+  | simulateApiHarnessBenchmarksRetrieveImportResponseError;
+
+export const getSimulateApiHarnessBenchmarksRetrieveImportUrl = (
+  importId: string,
+) => {
+  return `/simulate/api/harness-benchmarks/imports/${importId}/`;
+};
+
+/**
+ * Read one benchmark import within the caller's org and workspace.
+ */
+export const simulateApiHarnessBenchmarksRetrieveImport = async (
+  importId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksRetrieveImportResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksRetrieveImportResponse>(
+    getSimulateApiHarnessBenchmarksRetrieveImportUrl(importId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse202 = {
+  data: HarnessBenchmarkImportApi;
+  status: 202;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponseSuccess =
+  simulateApiHarnessBenchmarksImportsLockResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksImportsLockResponseError = (
+  | simulateApiHarnessBenchmarksImportsLockResponse400
+  | simulateApiHarnessBenchmarksImportsLockResponse403
+  | simulateApiHarnessBenchmarksImportsLockResponse404
+  | simulateApiHarnessBenchmarksImportsLockResponse409
+  | simulateApiHarnessBenchmarksImportsLockResponse503
+  | simulateApiHarnessBenchmarksImportsLockResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksImportsLockResponse =
+  | simulateApiHarnessBenchmarksImportsLockResponseSuccess
+  | simulateApiHarnessBenchmarksImportsLockResponseError;
+
+export const getSimulateApiHarnessBenchmarksImportsLockUrl = (
+  importId: string,
+) => {
+  return `/simulate/api/harness-benchmarks/imports/${importId}/lock/`;
+};
+
+/**
+ * Dispatch E2B release sealing for a parity-verified benchmark import (Step 4).
+ */
+export const simulateApiHarnessBenchmarksImportsLock = async (
+  importId: string,
+  harnessBenchmarkLockRequestApi: HarnessBenchmarkLockRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksImportsLockResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksImportsLockResponse>(
+    getSimulateApiHarnessBenchmarksImportsLockUrl(importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessBenchmarkLockRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse202 = {
+  data: HarnessBenchmarkImportApi;
+  status: 202;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponseSuccess =
+  simulateApiHarnessBenchmarksImportsParityCheckResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksImportsParityCheckResponseError = (
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse400
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse403
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse404
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse409
+  | simulateApiHarnessBenchmarksImportsParityCheckResponse503
+  | simulateApiHarnessBenchmarksImportsParityCheckResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityCheckResponse =
+  | simulateApiHarnessBenchmarksImportsParityCheckResponseSuccess
+  | simulateApiHarnessBenchmarksImportsParityCheckResponseError;
+
+export const getSimulateApiHarnessBenchmarksImportsParityCheckUrl = (
+  importId: string,
+) => {
+  return `/simulate/api/harness-benchmarks/imports/${importId}/parity-check/`;
+};
+
+/**
+ * Dispatch E2B reference-trajectory parity check (Step 3).
+ */
+export const simulateApiHarnessBenchmarksImportsParityCheck = async (
+  importId: string,
+  harnessBenchmarkParityCheckRequestApi: HarnessBenchmarkParityCheckRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksImportsParityCheckResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksImportsParityCheckResponse>(
+    getSimulateApiHarnessBenchmarksImportsParityCheckUrl(importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessBenchmarkParityCheckRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse202 = {
+  data: HarnessBenchmarkImportApi;
+  status: 202;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponseSuccess =
+  simulateApiHarnessBenchmarksImportsParityFixResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksImportsParityFixResponseError = (
+  | simulateApiHarnessBenchmarksImportsParityFixResponse400
+  | simulateApiHarnessBenchmarksImportsParityFixResponse403
+  | simulateApiHarnessBenchmarksImportsParityFixResponse404
+  | simulateApiHarnessBenchmarksImportsParityFixResponse409
+  | simulateApiHarnessBenchmarksImportsParityFixResponse503
+  | simulateApiHarnessBenchmarksImportsParityFixResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksImportsParityFixResponse =
+  | simulateApiHarnessBenchmarksImportsParityFixResponseSuccess
+  | simulateApiHarnessBenchmarksImportsParityFixResponseError;
+
+export const getSimulateApiHarnessBenchmarksImportsParityFixUrl = (
+  importId: string,
+) => {
+  return `/simulate/api/harness-benchmarks/imports/${importId}/parity-fix/`;
+};
+
+/**
+ * Apply an explicit runtime-limit/config fix and dispatch a fresh E2B parity check.
+ */
+export const simulateApiHarnessBenchmarksImportsParityFix = async (
+  importId: string,
+  harnessBenchmarkParityFixRequestApi: HarnessBenchmarkParityFixRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksImportsParityFixResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksImportsParityFixResponse>(
+    getSimulateApiHarnessBenchmarksImportsParityFixUrl(importId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessBenchmarkParityFixRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentDesignsCreateResponse202 = {
   data: HarnessJobReadApi;
   status: 202;
@@ -83613,6 +84326,274 @@ export const simulateApiHarnessEnvironmentsList = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsNamedSuitesListResponse200 = {
+  data: HarnessNamedSuiteListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesListResponseSuccess =
+  simulateApiHarnessEnvironmentsNamedSuitesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsNamedSuitesListResponseError =
+  simulateApiHarnessEnvironmentsNamedSuitesListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesListResponse =
+  | simulateApiHarnessEnvironmentsNamedSuitesListResponseSuccess
+  | simulateApiHarnessEnvironmentsNamedSuitesListResponseError;
+
+export const getSimulateApiHarnessEnvironmentsNamedSuitesListUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/named-suites/`;
+};
+
+/**
+ * Every active named suite in the environment.
+ */
+export const simulateApiHarnessEnvironmentsNamedSuitesList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsNamedSuitesListResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsNamedSuitesListResponse>(
+    getSimulateApiHarnessEnvironmentsNamedSuitesListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponse201 = {
+  data: HarnessNamedSuiteApi;
+  status: 201;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponseSuccess =
+  simulateApiHarnessEnvironmentsNamedSuitesCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponseError = (
+  | simulateApiHarnessEnvironmentsNamedSuitesCreateResponse403
+  | simulateApiHarnessEnvironmentsNamedSuitesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesCreateResponse =
+  | simulateApiHarnessEnvironmentsNamedSuitesCreateResponseSuccess
+  | simulateApiHarnessEnvironmentsNamedSuitesCreateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsNamedSuitesCreateUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/named-suites/`;
+};
+
+/**
+ * Create a versioned named suite pinned at each scenario's current revision.
+ */
+export const simulateApiHarnessEnvironmentsNamedSuitesCreate = async (
+  environmentId: string,
+  harnessNamedSuiteCreateApi: HarnessNamedSuiteCreateApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsNamedSuitesCreateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsNamedSuitesCreateResponse>(
+    getSimulateApiHarnessEnvironmentsNamedSuitesCreateUrl(environmentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessNamedSuiteCreateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesReadResponse200 = {
+  data: HarnessNamedSuiteApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesReadResponseSuccess =
+  simulateApiHarnessEnvironmentsNamedSuitesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsNamedSuitesReadResponseError =
+  simulateApiHarnessEnvironmentsNamedSuitesReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesReadResponse =
+  | simulateApiHarnessEnvironmentsNamedSuitesReadResponseSuccess
+  | simulateApiHarnessEnvironmentsNamedSuitesReadResponseError;
+
+export const getSimulateApiHarnessEnvironmentsNamedSuitesReadUrl = (
+  environmentId: string,
+  suiteId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/named-suites/${suiteId}/`;
+};
+
+/**
+ * One active named suite with pinned per-scenario revisions.
+ */
+export const simulateApiHarnessEnvironmentsNamedSuitesRead = async (
+  environmentId: string,
+  suiteId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsNamedSuitesReadResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsNamedSuitesReadResponse>(
+    getSimulateApiHarnessEnvironmentsNamedSuitesReadUrl(environmentId, suiteId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse200 =
+  {
+    data: HarnessNamedSuiteApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseSuccess =
+  simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseError =
+  (
+    | simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse403
+    | simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse =
+  | simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseSuccess
+  | simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsNamedSuitesPartialUpdateUrl = (
+  environmentId: string,
+  suiteId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/named-suites/${suiteId}/`;
+};
+
+/**
+ * Update suite metadata, add/remove members, or re-pin members to latest revision.
+ */
+export const simulateApiHarnessEnvironmentsNamedSuitesPartialUpdate = async (
+  environmentId: string,
+  suiteId: string,
+  harnessNamedSuiteUpdateApi: HarnessNamedSuiteUpdateApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsNamedSuitesPartialUpdateResponse>(
+    getSimulateApiHarnessEnvironmentsNamedSuitesPartialUpdateUrl(
+      environmentId,
+      suiteId,
+    ),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessNamedSuiteUpdateApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseSuccess =
+  simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseError = (
+  | simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse403
+  | simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse =
+  | simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseSuccess
+  | simulateApiHarnessEnvironmentsNamedSuitesDeleteResponseError;
+
+export const getSimulateApiHarnessEnvironmentsNamedSuitesDeleteUrl = (
+  environmentId: string,
+  suiteId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/named-suites/${suiteId}/`;
+};
+
+/**
+ * Soft-delete a named suite.
+ */
+export const simulateApiHarnessEnvironmentsNamedSuitesDelete = async (
+  environmentId: string,
+  suiteId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsNamedSuitesDeleteResponse>(
+    getSimulateApiHarnessEnvironmentsNamedSuitesDeleteUrl(
+      environmentId,
+      suiteId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsScenarioTagsListResponse200 = {
   data: HarnessEnvironmentTagsApi;
   status: 200;
@@ -83769,6 +84750,131 @@ export const simulateApiHarnessEnvironmentsScenarioTagsSet = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessScenarioTagsApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse200 =
+  {
+    data: HarnessScenarioQualityReviewBulkResultApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseError =
+  (
+    | simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse403
+    | simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse =
+  | simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioQualityReviewBulkUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/scenarios/quality-review/bulk/`;
+};
+
+/**
+ * Set human spot-check quality review status for up to 50 scenarios at once.
+ */
+export const simulateApiHarnessEnvironmentsScenarioQualityReviewBulk = async (
+  environmentId: string,
+  harnessScenarioQualityReviewBulkApi: HarnessScenarioQualityReviewBulkApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioQualityReviewBulkResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioQualityReviewBulkUrl(
+      environmentId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessScenarioQualityReviewBulkApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse200 =
+  {
+    data: HarnessScenarioQualityReviewResultApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseError =
+  (
+    | simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse403
+    | simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse =
+  | simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioQualityReviewUpdateUrl = (
+  environmentId: string,
+  scenarioKey: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/scenarios/${scenarioKey}/quality-review/`;
+};
+
+/**
+ * Set human spot-check quality review status for one scenario.
+ */
+export const simulateApiHarnessEnvironmentsScenarioQualityReviewUpdate = async (
+  environmentId: string,
+  scenarioKey: string,
+  harnessScenarioQualityReviewWriteApi: HarnessScenarioQualityReviewWriteApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioQualityReviewUpdateResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioQualityReviewUpdateUrl(
+      environmentId,
+      scenarioKey,
+    ),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessScenarioQualityReviewWriteApi),
     },
   );
 };
@@ -87766,6 +88872,124 @@ export const simulateApiHarnessEnvironmentsRunsRunReport = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponse200 = {
+  data: HarnessScenarioBulkArchiveResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponseSuccess =
+  simulateApiHarnessEnvironmentsArchiveScenariosResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponseError = (
+  | simulateApiHarnessEnvironmentsArchiveScenariosResponse403
+  | simulateApiHarnessEnvironmentsArchiveScenariosResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsArchiveScenariosResponse =
+  | simulateApiHarnessEnvironmentsArchiveScenariosResponseSuccess
+  | simulateApiHarnessEnvironmentsArchiveScenariosResponseError;
+
+export const getSimulateApiHarnessEnvironmentsArchiveScenariosUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/scenarios/archive/`;
+};
+
+/**
+ * Archive up to 50 scenarios in one request, returning archived rows and per-key skips.
+ */
+export const simulateApiHarnessEnvironmentsArchiveScenarios = async (
+  id: string,
+  harnessScenarioBulkArchiveApi: HarnessScenarioBulkArchiveApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsArchiveScenariosResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsArchiveScenariosResponse>(
+    getSimulateApiHarnessEnvironmentsArchiveScenariosUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessScenarioBulkArchiveApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenariosHistoryResponse200 = {
+  data: HarnessHistoryResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenariosHistoryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsScenariosHistoryResponseSuccess =
+  simulateApiHarnessEnvironmentsScenariosHistoryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenariosHistoryResponseError =
+  simulateApiHarnessEnvironmentsScenariosHistoryResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenariosHistoryResponse =
+  | simulateApiHarnessEnvironmentsScenariosHistoryResponseSuccess
+  | simulateApiHarnessEnvironmentsScenariosHistoryResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenariosHistoryUrl = (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsScenariosHistoryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/scenarios/history/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/scenarios/history/`;
+};
+
+/**
+ * Chronological history combining suite/environment versions, runs and evidence imports.
+ */
+export const simulateApiHarnessEnvironmentsScenariosHistory = async (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsScenariosHistoryParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenariosHistoryResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenariosHistoryResponse>(
+    getSimulateApiHarnessEnvironmentsScenariosHistoryUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsValidationStatusResponse200 = {
   data: HarnessScenarioValidationStatusApi;
   status: 200;
@@ -88135,6 +89359,71 @@ export const simulateApiHarnessEnvironmentsScenarioRevisions = async (
 ): Promise<simulateApiHarnessEnvironmentsScenarioRevisionsResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsScenarioRevisionsResponse>(
     getSimulateApiHarnessEnvironmentsScenarioRevisionsUrl(id, key),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponse200 = {
+  data: HarnessScenarioRunsResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioRunsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseError =
+  simulateApiHarnessEnvironmentsScenarioRunsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponse =
+  | simulateApiHarnessEnvironmentsScenarioRunsResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioRunsResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioRunsUrl = (
+  id: string,
+  key: string,
+  params?: SimulateApiHarnessEnvironmentsScenarioRunsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/scenarios/${key}/runs/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/scenarios/${key}/runs/`;
+};
+
+/**
+ * Bounded per-run trial outcomes for one scenario, newest first.
+ */
+export const simulateApiHarnessEnvironmentsScenarioRuns = async (
+  id: string,
+  key: string,
+  params?: SimulateApiHarnessEnvironmentsScenarioRunsParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioRunsResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioRunsResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioRunsUrl(id, key, params),
     {
       ...options,
       method: "GET",
@@ -89067,6 +90356,81 @@ export const simulateApiHarnessEnvironmentsVersionsSuiteSuiteMembers = async (
     },
   );
 };
+
+export type simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse200 =
+  {
+    data: HarnessSuiteMemberPageApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200>;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseSuccess =
+  simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseError =
+  simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =
+
+    | simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseSuccess
+    | simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponseError;
+
+export const getSimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageUrl =
+  (
+    id: string,
+    versionId: string,
+    params?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams,
+  ) => {
+    const normalizedParams = new URLSearchParams();
+
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (Array.isArray(value)) {
+        value
+          .filter((item) => item !== undefined && item !== null)
+          .forEach((item) => normalizedParams.append(key, item.toString()));
+      } else if (value !== undefined && value !== null) {
+        normalizedParams.append(key, value.toString());
+      }
+    });
+
+    const stringifiedParams = normalizedParams.toString();
+
+    return stringifiedParams.length > 0
+      ? `/simulate/api/harness-environments/${id}/versions/suite/${versionId}/members/page/?${stringifiedParams}`
+      : `/simulate/api/harness-environments/${id}/versions/suite/${versionId}/members/page/`;
+  };
+
+/**
+ * One page of a suite version's members matching the search, as
+``suite_members`` lists them; ``total`` counts every match.
+ */
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPage =
+  async (
+    id: string,
+    versionId: string,
+    params?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageParams,
+    options?: RequestInit,
+  ): Promise<simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse> => {
+    return apiMutator<simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse>(
+      getSimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageUrl(
+        id,
+        versionId,
+        params,
+      ),
+      {
+        ...options,
+        method: "GET",
+      },
+    );
+  };
 
 export type simulateApiHarnessEnvironmentsVersionsUnlockVersionResponse200 = {
   data: HarnessVersionsApi;
@@ -113076,8 +114440,27 @@ export type tracerProjectReadResponse =
   | tracerProjectReadResponseSuccess
   | tracerProjectReadResponseError;
 
-export const getTracerProjectReadUrl = (id: string) => {
-  return `/tracer/project/${id}/`;
+export const getTracerProjectReadUrl = (
+  id: string,
+  params?: TracerProjectReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/${id}/?${stringifiedParams}`
+    : `/tracer/project/${id}/`;
 };
 
 /**
@@ -113085,12 +114468,16 @@ export const getTracerProjectReadUrl = (id: string) => {
  */
 export const tracerProjectRead = async (
   id: string,
+  params?: TracerProjectReadParams,
   options?: RequestInit,
 ): Promise<tracerProjectReadResponse> => {
-  return apiMutator<tracerProjectReadResponse>(getTracerProjectReadUrl(id), {
-    ...options,
-    method: "GET",
-  });
+  return apiMutator<tracerProjectReadResponse>(
+    getTracerProjectReadUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectUpdateResponse200 = {

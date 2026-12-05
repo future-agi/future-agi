@@ -499,7 +499,7 @@ def test_the_next_build_after_a_failed_one_takes_the_new_values(
 
     runtime = _connected_build_runtime(
         agent.organization_id,
-        agent.workspace_id,
+        agent.workspace,
         {"metadata": {"agent_definition_id": str(agent.id)}},
     )
     assert str(runtime.agent_version_id) == body["version"]["id"]

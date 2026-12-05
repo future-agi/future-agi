@@ -90,6 +90,7 @@ export function executionToRun(raw) {
     runState: runStateFor(raw.status, raw.stop),
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
+    unfinished: raw?.unfinished ?? null,
     voice: raw?.agent_type === "voice",
     // Only a run that hasn't finished and isn't already stopping can be stopped.
     stoppable: STOPPABLE_RUN_STATUSES.includes(raw?.status),

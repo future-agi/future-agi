@@ -65,6 +65,8 @@ from simulate.serializers.agent_fix import (
     AgentFixCodingAgentBriefQuerySerializer,
     AgentFixCodingAgentBriefSerializer,
     AgentFixCodingAgentChangesSerializer,
+    AgentFixContinueSerializer,
+    AgentFixDispositionSerializer,
     AgentFixEngineReportSerializer,
     AgentFixEngineStateSerializer,
     AgentFixLaunchOptionsQuerySerializer,
@@ -72,7 +74,10 @@ from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
     AgentFixListQuerySerializer,
     AgentFixMakeDefaultSerializer,
+    AgentFixNotifyResponseSerializer,
+    AgentFixNotifySerializer,
     AgentFixPullRequestSerializer,
+    AgentFixRecheckRequestSerializer,
     AgentFixRunDetailSerializer,
     AgentFixRunListSerializer,
     AgentFixRunSerializer,
@@ -83,14 +88,20 @@ from simulate.serializers.agent_fix import (
 )
 from simulate.services import agent_fix_engine, agent_fix_models
 from simulate.services.agent_fix_github import open_pull_request
+from simulate.services.agent_fix_notify import toggle_notify_fix_run
 from simulate.services.agent_fix_outside import OutsideChanges, submit_outside_attempt
 from simulate.services.agent_fix_runs import (
+    continue_fix_run,
     launch_fix_run,
     make_candidate_default,
     request_stop,
     retry_fix_run,
+    set_fix_run_disposition,
 )
-from simulate.services.agent_fix_verify import start_verify_change
+from simulate.services.agent_fix_verify import (
+    start_recheck_fix_run,
+    start_verify_change,
+)
 from simulate.services.harness_provider import (
     _usage_limit_response,
     declared_length_over,
@@ -278,6 +289,9 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         return serializer(
             fix_run,
             context={
+                "user_id": str(request.user.id)
+                if request.user.is_authenticated
+                else None,
                 **self._hiding(request),
                 **preload_epoch_context([fix_run]),
                 **context,
@@ -289,8 +303,8 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         responses={200: AgentFixRunListSerializer},
     )
     def list(self, request):
-        """A user's epochs: an environment's, or without ``environment_id``, those
-        of every environment in the workspace; newest first."""
+        """A user's epochs: an environment's, an agent's, or those of every
+        environment in the workspace; newest first."""
         query = request.validated_query_data
         workspace_environments = listed_environments(request)
         environments = workspace_environments
@@ -298,9 +312,13 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             environments = environments.filter(id=query["environment_id"])
             if not environments.exists():
                 return _not_found()
+        agent_definition_id = query.get("agent_definition_id")
         fixes = collapse_verify_chains(
             listed_epochs(
-                environments, states=query.get("state"), search=query.get("search")
+                environments,
+                states=query.get("state"),
+                search=query.get("search"),
+                agent_definition_id=agent_definition_id,
             )
         )
         paginator = _FixRunPages()
@@ -311,6 +329,9 @@ class AgentFixRunViewSet(viewsets.ViewSet):
                 page_items,
                 many=True,
                 context={
+                    "user_id": (
+                        str(request.user.id) if request.user.is_authenticated else None
+                    ),
                     "issue_links": jobs_of_epochs(page_items),
                     **preload_epoch_context(page_items),
                     **self._hiding(request),
@@ -321,7 +342,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
         }
-        response.data["environments"] = epoch_environments(workspace_environments)
+        response.data["environments"] = epoch_environments(
+            workspace_environments,
+            agent_definition_id=agent_definition_id,
+        )
         return response
 
     @validated_request(
@@ -559,6 +583,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
+            notify_user_ids=[str(request.user.id)] if data.get("notify_me") else (),
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),
@@ -599,6 +624,86 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if fix_run is None:
             return _not_found()
         request_stop(fix_run)
+        return Response(self._epoch(request, self._fix_run(request, pk)))
+
+    @validated_request(
+        request_serializer=AgentFixNotifySerializer,
+        responses={200: AgentFixNotifyResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"])
+    def notify(self, request, pk=None):
+        """Subscribe, unsubscribe, or toggle the completion email for the current user."""
+        fix_run = self._fix_run(request, pk)
+        if fix_run is None:
+            return _not_found()
+        notify_me = toggle_notify_fix_run(
+            fix_run,
+            user=request.user,
+            enabled=request.validated_data.get("enabled"),
+        )
+        return Response({"notify_me": notify_me})
+
+    @validated_request(
+        request_serializer=AgentFixContinueSerializer,
+        responses={201: AgentFixRunSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="continue")
+    def continue_run(self, request, pk=None):
+        """Continue an out-of-budget Epoch with a higher total lineage budget."""
+        fix_run = self._fix_run(request, pk)
+        if fix_run is None:
+            return _not_found()
+        data = request.validated_data
+        continued = continue_fix_run(
+            fix_run,
+            budget_credits=data["budget_credits"],
+            user=request.user,
+            notify_me=bool(data.get("notify_me")),
+        )
+        return Response(
+            self._epoch(request, self._fix_run(request, continued.id)),
+            status=status.HTTP_201_CREATED,
+        )
+
+    @validated_request(
+        request_serializer=AgentFixRecheckRequestSerializer,
+        responses={201: AgentFixRunSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"])
+    def recheck(self, request, pk=None):
+        """Re-check a stale winner's patch on the environment's current agent version."""
+        fix_run = self._fix_run(request, pk)
+        if fix_run is None:
+            return _not_found()
+        rechecked = start_recheck_fix_run(
+            fix_run,
+            user=request.user,
+            notify_me=bool(request.validated_data.get("notify_me")),
+        )
+        return Response(
+            self._epoch(request, self._fix_run(request, rechecked.id)),
+            status=status.HTTP_201_CREATED,
+        )
+
+    @validated_request(
+        request_serializer=AgentFixDispositionSerializer,
+        responses={200: AgentFixRunSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"])
+    def disposition(self, request, pk=None):
+        """Mark a finished unshipped Epoch superseded or dismissed, or reopen it."""
+        fix_run = self._fix_run(request, pk)
+        if fix_run is None:
+            return _not_found()
+        set_fix_run_disposition(
+            fix_run,
+            closed_as=request.validated_data["closed_as"],
+            user=request.user,
+        )
         return Response(self._epoch(request, self._fix_run(request, pk)))
 
     def _candidate(self, request, pk, candidate_id):

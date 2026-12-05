@@ -14,6 +14,7 @@ const SHARED = [
   "actions/checkout@v4",
   "Tag for the images built below",
   "Reclaim runner disk",
+  "Pull pinned BuildKit image (mirror, then Docker Hub)",
   "docker/setup-buildx-action@v3",
   "ghcr login for read-only cache imports",
   "Place this run's verified lock wheels in the backend build context",

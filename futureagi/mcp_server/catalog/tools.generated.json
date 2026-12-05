@@ -3683,6 +3683,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "include_has_traces": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3703,7 +3707,9 @@
           "path": [
             "id"
           ],
-          "query": [],
+          "query": [
+            "include_has_traces"
+          ],
           "body": []
         }
       },
@@ -8056,6 +8062,13 @@
             "type": "string",
             "default": ""
           },
+          "system_prompt": {
+            "title": "System prompt",
+            "description": "The agent's system prompt, for LiveKit and phone connects only, where it is used in place of description. Ignored for every other agent. Scenarios are written from it; the live agent is never changed.",
+            "type": "string",
+            "default": "",
+            "maxLength": 65536
+          },
           "provider": {
             "anyOf": [
               {
@@ -8313,6 +8326,7 @@
             "inbound",
             "target_speaks_first",
             "description",
+            "system_prompt",
             "provider",
             "api_key",
             "assistant_id",
@@ -12972,6 +12986,10 @@
             "type": "string",
             "description": "The scenarios the run would select, comma-separated; absent or blank selects every scenario."
           },
+          "exclude_scenario_keys": {
+            "type": "string",
+            "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split."
+          },
           "split": {
             "type": "string",
             "enum": [
@@ -13004,6 +13022,7 @@
             "environment_version_id",
             "suite_version_id",
             "scenario_keys",
+            "exclude_scenario_keys",
             "split"
           ],
           "body": []
@@ -13018,7 +13037,7 @@
     },
     {
       "name": "run_environment",
-      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.",
+      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids), or every scenario but exclude_scenario_ids, and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -13028,6 +13047,16 @@
           },
           "scenario_ids": {
             "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 1000
+          },
+          "exclude_scenario_ids": {
+            "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
             "type": "array",
             "items": {
               "type": "string",
@@ -13137,6 +13166,7 @@
           "query": [],
           "body": [
             "scenario_ids",
+            "exclude_scenario_ids",
             "split",
             "trials",
             "seed",
@@ -13284,11 +13314,63 @@
           },
           "group_by": {
             "type": "string",
-            "description": "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list."
+            "description": "goal (the default), sub_goal, persona, accent, age, attack, task, suite, tag, batch, source or added_by; empty for a flat list."
           },
           "lifecycle": {
             "type": "string",
             "description": "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written."
+          },
+          "must_pass": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Filter to must-pass (true) or non-must-pass (false) scenarios on versioned environments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "named_suite_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Only scenarios belonging to this versioned named suite."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_review": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unreviewed",
+                  "looks_good",
+                  "flagged",
+                  "set_aside"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "unreviewed",
+                    "looks_good",
+                    "flagged",
+                    "set_aside"
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios matching one of these quality review statuses."
           },
           "agent_version_id": {
             "type": "string",
@@ -13974,6 +14056,9 @@
             "ordering",
             "group_by",
             "lifecycle",
+            "must_pass",
+            "named_suite_id",
+            "quality_review",
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
@@ -14542,6 +14627,27 @@
             ],
             "description": "Scenario keys; more than 200 go in the POST body as scenario_ids."
           },
+          "exclude_keys": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys."
+          },
           "trials": {
             "type": "integer",
             "default": 1,
@@ -14572,6 +14678,7 @@
             "environment_version_id",
             "suite_version_id",
             "keys",
+            "exclude_keys",
             "trials"
           ],
           "body": []
@@ -14586,7 +14693,7 @@
     },
     {
       "name": "get_environment_readiness_for_scenarios",
-      "description": "Return the same run readiness report as get_environment_readiness for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.",
+      "description": "Return the same run readiness report as get_environment_readiness for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys), or for every scenario but exclude_scenario_ids. Writes nothing.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -14618,6 +14725,16 @@
             },
             "maxItems": 1000
           },
+          "exclude_scenario_ids": {
+            "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 1000
+          },
           "trials": {
             "title": "Trials",
             "type": "integer",
@@ -14628,8 +14745,7 @@
         },
         "additionalProperties": false,
         "required": [
-          "id",
-          "scenario_ids"
+          "id"
         ]
       },
       "annotations": {
@@ -14651,6 +14767,7 @@
             "environment_version_id",
             "suite_version_id",
             "scenario_ids",
+            "exclude_scenario_ids",
             "trials"
           ]
         }
@@ -14704,6 +14821,27 @@
               }
             ],
             "description": "Scenario keys; more than 200 go in the POST body as scenario_ids."
+          },
+          "exclude_keys": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys."
           },
           "trials": {
             "type": "integer",
@@ -14770,6 +14908,7 @@
             "environment_version_id",
             "suite_version_id",
             "keys",
+            "exclude_keys",
             "trials",
             "bucket",
             "row",
@@ -17415,6 +17554,11 @@
             "format": "uuid",
             "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace."
           },
+          "agent_definition_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The agent whose epochs to list; left out, the epochs of every agent in the workspace."
+          },
           "search": {
             "type": "string",
             "minLength": 1,
@@ -17451,6 +17595,7 @@
           "path": [],
           "query": [
             "environment_id",
+            "agent_definition_id",
             "search",
             "page",
             "limit",
@@ -17605,6 +17750,11 @@
                 "type": "null"
               }
             ]
+          },
+          "notify_me": {
+            "title": "Notify me",
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -17638,7 +17788,8 @@
             "allowed_models",
             "reply_latency_margin_pct",
             "cost_margin_pct",
-            "cost_limit_usd"
+            "cost_limit_usd",
+            "notify_me"
           ]
         }
       },
@@ -18389,6 +18540,11 @@
               }
             ]
           },
+          "notify_me": {
+            "title": "Notify me",
+            "type": "boolean",
+            "default": false
+          },
           "case_ids": {
             "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
             "type": "array",
@@ -18443,6 +18599,7 @@
             "reply_latency_margin_pct",
             "cost_margin_pct",
             "cost_limit_usd",
+            "notify_me",
             "case_ids",
             "diagnosis_override"
           ]
