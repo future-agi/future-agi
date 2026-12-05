@@ -93,8 +93,8 @@ class AmendReceipt(TypedDict):
     scenario: str
     outcome: str
     why: str
-    code: NotRequired[str]
-    field: NotRequired[str | None]
+    code: str
+    field: str | None
     problems: NotRequired[list[FaultProblem]]
 
 
@@ -4395,6 +4395,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": f"{field} are what the checks are proved against, so they need a re-proof",
+                                    "code": "needs_rework",
+                                    "field": field,
                                 }
                             )
                             continue
@@ -4435,6 +4437,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": problems[0],
+                                    "code": "edit_invalid",
+                                    "field": field,
                                 }
                             )
                             continue
@@ -4447,6 +4451,8 @@ class HostedHarnessProvider:
                                 "scenario": name,
                                 "outcome": "refused",
                                 "why": "must_pass must be true or false",
+                                "code": "edit_invalid",
+                                "field": field,
                             }
                         )
                         continue
@@ -4464,6 +4470,8 @@ class HostedHarnessProvider:
                                     "scenario": name,
                                     "outcome": "refused",
                                     "why": problems[0],
+                                    "code": "edit_invalid",
+                                    "field": field,
                                 }
                             )
                             continue
