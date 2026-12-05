@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1443,
+  endpointCount: 1455,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1045,6 +1045,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/eval-summary/":
         ["get"],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": [
+        "get",
+      ],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/":
         ["post"],
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/": [
@@ -1061,6 +1064,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agents/connected/": ["get"],
       "/simulate/agents/scan/": ["post"],
       "/simulate/agents/scan/{scan_id}/": ["get"],
+      "/simulate/agents/scan/{scan_id}/logs/": ["get"],
       "/simulate/api/agent-definition-operations/": ["get", "post"],
       "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/":
         ["post"],
@@ -1100,6 +1104,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["post"],
       "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+      "/simulate/api/agent-fix-runs/{id}/logs/": ["get"],
       "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
       "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
@@ -1261,6 +1266,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
+      "/simulate/api/harness-environments/{id}/logs/": ["get"],
       "/simulate/api/harness-environments/{id}/nudges/": ["get"],
       "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": [
         "post",
@@ -1346,6 +1352,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
       "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
       "/simulate/api/harness-jobs/{id}/extend/": ["post"],
+      "/simulate/api/harness-jobs/{id}/logs/": ["get"],
       "/simulate/api/harness-jobs/{id}/runs/": ["post"],
       "/simulate/api/harness-jobs/{id}/scenarios/": ["get"],
       "/simulate/api/harness-jobs/{id}/scenarios/amend/": ["post"],
@@ -1518,6 +1525,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/test-executions/{test_execution_id}/status/": ["get"],
       "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
+      "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
@@ -1534,6 +1542,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
       "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+      "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
     },
@@ -1871,6 +1880,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/v1/internal/licenses/{grant_id}/issue": ["post"],
       "/v1/internal/licenses/{grant_id}/status": ["post"],
       "/v1/self-hosted/activations": ["post"],
+    },
+    "workspace-config": {
+      "/workspace-config/plans/": ["get", "post"],
+      "/workspace-config/plans/{ref}/": ["get"],
+      "/workspace-config/plans/{ref}/apply/": ["post"],
+      "/workspace-config/plans/{ref}/rollback/": ["post"],
+      "/workspace-config/state/": ["get"],
     },
   },
 });
@@ -2851,6 +2867,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/eval-summary/":
     ["get"],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/": ["get"],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/": [
     "post",
   ],
@@ -2868,6 +2885,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agents/connected/": ["get"],
   "/simulate/agents/scan/": ["post"],
   "/simulate/agents/scan/{scan_id}/": ["get"],
+  "/simulate/agents/scan/{scan_id}/logs/": ["get"],
   "/simulate/api/agent-definition-operations/": ["get", "post"],
   "/simulate/api/agent-definition-operations/fetch_assistant_from_provider/": [
     "post",
@@ -2908,6 +2926,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/api/agent-fix-runs/{id}/continue/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/disposition/": ["post"],
+  "/simulate/api/agent-fix-runs/{id}/logs/": ["get"],
   "/simulate/api/agent-fix-runs/{id}/notify/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/recheck/": ["post"],
   "/simulate/api/agent-fix-runs/{id}/retry/": ["post"],
@@ -3056,6 +3075,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
+  "/simulate/api/harness-environments/{id}/logs/": ["get"],
   "/simulate/api/harness-environments/{id}/nudges/": ["get"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/": ["post"],
   "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/": ["post"],
@@ -3124,6 +3144,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-jobs/{id}/conversation/history/": ["get"],
   "/simulate/api/harness-jobs/{id}/conversation/messages/": ["post"],
   "/simulate/api/harness-jobs/{id}/extend/": ["post"],
+  "/simulate/api/harness-jobs/{id}/logs/": ["get"],
   "/simulate/api/harness-jobs/{id}/runs/": ["post"],
   "/simulate/api/harness-jobs/{id}/scenarios/": ["get"],
   "/simulate/api/harness-jobs/{id}/scenarios/amend/": ["post"],
@@ -3288,6 +3309,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/test-executions/{test_execution_id}/status/": ["get"],
   "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
+  "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
@@ -3300,6 +3322,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/v3/test-executions/{test_execution_id}/calls/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/export/": ["post"],
   "/simulate/v3/test-executions/{test_execution_id}/reliability/": ["get"],
+  "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/traces/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/trial-routes/": ["get"],
   "/telemetry/heartbeat/": ["post"],
@@ -3629,4 +3652,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/v1/internal/licenses/{grant_id}/issue": ["post"],
   "/v1/internal/licenses/{grant_id}/status": ["post"],
   "/v1/self-hosted/activations": ["post"],
+  "/workspace-config/plans/": ["get", "post"],
+  "/workspace-config/plans/{ref}/": ["get"],
+  "/workspace-config/plans/{ref}/apply/": ["post"],
+  "/workspace-config/plans/{ref}/rollback/": ["post"],
+  "/workspace-config/state/": ["get"],
 });

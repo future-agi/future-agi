@@ -93,7 +93,7 @@ describe("org config mutations", () => {
     "warns instead of reporting success when %s is not synced to the gateway",
     async (_, useHook, input) => {
       const warning =
-        "Config saved but gateway sync failed. Changes will apply on next gateway restart.";
+        "Config saved, but the gateway was not updated. Running gateways keep the previous config, previous provider keys included, until a later sync succeeds.";
       post.mockResolvedValue({
         data: {
           status: true,
@@ -125,7 +125,7 @@ describe("org config mutations", () => {
 
       await waitFor(() =>
         expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
-          "Gateway sync failed. Changes will apply on next gateway restart.",
+          "Saved, but the gateway was not updated. Running gateways keep the previous config until a later sync succeeds.",
           { variant: "warning" },
         ),
       );
