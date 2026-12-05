@@ -285,6 +285,19 @@ describe("filter panel rows", () => {
 });
 
 describe("tracingProjectLabel", () => {
+  it("shows a phone agent no tracing project, linked or not", () => {
+    const none = { text: "—", id: null, empty: true };
+    expect(
+      tracingProjectLabel({ source: "phone", observeProject: null }),
+    ).toEqual(none);
+    expect(
+      tracingProjectLabel({
+        source: "phone",
+        observeProject: { id: "proj-1", name: "billing-prod" },
+      }),
+    ).toEqual(none);
+  });
+
   it("shows the linked project name and id when linked", () => {
     expect(
       tracingProjectLabel({

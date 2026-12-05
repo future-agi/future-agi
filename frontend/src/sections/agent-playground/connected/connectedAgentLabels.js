@@ -98,10 +98,12 @@ export const isProviderSource = (source) =>
 export const isPlatformSource = (source) =>
   isProviderSource(source) || source === "phone" || isLiveKitProvider(source);
 
-export const tracingProjectLabel = ({ observeProject }) =>
-  observeProject?.id && observeProject?.name
+export const tracingProjectLabel = ({ observeProject, source }) => {
+  if (source === "phone") return { text: EMPTY, id: null, empty: true };
+  return observeProject?.id && observeProject?.name
     ? { text: observeProject.name, id: observeProject.id, empty: false }
     : { text: "Not linked", id: null, empty: true };
+};
 
 // `environments` holds at most five; `environmentCount` is the true total.
 export const usedInLabel = ({ environments, environmentCount }) => {

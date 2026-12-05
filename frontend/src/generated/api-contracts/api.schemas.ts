@@ -25097,6 +25097,9 @@ export interface AgentBuildPreflightResponseApi {
   /** @minLength 1 */
   readonly version_id?: string;
   readonly checks?: readonly AgentBuildPreflightCheckApi[];
+  readonly invalid?: readonly string[];
+  readonly missing?: readonly string[];
+  readonly credential_files?: readonly string[];
 }
 
 export interface AgentDefinitionDeleteResponseApi {
@@ -25382,6 +25385,8 @@ export type AgentVersionCheckFailureApi = {
   message: string;
   retryable: boolean;
   missing?: string[];
+  invalid?: string[];
+  files?: string[];
 } | null;
 
 export type AgentVersionSourceApi = {
@@ -25472,6 +25477,38 @@ export interface HarnessAgentConfigChangeApi {
   target_speaks_first?: boolean;
 }
 
+export type SecretReferenceApiManager =
+  (typeof SecretReferenceApiManager)[keyof typeof SecretReferenceApiManager];
+
+export const SecretReferenceApiManager = {
+  "platform-vault": "platform-vault",
+  "platform-config": "platform-config",
+} as const;
+
+export type SecretReferenceApiPurpose =
+  (typeof SecretReferenceApiPurpose)[keyof typeof SecretReferenceApiPurpose];
+
+export const SecretReferenceApiPurpose = {
+  target_provider: "target_provider",
+  simulator_provider: "simulator_provider",
+  source_checkout: "source_checkout",
+} as const;
+
+export interface SecretReferenceApi {
+  manager: SecretReferenceApiManager;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  version?: string;
+  purpose: SecretReferenceApiPurpose;
+}
+
 export interface AgentVersionChangeRequestApi {
   kind: AgentVersionChangeRequestApiKind;
   archive_artifact_id?: string;
@@ -25490,6 +25527,11 @@ export interface AgentVersionChangeRequestApi {
   secret_values?: AgentVersionChangeRequestApiSecretValues;
   /** @maxItems 200 */
   remove_names?: string[];
+  /**
+   * Credential files staged through secret-files/, by their refs.
+   * @maxItems 10
+   */
+  files?: SecretReferenceApi[];
 }
 
 /**
@@ -29231,38 +29273,6 @@ export const HarnessAgentApiCallDirection = {
   inbound: "inbound",
   outbound: "outbound",
 } as const;
-
-export type SecretReferenceApiManager =
-  (typeof SecretReferenceApiManager)[keyof typeof SecretReferenceApiManager];
-
-export const SecretReferenceApiManager = {
-  "platform-vault": "platform-vault",
-  "platform-config": "platform-config",
-} as const;
-
-export type SecretReferenceApiPurpose =
-  (typeof SecretReferenceApiPurpose)[keyof typeof SecretReferenceApiPurpose];
-
-export const SecretReferenceApiPurpose = {
-  target_provider: "target_provider",
-  simulator_provider: "simulator_provider",
-  source_checkout: "source_checkout",
-} as const;
-
-export interface SecretReferenceApi {
-  manager: SecretReferenceApiManager;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  key: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  version?: string;
-  purpose: SecretReferenceApiPurpose;
-}
 
 export type HarnessAgentApiConfig = { [key: string]: unknown };
 
@@ -38482,6 +38492,10 @@ export interface HarnessPreflightResponseApi {
   effective_parallelism: number;
   resource_profile: HarnessPreflightResponseApiResourceProfile;
   snapshot: HarnessPreflightResponseApiSnapshot;
+  rejected: string[];
+  credential_files: string[];
+  /** @minLength 1 */
+  agent_definition_id?: string;
 }
 
 export interface HarnessSecretFileUploadResponseApi {
