@@ -521,9 +521,7 @@ def ingest_artifact(
     )
     temporary.seek(0)
     prefix = (
-        TRIAL_MEDIA_PREFIX
-        if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS
-        else "alk-harness/"
+        TRIAL_MEDIA_PREFIX if kind in _PRIVATE_MEDIA_ARTIFACT_KINDS else "alk-harness/"
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
     try:

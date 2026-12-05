@@ -583,9 +583,7 @@ def surface_summary_from_metadata(
     }
 
 
-def _resolve_media_url(
-    raw_url: str, object_key: str | None = None
-) -> str:
+def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
     """Resolve a safe browser-reachable URL for trial visual media.
 
     When ``object_key`` sits under a private storage prefix (e.g. ``harness-trial-media/``),

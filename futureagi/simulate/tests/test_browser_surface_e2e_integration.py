@@ -359,6 +359,15 @@ class _InMemoryArtifactStorage:
     def remove_object(self, bucket_name: str, object_name: str) -> None:
         self._objects.pop((bucket_name, object_name), None)
 
+    def presigned_get_object(
+        self, bucket_name: str, object_name: str, expires=None
+    ) -> str:
+        secs = int(expires.total_seconds()) if expires is not None else 900
+        return (
+            f"https://storage.example/{bucket_name}/{object_name}"
+            f"?X-Amz-Signature=test&X-Amz-Expires={secs}"
+        )
+
 
 @contextlib.contextmanager
 def _maybe_fake_storage():
@@ -369,6 +378,10 @@ def _maybe_fake_storage():
     with (
         patch(
             "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=fake_storage,
+        ),
+        patch(
+            "tfc.utils.storage_client._get_presign_storage_client",
             return_value=fake_storage,
         ),
         patch(

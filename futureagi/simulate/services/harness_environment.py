@@ -428,7 +428,10 @@ def _payload_has_desktop(payload: dict[str, Any] | None) -> bool:
     meta = (payload or {}).get("metadata")
     if not isinstance(meta, dict):
         return False
-    return bool(meta.get("desktop_environment")) or meta.get("surface_works_by") == "screen"
+    return (
+        bool(meta.get("desktop_environment"))
+        or meta.get("surface_works_by") == "screen"
+    )
 
 
 def _payload_has_browser(payload: dict[str, Any] | None) -> bool:

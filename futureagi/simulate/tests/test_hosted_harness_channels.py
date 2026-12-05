@@ -2121,7 +2121,10 @@ def test_private_visual_media_uses_private_prefix_and_presigned_read_url(
         )
     assert response.status_code == 201, response.content
     artifact = HostedHarnessArtifact.no_workspace_objects.get(job=job, sha256=digest)
-    assert artifact.object_key == f"harness-trial-media/{organization.id}/{job.id}/{digest}"
+    assert (
+        artifact.object_key
+        == f"harness-trial-media/{organization.id}/{job.id}/{digest}"
+    )
     with patch(
         "simulate.services.hosted_harness_ingestion.presigned_private_url",
         return_value="https://signed.example/media?X-Amz-Signature=ok",
