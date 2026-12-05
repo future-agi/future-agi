@@ -518,8 +518,16 @@ def _run_protect(
 ):
     try:
         from evaluations.engine import EvalRequest, run_eval
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
+        if build_from_version_enabled():
+            resolved_version = eval_instance_module.resolve_version(
+                eval_template, organization=getattr(user, "organization", None)
+            )
+            eval_template = template_as_of_version(eval_template, resolved_version)
 
         # Prepare inputs: fill missing required keys with the "input" text
         protect_inputs = dict(inputs) if inputs else {}

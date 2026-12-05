@@ -89,8 +89,12 @@ def run_eval_func(
 
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
-    from model_hub.services.eval_template_as_of import template_as_of_version
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
 
+    build_from_version = build_from_version_enabled()
     tracked_version = None
     if not use_working_copy:
         passed_version = kwargs.get("resolved_version")
@@ -100,7 +104,7 @@ def run_eval_func(
             tracked_version = eval_instance_module.resolve_version(
                 template, organization=org
             )
-        if build_from_version_enabled():
+        if build_from_version and not is_template_version_copy(template):
             template = template_as_of_version(template, tracked_version)
 
     api_call_log_row = None
@@ -222,8 +226,9 @@ def run_eval_func(
         # if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
         #     return get_error_message("INSUFFICIENT_CREDITS") if api_call_log_row.status == 'insufficient_credits' else get_error_message("RATE_LIMIT_REACHED")
 
-        # runner.load_user_eval_metric()
-        runner._resolved_version = tracked_version
+        # Only attach the resolved version to the runner when building from saved
+        # versions is enabled; otherwise the legacy branch overlays its snapshot.
+        runner._resolved_version = tracked_version if build_from_version else None
         runner.eval_template = template
         if "mapping" in data_config:
             data_config.pop("mapping")

@@ -2658,6 +2658,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "output": None,
                 }
 
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            resolved_version = None
+            if build_from_version_enabled():
+                org_for_resolve = (
+                    Organization.objects.filter(id=organization_id).first()
+                    if organization_id
+                    else getattr(eval_template, "organization", None)
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             futureagi_eval = (
                 True
                 if eval_template.config.get("eval_type_id") in FUTUREAGI_EVAL_TYPES
@@ -2673,6 +2689,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 organization_id=organization_id,
                 workspace_id=ws_id,
             )
+            evaluation_runner._resolved_version = resolved_version
             evaluation_runner.eval_template = eval_template
 
             # Convert messages and response into chat history format
@@ -2711,7 +2728,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             eval_class = get_eval_class(eval_template.config.get("eval_type_id"))
 
-            data_config = evaluation.eval_template.config
+            data_config = eval_template.config
             config = (
                 data_config.copy()
                 if evaluation.eval_template == OwnerChoices.USER.value

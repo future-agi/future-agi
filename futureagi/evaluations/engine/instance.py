@@ -104,6 +104,7 @@ def resolve_version(eval_template, version_number=None, organization=None):
                 models.Q(organization__isnull=True)
                 | models.Q(organization=organization)
             )
+            .order_by("deleted")
             .first()
         )
         if candidate is None:

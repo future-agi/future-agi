@@ -1575,11 +1575,10 @@ class EvaluationRunner:
 
             # Trigger error localization when enabled either on the dataset binding
             # (UserEvalMetric) or directly on the eval template.
+            effective_template = self.eval_template or self.user_eval_metric.template
             should_run_error_localizer = bool(
                 self.user_eval_metric.error_localizer
-                or getattr(
-                    self.user_eval_metric.template, "error_localizer_enabled", False
-                )
+                or getattr(effective_template, "error_localizer_enabled", False)
             )
             if should_run_error_localizer:
                 from model_hub.tasks.user_evaluation import (
@@ -1595,7 +1594,7 @@ class EvaluationRunner:
                 ).first()
 
                 trigger_error_localization_for_column(
-                    eval_template=self.user_eval_metric.template,
+                    eval_template=effective_template,
                     config=config_error,
                     required_field=required_field_error,
                     mapping=mapping_error,
