@@ -146,10 +146,14 @@ def _resolve_optional_int_metadata(job: HostedHarnessJob, key: str) -> int | Non
     raw = metadata.get(key)
     if raw is None or isinstance(raw, bool):
         return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, (float, str)):
+        try:
+            return int(raw)
+        except ValueError:
+            return None
+    return None
 
 
 def _resolve_bool_metadata(job: HostedHarnessJob, key: str) -> bool:
@@ -396,7 +400,7 @@ def dispatch_fake_agent_fix_issue_workflow(job_id: str) -> str:
         "environment", "baseline_run"
     ).get(id=job_id)
     baseline_run = issue_job.baseline_run
-    if baseline_run is None:
+    if baseline_run is None or baseline_run.agent_version_id is None:
         return f"fake-agent-fix-issue-{job_id}"
 
     if issue_job.fix_run_id is None:
