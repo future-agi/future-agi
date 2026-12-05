@@ -427,7 +427,9 @@ def test_google_retains_access_token_hash_validation(identity_server, google_use
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+# Microsoft's callback verifies its own ID token; its cases live in
+# test_microsoft_signin_identity.py.
+@pytest.mark.parametrize("provider", ["google", "github"])
 def test_personal_email_signup_redirects_with_work_email_message(
     identity_server, monkeypatch, provider
 ):
@@ -618,7 +620,7 @@ def test_google_decode_refuses_unusable_signing_key(signing_keys, key):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["github", "microsoft"])
+@pytest.mark.parametrize("provider", ["github"])
 @pytest.mark.parametrize("failure", [None, "token", "profile"])
 def test_other_oauth_callbacks_do_not_log_secrets(
     identity_server,
@@ -725,7 +727,7 @@ def preserve_root_logging():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("provider", ["google", "github", "microsoft"])
+@pytest.mark.parametrize("provider", ["google", "github"])
 @pytest.mark.parametrize("valid", [True, False])
 def test_production_callback_logging_redacts_query_and_signed_claims(
     identity_server,
