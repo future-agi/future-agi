@@ -273,8 +273,9 @@
     />
 
     <!-- No preconnect to the reCAPTCHA hosts: the app loads reCAPTCHA only
-         when the build has VITE_GOOGLE_SITE_KEY, and a self-hosted UI without
-         one must not contact Google. -->
+         when it has VITE_GOOGLE_SITE_KEY (runtime config.js first, then the
+         build; src/config-global.js), and a self-hosted UI without one must
+         not contact Google. -->
   </head>
 
   <body>
