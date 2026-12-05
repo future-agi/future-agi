@@ -1055,6 +1055,10 @@ jobs:
       - name: Install frozen backend and test dependencies
         run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
       - uses: ./.github/actions/backend-test-packages/lock-wheels
+      - name: Check session runner refusals and JUnit acceptance without services
+        run: |
+          bash .ci/test-owned-session-runner.sh
+          python3 .ci/test_owned_sessions.py
       - name: Start pinned session test services
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Session service image pull" docker compose pull --quiet
@@ -1064,18 +1068,7 @@ jobs:
           mapfile -t modules < .ci/owned-session-modules.txt
           [[ ${#modules[@]} == 5 ]] || { printf '%s\n' 'Expected five owned session modules' >&2; exit 1; }
           bin/test --no-services --create-db -q -ra -m "" --junitxml="$RUNNER_TEMP/sessions.xml" "${modules[@]}"
-          python3 -I - "$RUNNER_TEMP/sessions.xml" "${modules[@]}" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          cases = ET.parse(sys.argv[1]).findall(".//testcase")
-          if any(case.find("skipped") is not None for case in cases):
-              sys.exit("Owned session tests must not skip or xfail")
-          for path in sys.argv[2:]:
-              module = path.removesuffix(".py").replace("/", ".")
-              if not any((case.get("classname", "") + ".").startswith(module + ".") for case in cases):
-                  sys.exit(f"No completed session tests from {path}")
-          PY
+          python3 -I .ci/check_owned_sessions.py "$RUNNER_TEMP/sessions.xml"
       - name: Dump session service logs on failure
         if: failure()
         run: docker compose logs --tail 100

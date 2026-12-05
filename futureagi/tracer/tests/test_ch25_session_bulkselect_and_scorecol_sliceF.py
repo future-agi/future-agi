@@ -113,10 +113,11 @@ class TestSessionBulkSelectAndScoreCol:
         _assert_history_counts(client)
         try:
             _insert_remap(client, old, alias, HIST_FIRST_SEEN)
-            # Spans on both sides of the alias must collapse to a single survivor.
             for project, sid, external in rows:
                 _insert_session(client, project, sid, external, HIST_FIRST_SEEN)
-                _insert_span(client, project, sid, start_time=HIST_FIRST_SEEN)
+                # Only the alias has a span; selecting old requires resolving the remap.
+                if sid != old:
+                    _insert_span(client, project, sid, start_time=HIST_FIRST_SEEN)
             yield {
                 "org": org,
                 "strad_old": old,

@@ -4,6 +4,7 @@ import os
 import re
 import uuid
 from contextlib import ExitStack, closing
+from unittest.mock import MagicMock, Mock
 from urllib.parse import urlsplit
 
 import pytest
@@ -220,14 +221,15 @@ def owned_session_db(request, monkeypatch):
     ],
 )
 def test_owned_session_database_guard(host, name, monkeypatch):
-    from unittest.mock import Mock
-
     admin = Mock()
+    admin.execute.return_value = []
     # Even a registered name and the shared guard's explicit nonlocal opt-in
     # must not enable cleanup on a nonlocal endpoint.
     monkeypatch.setenv("FI_ALLOW_NONLOCAL_CH25_TEST_MUTATIONS", "true")
-    if host not in _LOCAL_HOSTS:
-        monkeypatch.setattr(__name__ + "._created", {name})
+    # For invalid names, grant registration so only the pattern rejects them.
+    # For the valid local name, leave registration as the sole missing proof.
+    registered = host not in _LOCAL_HOSTS or name in ("default", "test_tfc")
+    monkeypatch.setattr(__name__ + "._created", {name} if registered else set())
     with pytest.raises(RuntimeError, match="Refusing unowned"):
         _drop_owned(admin, host, name)
     admin.execute.assert_not_called()
@@ -236,16 +238,88 @@ def test_owned_session_database_guard(host, name, monkeypatch):
 @pytest.mark.parametrize(
     "host,name",
     [
-        ("remote.example", "test_tfc_test"),
-        ("localhost", "test_tfc"),
-        ("localhost", "postgres"),
+        pytest.param("remote.invalid", _PREFIX + "0" * 32, id="host"),
+        pytest.param("localhost", "default", id="name"),
     ],
 )
-def test_owned_session_postgres_guard(host, name):
-    with pytest.raises(RuntimeError, match="Refusing"):
-        _require_postgres(
-            {**settings.DATABASES["default"], "HOST": host, "NAME": name}, active=True
-        )
+def test_owned_session_create_guard(host, name, monkeypatch):
+    admin = Mock()
+    registry = set()
+    monkeypatch.setattr(__name__ + "._created", registry)
+    with pytest.raises(RuntimeError, match="Refusing unexpected database creation"):
+        _create_owned(admin, host, name)
+    admin.execute.assert_not_called()
+    assert not registry
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        pytest.param({"HOST": "remote.invalid"}, id="host"),
+        pytest.param({"NAME": "test_tfc"}, id="maintenance"),
+        pytest.param({"NAME": "postgres"}, id="postgres"),
+        pytest.param({"ENGINE": "django.db.backends.sqlite3"}, id="engine"),
+        pytest.param({"TEST": {"NAME": "test_tfc"}}, id="test-name"),
+        pytest.param({"PORT": "5432"}, id="port"),
+    ],
+)
+def test_owned_session_postgres_guard(override, monkeypatch):
+    monkeypatch.setenv("FI_TEST_PG_PORT", "15432")
+    config = {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": "localhost",
+        "NAME": "test_tfc_test",
+        "TEST": {"NAME": "test_tfc_test"},
+        "PORT": "15432",
+    }
+    _require_postgres(config, active=True)
+    with pytest.raises(RuntimeError, match="Refusing non-local or non-test PostgreSQL"):
+        _require_postgres({**config, **override}, active=True)
+
+
+@pytest.mark.parametrize(
+    "key,value,reason",
+    [
+        ("CH25_DATABASE", "default", "Refusing an external ClickHouse"),
+        ("CH25_HOST", "remote.invalid", "Refusing an external ClickHouse"),
+        ("PGHOSTADDR", "127.0.0.1", "Refusing libpq connection overrides"),
+        ("PGSERVICE", "example", "Refusing libpq connection overrides"),
+    ],
+    ids=["ch-database", "ch-host", "pghostaddr", "pgservice"],
+)
+def test_owned_session_preflight_guard(key, value, reason, monkeypatch):
+    # A previous DB case may have activated pytest-django's test database.
+    # Recreate the pre-activation settings this startup guard inspects.
+    monkeypatch.setitem(settings.DATABASES["default"], "NAME", "test_tfc")
+    preflight_owned_session_settings()  # All the unchanged settings must be safe.
+    if key.startswith("CH25_"):
+        # Remove the settings copy so get_v2_config reads this env var.
+        monkeypatch.delitem(settings.CLICKHOUSE_V2, key, raising=False)
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match=reason):
+        preflight_owned_session_settings()
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [("CH25_DATABASE", "default"), ("CH25_HOST", "remote.invalid")],
+    ids=["ch-database", "ch-host"],
+)
+def test_owned_session_fixture_target_guard(key, value, monkeypatch):
+    # Exercise the second target check, after preflight but before any CH I/O.
+    # Stub PG activation and current_database(), never opening a connection.
+    pg = MagicMock()
+    pg.settings_dict = {**settings.DATABASES["default"], "NAME": "test_tfc_test"}
+    cursor = pg.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = ("test_tfc_test",)
+    monkeypatch.setattr(__name__ + ".connection", pg)
+    monkeypatch.setattr(
+        __name__ + "._ch_test_http_port", lambda env: pytest.fail("CH port lookup reached")
+    )
+    monkeypatch.delitem(settings.CLICKHOUSE_V2, key, raising=False)
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="Refusing nonlocal or preselected ClickHouse"):
+        next(owned_session_db.__wrapped__(Mock(), monkeypatch))
 
 
 def test_preexisting_session_database_is_not_adopted(owned_session_db, monkeypatch):
@@ -272,7 +346,7 @@ def test_preexisting_session_database_is_not_adopted(owned_session_db, monkeypat
     [
         {"CLICKHOUSE_URL": "http://remote.invalid/db"},
         {"CH_URL": "http://localhost/default"},
-        {"DATABASE_URL": "postgres://remote.invalid/test_tfc"},
+        {"DATABASE_URL": "postgres://remote.invalid:15432/test_tfc"},
     ],
 )
 def test_owned_session_refuses_connection_overrides(env):

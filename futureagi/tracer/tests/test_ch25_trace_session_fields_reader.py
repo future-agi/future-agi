@@ -13,8 +13,11 @@ import pytest
 import model_hub.tasks  # noqa: F401, E402
 from tracer.tests.owned_session_db import (  # noqa: F401
     owned_session_db,
+    test_owned_session_create_guard,
     test_owned_session_database_guard,
+    test_owned_session_fixture_target_guard,
     test_owned_session_postgres_guard,
+    test_owned_session_preflight_guard,
     test_owned_session_refuses_connection_overrides,
     test_preexisting_session_database_is_not_adopted,
 )
