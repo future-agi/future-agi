@@ -3,9 +3,11 @@
 import asyncio
 import json
 from contextlib import aclosing
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ee.falcon_ai import views_quick_analysis
 from ee.falcon_ai.llm_client import FalconLLMClient
@@ -28,6 +30,8 @@ class SSEBody(httpx.AsyncByteStream):
         self.stall = False
         self.malformed = False
         self.waiting = asyncio.Event()
+        self.status = 200
+        self.headers = {}
 
     async def __aiter__(self):
         for chunk in (CONTENT, STOP):
@@ -51,11 +55,11 @@ def managed_transport(monkeypatch, request):
     clients = []
     real_client = httpx.AsyncClient
 
+    def respond(req):
+        return httpx.Response(body.status, headers=body.headers, stream=body)
+
     def make_client(**kwargs):
-        client = real_client(
-            transport=httpx.MockTransport(lambda req: httpx.Response(200, stream=body)),
-            **kwargs,
-        )
+        client = real_client(transport=httpx.MockTransport(respond), **kwargs)
         clients.append(client)
         return client
 
@@ -106,6 +110,28 @@ def test_quick_analysis_drains_metadata_before_loop_shutdown(
 
     asyncio.run(run())
     assert not errors
+
+
+@pytest.mark.parametrize(
+    ("upstream", "expected", "retry_after"),
+    [(429, 429, "12"), (500, 502, None)],
+    ids=["rate-limited", "service-error"],
+)
+def test_quick_analysis_reports_managed_rate_limit_with_retry_after(
+    managed_transport, upstream, expected, retry_after
+):
+    body, _ = managed_transport
+    body.status = upstream
+    body.headers = {"Retry-After": "12"}
+    request = APIRequestFactory().post(
+        "/quick-analysis/", {"prompt": "Summarize this trace."}, format="json"
+    )
+    force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+
+    response = views_quick_analysis.QuickAnalysisView.as_view()(request)
+
+    assert response.status_code == expected
+    assert response.get("Retry-After") == retry_after
 
 
 @pytest.mark.parametrize("retry", [False, True])

@@ -7,6 +7,7 @@ no tool calls — just prompt + context → text response.
 """
 
 import asyncio
+import math
 from contextlib import aclosing
 
 import structlog
@@ -21,6 +22,7 @@ from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
     QuickAnalysisResponseSerializer,
 )
+from ee.licensing.activation_client import ManagedServiceError
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -94,8 +96,15 @@ class QuickAnalysisView(APIView):
         except Exception as e:
             error_msg = str(e)
             logger.error("quick_analysis_error", error=error_msg)
-            is_rate_limit = "Too many" in error_msg or "ServiceUnavailable" in error_msg
-            return _gm.custom_error_response(
+            managed_limit = None
+            if isinstance(e, ManagedServiceError) and e.code == "RATE_LIMITED":
+                managed_limit = e
+            is_rate_limit = (
+                managed_limit is not None
+                or "Too many" in error_msg
+                or "ServiceUnavailable" in error_msg
+            )
+            response = _gm.custom_error_response(
                 (
                     status.HTTP_429_TOO_MANY_REQUESTS
                     if is_rate_limit
@@ -103,3 +112,7 @@ class QuickAnalysisView(APIView):
                 ),
                 error_msg,
             )
+            if managed_limit is not None and managed_limit.retry_after is not None:
+                # Retry-After takes whole delta-seconds; never round a wait down.
+                response["Retry-After"] = str(math.ceil(managed_limit.retry_after))
+            return response
