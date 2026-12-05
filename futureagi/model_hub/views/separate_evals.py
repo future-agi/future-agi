@@ -4042,6 +4042,13 @@ class SetDefaultVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
+            # A composite grades with its child rows and aggregation columns,
+            # which a version cannot put back, so it keeps its newest version.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Set default is not available for a composite evaluator."
+                )
+
             try:
                 version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4115,6 +4122,12 @@ class RestoreVersionView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
+
+            # Same reason as SetDefaultVersionView: refused before any write.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Restore is not available for a composite evaluator."
+                )
 
             try:
                 source_version = EvalTemplateVersion.objects.get(
