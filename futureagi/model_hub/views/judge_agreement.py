@@ -77,8 +77,8 @@ class JudgeAgreementView(APIView):
         try:
             from ee.usage.services.entitlements import Entitlements
         except ImportError:
-            Entitlements = None
-        if Entitlements is not None:
+            pass
+        else:
             feat_check = Entitlements.check_feature(
                 str(org.id), "has_agreement_metrics"
             )
@@ -146,22 +146,22 @@ class JudgeAgreementView(APIView):
         skipped = report["n_skipped"]
 
         # Newest first, so the first entry per (column, row, user) is the latest.
-        latest = {}
-        for fb in fetched:
+        latest: dict[tuple[uuid.UUID, uuid.UUID, uuid.UUID], int] = {}
+        for index, fb in enumerate(fetched):
             try:
-                fb["col"] = uuid.UUID(str(fb["source_id"]))
-                fb["row"] = uuid.UUID(str(fb["row_id"]))
+                col = uuid.UUID(str(fb["source_id"]))
+                row = uuid.UUID(str(fb["row_id"]))
             except ValueError:
                 skipped["unparseable"] += 1
                 continue
-            latest.setdefault((fb["col"], fb["row"], fb["user_id"]), fb)
+            latest.setdefault((col, row, fb["user_id"]), index)
 
         cells = {}
         if latest:
             # Feedback.source_id/row_id are text, so re-scope cells to the org.
             cell_rows = Cell.no_workspace_objects.filter(
-                column_id__in={fb["col"] for fb in latest.values()},
-                row_id__in={fb["row"] for fb in latest.values()},
+                column_id__in={key[0] for key in latest},
+                row_id__in={key[1] for key in latest},
                 row__dataset__organization=org,
                 row__dataset__deleted=False,
                 row__deleted=False,
@@ -175,8 +175,9 @@ class JudgeAgreementView(APIView):
                 cells[(col_id, row_id)] = rest
 
         pairs = []
-        for fb in latest.values():
-            cell = cells.get((fb["col"], fb["row"]))
+        for (col, row, _), index in latest.items():
+            fb = fetched[index]
+            cell = cells.get((col, row))
             if cell is None:
                 skipped["no_cell"] += 1
                 continue

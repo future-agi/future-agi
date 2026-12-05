@@ -4,6 +4,7 @@ import ast
 import json
 import math
 from collections import Counter, defaultdict
+from typing import TypedDict
 
 from model_hub.utils.annotation_queue_helpers import _normalize_value
 from model_hub.utils.scoring import determine_pass_fail, extract_eval_value
@@ -79,7 +80,15 @@ def normalize_human(raw, kind, threshold=0.5):
     return _to_label(raw, kind, threshold)
 
 
-def confusion(pairs, categories=None, detail=True):
+class _ConfusionResult(TypedDict):
+    n: int
+    accuracy: float | None
+    cohens_kappa: float | None
+    categories: list[str]
+    confusion: list[list[int]]
+
+
+def confusion(pairs, categories=None, detail=True) -> _ConfusionResult:
     """Accuracy, Cohen's kappa and confusion grid for (judge, human) pairs.
 
     Rows of the grid are judge labels, columns are human labels. Kappa is None
@@ -87,7 +96,7 @@ def confusion(pairs, categories=None, detail=True):
     (exact-set match for multi-choice).
     """
     total = len(pairs)
-    out = {
+    out: _ConfusionResult = {
         "n": total,
         "accuracy": None,
         "cohens_kappa": None,
@@ -114,7 +123,7 @@ def confusion(pairs, categories=None, detail=True):
 
 def slice_pairs(rows, key, categories=None, detail=True):
     """Group rows (dicts with judge, human and the slice key) and score each."""
-    groups = defaultdict(list)
+    groups: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
     for row in rows:
         groups[row[key]].append((row["judge"], row["human"]))
     slices = []
