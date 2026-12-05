@@ -1400,7 +1400,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     actions: "read",
   });
   // The Skills cohorts read the same build cache as the ordinary legs; the registered
-  // journeys run on Blacksmith runners with read-only source access and no cloud identity.
+  // journeys run on their own runners with read-only source access and no cloud identity.
   for (const id of ["skills", "campaign-executor"]) {
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",

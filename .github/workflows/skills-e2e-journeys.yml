@@ -1,8 +1,15 @@
 name: Skills registered journeys
 
 # Seven registered Skills journeys each need a whole machine (their own full
-# stack, a 160 GB disk and up to three hours). Each runs on its own ephemeral
-# Blacksmith runner: no cloud credentials, no SSH and nothing to tear down.
+# stack and up to three hours). Each runs on its own ephemeral runner: no cloud
+# credentials, no SSH and nothing to tear down. The default is a free
+# GitHub-hosted ubuntu-24.04 runner (4 vCPU, 16 GB, Docker moved to /mnt).
+# Only the repository variable SKILLS_JOURNEY_RUNNER set to 'blacksmith'
+# (Actions == ignores case) selects the paid blacksmith-8vcpu-ubuntu-2404 runner
+# (8 vCPU, 32 GB, 160 GB disk), for occasional use; unset or any other value
+# stays on the hosted runner.
+# runs-on, RUNNER_LABEL and JOURNEY_ENVIRONMENT below share one condition, so
+# the recorded identity always names the runner this job asked for.
 on:
   workflow_call:
     inputs:
@@ -19,7 +26,10 @@ permissions:
 jobs:
   worker:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    # The same on both runners: the journeys start after the package producers
+    # and must finish inside the merge queue's 240-minute check timeout
+    # (e2e-ci.yml error-feed). 170 minutes for the case, 15 for setup/upload.
     timeout-minutes: 185
     permissions:
       contents: read
@@ -29,12 +39,22 @@ jobs:
         journey: ${{ fromJSON(inputs.journeys) }}
     env:
       JOURNEY: ${{ matrix.journey }}
-      RUNNER_LABEL: blacksmith-8vcpu-ubuntu-2404
+      RUNNER_LABEL: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+      JOURNEY_ENVIRONMENT: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith' || 'github' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Reclaim runner disk
+        # Hosted only. / is the small volume and the backend image alone unpacks
+        # ~15GB of CUDA/nvidia libs, so Docker moves to /mnt (~65GB free), as in
+        # e2e-ci.yml's hosted E2E jobs. Runs before the worker's first Docker use;
+        # the unused toolchains are deleted in the background.
+        if: env.JOURNEY_ENVIRONMENT == 'github'
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
       - name: Record the tested source identity
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -83,6 +103,11 @@ jobs:
       - name: Collect bounded worker log and the browser result
         if: always()
         id: collect
+        # Step env wins over anything the worker step wrote to GITHUB_ENV, so
+        # the identity checked here comes from the workflow, not from PR code.
+        env:
+          RUNNER_LABEL: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+          JOURNEY_ENVIRONMENT: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith' || 'github' }}
         run: |
           set -eu
           # A fresh directory: only the three files written below are ever uploaded.
@@ -97,16 +122,17 @@ jobs:
             echo "last_stage=$stage"
           } > "$out/$JOURNEY-stage.log"
           head -c 4096 "$HOME/worker.log" 2>/dev/null | \
-            grep -Ex '(stage (bootstrap|packages|build|boot|provenance|playwright|completed)|failed (identity|apt|docker-check|verify-pair|node-install|harness-install|browser-install|client-install|build-standalone|build-distributed|build-gateway|bootstrap|packages|build|boot|provenance|playwright) [0-9]{1,3} [0-9]{1,5})' > "$out/$JOURNEY-worker.log" || true
+            grep -Ex '(stage (bootstrap|packages|build|boot|provenance|playwright|completed)|failed (identity|apt|docker-check|verify-pair|node-install|harness-install|browser-install|client-install|build-standalone|build-distributed|build-gateway|build-cache-prune|bootstrap|packages|build|boot|provenance|playwright) [0-9]{1,3} [0-9]{1,5})' > "$out/$JOURNEY-worker.log" || true
           cat "$out/$JOURNEY-stage.log" "$out/$JOURNEY-worker.log"
           raw=$(mktemp)
           head -c 8192 "$HOME/result.json" > "$raw" 2>/dev/null || { echo "No browser result"; exit 1; }
-          # Every record must carry this run's observed Blacksmith identity; the
-          # collector checks it and never supplies it.
-          jq -e --arg id "$JOURNEY" --arg sha "$GITHUB_SHA" --arg tree "$TREE" --arg base "$BASE" --arg runner "$RUNNER_LABEL" --arg run_id "$GITHUB_RUN_ID" '
+          # Every record must carry this job's own runner identity (environment
+          # and label from the job env above); the collector checks it and never
+          # supplies it.
+          jq -e --arg id "$JOURNEY" --arg sha "$GITHUB_SHA" --arg tree "$TREE" --arg base "$BASE" --arg environment "$JOURNEY_ENVIRONMENT" --arg runner "$RUNNER_LABEL" --arg run_id "$GITHUB_RUN_ID" '
             def digest: type == "string" and test("\\A[a-f0-9]{64}\\z");
             def record:
-              select(.environment == "blacksmith" and .runner == $runner and .run_id == $run_id and
+              select(.environment == $environment and .runner == $runner and .run_id == $run_id and
                 .product_head == $sha and .product_base == $base and .product_tree == $tree and
                 (.sdk_commit | test("\\A[a-f0-9]{40}\\z")) and (.dirty | type == "boolean") and
                 ([.runtime_digest,.fixture_hash] | all(digest)) and
@@ -119,7 +145,7 @@ jobs:
               (.records | type == "array" and length > 0)) |
             [.records[] | record] as $records |
             select(($records | length) == (.records | length)) |
-            {case:$id, sha:$sha, environment:"blacksmith", runner:$runner, run_id:$run_id, pair_sha256, count, passed, duration_ms, error_line, records:$records}' "$raw" > "$out/$JOURNEY.json.tmp"
+            {case:$id, sha:$sha, environment:$environment, runner:$runner, run_id:$run_id, pair_sha256, count, passed, duration_ms, error_line, records:$records}' "$raw" > "$out/$JOURNEY.json.tmp"
           mv "$out/$JOURNEY.json.tmp" "$out/$JOURNEY.json"
       - uses: actions/upload-artifact@v4
         if: always() && steps.collect.outputs.dir != ''

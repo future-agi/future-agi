@@ -425,7 +425,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        # Registered journeys run on paid Blacksmith runners. A pull request or queue
+        # Registered journeys each take a whole runner (hosted by default, Blacksmith
+        # only on the SKILLS_JOURNEY_RUNNER override). A pull request or queue
         # group runs the ones its diff can affect; dev pushes, nightly and dispatches
         # run all seven, and so does any change to what all of them share. Fork PRs
         # run none (their dev push covers them).
@@ -440,6 +441,7 @@ jobs:
             'e2e/scripts/skills-journey-*' 'e2e/scripts/skills-coverage.*' 'e2e/scripts/test_skills_coverage.py'
             'e2e/stack/**' 'e2e/package.json' 'e2e/yarn.lock' 'e2e/playwright.config.ts'
             'bin/e2e' '.github/workflows/e2e-ci.yml' '.github/workflows/skills-e2e-journeys.yml'
+            'scripts/reclaim-runner-disk.sh'
           )
           ranges=()
           case "$GITHUB_EVENT_NAME" in
