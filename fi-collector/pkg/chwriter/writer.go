@@ -291,7 +291,9 @@ func New(cfg Config) (*Writer, error) {
 	if cfg.DeadLetterFile == "" {
 		cfg.DeadLetterFile = "/var/lib/fi-collector/dead_letter.jsonl"
 	}
-	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o755); err != nil {
+	// Restrict directories we create; an existing parent can be shared and
+	// remains under the operator's permission policy.
+	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o700); err != nil {
 		return nil, fmt.Errorf("chwriter: prepare dead-letter dir: %w", err)
 	}
 
@@ -1257,8 +1259,10 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	defer w.dlMu.Unlock()
 
 	if *dl == nil {
+		// Mode is applied on creation. Existing files (including files
+		// created during rotation) retain their operator-configured modes.
 		f, err := os.OpenFile(path,
-			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, err
 		}

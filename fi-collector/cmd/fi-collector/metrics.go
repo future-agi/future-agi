@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
 
 // metricsContentType is the Prometheus text exposition format, version 0.0.4.
@@ -77,10 +80,50 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start 
 		"Usage events waiting in the write queue, excluding the batch in flight.", strconv.Itoa(s.Queued))
 }
 
+type piiReporter interface {
+	PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats)
+}
+
+func writePIIMetrics(w io.Writer, p server.PIIScrubStats) {
+	counter := func(name, help string, n int64) {
+		writeMetric(w, "fi_collector_pii_"+name+"_total", "counter", help, strconv.FormatInt(n, 10))
+	}
+	counter("scrubbed_spans", "Accepted spans scanned for redaction.", p.ScrubbedSpans)
+	counter("dropped_spans", "Spans reported through partial success for an unresolved project setting.", p.DroppedSpans)
+	counter("unscannable_values", "Values masked because they could not be scanned.", p.UnscannableValues)
+	counter("refusals", "Requests refused because of redaction or unresolved settings.", p.Refusals)
+	counter("stale_redacts", "Project decisions to redact because an off reading was too old.", p.StaleRedacts)
+	counter("grace_passes", "Project decisions to use a known off setting within the failed-read grace interval.", p.GracePasses)
+	counter("never_read_refusals", "Retryable refusals because a project had no settings reading and no project could be accepted.", p.NeverReadRefusals)
+}
+
+// Only the authenticated routing ID (or the bounded overflow bucket) labels
+// these samples. The metrics snapshot owns its data; rendering holds no lock.
+func writePIIProjectMetrics(w io.Writer, projects map[string]server.PIIScrubProjectStats) {
+	if len(projects) == 0 {
+		return
+	}
+	ids := slices.Sorted(maps.Keys(projects))
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	counter := func(suffix, help string, get func(server.PIIScrubProjectStats) int64) {
+		name := "fi_collector_pii_project_" + suffix + "_total"
+		_, _ = io.WriteString(w, "# HELP "+name+" "+help+"\n# TYPE "+name+" counter\n")
+		for _, id := range ids {
+			_, _ = io.WriteString(w, name+`{project_id="`+escape.Replace(id)+`"} `+strconv.FormatInt(get(projects[id]), 10)+"\n")
+		}
+	}
+	counter("scrubbed_spans", "Accepted spans scanned for redaction by project.", func(p server.PIIScrubProjectStats) int64 { return p.ScrubbedSpans })
+	counter("dropped_spans", "Spans rejected through partial success by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedSpans })
+	counter("unscannable_values", "Values masked because scanning failed by project.", func(p server.PIIScrubProjectStats) int64 { return p.UnscannableValues })
+	counter("stale_redacts", "Decisions to redact an aged off reading by project.", func(p server.PIIScrubProjectStats) int64 { return p.StaleRedacts })
+	counter("grace_passes", "Decisions to pass within the failed-read grace interval by project.", func(p server.PIIScrubProjectStats) int64 { return p.GracePasses })
+	counter("refusals", "Refusals attributed to an unresolved project setting.", func(p server.PIIScrubProjectStats) int64 { return p.Refusals })
+}
+
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
 // the writer and usage counters even while /healthz reports the writer
 // unhealthy. A nil writer reports its counters as 0.
-func metricsHandler(writer *chwriter.Writer, usage usageReporter) http.HandlerFunc {
+func metricsHandler(writer *chwriter.Writer, usage usageReporter, pii piiReporter) http.HandlerFunc {
 	return func(rw http.ResponseWriter, _ *http.Request) {
 		var stats chwriter.Stats
 		if writer != nil {
@@ -88,6 +131,13 @@ func metricsHandler(writer *chwriter.Writer, usage usageReporter) http.HandlerFu
 		}
 		var body bytes.Buffer
 		writeMetrics(&body, stats, usage, processStart)
+		var totals server.PIIScrubStats
+		var projects map[string]server.PIIScrubProjectStats
+		if pii != nil {
+			totals, projects = pii.PIIScrubMetrics()
+		}
+		writePIIMetrics(&body, totals)
+		writePIIProjectMetrics(&body, projects)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

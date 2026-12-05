@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,7 @@ const (
 	piiOnProject      = "aaaaaaaa-0000-4000-8000-000000000001"
 	piiOffProject     = "aaaaaaaa-0000-4000-8000-000000000002"
 	piiUnknownProject = "aaaaaaaa-0000-4000-8000-000000000003"
+	piiDeletedProject = "aaaaaaaa-0000-4000-8000-000000000004"
 )
 
 func piiText() string { return "use key " + piiSecret + " now" }
@@ -65,6 +68,8 @@ func (r *piiTestResolver) GetOrCreateProject(_ context.Context, _, _, name, _ st
 		return piiOffProject, nil
 	case "pii-unknown":
 		return piiUnknownProject, nil
+	case "pii-deleted":
+		return piiDeletedProject, nil
 	}
 	return "", errors.New("unexpected test project name")
 }
@@ -81,6 +86,8 @@ func (r *piiTestResolver) ReadProjectPIIRedaction(_ context.Context, ids []strin
 			out[id] = auth.PIIRead{Enabled: true, Known: true}
 		case piiOffProject:
 			out[id] = auth.PIIRead{Known: true}
+		case piiDeletedProject:
+			out[id] = auth.PIIRead{}
 		}
 	}
 	return out, nil
@@ -170,7 +177,7 @@ func piiPost(s *Server, ct string, body []byte) *httptest.ResponseRecorder {
 func piiDecodeResponse(t *testing.T, ct string, rec *httptest.ResponseRecorder) ptraceotlp.ExportResponse {
 	t.Helper()
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	resp := ptraceotlp.NewExportResponse()
 	var err error
@@ -180,7 +187,7 @@ func piiDecodeResponse(t *testing.T, ct string, rec *httptest.ResponseRecorder) 
 		err = resp.UnmarshalProto(rec.Body.Bytes())
 	}
 	if err != nil {
-		t.Fatalf("decode response: %v", err)
+		t.Fatal("could not decode export response")
 	}
 	return resp
 }
@@ -214,16 +221,16 @@ func piiRowJSON(t *testing.T, row map[string]any) string {
 func piiAssertScrubbedRow(t *testing.T, row map[string]any) {
 	t.Helper()
 	if all := piiRowJSON(t, row); strings.Contains(all, piiSecret) {
-		t.Fatalf("row of a redacting project holds the secret: %s", all)
+		t.Fatal("redacting project's row contains the test value")
 	}
 	for _, col := range []string{"input", "status_message", "span_events"} {
 		v, _ := row[col].(string)
 		if !strings.Contains(v, "API_KEY") {
-			t.Errorf("row %s = %q, want the API_KEY token", col, v)
+			t.Errorf("row %s is missing the API_KEY token", col)
 		}
 	}
 	if msg, _ := row["status_message"].(string); !strings.Contains(msg, "<API_KEY>") {
-		t.Errorf("status_message = %q, want <API_KEY>", msg)
+		t.Error("status_message is missing <API_KEY>")
 	}
 }
 
@@ -233,7 +240,7 @@ func piiAssertRawRow(t *testing.T, row map[string]any) {
 	for _, col := range []string{"input", "status_message", "span_events"} {
 		v, _ := row[col].(string)
 		if !strings.Contains(v, piiSecret) {
-			t.Errorf("row %s = %q, want it as sent", col, v)
+			t.Errorf("row %s was not stored as sent", col)
 		}
 	}
 }
@@ -268,10 +275,10 @@ func TestPIIScrubHTTPProtoAndJSON(t *testing.T) {
 			}
 			rows := piiRows(s)
 			if len(rows[piiOnProject]) != 1 {
-				t.Fatalf("rows = %v, want one row of the redacting project", rows)
+				t.Fatalf("redacting project rows = %d, want one", len(rows[piiOnProject]))
 			}
 			piiAssertScrubbedRow(t, rows[piiOnProject][0])
-			if got := s.PIIScrubStats().Projects[piiOnProject]; got.ScrubbedSpans != 1 {
+			if got := s.PIIScrubProjectStats(piiOnProject); got.ScrubbedSpans != 1 {
 				t.Fatalf("stats = %+v, want 1 scrubbed span", got)
 			}
 		})
@@ -290,14 +297,14 @@ func TestPIIScrubGRPC(t *testing.T) {
 	defer cancel()
 	resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(piiTraces("pii-on")))
 	if err != nil {
-		t.Fatalf("Export: %v", err)
+		t.Fatalf("export failed with code %s", status.Code(err))
 	}
 	if resp.PartialSuccess().RejectedSpans() != 0 {
 		t.Fatalf("rejected spans = %d", resp.PartialSuccess().RejectedSpans())
 	}
 	rows := piiRows(s)
 	if len(rows[piiOnProject]) != 1 {
-		t.Fatalf("rows = %v, want one row of the redacting project", rows)
+		t.Fatalf("redacting project rows = %d, want one", len(rows[piiOnProject]))
 	}
 	piiAssertScrubbedRow(t, rows[piiOnProject][0])
 }
@@ -315,7 +322,7 @@ func TestPIIScrubOffProjectIsNotWalked(t *testing.T) {
 	}
 	rows := piiRows(s)
 	if len(rows[piiOffProject]) != 1 {
-		t.Fatalf("rows = %v", rows)
+		t.Fatalf("non-redacting project rows = %d, want one", len(rows[piiOffProject]))
 	}
 	piiAssertRawRow(t, rows[piiOffProject][0])
 	if r.reads.Load() == 0 {
@@ -326,7 +333,7 @@ func TestPIIScrubOffProjectIsNotWalked(t *testing.T) {
 // FI_PII_SCRUB=off: no setting is read and nothing is scrubbed.
 func TestPIIScrubKillSwitch(t *testing.T) {
 	r := &piiTestResolver{}
-	s := piiHTTPServer(t, r, PIIScrubConfig{Mode: PIIScrubOff, ForceAll: true})
+	s := piiHTTPServer(t, r, PIIScrubConfig{Mode: PIIScrubOff})
 	w := &piiCountingWalk{}
 	s.pii.walk = w.walk
 	ct := "application/x-protobuf"
@@ -356,6 +363,17 @@ func TestPIIScrubDefaultIsOffWithoutOption(t *testing.T) {
 // reported through partial success; the others are stored per their
 // settings.
 func TestPIIScrubMixedRequestPartialSuccess(t *testing.T) {
+	batch := func() ptrace.Traces {
+		td := piiTraces("pii-on", "pii-off", "pii-unknown")
+		td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptyBytes("output.value").FromRaw([]byte{0xff})
+		// Two spans in one unresolved resource: partial_success counts spans,
+		// not project decisions or ResourceSpans.
+		spans := td.ResourceSpans().At(2).ScopeSpans().At(0).Spans()
+		extra := spans.AppendEmpty()
+		spans.At(0).CopyTo(extra)
+		extra.SetSpanID([8]byte{0xbb, 4})
+		return td
+	}
 	checkRows := func(t *testing.T, s *Server) {
 		t.Helper()
 		rows := piiRows(s)
@@ -365,20 +383,25 @@ func TestPIIScrubMixedRequestPartialSuccess(t *testing.T) {
 		}
 		piiAssertScrubbedRow(t, rows[piiOnProject][0])
 		piiAssertRawRow(t, rows[piiOffProject][0])
-		st := s.PIIScrubStats()
-		if got := st.Projects[piiUnknownProject]; got.DroppedSpans != 1 || got.Unresolved["never_read"] != 1 || got.Refusals != 0 {
+		if got := rows[piiOnProject][0]["output"]; got != piiscrub.UnscannableValue {
+			t.Error("stored output is missing the unscannable marker")
+		}
+		if got := s.PIIScrubProjectStats(piiUnknownProject); got.DroppedSpans != 2 || got.Refusals != 0 {
 			t.Fatalf("unknown project stats = %+v", got)
 		}
-		if got := st.Projects[piiOnProject]; got.ScrubbedSpans != 1 {
+		if got := s.PIIScrubProjectStats(piiOnProject); got.ScrubbedSpans != 1 || got.UnscannableValues != 1 {
 			t.Fatalf("on project stats = %+v", got)
+		}
+		if got := s.PIIScrubStats(); got.DroppedSpans != 2 || got.ScrubbedSpans != 1 || got.UnscannableValues != 1 || got.NeverReadRefusals != 0 {
+			t.Fatalf("mixed request totals = %+v", got)
 		}
 	}
 	checkPartial := func(t *testing.T, resp ptraceotlp.ExportResponse) {
 		t.Helper()
 		partial := resp.PartialSuccess()
-		if partial.RejectedSpans() != 1 || !strings.Contains(partial.ErrorMessage(), "PII redaction setting") ||
+		if partial.RejectedSpans() != 2 || !strings.Contains(partial.ErrorMessage(), "PII redaction setting") ||
 			strings.Contains(partial.ErrorMessage(), piiSecret) {
-			t.Fatalf("partial success = %d %q", partial.RejectedSpans(), partial.ErrorMessage())
+			t.Fatalf("invalid partial success (rejected %d spans)", partial.RejectedSpans())
 		}
 	}
 	for _, ct := range []string{"application/x-protobuf", "application/json"} {
@@ -386,7 +409,7 @@ func TestPIIScrubMixedRequestPartialSuccess(t *testing.T) {
 			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 			w := &piiCountingWalk{}
 			s.pii.walk = w.walk
-			resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on", "pii-off", "pii-unknown"))))
+			resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, batch())))
 			checkPartial(t, resp)
 			checkRows(t, s)
 			if got := w.walked(); len(got) != 1 || got[0] != piiOnProject {
@@ -403,9 +426,9 @@ func TestPIIScrubMixedRequestPartialSuccess(t *testing.T) {
 		})
 		ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
 		defer cancel()
-		resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(piiTraces("pii-on", "pii-off", "pii-unknown")))
+		resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(batch()))
 		if err != nil {
-			t.Fatalf("Export: %v", err)
+			t.Fatalf("export failed with code %s", status.Code(err))
 		}
 		checkPartial(t, resp)
 		checkRows(t, s)
@@ -429,10 +452,10 @@ func TestPIIScrubAllUnresolvedIsRetryable(t *testing.T) {
 			t.Fatal("refusal quotes the content")
 		}
 		if rows := piiRows(s); len(rows) != 0 {
-			t.Fatalf("refused request stored rows: %v", rows)
+			t.Fatal("refused request stored rows")
 		}
-		st := s.PIIScrubStats().Projects[piiOnProject]
-		if st.Refusals != 1 || st.Unresolved["refresh_failed"] != 1 {
+		st := s.PIIScrubProjectStats(piiOnProject)
+		if st.Refusals != 1 || s.PIIScrubStats().NeverReadRefusals != 1 || s.PIIScrubStats().Refusals != 1 {
 			t.Fatalf("stats = %+v", st)
 		}
 		if got := s.IngestStats().Rejected["http/pii_settings/503"]; got != 1 {
@@ -455,7 +478,7 @@ func TestPIIScrubAllUnresolvedIsRetryable(t *testing.T) {
 			t.Fatalf("status = %d, want 503", rec.Code)
 		}
 		if rows := piiRows(s); len(rows) != 0 {
-			t.Fatalf("refused request stored rows: %v", rows)
+			t.Fatal("refused request stored rows")
 		}
 	})
 	t.Run("grpc", func(t *testing.T) {
@@ -471,86 +494,65 @@ func TestPIIScrubAllUnresolvedIsRetryable(t *testing.T) {
 		defer cancel()
 		_, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(piiTraces("pii-on")))
 		if status.Code(err) != codes.Unavailable || strings.Contains(status.Convert(err).Message(), piiSecret) {
-			t.Fatalf("Export = %v, want UNAVAILABLE", err)
+			t.Fatalf("invalid export refusal (code %s)", status.Code(err))
 		}
 		if rows := piiRows(s); len(rows) != 0 {
-			t.Fatalf("refused request stored rows: %v", rows)
+			t.Fatal("refused request stored rows")
 		}
 	})
 }
 
 func TestPIIActionFor(t *testing.T) {
+	const raceLimit, grace = 32 * time.Second, time.Minute
 	for _, tc := range []struct {
 		name    string
 		reading auth.PIIReading
-		want    piiAction
+		off, on piiAction
 	}{
-		{"fresh on", auth.PIIReading{State: auth.PIIFresh, Enabled: true}, piiRedact},
-		{"fresh off", auth.PIIReading{State: auth.PIIFresh}, piiSkip},
-		{"stale on at 10m", auth.PIIReading{State: auth.PIIStale, Enabled: true, Age: 10 * time.Minute}, piiRedact},
-		{"stale off at 10m", auth.PIIReading{State: auth.PIIStale, Age: 10 * time.Minute}, piiSkip},
-		{"stale on past 10m", auth.PIIReading{State: auth.PIIStale, Enabled: true, Age: 10*time.Minute + time.Nanosecond}, piiUnresolved},
-		{"stale off past 10m", auth.PIIReading{State: auth.PIIStale, Age: 10*time.Minute + time.Nanosecond}, piiUnresolved},
-		{"never read", auth.PIIReading{State: auth.PIINeverRead}, piiUnresolved},
-		{"refresh failed", auth.PIIReading{State: auth.PIIRefreshFailed, Age: time.Minute}, piiUnresolved},
-		{"out of scope", auth.PIIReading{State: auth.PIIOutOfScope}, piiUnresolved},
-		{"zero value", auth.PIIReading{}, piiUnresolved},
+		{"fresh", auth.PIIReading{State: auth.PIIFresh}, piiSkip, piiRedact},
+		{"aged during call", auth.PIIReading{State: auth.PIIStale, Age: raceLimit - 1}, piiSkip, piiRedact},
+		{"past race", auth.PIIReading{State: auth.PIIStale, Age: raceLimit}, piiStaleRedact, piiRedact},
+		{"failed within grace", auth.PIIReading{State: auth.PIIRefreshFailed, Age: grace}, piiGracePass, piiRedact},
+		{"failed beyond grace", auth.PIIReading{State: auth.PIIRefreshFailed, Age: grace + 1}, piiStaleRedact, piiRedact},
+		{"never read", auth.PIIReading{State: auth.PIINeverRead}, piiUnresolved, piiRedact},
+		{"deleted", auth.PIIReading{State: auth.PIINeverRead, Deleted: true}, piiDeleted, piiRedact},
+		{"out of scope", auth.PIIReading{State: auth.PIIOutOfScope}, piiRestart, piiRestart},
+		{"missing", auth.PIIReading{}, piiRedact, piiRedact},
 	} {
-		if got := piiActionFor(tc.reading); got != tc.want {
-			t.Errorf("%s: action = %d, want %d", tc.name, got, tc.want)
+		for enabled, want := range map[bool]piiAction{false: tc.off, true: tc.on} {
+			r := tc.reading
+			r.Enabled = enabled
+			if got := piiActionFor(r, raceLimit, grace); got != want {
+				t.Errorf("%s (enabled=%t): action = %d, want %d", tc.name, enabled, got, want)
+			}
 		}
 	}
 }
 
-// A stale setting decides while its last read is at most 10 minutes old;
-// past that the request is refused as retryable.
-func TestPIIScrubStaleSetting(t *testing.T) {
-	stale := func(age time.Duration, enabled bool) func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
-		return func(_ context.Context, _ string, _ *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
-			out := make(map[string]auth.PIIReading, len(ids))
-			for _, id := range ids {
-				out[id] = auth.PIIReading{State: auth.PIIStale, Enabled: enabled, Age: age}
-			}
-			return out
+func TestPIIScrubFailedReadPastGrace(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+		return map[string]auth.PIIReading{
+			piiOffProject: {State: auth.PIIRefreshFailed, Age: time.Minute + 1},
+			piiOnProject:  {State: auth.PIIRefreshFailed, Age: time.Minute + 1, Enabled: true},
 		}
 	}
 	ct := "application/x-protobuf"
-	t.Run("on within 10m", func(t *testing.T) {
-		s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
-		s.pii.settings = stale(10*time.Minute, true)
-		piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on"))))
-		piiAssertScrubbedRow(t, piiRows(s)[piiOnProject][0])
-	})
-	t.Run("off within 10m", func(t *testing.T) {
-		s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
-		s.pii.settings = stale(5*time.Minute, false)
-		w := &piiCountingWalk{}
-		s.pii.walk = w.walk
-		piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on"))))
-		piiAssertRawRow(t, piiRows(s)[piiOnProject][0])
-		if len(w.walked()) != 0 {
-			t.Fatalf("walked %v", w.walked())
-		}
-	})
-	t.Run("past 10m", func(t *testing.T) {
-		s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
-		s.pii.settings = stale(10*time.Minute+time.Second, false)
-		rec := piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on")))
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want 503", rec.Code)
-		}
-		if rows := piiRows(s); len(rows) != 0 {
-			t.Fatalf("refused request stored rows: %v", rows)
-		}
-		if got := s.PIIScrubStats().Projects[piiOnProject].Unresolved["stale"]; got != 1 {
-			t.Fatalf("unresolved stale = %d", got)
-		}
-	})
+	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on", "pii-off"))))
+	rows := piiRows(s)
+	piiAssertScrubbedRow(t, rows[piiOffProject][0])
+	piiAssertScrubbedRow(t, rows[piiOnProject][0])
+	totals, projects := s.PIIScrubMetrics()
+	if totals.StaleRedacts != 1 || projects[piiOffProject].StaleRedacts != 1 || projects[piiOnProject].StaleRedacts != 0 {
+		t.Fatal("metrics did not attribute the stale-redact decision to the project with the old off reading")
+	}
+	if len(projects) != 2 || totals.ScrubbedSpans != 2 || projects[piiOnProject].ScrubbedSpans != 1 || projects[piiOffProject].ScrubbedSpans != 1 {
+		t.Fatal("metrics did not report both accepted projects' scrubbed spans")
+	}
 }
 
-// With the real settings reader: once reads of the primary fail, a setting
-// read successfully less than 10 minutes ago still decides. The redacting
-// project is scrubbed, the other is stored as sent, and nothing is refused.
+// With the real settings reader, a known off can pass only within one cache
+// TTL of the last success. A known on still redacts.
 func TestPIIScrubStaleGraceAfterFailedRead(t *testing.T) {
 	r := &piiTestResolver{}
 	cfg := auth.Config{CacheTTL: time.Minute, WarmTTL: time.Minute, PIIMaxAge: time.Second}
@@ -566,7 +568,7 @@ func TestPIIScrubStaleGraceAfterFailedRead(t *testing.T) {
 
 	r.readErr.Store(true)
 	before := r.reads.Load()
-	// Past PIIMaxAge (1s, its floor), well inside the 10-minute grace.
+	// Past PIIMaxAge (1s, its floor), but inside this cache's TTL.
 	time.Sleep(1500 * time.Millisecond)
 	resp := piiDecodeResponse(t, ct, piiPost(s, ct, body))
 	if r.reads.Load() == before {
@@ -585,11 +587,11 @@ func TestPIIScrubStaleGraceAfterFailedRead(t *testing.T) {
 	for _, row := range rows[piiOffProject] {
 		piiAssertRawRow(t, row)
 	}
-	st := s.PIIScrubStats()
-	for _, id := range []string{piiOnProject, piiOffProject} {
-		if got := st.Projects[id]; got.Refusals != 0 || got.DroppedSpans != 0 || len(got.Unresolved) != 0 {
-			t.Fatalf("%s stats = %+v, want no refusal, drop or unresolved reading", id, got)
-		}
+	if st := s.PIIScrubStats(); st.GracePasses != 1 || st.Refusals != 0 || st.DroppedSpans != 0 || st.StaleRedacts != 0 {
+		t.Fatalf("stats = %+v, want one grace pass and no refusals, drops or stale redactions", st)
+	}
+	if s.PIIScrubProjectStats(piiOffProject).GracePasses != 1 {
+		t.Fatal("grace pass was not attributed to the off project")
 	}
 }
 
@@ -617,13 +619,13 @@ func TestPIIScrubWalkFailureIsRetryable(t *testing.T) {
 				t.Fatalf("status = %d Retry-After %q, want 503 and 5", rec.Code, rec.Header().Get("Retry-After"))
 			}
 			if strings.Contains(rec.Body.String(), piiSecret) || strings.Contains(logs.String(), piiSecret) {
-				t.Fatalf("the content leaked: body %q logs %q", rec.Body.String(), logs.String())
+				t.Fatal("response or log contains request content")
 			}
 			if !strings.Contains(logs.String(), "pii_scrub_failed") {
-				t.Fatalf("no failure log: %q", logs.String())
+				t.Fatal("missing failure log")
 			}
 			if rows := piiRows(s); len(rows) != 0 {
-				t.Fatalf("refused request stored rows: %v", rows)
+				t.Fatal("refused request stored rows")
 			}
 			if got := s.PIIScrubStats().WalkFailures; got != 1 {
 				t.Fatalf("walk failures = %d", got)
@@ -632,28 +634,163 @@ func TestPIIScrubWalkFailureIsRetryable(t *testing.T) {
 	}
 }
 
-// Without authentication nothing is scrubbed unless FI_PII_SCRUB_FORCE=all.
 func TestPIIScrubUnauthenticated(t *testing.T) {
-	post := func(t *testing.T, s *Server) {
-		t.Helper()
+	s := New(Config{}, nil, nil, NoopUsageEmitter{}, NoopMetering{}, WithPIIScrub(piiEnforce))
+	ct := "application/x-protobuf"
+	req := httptest.NewRequest(http.MethodPost, "/v1/traces",
+		bytes.NewReader(piiBody(t, ct, piiTracesWith("fi.project_id", piiOnProject))))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	s.handleHTTPTraces(rec, req)
+	piiDecodeResponse(t, ct, rec)
+	piiAssertRawRow(t, piiRows(s)[piiOnProject][0])
+}
+
+func TestPIIScrubRequiresAuthenticatedRequest(t *testing.T) {
+	for _, mode := range []PIIScrubMode{PIIScrubOff, PIIScrubEnforce} {
+		r := &piiTestResolver{}
+		s := piiHTTPServer(t, r, PIIScrubConfig{Mode: mode})
 		ct := "application/x-protobuf"
-		req := httptest.NewRequest(http.MethodPost, "/v1/traces",
-			bytes.NewReader(piiBody(t, ct, piiTracesWith("fi.project_id", piiOnProject))))
+		req := httptest.NewRequest(http.MethodPost, "/v1/traces", bytes.NewReader(piiBody(t, ct, piiTraces("pii-on"))))
 		req.Header.Set("Content-Type", ct)
 		rec := httptest.NewRecorder()
-		s.handleHTTPTraces(rec, req)
-		piiDecodeResponse(t, ct, rec)
+		s.auth.HTTPMiddleware(http.HandlerFunc(s.handleHTTPTraces)).ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || r.reads.Load() != 0 || len(piiRows(s)) != 0 {
+			t.Fatalf("mode %s: unauthenticated request reached ingest", mode)
+		}
 	}
-	t.Run("off by default", func(t *testing.T) {
-		s := New(Config{}, nil, nil, NoopUsageEmitter{}, NoopMetering{}, WithPIIScrub(piiEnforce))
-		post(t, s)
-		piiAssertRawRow(t, piiRows(s)[piiOnProject][0])
+}
+
+func TestPIIIngestionHoldSkipsSettings(t *testing.T) {
+	r := &piiTestResolver{}
+	r.readErr.Store(true)
+	s := piiHTTPServer(t, r, piiEnforce)
+	td := piiTraces("pii-on", "pii-off")
+	td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("fi.usage.contribution", "explicit")
+	ct := "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
+	if resp.PartialSuccess().RejectedSpans() != 2 || r.reads.Load() != 0 || len(piiRows(s)) != 0 {
+		t.Fatal("held request did not take the hold path before the settings lookup")
+	}
+}
+
+func TestPIINeverReadWithDeletedIsRetryable(t *testing.T) {
+	batch := func() ptrace.Traces { return piiTraces("pii-unknown", "pii-deleted") }
+	check := func(t *testing.T, s *Server) {
+		t.Helper()
+		if len(piiRows(s)) != 0 || s.PIIScrubStats().DroppedSpans != 0 || s.PIIScrubStats().NeverReadRefusals != 1 {
+			t.Fatal("retryable batch stored rows, counted drops or missed the refusal")
+		}
+		if s.PIIScrubProjectStats(piiUnknownProject).Refusals != 1 || s.PIIScrubProjectStats(piiDeletedProject).Refusals != 0 {
+			t.Fatal("only the project without a reading should account for the refusal")
+		}
+	}
+	t.Run("http", func(t *testing.T) {
+		s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+		const ct = "application/x-protobuf"
+		rec := piiPost(s, ct, piiBody(t, ct, batch()))
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+			t.Fatal("expected HTTP 503 with a five-second retry interval")
+		}
+		check(t, s)
 	})
-	t.Run("force all", func(t *testing.T) {
-		s := New(Config{}, nil, nil, NoopUsageEmitter{}, NoopMetering{}, WithPIIScrub(PIIScrubConfig{Mode: PIIScrubEnforce, ForceAll: true}))
-		post(t, s)
-		piiAssertScrubbedRow(t, piiRows(s)[piiOnProject][0])
+	t.Run("grpc", func(t *testing.T) {
+		a := piiTestAuth(t, &piiTestResolver{})
+		s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+			attachRealAuth(s, a)
+			s.usage = NoopUsageEmitter{}
+			s.pii.cfg = piiEnforce
+		})
+		ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
+		defer cancel()
+		_, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(batch()))
+		if status.Code(err) != codes.Unavailable {
+			t.Fatal("expected a retryable gRPC refusal")
+		}
+		check(t, s)
 	})
+}
+
+func TestPIIDeletedProjectIsPermanentPartialSuccess(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	ct := "application/x-protobuf"
+	resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-deleted"))))
+	if resp.PartialSuccess().RejectedSpans() != 1 || len(piiRows(s)) != 0 || s.PIIScrubProjectStats(piiDeletedProject).DroppedSpans != 1 {
+		t.Fatal("confirmed absent project was not reported as a permanent drop")
+	}
+}
+
+func TestPIIOutOfScopeRestartsAuthentication(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	reads := 0
+	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+		reads++
+		if reads == 1 {
+			return map[string]auth.PIIReading{piiOnProject: {State: auth.PIIOutOfScope}}
+		}
+		return map[string]auth.PIIReading{piiOnProject: {State: auth.PIIFresh, Enabled: true}}
+	}
+	ct := "application/x-protobuf"
+	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on"))))
+	if reads != 2 || s.PIIScrubStats().ScrubbedSpans != 1 || s.PIIScrubStats().Refusals != 0 {
+		t.Fatal("scope change did not restart exactly once")
+	}
+	piiAssertScrubbedRow(t, piiRows(s)[piiOnProject][0])
+}
+
+func TestPIIUnknownActionRedacts(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	td := piiTracesWith(piiProjectIDAttr, piiOffProject)
+	var out piiOutcome
+	if err := s.applyPII(td, nil, &out); err != nil {
+		t.Fatal("walk failed")
+	}
+	if out.project(piiOffProject).ScrubbedSpans != 1 || strings.Contains(td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Status().Message(), piiSecret) {
+		t.Fatal("missing action did not redact")
+	}
+}
+
+func TestPIICanceledWaitIsNotASettingsRefusal(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+		cancel()
+		return map[string]auth.PIIReading{piiOnProject: {State: auth.PIINeverRead}}
+	}
+	_, err := s.scrubPII(ctx, "", &auth.ResolveResult{}, piiTracesWith(piiProjectIDAttr, piiOnProject))
+	if !errors.Is(err, context.Canceled) || s.PIIScrubStats().Refusals != 0 {
+		t.Fatal("cancellation was classified as a project settings refusal")
+	}
+}
+
+func TestPIIOutcomeNotCountedWhenEnqueueRefuses(t *testing.T) {
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	s.closeAdmission()
+	ct := "application/x-protobuf"
+	rec := piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on", "pii-unknown")))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("refused enqueue status = %d", rec.Code)
+	}
+	if got := s.PIIScrubStats(); got.ScrubbedSpans != 0 || got.DroppedSpans != 0 {
+		t.Fatal("a refused enqueue published an outcome")
+	}
+}
+
+func TestMalformedExportDoesNotReportValues(t *testing.T) {
+	var logs bytes.Buffer
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	body := []byte(`{"resourceSpans":[{"resource":{"attributes":[{"key":"input.value","value":{"bytesValue":"!` + piiSecret + `"}}]}}]}`)
+	rec := piiPost(s, "application/json", body)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "could not decode OTLP request") {
+		t.Fatalf("malformed response did not contain the generic diagnostic (status %d)", rec.Code)
+	}
+	if !strings.Contains(logs.String(), "byte_offset=") || !strings.Contains(logs.String(), "error_class=json_decode") {
+		t.Fatal("missing decoder diagnostic")
+	}
+	if strings.Contains(logs.String(), piiSecret) || strings.Contains(rec.Body.String(), piiSecret) {
+		t.Fatal("decoder diagnostic included request content")
+	}
 }
 
 // Rows built after the scrub carry tokens wherever they go: the span
@@ -679,7 +816,7 @@ func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
 			t.Fatalf("dead-letter file %s: %v", filepath.Base(path), err)
 		}
 		if len(b) == 0 || strings.Contains(string(b), piiSecret) || !strings.Contains(string(b), "API_KEY") {
-			t.Fatalf("dead-letter file %s = %q, want the token and not the secret", filepath.Base(path), b)
+			t.Fatalf("dead-letter file %s did not contain the redacted row", filepath.Base(path))
 		}
 	}
 }
@@ -691,7 +828,7 @@ func TestAddPIIPartialSuccessKeepsProjectRejections(t *testing.T) {
 	partial := resp.PartialSuccess()
 	if partial.RejectedSpans() != 5 || !strings.Contains(partial.ErrorMessage(), "permanent value constraint") ||
 		!strings.Contains(partial.ErrorMessage(), "PII redaction setting") {
-		t.Fatalf("partial success = %d %q", partial.RejectedSpans(), partial.ErrorMessage())
+		t.Fatalf("invalid partial success (rejected %d spans)", partial.RejectedSpans())
 	}
 	resp = ptraceotlp.NewExportResponse()
 	addPIIPartialSuccess(resp, 0)
@@ -706,15 +843,46 @@ type piiGoldenCase struct {
 	id, text, scrubbed string
 }
 
-// piiGoldenFinding is the part of an expected finding these tests read.
-type piiGoldenFinding struct {
-	EntityType string `json:"entity_type"`
+// Additional replacements are pinned to original byte ranges. No exception
+// permits changing a token produced by the reference scrubber.
+var piiReceiverExtraPhones = map[string]struct {
+	from, to int
+	reason   string
+}{
+	"cc-lookahead-01": {0, 13, "The excluded card prefix is still a 13-digit phone shape."},
+	"cc-sep-01":       {0, 20, "Space-separated groups contain overlapping phone shapes."},
+	"cc-trailing-01":  {19, 23, "The phone window extends past the card into the trailing digit group."},
+	"crypto-eth-01":   {24, 32, "An eight-digit run inside the alphanumeric identifier matches a phone shape."},
+	"iban-absorb-01":  {2, 5, "The phone window starts before the card and masks the leading digit group."},
+	"iban-sep-01":     {3, 28, "Space-separated groups contain overlapping phone shapes."},
+	"phone-adj-02":    {1, 11, "A preceding letter does not exclude a phone shape."},
+	"phone-adj-03":    {2, 12, "A preceding letter does not exclude a phone shape."},
+	"phone-reject-02": {0, 8, "Seven digits suffice without a regional validity check."},
+	"ssn-boundary-01": {1, 12, "A preceding letter does not exclude a phone shape."},
+	"ssn-invalid-01":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-02":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-03":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-04":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-05":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-06":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-07":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-invalid-08":  {0, 11, "Nine digits still form a phone shape after SSN validation declines them."},
+	"ssn-unicode-01":  {2, 13, "A preceding letter does not exclude a phone shape."},
+
+	"ipv4-extra-octet-01":       {9, 11, "The dotted phone shape extends past the address into the last digit group."},
+	"ipv4-leading-zero-01":      {5, 16, "The dotted groups form a phone shape, not a valid IPv4 address."},
+	"ipv4-nomatch-03":           {5, 16, "The dotted groups form a phone shape, not a valid IPv4 address."},
+	"phone-negative-dotted-01":  {17, 20, "The dotted phone shape extends past the address into the last digit group."},
+	"phone-negative-version-01": {19, 30, "A version label does not exclude a dotted phone shape."},
 }
 
-// piiGoldenCases reads the strings layer of the piiscrub golden corpus. The
-// strings whose expected findings include PHONE_NUMBER are left out, as in
-// piiscrub's own golden test: phone detection is not implemented (see
-// piiscrub/DIVERGENCES.md).
+type piiGoldenFinding struct {
+	EntityType string `json:"entity_type"`
+	ByteStart  int    `json:"byte_start"`
+	ByteEnd    int    `json:"byte_end"`
+}
+
+// piiGoldenCases builds the exact expected receiver output for every id.
 func piiGoldenCases(t *testing.T) []piiGoldenCase {
 	t.Helper()
 	var inputs struct {
@@ -740,39 +908,70 @@ func piiGoldenCases(t *testing.T) []piiGoldenCase {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 	}
+	if len(inputs.Strings) == 0 || len(inputs.Strings) != len(expected.Strings) {
+		t.Fatal("inconsistent strings corpus size")
+	}
+	doc, err := os.ReadFile(filepath.Join("..", "piiscrub", "DIVERGENCES.md"))
+	if err != nil {
+		t.Fatal("cannot read documented differences")
+	}
 	var cases []piiGoldenCase
-	phone := 0
+	seen := make(map[string]bool)
 	for _, in := range inputs.Strings {
 		exp, ok := expected.Strings[in.ID]
-		if !ok || exp.Raises != "" || exp.Scrubbed == nil {
-			t.Fatalf("%s: expected.json has no scrubbed text for it", in.ID)
+		if !ok || exp.Raises != "" || exp.Scrubbed == nil || seen[in.ID] {
+			t.Fatalf("%s: duplicate id or missing reference output", in.ID)
 		}
-		hasPhone := false
+		seen[in.ID] = true
+		want := *exp.Scrubbed
+		extra, listed := piiReceiverExtraPhones[in.ID]
+		found := recognize.Analyze(in.Text)
+		sort.Slice(found, func(i, j int) bool { return found[i].Start < found[j].Start })
+		if listed {
+			if extra.from < 0 || extra.to <= extra.from || extra.to > len(in.Text) || extra.reason == "" || !bytes.Contains(doc, []byte(extra.reason)) {
+				t.Fatalf("%s: invalid or undocumented exception", in.ID)
+			}
+			raw := in.Text[extra.from:extra.to]
+			// The same literal may occur inside a reference finding. Pin the
+			// additional finding in the input and change only the surviving literal.
+			if !slices.ContainsFunc(found, func(f recognize.Finding) bool {
+				return f.Entity == recognize.EntityPhone && f.Start == extra.from && f.End == extra.to
+			}) || !strings.ContainsAny(raw, "0123456789") || strings.ContainsAny(raw, "<>") || strings.Count(want, raw) != 1 {
+				t.Fatalf("%s: additional phone finding does not identify the documented literal", in.ID)
+			}
+			want = strings.Replace(want, raw, "<PHONE_NUMBER>", 1)
+		}
 		for _, f := range exp.Findings {
-			if f.EntityType == recognize.EntityPhone {
-				hasPhone = true
-				break
+			if listed && f.ByteStart < extra.to && extra.from < f.ByteEnd {
+				t.Fatalf("%s: exception overlaps a reference finding", in.ID)
+			}
+			if f.EntityType != recognize.EntityPhone {
+				if listed && !slices.ContainsFunc(found, func(g recognize.Finding) bool {
+					return g.Entity == f.EntityType && g.Start == f.ByteStart && g.End == f.ByteEnd
+				}) {
+					t.Fatalf("%s: missing reference entity at its original byte range", in.ID)
+				}
+				continue
+			}
+			end := f.ByteStart
+			for _, g := range found {
+				if g.Start > end {
+					break
+				}
+				end = max(end, g.End)
+			}
+			if end < f.ByteEnd {
+				t.Fatalf("%s: reference phone range not covered", in.ID)
 			}
 		}
-		if hasPhone {
-			phone++
-			continue
+		cases = append(cases, piiGoldenCase{id: in.ID, text: in.Text, scrubbed: want})
+	}
+	for id := range piiReceiverExtraPhones {
+		if !seen[id] {
+			t.Fatalf("%s: exception no longer in corpus", id)
 		}
-		cases = append(cases, piiGoldenCase{id: in.ID, text: in.Text, scrubbed: *exp.Scrubbed})
 	}
-	if len(cases) == 0 {
-		t.Fatal("the golden corpus has no strings to send")
-	}
-	t.Logf("%d golden strings sent; %d with PHONE_NUMBER findings left out", len(cases), phone)
 	return cases
-}
-
-// piiGoldenTextPath reports whether ScrubValue scans text as plain text, so
-// that the strings layer is also the expected value of a string attribute
-// holding it: text with no bracket cannot be a JSON array or object, and
-// text with no "data:" cannot be a data URI.
-func piiGoldenTextPath(text string) bool {
-	return !strings.ContainsAny(text, "{[") && !strings.Contains(text, "data:")
 }
 
 func piiGoldenSpanID(i int) pcommon.SpanID {
@@ -850,7 +1049,7 @@ func piiCheckStr(t *testing.T, id, what string, v pcommon.Value, ok bool, want s
 		return
 	}
 	if v.Type() != pcommon.ValueTypeStr || v.Str() != want {
-		t.Errorf("%s: %s = %s %q, want Str %q", id, what, v.Type(), v.AsString(), want)
+		t.Errorf("%s: %s differs from the expected string", id, what)
 	}
 }
 
@@ -865,7 +1064,6 @@ func piiCheckGolden(t *testing.T, cases []piiGoldenCase, capt *piiCapture, rows 
 	}
 	capt.mu.Lock()
 	defer capt.mu.Unlock()
-	textPath := 0
 	for i, c := range cases {
 		sid := piiGoldenSpanID(i)
 		sp, ok := capt.spans[sid]
@@ -873,30 +1071,22 @@ func piiCheckGolden(t *testing.T, cases []piiGoldenCase, capt *piiCapture, rows 
 			t.Errorf("%s: the span was not walked", c.id)
 			continue
 		}
-		// The status message is scanned as text: the Python output, byte
-		// for byte, in the scrubbed pdata and in the stored row.
 		if got := sp.Status().Message(); got != c.scrubbed {
-			t.Errorf("%s: status message = %q, want %q", c.id, got, c.scrubbed)
+			t.Errorf("%s: status message differs from the expected string", c.id)
 		}
 		if row := byID[strings.ToLower(sid.String())]; row == nil {
 			t.Errorf("%s: no stored row", c.id)
-		} else if got, _ := row["status_message"].(string); got != c.scrubbed {
-			t.Errorf("%s: stored status_message = %q, want %q", c.id, got, c.scrubbed)
+		} else {
+			for _, column := range []string{"status_message", "input"} {
+				if got, ok := row[column].(string); !ok || got != c.scrubbed {
+					t.Errorf("%s: stored %s differs from the expected string", c.id, column)
+				}
+			}
 		}
 
-		// Attribute values go through ScrubValue. Where it scans plain text
-		// the Python output is expected; otherwise ScrubValue of the same
-		// string in process.
+		// These fixtures are plain text, including when carried as values.
+		// Never generate the expected value using the code under test.
 		want := c.scrubbed
-		if piiGoldenTextPath(c.text) {
-			textPath++
-		} else {
-			v := pcommon.NewValueStr(c.text)
-			if err := piiscrub.ScrubValue(v, piiscrub.NewCache()); err != nil {
-				t.Fatalf("%s: ScrubValue: %v", c.id, err)
-			}
-			want = v.Str()
-		}
 		in, ok := sp.Attributes().Get("input.value")
 		piiCheckStr(t, c.id, "input.value", in, ok, want)
 		if sp.Events().Len() != 1 {
@@ -906,16 +1096,13 @@ func piiCheckGolden(t *testing.T, cases []piiGoldenCase, capt *piiCapture, rows 
 		msg, ok := sp.Events().At(0).Attributes().Get("exception.message")
 		piiCheckStr(t, c.id, "event exception.message", msg, ok, want)
 	}
-	if textPath == 0 {
-		t.Fatal("no golden string takes ScrubValue's text path; the attribute checks prove nothing against the corpus")
-	}
 	if len(capt.spans) != len(cases) {
 		t.Errorf("walked %d spans, want %d", len(capt.spans), len(cases))
 	}
 }
 
 // Golden parity through both receivers, with events. Every string of the
-// piiscrub golden corpus's strings layer, except the PHONE_NUMBER cases, is
+// piiscrub golden corpus's strings layer, including phone-number cases, is
 // sent through OTLP/HTTP (protobuf and JSON) and gRPC as a span's status
 // message, its input.value attribute and an event attribute.
 func TestPIIScrubGoldenStringsThroughReceivers(t *testing.T) {
@@ -946,7 +1133,7 @@ func TestPIIScrubGoldenStringsThroughReceivers(t *testing.T) {
 		defer cancel()
 		resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(td))
 		if err != nil {
-			t.Fatalf("Export: %v", err)
+			t.Fatalf("export failed with code %s", status.Code(err))
 		}
 		if n := resp.PartialSuccess().RejectedSpans(); n != 0 {
 			t.Fatalf("rejected spans = %d, want 0", n)

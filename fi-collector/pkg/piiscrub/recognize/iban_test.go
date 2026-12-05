@@ -1,6 +1,9 @@
 package recognize
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestIBAN(t *testing.T) {
 	runScrubCases(t, []scrubCase{
@@ -10,7 +13,7 @@ func TestIBAN(t *testing.T) {
 		{"iban-pos-04", "MT84MALT011000012345MTLCAST001S", "<IBAN_CODE>"},
 		{"iban-grouped-01", "DE89 3704 0044 0532 0130 00", "<IBAN_CODE>"},
 		{"iban-grouped-02", "DE89-3704-0044-0532-0130-00", "<IBAN_CODE>"},
-		{"iban-sep-01", "DE 89 3704 0044 0532 0130 00", "DE 89 3704 0044 0532 0130 00"},
+		{"iban-sep-01", "DE 89 3704 0044 0532 0130 00", "DE <PHONE_NUMBER>"},
 		{"iban-checksum-01", "DE89370400440532013001", "DE89370400440532013001"},
 		{"iban-checksum-02", "DE00370400440532013000", "DE00370400440532013000"},
 		{"iban-country-01", "UA213223130000026007233566001", "UA213223130000026007233566001"},
@@ -23,11 +26,30 @@ func TestIBAN(t *testing.T) {
 		{"iban-fallback-01", "AT61 1904 3002 3457 3201 XYZ", "<IBAN_CODE> XYZ"},
 		{"iban-fallback-02", "pay DE89370400440532013000 2 days", "pay <IBAN_CODE> 2 days"},
 		{"iban-fallback-group2-01", "PL61 1090 1014 0000 0712 1981 2874 then", "<IBAN_CODE> then"},
-		{"iban-absorb-01", "AT61 1904 3002 3457 3201 then", "AT61 <CREDIT_CARD> then"},
+		{"iban-absorb-01", "AT61 1904 3002 3457 3201 then", "AT<PHONE_NUMBER><CREDIT_CARD> then"},
 		{"iban-context-01", "iban de89 3704 0044 0532 0130 00", "iban <IBAN_CODE>"},
 		{"iban-fold-01", "DE89370400440532013K00", "DE89370400440532013K00"},
 		{"iban-merge-space-01", "DE89370400440532013000 GB82WEST12345698765432", "<IBAN_CODE>"},
 	})
+}
+
+func TestIBANLongNearMatches(t *testing.T) {
+	// Many possible starts with invalid check digits, then an unbroken run
+	// too long to satisfy the trailing lookahead at any allowed group end.
+	run := strings.Repeat("A1B2", 1<<14)
+	prefix := strings.Repeat("DE00 AB1C 2345 ", 1<<13) + "|DE00" + run + "|"
+	const valid = "AT61 1904 3002 3457 3201"
+	// After valid, the pattern can consume part of run but not end inside it.
+	// Backtracking to the space leaves exactly the valid prefix to redact.
+	text := prefix + valid + " " + run
+	got := findIBANs(wrap(text), nil)
+	if len(got) != 1 {
+		t.Fatalf("got %d IBAN findings, want 1", len(got))
+	}
+	want := Finding{Entity: EntityIBAN, Start: len(prefix), End: len(prefix) + len(valid), Score: 1}
+	if got[0] != want {
+		t.Errorf("IBAN finding = %+v, want %+v", got[0], want)
+	}
 }
 
 func TestIBANScores(t *testing.T) {

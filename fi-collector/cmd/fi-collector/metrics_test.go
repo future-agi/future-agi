@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
+	"gopkg.in/yaml.v3"
 )
 
 var metricNamePattern = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
@@ -183,7 +186,10 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
-		"fi_collector_writer_curated_rows_lost_total"}; !slices.Equal(order, want) {
+		"fi_collector_writer_curated_rows_lost_total", "fi_collector_pii_scrubbed_spans_total",
+		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_unscannable_values_total",
+		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
+		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -346,6 +352,97 @@ func TestHealthDegradedOnOneLostRow(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
 		}
+	}
+}
+
+type piiMetricsStub struct {
+	admissionReporter
+	stats    server.PIIScrubStats
+	projects map[string]server.PIIScrubProjectStats
+}
+
+func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats) {
+	return p.stats, p.projects
+}
+
+func TestMetricsReportPIITotals(t *testing.T) {
+	stub := piiMetricsStub{stats: server.PIIScrubStats{
+		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2,
+			UnscannableValues: 3, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
+		NeverReadRefusals: 7,
+	}}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for i, name := range []string{"scrubbed_spans", "dropped_spans", "unscannable_values", "refusals", "stale_redacts", "grace_passes", "never_read_refusals"} {
+		if got := metrics["fi_collector_pii_"+name+"_total"]; got.kind != "counter" || got.value != float64(i+1) {
+			t.Errorf("%s = %+v, want counter %d", name, got, i+1)
+		}
+	}
+}
+
+func TestMetricsReportPIIProjects(t *testing.T) {
+	stub := piiMetricsStub{projects: map[string]server.PIIScrubProjectStats{
+		"other":   {ScrubbedSpans: 2, DroppedSpans: 3},
+		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1},
+	}}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	for _, sample := range []string{
+		`scrubbed_spans_total{project_id="other"} 2`, `scrubbed_spans_total{project_id="project"} 11`,
+		`stale_redacts_total{project_id="project"} 7`, `grace_passes_total{project_id="project"} 5`,
+		`dropped_spans_total{project_id="other"} 3`, `unscannable_values_total{project_id="project"} 4`,
+		`refusals_total{project_id="project"} 1`,
+	} {
+		if !strings.Contains(rec.Body.String(), "\nfi_collector_pii_project_"+sample+"\n") {
+			t.Errorf("missing project counter: %s", sample)
+		}
+	}
+}
+
+// Match both the increment and first-scrape branches of the shipped rules to
+// actual counter samples, including the project label on stale decisions.
+func TestPIIAlertRulesMatchMetrics(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "config", "pii-alerts.rules.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Groups []struct {
+			Rules []struct{ Alert, Expr string }
+		}
+	}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	stub := piiMetricsStub{
+		stats:    server.PIIScrubStats{PIIScrubProjectStats: server.PIIScrubProjectStats{Refusals: 1}},
+		projects: map[string]server.PIIScrubProjectStats{"project": {StaleRedacts: 1}},
+	}
+	rec := httptest.NewRecorder()
+	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	want := map[string]struct{ metric, function, labels string }{
+		"FiCollectorPIIStaleRedacts": {"fi_collector_pii_project_stale_redacts_total", "increase", `{project_id="project"}`},
+		"FiCollectorPIIRefusals":     {"fi_collector_pii_refusals_total", "rate", ""},
+	}
+	for _, group := range config.Groups {
+		for _, rule := range group.Rules {
+			w, ok := want[rule.Alert]
+			if !ok {
+				continue
+			}
+			delete(want, rule.Alert)
+			expr := w.function + "(" + w.metric + "[5m]) > 0 or (" + w.metric + " > 0 unless " + w.metric + " offset 5m)"
+			if strings.Join(strings.Fields(rule.Expr), " ") != expr {
+				t.Errorf("%s does not alert on an increment or a positive first sample", rule.Alert)
+			}
+			if !strings.Contains(rec.Body.String(), "\n"+w.metric+w.labels+" 1\n") {
+				t.Errorf("/metrics did not expose the counter sample for %s", rule.Alert)
+			}
+		}
+	}
+	for alert := range want {
+		t.Errorf("missing required alert %s", alert)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -34,26 +36,20 @@ const (
 // connection, so a background refresh sent nothing.
 var errPIIPoolBusy = errors.New("project PII settings refresh skipped: write pool busy")
 
-// PIIState says how far a PIIReading may be used as the setting. PIIFresh
-// is the current setting. PIIStale carries the last setting read and its Age,
-// for a caller that accepts a setting up to an age of its own choosing. No
-// other state, including the zero value, which is none of the states below,
-// carries a setting.
+// PIIState distinguishes a successful primary read from a failed refresh,
+// an unresolved first read, and a change of authentication scope.
 type PIIState int
 
 const (
 	// PIIFresh: read from the primary less than PIIMaxAge ago.
 	PIIFresh PIIState = iota + 1
-	// PIIStale: known, but read PIIMaxAge or more ago. It is also the state
-	// of a known setting whose read in this call failed or did not finish:
-	// the last value read and its Age are kept.
+	// PIIStale: the successful read aged out during this call.
 	PIIStale
-	// PIINeverRead: no setting is known. The id was never read, or its last
-	// read found no live project (deleted or missing), or could not evaluate
-	// its setting.
+	// PIINeverRead: there is no known setting. Deleted distinguishes a
+	// confirmed absent project from a read to retry.
 	PIINeverRead
-	// PIIRefreshFailed: the read this call needed failed or did not finish
-	// before the caller's context ended, and no setting is known.
+	// PIIRefreshFailed: a setting is known but its refresh failed. Age
+	// is still measured from the last successful statement, not the retry.
 	PIIRefreshFailed
 	// PIIOutOfScope: the id is not a project of the caller's authentication
 	// result and workspace.
@@ -76,12 +72,12 @@ func (s PIIState) String() string {
 	return fmt.Sprintf("PIIState(%d)", int(s))
 }
 
-// PIIReading is one project's PII redaction setting as ProjectPIIRedactions
-// found it. Enabled is the setting last read, false when none was; it is a
-// setting only when State is PIIFresh or PIIStale. Age is how long before the
-// answer that read was taken, 0 when there was none.
+// PIIReading carries the last successful setting for Fresh, Stale and
+// RefreshFailed. Age is measured from the start of the successful statement.
+// Deleted is set only after a successful lookup found no live project.
 type PIIReading struct {
 	Enabled bool
+	Deleted bool
 	State   PIIState
 	Age     time.Duration
 }
@@ -101,8 +97,10 @@ var _ piiSettingsReader = (*PGResolver)(nil)
 type piiSetting struct {
 	enabled  bool
 	known    bool
+	deleted  bool
 	hidden   bool
-	readAt   time.Time // when the read began; zero: never read
+	readAt   time.Time // start of last successful statement; zero: never read
+	failedAt time.Time // start of latest failed refresh, never used to measure grace
 	lastUsed time.Time
 }
 
@@ -122,7 +120,11 @@ func (s piiSetting) reading(now time.Time, maxAge time.Duration) PIIReading {
 	r := PIIReading{Enabled: s.known && s.enabled, Age: now.Sub(s.readAt)}
 	switch {
 	case !s.known:
-		r.State = PIINeverRead
+		r.State, r.Deleted = PIINeverRead, s.deleted
+	case s.failedAt.After(s.readAt):
+		// Even a failure inside maxAge uses the failed-read grace, not a
+		// fresh pass. CacheTTL can be shorter than the PIIMaxAge floor.
+		r.State = PIIRefreshFailed
 	case r.Age < maxAge:
 		r.State = PIIFresh
 	default:
@@ -138,28 +140,31 @@ func (s piiSetting) reading(now time.Time, maxAge time.Duration) PIIReading {
 // none is ever compared with another process's. The zero value is ready to
 // use.
 type piiStore struct {
-	mu      sync.Mutex
-	m       map[string]*piiSetting
-	flights map[string]*piiFlight
+	mu         sync.Mutex
+	m          map[string]*piiSetting
+	refreshSet map[string]struct{} // excludes dormant opt-ins, which stay in m
+	flights    map[string]*piiFlight
 }
 
-// piiFlight is one synchronous read in progress. Its results are stored, and
-// err is set, before done is closed.
+// piiFlight is one synchronous read in progress. Its results, including
+// failures, are recorded in the store before done is closed.
 type piiFlight struct {
 	done chan struct{}
-	err  error
 }
 
-// entryLocked returns id's entry, creating it; s.mu must be held.
+// entryLocked returns id's entry, creating it and scheduling an activity
+// check if necessary; s.mu must be held.
 func (s *piiStore) entryLocked(id string) *piiSetting {
 	e, ok := s.m[id]
 	if !ok {
 		if s.m == nil {
 			s.m = make(map[string]*piiSetting)
+			s.refreshSet = make(map[string]struct{})
 		}
 		e = &piiSetting{}
 		s.m[id] = e
 	}
+	s.refreshSet[id] = struct{}{}
 	return e
 }
 
@@ -174,13 +179,50 @@ func (s *piiStore) put(id string, read PIIRead, readAt time.Time) bool {
 	if existed && !readAt.After(e.readAt) {
 		return false
 	}
+	e = s.entryLocked(id)
 	if !existed {
-		e = s.entryLocked(id)
 		e.lastUsed = readAt
 	}
 	e.enabled, e.known, e.readAt = read.Known && read.Enabled, read.Known, readAt
+	e.deleted = !read.Known && !read.Hidden
 	e.hidden = e.hidden || read.Hidden
 	return true
+}
+
+// noteFailure distinguishes a setting that aged out during another project's
+// read from one whose background refresh failed. It never advances readAt.
+func (s *piiStore) noteFailure(ids []string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if e := s.m[id]; e != nil && at.After(e.failedAt) {
+			e.failedAt = at
+		}
+	}
+}
+
+// putReadings applies the primary's answer. An omitted id is an incomplete
+// read, not confirmation that the project disappeared. Keep its last success
+// and classify the attempt as failed for every caller, including later ones.
+func (s *piiStore) putReadings(ids []string, reads map[string]PIIRead, at time.Time) {
+	var missing []string
+	for _, id := range ids {
+		read, ok := reads[id]
+		if ok && !read.Known && !read.Hidden {
+			// The primary reader also returns an empty entry for ids it
+			// could not query. Only canonical ids were sent to PostgreSQL.
+			parsed, err := uuid.Parse(id)
+			ok = err == nil && parsed.String() == id
+		}
+		if !ok {
+			missing = append(missing, id)
+			continue
+		}
+		s.put(id, read, at)
+	}
+	if len(missing) != 0 {
+		s.noteFailure(missing, at)
+	}
 }
 
 // touch marks id as used at now, so the refresh keeps reading it, and
@@ -206,18 +248,23 @@ func (s *piiStore) get(id string) piiSetting {
 	return piiSetting{}
 }
 
-// active returns the ids used within piiActiveWindow before now, sorted, and
-// forgets every other entry.
+// active returns the recently used ids for refresh. An idle opt-in leaves
+// the refresh set, but its last successful reading still applies if the next
+// primary read fails. Only a newer primary answer can clear that opt-in.
 func (s *piiStore) active(now time.Time) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]string, 0, len(s.m))
-	for id, e := range s.m {
+	ids := make([]string, 0, len(s.refreshSet))
+	for id := range s.refreshSet {
+		e := s.m[id]
 		if now.Sub(e.lastUsed) < piiActiveWindow {
 			ids = append(ids, id)
 			continue
 		}
-		delete(s.m, id)
+		delete(s.refreshSet, id)
+		if !e.enabled {
+			delete(s.m, id)
+		}
 	}
 	sort.Strings(ids)
 	return ids
@@ -259,16 +306,15 @@ func (s *piiStore) claim(
 }
 
 // finish ends flight f for ids, whose results are already stored.
-func (s *piiStore) finish(ids []string, f *piiFlight, err error) {
+func (s *piiStore) finish(ids []string, f *piiFlight) {
 	s.mu.Lock()
 	for _, id := range ids {
 		if s.flights[id] == f {
 			delete(s.flights, id)
 		}
 	}
-	s.mu.Unlock()
-	f.err = err
 	close(f.done)
+	s.mu.Unlock()
 }
 
 // now is the Authenticator's clock.
@@ -288,99 +334,118 @@ func (a *Authenticator) piiMaxAge() time.Duration {
 	return defaultPIIMaxAge
 }
 
-// ProjectPIIRedactions returns the PII redaction setting of each id, for a
-// request authenticated as result under cacheKey. It is the only reader of
-// these settings.
-//
-// Only a PIIFresh or PIIStale reading carries a setting; callers MUST NOT
-// treat any other reading as off. A PIIFresh reading began on the primary
-// less than PIIMaxAge before this call answered. A PIIStale reading began
-// Age before it, and how old a setting a caller accepts is the caller's
-// policy.
-//
-// An id is PIIOutOfScope unless result is still the live cache entry for
-// cacheKey and maps a project name, visible or hidden, to the id in
-// result.WorkspaceID. Requiring the live entry is deliberate: once a key's
-// entry is revoked, expires or is replaced, a request still holding the old
-// result redacts, at the cost of over-redacting batches that straddle a key
-// refresh.
-//
-// The in-scope ids that are missing or not fresh are read in one synchronous
-// statement on the primary. Reads are shared per id: an id another caller is
-// already reading is waited for, not read again. When the read of an id
-// fails, or ctx ends first, it is PIIStale if a setting of it is known (with
-// the last value and its Age), and PIIRefreshFailed otherwise. After such a
-// read, every in-scope id is judged again at the time of the answer.
+// PIIReadLimits reports the exclusive stale-race age limit and the inclusive
+// failed-read grace limit. Neither interval starts over after a read failure.
+func (a *Authenticator) PIIReadLimits() (raceLimit, grace time.Duration) {
+	if a == nil {
+		return 0, 0
+	}
+	return a.piiMaxAge() + piiReadTimeout, a.cfg.CacheTTL
+}
+
+// piiRowSetting interprets one row from the primary. Without source links,
+// a live hidden project's effective setting cannot be proved off: redact.
+// Deleted rows and absent rows have the same (empty) result.
+func piiRowSetting(deleted, hidden, enabled, withSources bool) PIIRead {
+	if deleted {
+		return PIIRead{}
+	}
+	return PIIRead{Known: true, Hidden: hidden, Enabled: enabled || (hidden && !withSources)}
+}
+
+// ProjectPIIRedactions reads effective settings for the live authentication
+// result. A lost generation (including a replaced key) or a project outside
+// its workspace requires an authentication restart, not a policy decision.
+// In scope, a last-known on always redacts. Fresh off passes. A stale off
+// passes only for the bounded race in which it aged out while answering.
+// A failed refresh of a known off passes within one cache TTL of the last
+// successful read; beyond the grace it redacts. Both decisions are counted.
+// Without a successful setting, retry unless the project was confirmed
+// deleted. Drop deleted projects and report unresolved spans in mixed batches
+// via partial success. Synchronous primary reads are shared per project.
 func (a *Authenticator) ProjectPIIRedactions(
 	ctx context.Context, cacheKey string, result *ResolveResult, ids []string,
 ) map[string]PIIReading {
 	out := make(map[string]PIIReading, len(ids))
-	if a == nil {
-		for _, id := range ids {
-			out[id] = PIIReading{State: PIIOutOfScope}
-		}
-		return out
-	}
-	var visible, hidden map[string]struct{}
-	if a.cache.projectEntry(cacheKey, result) != nil {
-		visible, _ = result.ProjectIDsInWorkspace(result.WorkspaceID)
-		hidden, _ = result.HiddenProjectIDsInWorkspace(result.WorkspaceID)
-	}
-
-	now, maxAge := a.now(), a.piiMaxAge()
-	var inScope, need []string
 	for _, id := range ids {
-		if _, seen := out[id]; seen {
-			continue
-		}
-		_, isVisible := visible[id]
-		_, isHidden := hidden[id]
-		if id == "" || (!isVisible && !isHidden) {
-			out[id] = PIIReading{State: PIIOutOfScope}
-			continue
-		}
-		inScope = append(inScope, id)
-		setting := a.pii.touch(id, isHidden, now)
-		if setting.needsRead(now, maxAge) {
-			// Replaced once the read below is done.
-			out[id] = PIIReading{State: PIIRefreshFailed}
-			need = append(need, id)
-			continue
-		}
-		out[id] = setting.reading(now, maxAge)
+		out[id] = PIIReading{State: PIIOutOfScope}
 	}
-	if len(need) == 0 {
+	if a == nil || len(out) == 0 {
 		return out
 	}
-
-	failed := a.readPIISettings(ctx, need)
-	// The read may have taken a while, so every in-scope id is judged again
-	// at the time of the answer, not only the ids that were read: one that
-	// was fresh when the call began may have aged out since.
-	now = a.now()
-	for _, id := range inScope {
-		reading := a.pii.get(id).reading(now, maxAge)
-		// A known setting whose read failed stays stale, with its last value
-		// and age; only an id with no known setting is a failed read.
-		if reading.State != PIIFresh && reading.State != PIIStale && failed[id] {
-			reading.State = PIIRefreshFailed
+	entry := a.cache.projectEntry(cacheKey, result)
+	if entry == nil {
+		return out
+	}
+	scope := result.piiScope(out)
+	now, maxAge := a.now(), a.piiMaxAge()
+	var need []string
+	for id, hidden := range scope {
+		if a.pii.touch(id, hidden, now).needsRead(now, maxAge) {
+			need = append(need, id)
 		}
-		out[id] = reading
+	}
+	var failed map[string]bool
+	if len(need) != 0 {
+		failed = a.readPIISettings(ctx, need)
+		// A project-delete notification can remove a mapping in place while
+		// the read waits, without replacing the key's cache entry.
+		current := result.piiScope(out)
+		for id := range scope {
+			if _, ok := current[id]; !ok {
+				delete(scope, id)
+			}
+		}
+	}
+
+	// Judge all ages at the answer, including the cache-hit projects of a
+	// batch that waited. No database read or auth restart holds this lock.
+	a.pii.mu.Lock()
+	defer a.pii.mu.Unlock()
+	if a.cache.projectEntry(cacheKey, result) != entry {
+		return out
+	}
+	now = a.now()
+	for id := range scope {
+		r := PIIReading{State: PIINeverRead}
+		if e := a.pii.m[id]; e != nil {
+			r = e.reading(now, maxAge)
+			if r.State == PIIStale && failed[id] {
+				r.State = PIIRefreshFailed
+			}
+		}
+		out[id] = r
 	}
 	return out
 }
 
+// piiScope snapshots membership and the hidden flag for requested ids only.
+// The caller has checked the cache entry and the result's workspace.
+func (r *ResolveResult) piiScope(requested map[string]PIIReading) map[string]bool {
+	scope := make(map[string]bool, len(requested))
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for name, id := range r.Projects {
+		if _, ok := requested[id]; ok && id != "" {
+			scope[id] = scope[id] || isReservedProjectName(name)
+		}
+	}
+	return scope
+}
+
 // readPIISettings reads ids from the primary, with at most one read per id in
-// flight across all callers, and waits for those reads. It returns the ids
-// whose read failed or was not waited for to the end.
+// flight across all callers. It returns the ids this caller could not wait
+// for. Completed reads publish their success or failure to the shared store.
 func (a *Authenticator) readPIISettings(ctx context.Context, ids []string) map[string]bool {
 	failed := make(map[string]bool)
-	if a.piiReader == nil {
+	if a.piiReader == nil || ctx.Err() != nil {
 		for _, id := range ids {
 			failed[id] = true
 		}
 		return failed
 	}
+	ctx, cancel := context.WithTimeout(ctx, piiReadTimeout)
+	defer cancel()
 	own, mine, waits := a.pii.claim(ids, a.now(), a.piiMaxAge())
 	if mine != nil {
 		go a.runPIIRead(context.WithoutCancel(ctx), own, mine)
@@ -392,9 +457,6 @@ func (a *Authenticator) readPIISettings(ctx context.Context, ids []string) map[s
 		}
 		select {
 		case <-f.done:
-			if f.err != nil {
-				failed[id] = true
-			}
 		case <-ctx.Done():
 			failed[id] = true
 		}
@@ -412,13 +474,12 @@ func (a *Authenticator) runPIIRead(ctx context.Context, ids []string, f *piiFlig
 	readAt := a.now()
 	reads, err := a.piiReader.ReadProjectPIIRedaction(ctx, ids)
 	if err != nil {
+		a.pii.noteFailure(ids, readAt)
 		a.logPIIFailure("read", "project PII setting read failed", err)
 	} else {
-		for id, read := range reads {
-			a.pii.put(id, read, readAt)
-		}
+		a.pii.putReadings(ids, reads, readAt)
 	}
-	a.pii.finish(ids, f, err)
+	a.pii.finish(ids, f)
 }
 
 // WatchPIISettings re-reads, every PIIMaxAge/2, the settings of every project
@@ -454,6 +515,7 @@ func (a *Authenticator) refreshPIISettings(ctx context.Context) {
 	reads, err := a.piiReader.ReadProjectPIIRedactionIfIdle(ctx, ids)
 	if err != nil {
 		if ctx.Err() == nil {
+			a.pii.noteFailure(ids, readAt)
 			// A busy pool has a key of its own, so that it never hides a
 			// failed statement within the same minute.
 			kind := "refresh"
@@ -464,9 +526,7 @@ func (a *Authenticator) refreshPIISettings(ctx context.Context) {
 		}
 		return
 	}
-	for id, read := range reads {
-		a.pii.put(id, read, readAt)
-	}
+	a.pii.putReadings(ids, reads, readAt)
 }
 
 // logPIIFailure logs a failed read at most once a minute per kind.
@@ -478,5 +538,5 @@ func (a *Authenticator) logPIIFailure(kind, msg string, err error) {
 	if errors.Is(err, errPIIPoolBusy) {
 		level = slog.LevelInfo
 	}
-	a.logger().Log(context.Background(), level, msg, "err", err)
+	a.logger().Log(context.Background(), level, msg, "class", kind)
 }

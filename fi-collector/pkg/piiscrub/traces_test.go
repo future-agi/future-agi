@@ -156,6 +156,42 @@ func TestScrubResourceSpansCountsNewUnscannableValues(t *testing.T) {
 	}
 }
 
+func TestStatusMessageValueRules(t *testing.T) {
+	for _, tc := range []struct{ name, text, want string }{
+		{"escaped leaf", `[{"content":"` + valueTestEscapedAddress + `"}]`, `[{"content": "<EMAIL_ADDRESS>"}]`},
+		{"media payload", "data:audio/wav;base64,4111111111111111", "data:audio/wav;base64,4111111111111111"},
+		{"repeated key", `{"a":1,"a":2}`, `{"a": 2}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+			status := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Status()
+			status.SetMessage(tc.text)
+			if _, err := ScrubResourceSpans(rs, NewCache()); err != nil {
+				t.Fatal("resource walk failed")
+			}
+			if status.Message() != tc.want {
+				t.Fatal("status message did not follow content value rules")
+			}
+		})
+	}
+}
+
+func TestResourceStatsCountNestedMasksOnce(t *testing.T) {
+	rs := ptrace.NewTraces().ResourceSpans().AppendEmpty()
+	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	sp.Status().SetMessage(`["\ud800", "\udfff"]`)
+	m := sp.Attributes().PutEmptyMap("input.value")
+	m.PutStr(UnscannableValue, UnscannableValue)
+	m.PutStr("\xff", "\xff") // a new key mask, even though it needs a suffix
+	sp.Events().AppendEmpty().Attributes().PutEmptyBytes("detail").FromRaw([]byte{0xff})
+	for i, want := range []int{5, 0} {
+		st, err := ScrubResourceSpansWithStats(rs, NewCache())
+		if err != nil || st.Unscannable != want {
+			t.Fatalf("pass %d: got %d new masks, want %d", i+1, st.Unscannable, want)
+		}
+	}
+}
+
 func TestScrubResourceSpansEmpty(t *testing.T) {
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()

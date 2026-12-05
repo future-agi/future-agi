@@ -9,23 +9,12 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
-// valueMaxDepth bounds the nesting of arrays and objects (pdata maps and
-// slices, JSON text, and JSON text inside JSON strings, counted together)
-// that is scanned. Past it the value is not read: JSON text is refused and
-// becomes UnscannableValue, and a pdata value is masked whole.
-//
-// Python refuses such input when its recursion limit (1000 frames, shared
-// with the frames already on the stack) runs out. Its scrub of an array
-// takes about two frames per level, so its depth limit varies with the
-// caller and the shape of the value and is somewhat below 500. This fixed
-// limit is set well below that, so that values Python refuses are expected
-// to be refused here too, at the cost of masking some values Python would
-// scan.
+// valueMaxDepth counts enclosing containers across pdata, JSON and embedded
+// JSON strings. Python's recursion limit varies with the caller; we mask
+// conservatively at a fixed depth.
 const valueMaxDepth = 200
 
-// valueMaxRenamedMapKeys bounds the size of a pdata map whose keys must be
-// renamed. pdata has no rename, so the map is rebuilt with one Put per key,
-// each a linear search; past this size the value is masked instead.
+// pdata has no key rename; rebuilding a map takes one linear search per Put.
 const valueMaxRenamedMapKeys = 4096
 
 var (
@@ -34,35 +23,15 @@ var (
 	errValueTooManyKeys = errors.New("piiscrub: too many map keys to rename")
 )
 
-// valueScanner scans one text; *Cache implements it.
 type valueScanner interface {
 	ScanText(text string, strict bool) (string, error)
 }
 
-// ScrubValue replaces the personal data in v, in place, with tokens. Every
-// scan is strict.
-//
-//   - Str: a whole base64 data URI of an image, audio, video or
-//     application/octet-stream payload keeps its payload and has its header
-//     scanned; otherwise JSON text holding an array or object has every
-//     key and leaf scrubbed and is written back unchanged when nothing
-//     changed (and no object repeated a key), or re-encoded as Python's
-//     json.dumps does; JSON the parser refuses becomes UnscannableValue;
-//     anything else is scanned as text. Invalid UTF-8 becomes
-//     UnscannableValue.
-//   - Map: keys are scanned too; a changed key that would collide gets a
-//     _2, _3, ... suffix. Order is kept. Values are scrubbed recursively.
-//   - Slice: each element is scrubbed.
-//   - Int: scanned as its decimal text only when it could be a phone or
-//     card number (see valueMayBePIINumber); it becomes a Str token only
-//     when the scan changed it.
-//   - Bytes: valid UTF-8 is scrubbed like a Str and stored as a Str;
-//     anything else becomes UnscannableValue.
-//   - Double, Bool and Empty are left unchanged.
-//
-// When scrubbing fails or panics, v is set to UnscannableValue and the
-// error is not returned: one value that cannot be scrubbed never fails the
-// batch and is never stored raw. The only error is for a nil cache.
+// ScrubValue scrubs one attribute value in place. Text (including UTF-8
+// Bytes) follows the media, JSON and strict text rules. Map keys and values,
+// slice elements and integer leaves that could hold personal data are also
+// scanned. A scan error or panic masks this value, not the request. The only
+// returned error is for a missing cache.
 func ScrubValue(v pcommon.Value, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
@@ -71,9 +40,8 @@ func ScrubValue(v pcommon.Value, c *Cache) error {
 	return nil
 }
 
-// ScrubContentAttributes scrubs the values of the attributes in m whose
-// keys are content keys (IsContentKey). Keys are never changed. It returns
-// an error only for a nil cache.
+// ScrubContentAttributes scrubs the values of content attributes. Attribute
+// names are kept. It returns an error only for a nil cache.
 func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
@@ -82,9 +50,8 @@ func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	return nil
 }
 
-// ScrubAllAttributes scrubs the value of every attribute in m, whatever its
-// key. Keys are never changed. It is used for span event attributes. It
-// returns an error only for a nil cache.
+// ScrubAllAttributes scrubs all attribute values, keeping the attribute
+// names. It is used for events. It returns an error only for a nil cache.
 func ScrubAllAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
@@ -93,133 +60,202 @@ func ScrubAllAttributes(m pcommon.Map, c *Cache) error {
 	return nil
 }
 
-// valueScrubAttributes scrubs the values of m whose keys selected accepts,
-// or every value when selected is nil.
-func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) bool) {
+func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) bool) int {
+	masked := 0
 	m.Range(func(k string, v pcommon.Value) bool {
 		if selected == nil || selected(k) {
-			valueScrubOne(v, s)
+			if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
+				v.SetStr("<PHONE_NUMBER>")
+			} else {
+				masked += valueScrubOne(v, s)
+			}
 		}
 		return true
 	})
+	return masked
 }
 
-// valueScrubOne scrubs v and masks it when that fails or panics.
-func valueScrubOne(v pcommon.Value, s valueScanner) {
+// Accumulate counts locally: if a container is ultimately masked whole,
+// masks applied to its discarded contents should not also be counted.
+func valueScrubOne(v pcommon.Value, s valueScanner) (masked int) {
+	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	defer func() {
 		if recover() != nil {
 			v.SetStr(UnscannableValue)
-		}
-	}()
-	if err := valueScrub(v, s, 0); err != nil {
-		v.SetStr(UnscannableValue)
-	}
-}
-
-// valueScrub scrubs v in place. depth is the number of arrays and objects
-// that enclose v.
-func valueScrub(v pcommon.Value, s valueScanner, depth int) error {
-	switch v.Type() {
-	case pcommon.ValueTypeStr:
-		in := v.Str()
-		out, err := valueScrubString(in, s, depth)
-		if err != nil {
-			return err
-		}
-		if out != in {
-			v.SetStr(out)
-		}
-	case pcommon.ValueTypeBytes:
-		raw := v.Bytes().AsRaw()
-		if !utf8.Valid(raw) {
-			v.SetStr(UnscannableValue)
-			return nil
-		}
-		out, err := valueScrubString(string(raw), s, depth)
-		if err != nil {
-			return err
-		}
-		v.SetStr(out)
-	case pcommon.ValueTypeInt:
-		n := v.Int()
-		if n < 0 || !valueMayBePIINumber(uint64(n)) {
-			return nil
-		}
-		digits := strconv.FormatInt(n, 10)
-		out, err := valueScanText(digits, s)
-		if err != nil {
-			return err
-		}
-		if out != digits {
-			v.SetStr(out)
-		}
-	case pcommon.ValueTypeMap:
-		if depth+1 > valueMaxDepth {
-			return errValueTooDeep
-		}
-		return valueScrubMap(v.Map(), s, depth+1)
-	case pcommon.ValueTypeSlice:
-		if depth+1 > valueMaxDepth {
-			return errValueTooDeep
-		}
-		sl := v.Slice()
-		for i := 0; i < sl.Len(); i++ {
-			if err := valueScrub(sl.At(i), s, depth+1); err != nil {
-				return err
+			if !wasMasked {
+				masked = 1
 			}
 		}
-	}
-	return nil
-}
-
-// valueScrubMap scrubs the keys and values of m, which is nested depth
-// levels deep, keeping its order.
-func valueScrubMap(m pcommon.Map, s valueScanner, depth int) error {
-	keys := make([]string, 0, m.Len())
-	m.Range(func(k string, _ pcommon.Value) bool {
-		keys = append(keys, k)
-		return true
-	})
-	scanned := make([]string, len(keys))
-	for i, k := range keys {
-		out, err := valueScanText(k, s)
-		if err != nil {
-			return err
+	}()
+	w := valueWalk{scanner: s}
+	if err := w.scrub(v); err != nil {
+		v.SetStr(UnscannableValue)
+		if wasMasked {
+			return 0
 		}
-		scanned[i] = out
+		return 1
 	}
-	var err error
-	m.Range(func(_ string, v pcommon.Value) bool {
-		err = valueScrub(v, s, depth)
-		return err == nil
-	})
-	if err != nil {
-		return err
+	return w.masked
+}
+
+type valueWalk struct {
+	scanner valueScanner
+	masked  int
+}
+
+// scan is called on text leaves (including object keys and media headers),
+// never on a raw JSON document simply because the document is long.
+func (w *valueWalk) scan(text string) (string, error) {
+	if !utf8.ValidString(text) {
+		w.masked++
+		return UnscannableValue, nil
 	}
-	names := valueRenameKeys(keys, scanned)
-	if names == nil {
-		return nil
+	out, err := w.scanner.ScanText(text, true)
+	if err == nil && out == UnscannableValue && text != out {
+		w.masked++
 	}
-	if len(keys) > valueMaxRenamedMapKeys {
-		return errValueTooManyKeys
+	return out, err
+}
+
+func (w *valueWalk) scrub(root pcommon.Value) error {
+	type frame struct {
+		v, dst   pcommon.Value
+		copying  bool            // writing into a rebuilt map or its descendants
+		children []pcommon.Value // map values in wire order; slices support At
+		names    []string        // only non-nil when this map needs rebuilding
+		next     int
 	}
-	rebuilt := pcommon.NewMap()
-	rebuilt.EnsureCapacity(len(names))
-	i := 0
-	m.Range(func(_ string, v pcommon.Value) bool {
-		v.CopyTo(rebuilt.PutEmpty(names[i]))
-		i++
-		return true
-	})
-	rebuilt.MoveTo(m)
+	stack := []frame{{v: root, dst: root, next: -1}}
+	for len(stack) != 0 {
+		depth := len(stack) - 1
+		f := &stack[depth]
+		v := f.v
+		switch v.Type() {
+		case pcommon.ValueTypeStr, pcommon.ValueTypeBytes:
+			var text string
+			if v.Type() == pcommon.ValueTypeBytes {
+				text = string(v.Bytes().AsRaw())
+			} else {
+				text = v.Str()
+			}
+			out, err := w.scrubString(text, depth)
+			if err != nil {
+				return err
+			}
+			if f.copying || v.Type() == pcommon.ValueTypeBytes || text != out {
+				f.dst.SetStr(out)
+			}
+		case pcommon.ValueTypeInt:
+			n := v.Int()
+			if f.copying {
+				f.dst.SetInt(n)
+			}
+			if n >= 0 && valueMayBePIINumber(uint64(n)) {
+				digits := strconv.FormatInt(n, 10)
+				out, err := w.scan(digits)
+				if err != nil {
+					return err
+				}
+				if out != digits {
+					f.dst.SetStr(out)
+				}
+			}
+		case pcommon.ValueTypeMap:
+			if depth >= valueMaxDepth {
+				return errValueTooDeep
+			}
+			if f.next < 0 {
+				m := v.Map()
+				keys := make([]string, 0, m.Len())
+				f.children = make([]pcommon.Value, 0, m.Len())
+				m.Range(func(k string, child pcommon.Value) bool {
+					keys = append(keys, k)
+					f.children = append(f.children, child)
+					return true
+				})
+				names, err := w.scanKeys(keys)
+				if err != nil {
+					return err
+				}
+				if names != nil || f.copying {
+					if len(keys) > valueMaxRenamedMapKeys {
+						return errValueTooManyKeys
+					}
+					if names == nil {
+						names = keys
+					}
+					// The child handles keep the source entries alive. Write
+					// to a fresh map; don't deep-copy an unchecked subtree.
+					f.dst.SetStr("")
+					f.dst.SetEmptyMap().EnsureCapacity(len(keys))
+				}
+				f.names, f.next = names, 0
+			}
+			if i := f.next; i < len(f.children) {
+				child := f.children[i]
+				next := frame{v: child, dst: child, next: -1}
+				if f.names != nil {
+					next.copying = true
+					next.dst = f.dst.Map().PutEmpty(f.names[i])
+				}
+				f.next++
+				stack = append(stack, next)
+				continue
+			}
+		case pcommon.ValueTypeSlice:
+			if depth >= valueMaxDepth {
+				return errValueTooDeep
+			}
+			if f.next < 0 {
+				if f.copying {
+					f.dst.SetEmptySlice().EnsureCapacity(v.Slice().Len())
+				}
+				f.next = 0
+			}
+			if f.next < v.Slice().Len() {
+				child := v.Slice().At(f.next)
+				next := frame{v: child, dst: child, next: -1}
+				if f.copying {
+					next.copying = true
+					next.dst = f.dst.Slice().AppendEmpty()
+				}
+				f.next++
+				stack = append(stack, next)
+				continue
+			}
+		default:
+			if f.copying {
+				v.CopyTo(f.dst) // scalar only
+			}
+		}
+		stack[depth] = frame{}
+		stack = stack[:depth]
+	}
 	return nil
 }
 
-// valueRenameKeys returns the names keys take once each is replaced by its
-// scanned form, or nil when no key changed. A changed key whose scanned
-// form is already taken, by any original key (including keys after it) or
-// by a name given before it, gets the first free "_2", "_3", ... suffix,
-// counted per scanned form. Unchanged keys keep their names.
+// scanKeys allocates a new name vector only if a key changed. All original
+// names are reserved before suffixes are assigned, even later originals.
+func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
+	var scanned []string
+	for i, key := range keys {
+		out, err := w.scan(key)
+		if err != nil {
+			return nil, err
+		}
+		if out != key {
+			if scanned == nil {
+				scanned = append([]string(nil), keys...)
+			}
+			scanned[i] = out
+		}
+	}
+	if scanned == nil {
+		return nil, nil
+	}
+	return valueRenameKeys(keys, scanned), nil
+}
+
 func valueRenameKeys(keys, scanned []string) []string {
 	changed := false
 	for i := range keys {
@@ -231,177 +267,166 @@ func valueRenameKeys(keys, scanned []string) []string {
 	if !changed {
 		return nil
 	}
-	original := make(map[string]struct{}, len(keys))
-	for _, k := range keys {
-		original[k] = struct{}{}
+	reserved := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		reserved[key] = true
 	}
-	taken := func(name string) bool {
-		_, ok := original[name]
-		return ok
-	}
-	emitted := make(map[string]struct{}, len(keys))
 	next := make(map[string]int)
 	names := make([]string, len(keys))
 	for i, key := range keys {
 		base := scanned[i]
 		name := base
 		if base != key {
-			suffix, ok := next[base]
-			if !ok {
-				suffix = 2
-			}
-			for {
-				if _, used := emitted[name]; !used && !taken(name) {
-					break
-				}
+			suffix := max(2, next[base])
+			for reserved[name] {
 				name = base + "_" + strconv.Itoa(suffix)
 				suffix++
 			}
 			next[base] = suffix
+			reserved[name] = true
 		}
-		emitted[name] = struct{}{}
 		names[i] = name
 	}
 	return names
 }
 
-// valueScanText scans one text strictly. Text that is not valid UTF-8
-// cannot be scanned and becomes UnscannableValue without reaching the
-// scanner.
-func valueScanText(text string, s valueScanner) (string, error) {
+// openString either yields a container to visit or the finished text. A
+// refused document can't safely be scanned as raw text: its leaves may use
+// JSON escapes. Scalars and syntactically invalid JSON are plain text.
+func (w *valueWalk) openString(text string, depth int) (doc *pyValue, repeated bool, out string, err error) {
 	if !utf8.ValidString(text) {
-		return UnscannableValue, nil
-	}
-	return s.ScanText(text, true)
-}
-
-// valueScrubString scrubs a string value (an attribute value, or a string
-// inside JSON text) nested depth levels deep. See ScrubValue.
-func valueScrubString(text string, s valueScanner, depth int) (string, error) {
-	if !utf8.ValidString(text) {
-		return UnscannableValue, nil
+		w.masked++
+		return nil, false, UnscannableValue, nil
 	}
 	if header, payload, ok := valueSplitMediaDataURI(text); ok {
-		scanned, err := valueScanText(header, s)
-		if err != nil {
-			return "", err
+		scanned, err := w.scan(header)
+		if err != nil || scanned == UnscannableValue {
+			return nil, false, scanned, err
 		}
-		if scanned == UnscannableValue {
-			return UnscannableValue, nil
+		if scanned == header {
+			return nil, false, text, nil
 		}
-		return scanned + "," + payload, nil
+		return nil, false, scanned + "," + payload, nil
 	}
-	parsed, repeated, err := pyLoads(text, valueMaxDepth-depth)
+	v, repeated, err := pyLoads(text, valueMaxDepth-depth)
 	switch {
-	case err == nil && (parsed.kind == pyList || parsed.kind == pyObject):
-		changed, err := valueScrubJSON(&parsed, s, depth)
-		if err != nil {
-			return "", err
-		}
-		if !changed && !repeated {
-			// Nothing redacted: keep the text exactly as it came.
-			return text, nil
-		}
-		return pyDumps(parsed), nil
+	case err == nil && (v.kind == pyList || v.kind == pyObject):
+		return &v, repeated, "", nil
 	case errors.Is(err, errPyRefused):
-		// Its leaves cannot be read, and a text scan would miss values
-		// written with JSON escapes, so none of it is kept.
-		return UnscannableValue, nil
+		w.masked++
+		return nil, false, UnscannableValue, nil
 	}
-	// Not JSON, or a JSON scalar: scan the whole text.
-	return valueScanText(text, s)
+	out, err = w.scan(text)
+	return nil, false, out, err
 }
 
-// valueScrubJSON scrubs a parsed JSON value in place and reports whether
-// anything changed. depth is the number of containers enclosing v.
-func valueScrubJSON(v *pyValue, s valueScanner, depth int) (bool, error) {
-	switch v.kind {
-	case pyStr:
-		out, err := valueScrubString(v.s, s, depth)
-		if err != nil {
-			return false, err
-		}
-		if out == v.s {
-			return false, nil
-		}
-		v.s = out
-		return true, nil
-	case pyInt:
-		if !valueMayBePIILiteral(v.num) {
-			return false, nil
-		}
-		out, err := valueScanText(v.num, s)
-		if err != nil {
-			return false, err
-		}
-		if out == v.num {
-			return false, nil
-		}
-		*v = pyValue{kind: pyStr, s: out}
-		return true, nil
-	case pyList:
-		changed := false
-		for i := range v.items {
-			c, err := valueScrubJSON(&v.items[i], s, depth+1)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || c
-		}
-		return changed, nil
-	case pyObject:
-		keys := make([]string, len(v.members))
-		scanned := make([]string, len(v.members))
-		changed := false
-		for i := range v.members {
-			m := &v.members[i]
-			keys[i] = m.key
-			out, err := valueScanText(m.key, s)
-			if err != nil {
-				return false, err
-			}
-			scanned[i] = out
-			c, err := valueScrubJSON(&m.val, s, depth+1)
-			if err != nil {
-				return false, err
-			}
-			changed = changed || c
-		}
-		if names := valueRenameKeys(keys, scanned); names != nil {
-			for i := range v.members {
-				v.members[i].key = names[i]
-			}
-			changed = true
-		}
-		return changed, nil
+// Visit parsed containers and strings containing further documents on one
+// explicit stack. A string frame remembers the revision at which its JSON
+// was opened, so only changed documents are encoded on the way back out.
+func (w *valueWalk) scrubString(text string, depth int) (string, error) {
+	root, repeated, out, err := w.openString(text, depth)
+	if root == nil || err != nil {
+		return out, err
 	}
-	return false, nil
+	type frame struct {
+		v        *pyValue
+		depth    int
+		next     int
+		doc      *pyValue // embedded JSON awaiting its final encoding
+		revision int
+	}
+	changes := 0
+	stack := []frame{{v: root, depth: depth}}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		f := &stack[last]
+		v := f.v
+		switch v.kind {
+		case pyStr:
+			if f.doc != nil {
+				if changes != f.revision {
+					v.s = pyDumps(*f.doc)
+				}
+				break
+			}
+			doc, duplicates, scanned, err := w.openString(v.s, f.depth)
+			if err != nil {
+				return "", err
+			}
+			if doc != nil {
+				f.doc, f.revision = doc, changes
+				if duplicates {
+					changes++
+				}
+				stack = append(stack, frame{v: doc, depth: f.depth})
+				continue
+			}
+			if v.s != scanned {
+				v.s = scanned
+				changes++
+			}
+		case pyInt:
+			if valueMayBePIILiteral(v.num) {
+				scanned, err := w.scan(v.num)
+				if err != nil {
+					return "", err
+				}
+				if v.num != scanned {
+					*v = pyValue{kind: pyStr, s: scanned}
+					changes++
+				}
+			}
+		case pyObject:
+			if f.next == 0 {
+				keys := make([]string, len(v.members))
+				for i := range v.members {
+					keys[i] = v.members[i].key
+				}
+				names, err := w.scanKeys(keys)
+				if err != nil {
+					return "", err
+				}
+				if names != nil {
+					for i, name := range names {
+						v.members[i].key = name
+					}
+					changes++
+				}
+			}
+			if f.next < len(v.members) {
+				child := &v.members[f.next].val
+				f.next++
+				stack = append(stack, frame{v: child, depth: f.depth + 1})
+				continue
+			}
+		case pyList:
+			if f.next < len(v.items) {
+				child := &v.items[f.next]
+				f.next++
+				stack = append(stack, frame{v: child, depth: f.depth + 1})
+				continue
+			}
+		}
+		stack[last] = frame{}
+		stack = stack[:last]
+	}
+	if changes == 0 && !repeated {
+		return text, nil
+	}
+	return pyDumps(*root), nil
 }
 
-// Integers that could be a phone or card number. A phone or card number can
-// arrive as a number, for example in tool-call arguments, so an integer is
-// scanned as its decimal text when it could be one. The scan sees bare
-// digits with no context words, so these guards keep ordinary numbers away
-// from it:
-//
-//   - 11 to 19 digits only. A phone number with its country code and a card
-//     number (13 to 19 digits) are at least that long. Shorter integers
-//     (counts, sizes, most database ids) are never scanned.
-//   - Not a likely epoch timestamp: a value that, read as seconds,
-//     milliseconds, microseconds or nanoseconds, falls between 2000-01-01
-//     and 2**31 seconds (2038-01-19).
-//   - Never negative; floats are never scanned.
+// Scan 11–19 digit non-negative integers as decimal text, excluding likely
+// timestamps in seconds, milliseconds, microseconds or nanoseconds.
 const (
-	valueScannedNumberMin   = 10_000_000_000             // the smallest 11-digit integer
-	valueScannedNumberLimit = 10_000_000_000_000_000_000 // the smallest 20-digit integer
-	valueEpochStart         = 946_684_800                // 2000-01-01T00:00:00Z in seconds
-	valueEpochEnd           = 1 << 31                    // 2038-01-19T03:14:08Z in seconds
+	valueScannedNumberMin   = 10_000_000_000
+	valueScannedNumberLimit = 10_000_000_000_000_000_000
+	valueEpochStart         = 946_684_800
+	valueEpochEnd           = 1 << 31
 )
 
 var valueEpochScales = [...]uint64{1, 1_000, 1_000_000, 1_000_000_000}
 
-// valueMayBePIINumber reports whether n is long enough to be a phone or
-// card number and is not a likely epoch timestamp.
 func valueMayBePIINumber(n uint64) bool {
 	if n < valueScannedNumberMin || n >= valueScannedNumberLimit {
 		return false
@@ -414,8 +439,6 @@ func valueMayBePIINumber(n uint64) bool {
 	return true
 }
 
-// valueMayBePIILiteral applies valueMayBePIINumber to a JSON integer
-// literal, which may be longer than any Go integer.
 func valueMayBePIILiteral(lit string) bool {
 	if lit == "" || lit[0] == '-' || len(lit) < 11 || len(lit) > 19 {
 		return false
@@ -424,16 +447,10 @@ func valueMayBePIILiteral(lit string) bool {
 	return err == nil && valueMayBePIINumber(n)
 }
 
-// valueMediaTypePrefixes are the media types whose base64 payload is kept.
 var valueMediaTypePrefixes = []string{"image/", "audio/", "video/"}
 
-// valueSplitMediaDataURI reports whether text is, as a whole, one base64
-// data URI of media: "data:" then a media type of image/*, audio/*, video/*
-// or exactly application/octet-stream, optional parameters, ";base64", a
-// comma and a payload of standard base64 characters with at most two "="
-// of trailing padding. It returns the header (everything before the comma)
-// and the payload. Anything else, for example text after the payload, is
-// not media and is scanned like any other text.
+// Only a whole base64 data URI of media keeps its payload. Anything else,
+// for example text after the payload, is scanned like any other text.
 func valueSplitMediaDataURI(text string) (header, payload string, ok bool) {
 	params, found := strings.CutPrefix(text, "data:")
 	if !found {

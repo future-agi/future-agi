@@ -1,10 +1,14 @@
 package piiscrub
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -56,11 +60,26 @@ func fuzzSeedTexts(tb testing.TB) []string {
 	if err := json.Unmarshal(raw, &corpus); err != nil {
 		tb.Fatalf("parse golden inputs: %v", err)
 	}
+	if len(corpus.Strings) == 0 || len(corpus.Values) == 0 {
+		tb.Fatal("missing golden seed layer")
+	}
 	addRaw := func(msg json.RawMessage) {
 		seeds = append(seeds, string(msg))
-		var s string
-		if json.Unmarshal(msg, &s) == nil {
-			seeds = append(seeds, s)
+		// Include each decoded string, even when the fixture value is a
+		// native object or array. Token order is the fixture's wire order.
+		dec := json.NewDecoder(bytes.NewReader(msg))
+		dec.UseNumber()
+		for {
+			token, err := dec.Token()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				tb.Fatal("invalid golden seed value")
+			}
+			if s, ok := token.(string); ok {
+				seeds = append(seeds, s)
+			}
 		}
 	}
 	for _, entry := range corpus.Strings {
@@ -70,8 +89,8 @@ func fuzzSeedTexts(tb testing.TB) []string {
 		addRaw(entry.Value)
 	}
 	for _, entry := range corpus.Attributes {
-		for _, value := range entry.Attributes {
-			addRaw(value)
+		for _, k := range slices.Sorted(maps.Keys(entry.Attributes)) {
+			addRaw(entry.Attributes[k])
 		}
 	}
 	return seeds
@@ -107,17 +126,17 @@ func FuzzPyJSON(f *testing.F) {
 		}
 		out := pyDumps(v)
 		if !utf8.ValidString(out) {
-			t.Fatalf("encoding is not valid UTF-8: %q", out)
+			t.Fatal("encoding is not valid UTF-8")
 		}
 		again, repeated, err := pyLoads(out, valueMaxDepth)
 		if err != nil {
-			t.Fatalf("encoding does not parse: %v; %q", err, out)
+			t.Fatal("encoding does not parse")
 		}
 		if repeated {
-			t.Fatalf("encoding repeats a key: %q", out)
+			t.Fatal("encoding repeats a key")
 		}
 		if out2 := pyDumps(again); out2 != out {
-			t.Fatalf("encoding is not stable:\n%q\n%q", out, out2)
+			t.Fatal("encoding is not stable")
 		}
 	})
 }
@@ -143,15 +162,15 @@ func FuzzScrubValue(f *testing.F) {
 		}
 		out := v.Str()
 		if !utf8.ValidString(out) {
-			t.Fatalf("output is not valid UTF-8: %q", out)
+			t.Fatal("output is not valid UTF-8")
 		}
 		if strings.Contains(out, "@") {
-			t.Fatalf("output keeps a value the scanner replaces: %q", out)
+			t.Fatal("output keeps a value the scanner replaces")
 		}
 		again := pcommon.NewValueStr(out)
 		valueScrubOne(again, s)
 		if again.Str() != out {
-			t.Fatalf("scrub is not idempotent:\n%q\n%q", out, again.Str())
+			t.Fatal("scrub is not idempotent")
 		}
 	})
 }

@@ -17,7 +17,7 @@ import (
 const (
 	piiKey      = "ck-pii"
 	piiVisibleA = "p-visible-a"
-	piiVisibleB = "p-visible-b"
+	piiVisibleB = "bbbbbbbb-0000-4000-8000-000000000002"
 	piiHidden   = "p-hidden"
 )
 
@@ -358,7 +358,7 @@ func TestPIIUnknownAndFailedReadsAreNotFresh(t *testing.T) {
 	if r := got[piiVisibleA]; r.State != PIIFresh || !r.Enabled {
 		t.Fatalf("known project = %+v", r)
 	}
-	if r := got[piiVisibleB]; r.State != PIINeverRead || r.Enabled {
+	if r := got[piiVisibleB]; r.State != PIINeverRead || !r.Deleted || r.Enabled {
 		t.Fatalf("deleted project = %+v, want never read", r)
 	}
 	// A recent unknown answer is not read again before it ages out.
@@ -374,25 +374,25 @@ func TestPIIUnknownAndFailedReadsAreNotFresh(t *testing.T) {
 	reader.setAnswer(func([]string) (map[string]PIIRead, error) { return nil, errors.New("connection refused") })
 	clock.Advance(time.Nanosecond)
 	got = a.ProjectPIIRedactions(ctx, piiKey, result, ids)
-	if r := got[piiVisibleA]; r.State != PIIStale || !r.Enabled || r.Age != maxAge {
-		t.Fatalf("known project after a failed read = %+v, want stale with the last value and its age", r)
+	if r := got[piiVisibleA]; r.State != PIIRefreshFailed || !r.Enabled || r.Age != maxAge {
+		t.Fatalf("known project after a failed read = %+v, want refresh_failed with the last successful reading's age", r)
 	}
-	if r := got[piiVisibleB]; r.State != PIIRefreshFailed || r.Enabled {
+	if r := got[piiVisibleB]; r.State != PIINeverRead || !r.Deleted || r.Enabled {
 		t.Fatalf("deleted project after a failed read = %+v", r)
 	}
 	// Reads keep failing: the known setting stays stale and ages.
 	clock.Advance(5 * time.Minute)
 	got = a.ProjectPIIRedactions(ctx, piiKey, result, ids)
-	if r := got[piiVisibleA]; r.State != PIIStale || !r.Enabled || r.Age != maxAge+5*time.Minute {
+	if r := got[piiVisibleA]; r.State != PIIRefreshFailed || !r.Enabled || r.Age != maxAge+5*time.Minute {
 		t.Fatalf("known project after more failed reads = %+v", r)
 	}
-	if r := got[piiVisibleB]; r.State != PIIRefreshFailed || r.Enabled {
+	if r := got[piiVisibleB]; r.State != PIINeverRead || !r.Deleted || r.Enabled {
 		t.Fatalf("deleted project after more failed reads = %+v", r)
 	}
 
 	// No reader at all: never read, and the read this call needed failed.
 	b, bResult := newPIIAuth(clock, nil, maxAge)
-	if r := b.ProjectPIIRedactions(ctx, piiKey, bResult, ids)[piiVisibleA]; r.State != PIIRefreshFailed || r.Enabled || r.Age != 0 {
+	if r := b.ProjectPIIRedactions(ctx, piiKey, bResult, ids)[piiVisibleA]; r.State != PIINeverRead || r.Deleted || r.Enabled || r.Age != 0 {
 		t.Fatalf("without a reader = %+v", r)
 	}
 
@@ -403,7 +403,7 @@ func TestPIIUnknownAndFailedReadsAreNotFresh(t *testing.T) {
 	c, cResult := newPIIAuth(clock, slow, maxAge)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if r := c.ProjectPIIRedactions(canceled, piiKey, cResult, ids)[piiVisibleA]; r.State != PIIRefreshFailed {
+	if r := c.ProjectPIIRedactions(canceled, piiKey, cResult, ids)[piiVisibleA]; r.State != PIINeverRead || r.Deleted {
 		t.Fatalf("caller gone = %+v", r)
 	}
 }
@@ -430,7 +430,7 @@ func TestPIIScopeIsTheCallersResult(t *testing.T) {
 
 	// A result that is not the live cache entry of its key is out of scope
 	// on purpose: a request holding a revoked, expired or replaced result
-	// redacts.
+	// restarts authentication.
 	other := &ResolveResult{OrgID: "org-t", WorkspaceID: "ws-t", Projects: map[string]string{"visible-b": piiVisibleB}}
 	if r := a.ProjectPIIRedactions(ctx, "another-key", other, []string{piiVisibleB})[piiVisibleB]; r.State != PIIOutOfScope {
 		t.Errorf("uncached result = %+v", r)
@@ -447,6 +447,166 @@ func TestPIIScopeIsTheCallersResult(t *testing.T) {
 	reads, _, _ := reader.counts()
 	if len(reads) != 2 || reads[piiVisibleA] != 1 || reads[piiHidden] != 1 {
 		t.Fatalf("reads = %v, want one of each in-scope id only", reads)
+	}
+}
+
+func TestPIIFailedRefreshDoesNotRenewOffReading(t *testing.T) {
+	const maxAge = 30 * time.Second
+	clock := newPIIClock()
+	reader := &fakePIIReader{answer: piiAnswer(func(string) (PIIRead, error) { return PIIRead{Known: true}, nil })}
+	a, result := newPIIAuth(clock, reader, maxAge)
+	a.cfg.CacheTTL = time.Minute
+	read := func(ids ...string) PIIReading {
+		return a.ProjectPIIRedactions(t.Context(), piiKey, result, ids)[piiVisibleA]
+	}
+	if r := read(piiVisibleA); r.State != PIIFresh || r.Enabled {
+		t.Fatal("missing initial off reading")
+	}
+	clock.Advance(maxAge - time.Second)
+	reader.refresh = func([]string) (map[string]PIIRead, error) { return nil, errPIIPoolBusy }
+	a.refreshPIISettings(t.Context())
+	reader.setAnswer(func([]string) (map[string]PIIRead, error) {
+		clock.Advance(time.Second)
+		return nil, errors.New("read unavailable")
+	})
+	// A is still inside maxAge on entry and ages out while B reads. Its
+	// failed refresh must not be classified as a no-failure race.
+	if r := read(piiVisibleA, piiVisibleB); r.State != PIIRefreshFailed || r.Enabled || r.Age != maxAge {
+		t.Fatalf("after background failure = %+v", r)
+	}
+	clock.Advance(a.cfg.CacheTTL - maxAge)
+	if r := read(piiVisibleA); r.State != PIIRefreshFailed || r.Enabled || r.Age <= a.cfg.CacheTTL {
+		t.Fatalf("repeated failure restarted the off grace: %+v", r)
+	}
+}
+
+func TestPIIOnlyConfirmedAbsenceCountsAsDeleted(t *testing.T) {
+	clock := newPIIClock()
+	reader := &fakePIIReader{answer: piiAnswer(func(string) (PIIRead, error) { return PIIRead{}, nil })}
+	a, result := newPIIAuth(clock, reader, defaultPIIMaxAge)
+	got := a.ProjectPIIRedactions(t.Context(), piiKey, result, []string{piiVisibleA, piiVisibleB})
+	if r := got[piiVisibleA]; r.State != PIINeverRead || r.Deleted {
+		t.Fatal("an id not sent to the primary was treated as a permanent drop")
+	}
+	if r := got[piiVisibleB]; r.State != PIINeverRead || !r.Deleted {
+		t.Fatal("a confirmed absent id was not marked deleted")
+	}
+}
+
+func TestPIIIncompleteRefreshKeepsLastSuccess(t *testing.T) {
+	const ttl = minPIIMaxAge / 2
+	for _, enabled := range []bool{false, true} {
+		clock := newPIIClock()
+		reader := &fakePIIReader{answer: piiAnswer(func(string) (PIIRead, error) {
+			return PIIRead{Known: true, Enabled: enabled}, nil
+		})}
+		a, result := newPIIAuth(clock, reader, minPIIMaxAge)
+		a.cfg.CacheTTL = ttl
+		read := func() PIIReading {
+			return a.ProjectPIIRedactions(t.Context(), piiKey, result, []string{piiVisibleA})[piiVisibleA]
+		}
+		if r := read(); r.State != PIIFresh || r.Enabled != enabled {
+			t.Fatalf("initial reading = %+v", r)
+		}
+		clock.Advance(ttl)
+		reader.refresh = func([]string) (map[string]PIIRead, error) { return nil, nil }
+		a.refreshPIISettings(t.Context())
+		clock.Advance(time.Nanosecond)
+		if r := read(); r.State != PIIRefreshFailed || r.Enabled != enabled || r.Age != ttl+time.Nanosecond {
+			t.Fatalf("incomplete refresh inside max age = %+v", r)
+		}
+		reader.refresh = nil
+		a.refreshPIISettings(t.Context())
+		if r := read(); r.State != PIIFresh || r.Enabled != enabled || r.Age != 0 {
+			t.Fatalf("successful refresh did not restore freshness: %+v", r)
+		}
+	}
+}
+
+func TestPIIReadRechecksGenerationAfterWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Authenticator, *ResolveResult)
+		other  PIIState
+	}{
+		{"new result", func(a *Authenticator, r *ResolveResult) {
+			a.cache.putPositive(piiKey, &ResolveResult{OrgID: r.OrgID, WorkspaceID: r.WorkspaceID})
+		}, PIIOutOfScope},
+		{"new entry for same result", func(a *Authenticator, r *ResolveResult) {
+			a.cache.putPositive(piiKey, r)
+		}, PIIOutOfScope},
+		{"project removed in place", func(a *Authenticator, _ *ResolveResult) {
+			a.cache.evictProjectID(piiVisibleA)
+		}, PIIFresh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gate := make(chan struct{})
+			started := make(chan struct{}, 1)
+			reader := &fakePIIReader{answer: piiAnswer(piiOn), gate: gate, started: started}
+			a, result := newPIIAuth(newPIIClock(), reader, defaultPIIMaxAge)
+			done := make(chan map[string]PIIReading, 1)
+			go func() {
+				done <- a.ProjectPIIRedactions(t.Context(), piiKey, result, []string{piiVisibleA, piiVisibleB})
+			}()
+			select {
+			case <-started:
+			case <-time.After(piiReadTimeout):
+				close(gate)
+				t.Fatal("settings read did not start")
+			}
+			tc.change(a, result)
+			close(gate)
+			got := <-done
+			if r := got[piiVisibleA]; r.State != PIIOutOfScope || r.Enabled {
+				t.Fatalf("invalidated project after read = %+v", r)
+			}
+			if r := got[piiVisibleB]; r.State != tc.other || r.Enabled != (tc.other == PIIFresh) {
+				t.Fatalf("other project after read = %+v", r)
+			}
+		})
+	}
+}
+
+type piiDeadlineReader struct {
+	*fakePIIReader
+	timeout chan time.Duration
+}
+
+func (r *piiDeadlineReader) ReadProjectPIIRedaction(ctx context.Context, _ []string) (map[string]PIIRead, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		r.timeout <- -1
+		return nil, errors.New("missing read deadline")
+	}
+	r.timeout <- time.Until(deadline)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestPIISharedReadHasOwnTimeout(t *testing.T) {
+	a, result := newPIIAuth(newPIIClock(), nil, defaultPIIMaxAge)
+	r := &piiDeadlineReader{timeout: make(chan time.Duration, 1)}
+	a.piiReader = r
+	reading := a.ProjectPIIRedactions(t.Context(), piiKey, result, []string{piiVisibleA})[piiVisibleA]
+	if d := <-r.timeout; d < 0 || d > piiReadTimeout {
+		t.Fatalf("shared read timeout = %v", d)
+	}
+	if reading.State != PIINeverRead || reading.Deleted {
+		t.Fatalf("timed-out first read = %+v", reading)
+	}
+}
+
+func TestPIIHiddenSettingWithoutSourceColumns(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		if r := piiRowSetting(false, true, enabled, false); !r.Known || !r.Enabled || !r.Hidden {
+			t.Fatal("hidden project without source links did not redact")
+		}
+		if r := piiRowSetting(true, true, enabled, false); r != (PIIRead{}) {
+			t.Fatal("deleted hidden project has a live reading")
+		}
+		if r := piiRowSetting(false, true, enabled, true); !r.Known || r.Enabled != enabled {
+			t.Fatal("hidden project with source columns did not use its effective setting")
+		}
 	}
 }
 
@@ -600,7 +760,42 @@ func TestPIIBoundAfterTheFlagTurnsOn(t *testing.T) {
 	}
 }
 
-// Ids not used for piiActiveWindow leave the refresh set and the store.
+func TestPIIIdleOptInSurvivesFailedRead(t *testing.T) {
+	clock := newPIIClock()
+	reader := &fakePIIReader{answer: piiAnswer(piiOn)}
+	a, result := newPIIAuth(clock, reader, defaultPIIMaxAge)
+	read := func() PIIReading {
+		return a.ProjectPIIRedactions(t.Context(), piiKey, result, []string{piiVisibleB})[piiVisibleB]
+	}
+	if r := read(); r.State != PIIFresh || !r.Enabled {
+		t.Fatal("expected an initial opt-in")
+	}
+	clock.Advance(piiActiveWindow)
+	a.refreshPIISettings(t.Context())
+	if _, _, refreshes := reader.counts(); refreshes != 0 {
+		t.Fatal("idle opt-in triggered a background read")
+	}
+	reader.setAnswer(func([]string) (map[string]PIIRead, error) { return nil, errors.New("unavailable") })
+	if r := read(); r.State != PIIRefreshFailed || !r.Enabled || r.Age != piiActiveWindow {
+		t.Fatal("failed read did not retain the idle opt-in and its original age")
+	}
+	reader.setAnswer(piiAnswer(func(string) (PIIRead, error) { return PIIRead{Known: true}, nil }))
+	clock.Advance(time.Second)
+	a.refreshPIISettings(t.Context())
+	if r := read(); r.State != PIIFresh || r.Enabled {
+		t.Fatal("reactivated project did not pick up the newer off setting")
+	}
+	if _, reads, refreshes := reader.counts(); reads != 2 || refreshes != 1 {
+		t.Fatal("expected two synchronous reads and one refresh after reactivation")
+	}
+	clock.Advance(piiActiveWindow)
+	a.refreshPIISettings(t.Context())
+	if !a.pii.get(piiVisibleB).readAt.IsZero() {
+		t.Fatal("idle off reading was not evicted")
+	}
+}
+
+// Unread ids not used for piiActiveWindow leave the refresh set and the store.
 func TestPIIActiveForgetsUnusedIDs(t *testing.T) {
 	var s piiStore
 	t0 := newPIIClock().Now()

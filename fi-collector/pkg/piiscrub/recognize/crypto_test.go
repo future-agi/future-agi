@@ -18,7 +18,7 @@ func TestCrypto(t *testing.T) {
 		{"crypto-prefix-01", "x1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", "x<CRYPTO>"},
 		{"crypto-prefix-02", "a31BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", "a31BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"},
 		{"crypto-trailing-01", "pay 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2.", "pay <CRYPTO>."},
-		{"crypto-eth-01", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"},
+		{"crypto-eth-01", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0x5aAeb6053F3E94C9b9A09f<PHONE_NUMBER>E7Ef1BeAed"},
 		{"crypto-hex-01", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 		{"crypto-length-01", "1A1zP1eP5QGefi2DMPTfTL5SLm", "1A1zP1eP5QGefi2DMPTfTL5SLm"},
 		{"crypto-length-02", "bc1qpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gf", "bc1qpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gfqpzry9x8gf"},

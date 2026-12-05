@@ -61,7 +61,7 @@ func Analyze(text string) []Finding {
 	found = findIBANs(w, found)
 	found = findCrypto(text, found)
 	found = findAPIKeys(w, found)
-	found = append(found, phoneFindings(text)...)
+	found = findPhones(text, found)
 	return removeDuplicates(found)
 }
 

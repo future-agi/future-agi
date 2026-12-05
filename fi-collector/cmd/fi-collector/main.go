@@ -14,7 +14,7 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
-//     FI_PII_SCRUB, FI_PII_SCRUB_FORCE, ...)
+//     FI_PII_SCRUB, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -508,37 +508,24 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	return c.Trajectory.RequireDormant()
 }
 
-// piiScrubConfig reads the PII scrub settings:
-//
-//   - FI_PII_SCRUB: "enforce" (the default when unset) scrubs the span content
-//     of every project whose PII redaction is on; "off" turns the scrub off
-//     for every project.
-//   - FI_PII_SCRUB_FORCE: "all" also scrubs requests that carry no
-//     authentication, which have no project settings; unset leaves them
-//     unscrubbed.
-//
-// Any other value is an error, so that a mistyped setting never turns the
-// scrub off.
+// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
+// the default; a mistyped setting is an error and never turns redaction off.
 func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
 	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
 	if err != nil {
 		return server.PIIScrubConfig{}, err
 	}
-	force, err := server.ParsePIIScrubForce(getenv("FI_PII_SCRUB_FORCE"))
-	if err != nil {
-		return server.PIIScrubConfig{}, err
-	}
-	return server.PIIScrubConfig{Mode: mode, ForceAll: force}, nil
+	return server.PIIScrubConfig{Mode: mode}, nil
 }
 
 // logPIIScrub logs the PII scrub settings once, at startup.
 func logPIIScrub(log *slog.Logger, cfg server.PIIScrubConfig) {
 	if cfg.Mode == server.PIIScrubOff {
 		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
-			"pii_scrub", cfg.Mode.String(), "force_all", cfg.ForceAll)
+			"pii_scrub", cfg.Mode.String())
 		return
 	}
-	log.Info("PII scrub", "pii_scrub", cfg.Mode.String(), "force_all", cfg.ForceAll)
+	log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -661,6 +648,7 @@ func runtimeInfo() map[string]any {
 // admissionReporter is the part of the server /healthz reads: the admission
 // limits in force and the current backlog.
 type admissionReporter interface {
+	piiReporter
 	IngestStats() server.IngestStats
 	Limits() server.Limits
 	Admission() server.Admission
@@ -695,7 +683,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage))
+	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
 	return mux
 }
 

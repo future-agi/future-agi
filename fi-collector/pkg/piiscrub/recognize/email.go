@@ -3,10 +3,8 @@ package recognize
 import (
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
-	"golang.org/x/net/idna"
-	"golang.org/x/net/publicsuffix"
+	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub/recognize/suffixlist"
 )
 
 // EmailRecognizer, pattern "Email (Medium)", score 0.5, validated by
@@ -56,22 +54,12 @@ func findEmails(w string, out []Finding) []Finding {
 // extractor (ICANN suffixes only, private suffixes ignored).
 //
 // tldextract treats the whole match as a URL: the host is what follows the
-// last "@" of the part before the first "/", "?" or "#", so a local part that
-// holds one of those three characters leaves a host without a suffix. The
-// fqdn is non-empty when the host ends in a listed ICANN suffix and has at
-// least one more label before it.
+// last "@" of the part before the first "/", "?" or "#". The fqdn is non-empty
+// when a non-empty domain label immediately precedes a listed ICANN suffix.
 func emailHasDomain(match string) bool {
-	host := lenientNetloc(match)
-	host = fullStops.Replace(host)
-	if host == "" {
-		return false
-	}
-	labels := strings.Split(host, ".")
-	for i, l := range labels {
-		labels[i] = suffixLabel(l)
-	}
-	n := icannSuffixLabels(strings.Join(labels, "."))
-	return n > 0 && n < len(labels) && labels[len(labels)-n-1] != ""
+	labels := strings.Split(fullStops.Replace(lenientNetloc(match)), ".")
+	i := suffixlist.SuffixStart(labels)
+	return i > 0 && i < len(labels) && labels[i-1] != ""
 }
 
 // fullStops maps the ideographic and fullwidth full stops tldextract accepts
@@ -125,45 +113,4 @@ func isSchemeOnly(s string) bool {
 		}
 	}
 	return true
-}
-
-// suffixLabel prepares one host label for the suffix lookup: tldextract
-// lower-cases labels and compares Unicode forms; the Go list stores the
-// punycode (ASCII) form, so non-ASCII labels are converted to it.
-func suffixLabel(label string) string {
-	lower := strings.ToLower(label)
-	if isASCII(lower) {
-		return lower
-	}
-	ascii, err := idna.ToASCII(lower)
-	if err != nil {
-		return lower
-	}
-	return ascii
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-// icannSuffixLabels returns how many trailing labels of host form its ICANN
-// public suffix, or 0 when no ICANN rule matches. publicsuffix.PublicSuffix
-// also applies private rules and the implicit "*" rule (both reported with
-// icann false); in that case the lookup is repeated on the reported suffix
-// without its first label, which finds the longest ICANN rule underneath.
-func icannSuffixLabels(host string) int {
-	ps, icann := publicsuffix.PublicSuffix(host)
-	for !icann {
-		i := strings.IndexByte(ps, '.')
-		if i < 0 {
-			return 0
-		}
-		ps, icann = publicsuffix.PublicSuffix(ps[i+1:])
-	}
-	return strings.Count(ps, ".") + 1
 }

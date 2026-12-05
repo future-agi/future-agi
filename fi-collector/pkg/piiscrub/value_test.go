@@ -435,6 +435,30 @@ func TestScrubValuePdataMap(t *testing.T) {
 	}
 }
 
+func TestRenamedMapRetainsNestedValues(t *testing.T) {
+	v := pcommon.NewValueMap()
+	children := v.Map().PutEmptySlice("jane.doe@example.com")
+	children.AppendEmpty().SetEmptyMap().PutInt("card", 4111111111111111)
+	children.AppendEmpty().SetBool(true)
+	children.AppendEmpty().SetDouble(0.5)
+	children.AppendEmpty()
+	children.AppendEmpty().SetEmptySlice()
+	valueScrubOne(v, newValueTestScanner())
+	if v.Type() != pcommon.ValueTypeMap {
+		t.Fatal("renamed map was not preserved")
+	}
+	got, ok := v.Map().Get("<EMAIL_ADDRESS>")
+	if !ok || got.Type() != pcommon.ValueTypeSlice || got.Slice().Len() != 5 {
+		t.Fatal("slice under renamed key was not preserved")
+	}
+	s := got.Slice()
+	card, ok := s.At(0).Map().Get("card")
+	if !ok || card.Str() != "<CREDIT_CARD>" || !s.At(1).Bool() || s.At(2).Double() != 0.5 ||
+		s.At(3).Type() != pcommon.ValueTypeEmpty || s.At(4).Type() != pcommon.ValueTypeSlice {
+		t.Fatal("relocation lost a leaf, its type or its redaction")
+	}
+}
+
 func TestScrubValueTypes(t *testing.T) {
 	s := newValueTestScanner()
 
@@ -659,6 +683,54 @@ func TestScrubValueFailureMasksOnlyThatValue(t *testing.T) {
 	valueScrubOne(failing, valueTestErrScanner{})
 	if failing.Str() != UnscannableValue {
 		t.Errorf("a scan error must mask the value, got %q", failing.Str())
+	}
+}
+
+func TestScrubValueLengthLimitIsPerLeaf(t *testing.T) {
+	// The document is over the cap in code points, and even the in-limit
+	// leaf is over the cap in bytes. Only the over-limit leaf is masked.
+	atLimit := strings.Repeat("é", ScanTextMaxRunes)
+	cache := NewCache()
+	messages := pcommon.NewValueStr(`[{"content":"` + atLimit + `"},{"content":"user@example.com"}]`)
+	if err := ScrubValue(messages, cache); err != nil ||
+		messages.Str() != `[{"content": "`+atLimit+`"}, {"content": "<EMAIL_ADDRESS>"}]` {
+		t.Fatal("large messages array did not retain its individually scannable leaves")
+	}
+	v := pcommon.NewValueStr(`["` + atLimit + `","` + atLimit + `é","user@example.com"]`)
+	if err := ScrubValue(v, cache); err != nil {
+		t.Fatal("value scrub failed")
+	}
+	if v.Str() != `["`+atLimit+`", "`+UnscannableValue+`", "<EMAIL_ADDRESS>"]` {
+		t.Fatal("length limit did not preserve the in-limit leaves")
+	}
+}
+
+func TestCallNumberAttributes(t *testing.T) {
+	for _, scrub := range []func(pcommon.Map, *Cache) error{ScrubContentAttributes, ScrubAllAttributes} {
+		for _, key := range []string{"gen_ai.voice.from_number", "GEN_AI.VOICE.TO_NUMBER"} {
+			m := pcommon.NewMap()
+			for _, in := range []string{"unavailable", " ", "data:image/png;base64,AAAA", "", "<PHONE_NUMBER>"} {
+				m.PutStr(key, in)
+				if err := scrub(m, NewCache()); err != nil {
+					t.Fatal("attribute scrub failed")
+				}
+				got, ok := m.Get(key)
+				want := "<PHONE_NUMBER>"
+				if in == "" {
+					want = ""
+				}
+				if !ok || got.Str() != want {
+					t.Fatal("call endpoint string did not follow the unconditional token rule")
+				}
+			}
+			m.PutInt(key, 42)
+			if err := scrub(m, NewCache()); err != nil {
+				t.Fatal("attribute scrub failed")
+			}
+			if got, _ := m.Get(key); got.Type() != pcommon.ValueTypeInt || got.Int() != 42 {
+				t.Fatal("non-string call endpoint did not use the normal value rules")
+			}
+		}
 	}
 }
 

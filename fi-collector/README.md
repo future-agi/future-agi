@@ -403,7 +403,7 @@ HTTP gzip is supported and budgeted.
 
 The admin listener (`:9464` by default) also serves `/metrics` in the
 Prometheus text format, always with HTTP 200, even while `/healthz` answers
-503. It has no labels:
+503. Process-wide series have no labels:
 
 | Series | Type | When |
 |---|---|---|
@@ -418,6 +418,36 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 | `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
+
+Redaction counters use the `fi_collector_pii_` prefix. `scrubbed_spans_total`,
+`dropped_spans_total` and `unscannable_values_total` count spans scanned,
+spans rejected through partial success and values masked on scan failure.
+`grace_passes_total` and `stale_redacts_total` count accepted project decisions,
+not spans. `refusals_total` counts whole requests refused on either transport;
+`never_read_refusals_total` counts the settings-related subset. When a batch has
+both unread and deleted projects but no project to accept, it is retryable
+(HTTP 503 with `Retry-After: 5`, or gRPC `Unavailable`), not partial success.
+
+The `fi_collector_pii_project_` counters expose the same six span, value,
+decision and refusal counts by `project_id` (there is no project-level
+`never_read_refusals_total`). Project refusals count unresolved projects in
+refused requests, so their sum need not equal the request total. The label
+is the authenticated routing ID, not a project name or scanned attribute.
+At most 4,096 buckets per process are tracked, including `other` for overflow.
+The health probe still returns only the process totals.
+
+Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
+Prometheus server's `rule_files`. `FiCollectorPIIStaleRedacts` identifies a
+project whose last known off setting was too old to use; check connectivity to
+the Postgres primary and settings refreshes. `FiCollectorPIIRefusals` detects
+a nonzero rate of retryable redaction refusals. Compare the never-read subset
+to the total to distinguish settings availability from scrub walk failures.
+Both rules also check for a positive counter on a newly observed series.
+
+The scrub walk's regression test times 100 spans with distinct 1 KiB message
+arrays and a fresh cache per batch. Its floor is 25 KiB of message content per
+second, excluding fixture construction and copying. This is a test bound,
+not an end-to-end ingestion capacity measurement.
 
 While usage events are enabled, the collector also checks those counters every
 60 seconds and, only when the dropped or failed totals grew, logs one warning

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,46 +14,13 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
-// PII redaction of span content at ingest.
-//
-// Every request is scrubbed once, in prepareExportAttempt, after routing and
-// the project stamp and before the final price: from then on each
-// ResourceSpans carries its final fi.project_id, and every sink (span rows,
-// curated traces, trajectory items, the observed catalog, dead-letter files,
-// usage bytes) is built from the scrubbed pdata.
-//
-// The decision is per ResourceSpans, from its project's setting as
-// Authenticator.ProjectPIIRedactions reads it:
-//
-//   - fresh and off: not walked at all;
-//   - fresh and on: scrubbed (piiscrub.ScrubResourceSpans);
-//   - stale, with the last successful read at most piiStaleGrace old: the
-//     last value read decides. This includes a known setting whose read
-//     failed while the primary is unavailable, which auth reports as stale;
-//   - any other reading (never read, refresh failed with no known setting,
-//     out of scope, or stale for longer): unresolved.
-//
-// A request whose projects are all unresolved is refused as retryable (HTTP
-// 503 with Retry-After, gRPC UNAVAILABLE), and nothing of it is stored. In a
-// request with some resolved projects, the resources of unresolved projects
-// are removed and reported through OTLP partial success; the rest is stored.
-// A project is stored as sent only on a fresh off reading, or a stale off
-// reading within piiStaleGrace: redaction turned on after the last successful
-// read takes effect once a read succeeds, or after piiStaleGrace at most.
-//
-// A panic or error in the walk refuses the whole request as retryable. Neither
-// a value nor a panic value is ever logged or put in a message.
-
 // PIIScrubMode is FI_PII_SCRUB.
 type PIIScrubMode uint8
 
 const (
-	// PIIScrubOff scrubs nothing. It is the zero value, so a Server built
-	// without WithPIIScrub does not scrub; the collector binary always
-	// passes the mode it read (enforce unless FI_PII_SCRUB=off).
+	// PIIScrubOff is the default of a Server built without WithPIIScrub.
 	PIIScrubOff PIIScrubMode = iota
-	// PIIScrubEnforce scrubs the content of every project whose redaction is
-	// on.
+	// PIIScrubEnforce applies the authenticated project's settings.
 	PIIScrubEnforce
 )
 
@@ -68,9 +34,8 @@ func (m PIIScrubMode) String() string {
 	return fmt.Sprintf("PIIScrubMode(%d)", int(m))
 }
 
-// ParsePIIScrubMode parses FI_PII_SCRUB: "off" or "enforce", any letter case
-// and surrounding space; unset or empty is enforce. Any other value is an
-// error, never off.
+// ParsePIIScrubMode parses FI_PII_SCRUB. An unset variable means enforce;
+// an unrecognised value is an error, never off.
 func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "enforce":
@@ -81,209 +46,159 @@ func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 	return PIIScrubEnforce, errors.New("FI_PII_SCRUB must be off or enforce")
 }
 
-// ParsePIIScrubForce parses FI_PII_SCRUB_FORCE: "all" scrubs requests that
-// carry no authentication (standalone use, no per-project setting) as if
-// every project had redaction on; unset or empty leaves them unscrubbed. Any
-// other value is an error.
-func ParsePIIScrubForce(v string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "":
-		return false, nil
-	case "all":
-		return true, nil
-	}
-	return false, errors.New("FI_PII_SCRUB_FORCE must be all or unset")
-}
-
-// PIIScrubConfig is the PII scrub configuration of a Server.
+// PIIScrubConfig controls redaction for authenticated requests.
 type PIIScrubConfig struct {
 	Mode PIIScrubMode
-	// ForceAll scrubs every resource of a request with no authentication
-	// result. It has no effect when Mode is PIIScrubOff, and none on
-	// authenticated requests, which follow their projects' settings.
-	ForceAll bool
 }
 
-// WithPIIScrub sets the server's PII scrub configuration. Without it the
-// server scrubs nothing.
+// WithPIIScrub sets the server's PII scrub configuration.
 func WithPIIScrub(cfg PIIScrubConfig) Option { return Option{piiScrub: &cfg} }
 
-// piiStaleGrace is how old the last successful read of a stale setting may
-// be and still decide.
-const piiStaleGrace = 10 * time.Minute
-
-// piiMaxProjectStats bounds the projects counted one by one; the counters of
-// projects past it are added under piiOtherProjects.
-const piiMaxProjectStats = 4096
-
 const (
-	piiOtherProjects  = "other"
-	piiNoProject      = "none"
-	piiProjectIDAttr  = "fi.project_id"
-	piiPartialMessage = "spans rejected: the PII redaction setting of their project could not be read; nothing of them was stored"
+	piiMaxProjectStats = 4096
+	piiOtherProjects   = "other"
+	piiNoProject       = "none"
+	piiProjectIDAttr   = "fi.project_id"
+	piiPartialMessage  = "spans rejected: the PII redaction setting of their project could not be read; nothing of them was stored"
 )
 
 var (
-	// rejectPIIUnresolved: no project of the request has a PII setting that
-	// may be used. Retry once the settings can be read.
 	rejectPIIUnresolved = &rejection{reason: "pii_settings", kind: rejectBusy, retryAfter: "5",
 		msg: "project PII redaction settings temporarily unavailable, retry later"}
-	// rejectPIIScrub: the scrub could not finish. Nothing was stored.
 	rejectPIIScrub = &rejection{reason: "pii_scrub", kind: rejectBusy, retryAfter: "5",
 		msg: "content redaction temporarily unavailable, retry later"}
 )
 
-// piiScrubber is the Server's PII scrub state.
 type piiScrubber struct {
-	cfg PIIScrubConfig
-	// settings reads the PII settings of ids; nil: s.auth.ProjectPIIRedactions.
-	// Tests replace it.
-	settings func(ctx context.Context, cacheKey string, result *auth.ResolveResult, ids []string) map[string]auth.PIIReading
-	// walk scrubs one ResourceSpans; nil: piiscrub.ScrubResourceSpansWithStats.
-	// Tests replace it.
-	walk  func(ptrace.ResourceSpans, *piiscrub.Cache) (piiscrub.ResourceStats, error)
-	stats piiStats
+	cfg      PIIScrubConfig
+	settings func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading
+	walk     func(ptrace.ResourceSpans, *piiscrub.Cache) (piiscrub.ResourceStats, error)
+	stats    piiStats
 }
 
-// piiAction is what is done to the resources of one project.
 type piiAction uint8
 
 const (
-	piiSkip piiAction = iota
-	piiRedact
+	piiRedact piiAction = iota // A missing map entry must not pass content as sent.
+	piiSkip
+	piiGracePass
+	piiStaleRedact
 	piiUnresolved
+	piiDeleted
+	piiRestart
 )
 
-// piiActionFor applies the flag policy to one reading.
-func piiActionFor(r auth.PIIReading) piiAction {
-	switch {
-	case r.State == auth.PIIFresh:
-	case r.State == auth.PIIStale && r.Age >= 0 && r.Age <= piiStaleGrace:
-	default:
-		return piiUnresolved
+func piiActionFor(r auth.PIIReading, raceLimit, grace time.Duration) piiAction {
+	if r.State == auth.PIIOutOfScope {
+		return piiRestart // There is no authorised reading for this generation.
 	}
 	if r.Enabled {
 		return piiRedact
 	}
-	return piiSkip
+	switch r.State {
+	case auth.PIIFresh:
+		return piiSkip
+	case auth.PIIStale:
+		if r.Age >= 0 && r.Age < raceLimit {
+			return piiSkip
+		}
+		return piiStaleRedact
+	case auth.PIIRefreshFailed:
+		if r.Age >= 0 && r.Age <= grace {
+			return piiGracePass
+		}
+		return piiStaleRedact
+	case auth.PIINeverRead:
+		if r.Deleted {
+			return piiDeleted
+		}
+		return piiUnresolved
+	default:
+		return piiRedact
+	}
 }
 
-// piiOutcome is what the scrub did to one request. Its counters are recorded
-// only when the request's preparation succeeds (recordPIIOutcome).
+// piiOutcome travels with the prepared attempt. Only an accepted request may
+// publish its deltas. Dropped spans are reported through OTLP partial success.
 type piiOutcome struct {
-	// rejectedSpans are the spans of unresolved projects removed from the
-	// request, reported through partial success.
 	rejectedSpans int64
-	projects      map[string]*piiProjectDelta
+	projects      map[string]*PIIScrubProjectStats
 }
 
-type piiProjectDelta struct {
-	scrubbed, dropped, unscannable int64
-	unresolved                     string // the reading's state; "" when resolved
-}
-
-func (o *piiOutcome) project(id string) *piiProjectDelta {
+func (o *piiOutcome) project(id string) *PIIScrubProjectStats {
 	if o.projects == nil {
-		o.projects = make(map[string]*piiProjectDelta)
+		o.projects = make(map[string]*PIIScrubProjectStats)
 	}
-	d := o.projects[id]
-	if d == nil {
-		d = &piiProjectDelta{}
-		o.projects[id] = d
+	if o.projects[id] == nil {
+		o.projects[id] = &PIIScrubProjectStats{}
 	}
-	return d
+	return o.projects[id]
 }
 
-// scrubPII scrubs an authenticated request per project. It returns the
-// outcome, or a retryable refusal when nothing of the request may be stored.
-// A panic anywhere in it is a retryable refusal; td must then not be used.
-func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces) (out piiOutcome, rej *rejection) {
-	if s.pii.cfg.Mode != PIIScrubEnforce || td.ResourceSpans().Len() == 0 {
+// scrubPII runs after routing and stamping, before the final price. A panic or
+// error in the walk refuses the entire attempt; none of its pdata may be used.
+func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveResult, td ptrace.Traces) (out piiOutcome, err error) {
+	if s.pii.cfg.Mode != PIIScrubEnforce || result == nil || td.ResourceSpans().Len() == 0 {
 		return piiOutcome{}, nil
 	}
-	defer s.recoverPIIScrub(&out, &rej)
-	ids := piiProjectIDs(td)
-	readings := s.piiReadings(ctx, ck, result, ids)
-	actions := make(map[string]piiAction, len(ids))
-	states := make(map[string]string, len(ids))
-	redact, unresolved := 0, 0
-	for _, id := range ids {
-		reading, ok := readings[id]
-		action := piiUnresolved
-		if ok {
-			action = piiActionFor(reading)
+	defer func() {
+		if recover() != nil {
+			s.recordPIIWalkFailure()
+			out, err = piiOutcome{}, rejectPIIScrub
 		}
+	}()
+
+	ids := piiProjectIDs(td)
+	settings := s.pii.settings
+	if settings == nil {
+		settings = s.auth.ProjectPIIRedactions
+	}
+	readings := settings(ctx, ck, result, ids)
+	if err := ctx.Err(); err != nil {
+		// A caller that stopped waiting is not a settings refusal.
+		return piiOutcome{}, err
+	}
+	raceLimit, grace := s.auth.PIIReadLimits()
+	actions := make(map[string]piiAction, len(ids))
+	var unresolved, deleted int
+	var walk bool
+	for _, id := range ids {
+		action := piiActionFor(readings[id], raceLimit, grace)
 		actions[id] = action
 		switch action {
-		case piiRedact:
-			redact++
+		case piiRestart:
+			return piiOutcome{}, &auth.ProjectAuthChangedError{}
 		case piiUnresolved:
 			unresolved++
-			states[id] = reading.State.String()
-			if !ok {
-				states[id] = "missing"
-			}
+			walk = true
+		case piiStaleRedact:
+			out.project(id).StaleRedacts++
+			walk = true
+		case piiDeleted:
+			deleted++
+			walk = true
+		case piiRedact:
+			walk = true
+		case piiGracePass:
+			out.project(id).GracePasses++
 		}
 	}
-	if redact == 0 && unresolved == 0 {
-		// Every project is fresh and off: nothing is walked.
-		return piiOutcome{}, nil
-	}
-	if unresolved == len(ids) {
-		s.recordPIIRefusal(states)
+	// A deleted project has nothing to accept. Do not turn a transient
+	// failure into a permanent partial rejection solely on its account.
+	if unresolved > 0 && unresolved+deleted == len(ids) {
+		s.recordPIIRefusal(actions)
 		return piiOutcome{}, rejectPIIUnresolved
 	}
-	out, rej = s.applyPII(td, actions)
-	if rej != nil {
-		return piiOutcome{}, rej
-	}
-	for id, state := range states {
-		out.project(id).unresolved = state
-	}
-	if out.rejectedSpans > 0 && s.refusalLog.Allow("pii_unresolved", time.Now()) {
-		s.log.Warn("spans of projects whose PII redaction setting could not be read were not stored",
-			"event", "pii_settings_unresolved_drop", "projects", unresolved, "spans", out.rejectedSpans)
+	if walk {
+		if err := s.applyPII(td, actions, &out); err != nil {
+			s.recordPIIWalkFailure()
+			return piiOutcome{}, rejectPIIScrub
+		}
 	}
 	return out, nil
 }
 
-// scrubPIIUnauthenticated scrubs a request with no authentication result.
-// Such a request has no project settings, so it is scrubbed only when
-// FI_PII_SCRUB_FORCE=all, and then in full.
-func (s *Server) scrubPIIUnauthenticated(td ptrace.Traces) (out piiOutcome, rej *rejection) {
-	if s.pii.cfg.Mode != PIIScrubEnforce || !s.pii.cfg.ForceAll || td.ResourceSpans().Len() == 0 {
-		return piiOutcome{}, nil
-	}
-	defer s.recoverPIIScrub(&out, &rej)
-	ids := piiProjectIDs(td)
-	actions := make(map[string]piiAction, len(ids))
-	for _, id := range ids {
-		actions[id] = piiRedact
-	}
-	return s.applyPII(td, actions)
-}
-
-// recoverPIIScrub, deferred by the scrub entry points, turns a panic into a
-// retryable refusal of the whole request. It must be the deferred call
-// itself, so that its recover stops the panic.
-func (s *Server) recoverPIIScrub(out *piiOutcome, rej **rejection) {
-	p := recover()
-	if p == nil {
-		return
-	}
-	// The panic value can quote what was being scanned: only its type is
-	// logged.
-	s.recordPIIWalkFailure()
-	s.log.Error("PII scrub failed; request refused as retryable",
-		"event", "pii_scrub_failed", "cause", "panic", "panic_type", fmt.Sprintf("%T", p))
-	*out, *rej = piiOutcome{}, rejectPIIScrub
-}
-
-// applyPII removes the resources of unresolved projects and scrubs those of
-// redacting ones, with one cache per project. An error of the walk is a
-// retryable refusal of the whole request; td must then not be used. Its
-// callers recover a panic (recoverPIIScrub).
-func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction) (out piiOutcome, rej *rejection) {
+func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *piiOutcome) error {
 	walk := s.pii.walk
 	if walk == nil {
 		walk = piiscrub.ScrubResourceSpansWithStats
@@ -296,67 +211,51 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction) (out p
 		}
 		id := piiProjectID(rs)
 		switch actions[id] {
-		case piiUnresolved:
+		case piiSkip, piiGracePass:
+			return false
+		case piiDeleted, piiUnresolved:
 			n := int64(piiSpanCount(rs))
 			out.rejectedSpans += n
-			out.project(id).dropped += n
+			out.project(id).DroppedSpans += n
 			return true
-		case piiRedact:
-			c := caches[id]
-			if c == nil {
-				c = piiscrub.NewCache()
-				caches[id] = c
-			}
-			st, err := walk(rs, c)
-			if err != nil {
-				walkErr = err
-				return false
-			}
-			d := out.project(id)
-			d.scrubbed += int64(st.Spans)
-			d.unscannable += int64(st.Unscannable)
 		}
+		c := caches[id]
+		if c == nil {
+			c = piiscrub.NewCache()
+			caches[id] = c
+		}
+		st, err := walk(rs, c)
+		if err != nil {
+			walkErr = rejectPIIScrub
+			return false
+		}
+		d := out.project(id)
+		d.ScrubbedSpans += int64(st.Spans)
+		d.UnscannableValues += int64(st.Unscannable)
 		return false
 	})
-	if walkErr != nil {
-		// The error's text is not logged: it could quote a value.
-		s.recordPIIWalkFailure()
-		s.log.Error("PII scrub failed; request refused as retryable",
-			"event", "pii_scrub_failed", "cause", "error")
-		return piiOutcome{}, rejectPIIScrub
-	}
-	return out, nil
+	return walkErr
 }
 
-// piiReadings reads the settings of ids.
-func (s *Server) piiReadings(ctx context.Context, ck string, result *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
-	if s.pii.settings != nil {
-		return s.pii.settings(ctx, ck, result, ids)
-	}
-	return s.auth.ProjectPIIRedactions(ctx, ck, result, ids)
-}
-
-// piiProjectID is the project a resource was stamped with, "" when none.
 func piiProjectID(rs ptrace.ResourceSpans) string {
 	v, ok := rs.Resource().Attributes().Get(piiProjectIDAttr)
 	if !ok {
 		return ""
 	}
-	return v.AsString()
+	return v.Str()
 }
 
-// piiProjectIDs are the distinct projects of td's resources, sorted.
 func piiProjectIDs(td ptrace.Traces) []string {
 	seen := make(map[string]struct{})
+	var ids []string
 	resources := td.ResourceSpans()
 	for i := 0; i < resources.Len(); i++ {
-		seen[piiProjectID(resources.At(i))] = struct{}{}
+		id := piiProjectID(resources.At(i))
+		if _, exists := seen[id]; !exists {
+			ids = append(ids, id)
+			seen[id] = struct{}{}
+		}
 	}
-	ids := make([]string, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
 	return ids
 }
 
@@ -369,8 +268,7 @@ func piiSpanCount(rs ptrace.ResourceSpans) int {
 	return n
 }
 
-// addPIIPartialSuccess adds the spans the scrub removed to an export
-// response's partial success, after any other rejected spans.
+// addPIIPartialSuccess preserves rejections reported by earlier stages.
 func addPIIPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
 	if rejected <= 0 {
 		return
@@ -384,42 +282,38 @@ func addPIIPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
 	partial.SetErrorMessage(msg)
 }
 
-// PIIScrubStats is the pii_scrub section of /healthz (in ingest): the mode in
-// force and, per project id, what the scrub did since the process started.
-// No value is ever reported.
+// PIIScrubStats is a constant-size snapshot for the health and metrics probes.
 type PIIScrubStats struct {
-	Mode     string `json:"mode"`
-	ForceAll bool   `json:"force_all"`
-	// WalkFailures counts requests refused because the scrub panicked or
-	// failed.
-	WalkFailures int64                           `json:"walk_failures"`
-	Projects     map[string]PIIScrubProjectStats `json:"projects"`
+	PIIScrubProjectStats
+	Mode              string `json:"mode"`
+	WalkFailures      int64  `json:"walk_failures"`
+	NeverReadRefusals int64  `json:"never_read_refusals"`
 }
 
-// PIIScrubProjectStats are one project's PII scrub counters.
+// PIIScrubProjectStats counts spans, values, project decisions and refusals.
 type PIIScrubProjectStats struct {
-	// ScrubbedSpans: spans walked because redaction was on.
-	ScrubbedSpans int64 `json:"scrubbed_spans"`
-	// DroppedSpans: spans not stored because the setting could not be read
-	// and other projects of the request could be stored.
-	DroppedSpans int64 `json:"dropped_spans"`
-	// UnscannableValues: values replaced with the could-not-be-scanned text.
+	ScrubbedSpans     int64 `json:"scrubbed_spans"`
+	DroppedSpans      int64 `json:"dropped_spans"`
 	UnscannableValues int64 `json:"unscannable_values"`
-	// Refusals: requests refused as retryable because no project of them
-	// had a setting that could be used.
-	Refusals int64 `json:"refusals"`
-	// Unresolved counts, by reading state, the requests in which this
-	// project's setting could not be used.
-	Unresolved map[string]int64 `json:"unresolved,omitempty"`
+	StaleRedacts      int64 `json:"stale_redacts"`
+	GracePasses       int64 `json:"grace_passes"`
+	Refusals          int64 `json:"refusals"`
+}
+
+func (p *PIIScrubProjectStats) add(d *PIIScrubProjectStats) {
+	p.ScrubbedSpans += d.ScrubbedSpans
+	p.DroppedSpans += d.DroppedSpans
+	p.UnscannableValues += d.UnscannableValues
+	p.StaleRedacts += d.StaleRedacts
+	p.GracePasses += d.GracePasses
 }
 
 type piiStats struct {
-	mu           sync.Mutex
-	walkFailures int64
-	projects     map[string]*PIIScrubProjectStats
+	mu       sync.Mutex
+	totals   PIIScrubStats
+	projects map[string]*PIIScrubProjectStats
 }
 
-// projectLocked returns id's counters, creating them; mu must be held.
 func (p *piiStats) projectLocked(id string) *PIIScrubProjectStats {
 	if id == "" {
 		id = piiNoProject
@@ -430,80 +324,84 @@ func (p *piiStats) projectLocked(id string) *PIIScrubProjectStats {
 	if p.projects == nil {
 		p.projects = make(map[string]*PIIScrubProjectStats)
 	}
-	if len(p.projects) >= piiMaxProjectStats {
+	if len(p.projects) >= piiMaxProjectStats-1 {
 		id = piiOtherProjects
-		if c := p.projects[id]; c != nil {
-			return c
-		}
 	}
-	c := &PIIScrubProjectStats{}
-	p.projects[id] = c
-	return c
+	if p.projects[id] == nil {
+		p.projects[id] = &PIIScrubProjectStats{}
+	}
+	return p.projects[id]
 }
 
-func (c *PIIScrubProjectStats) addUnresolved(state string) {
-	if state == "" {
-		return
-	}
-	if c.Unresolved == nil {
-		c.Unresolved = make(map[string]int64)
-	}
-	c.Unresolved[state]++
-}
-
-// recordPIIOutcome records a request whose preparation succeeded.
+// recordPIIOutcome is called only after enqueue accepts the request.
 func (s *Server) recordPIIOutcome(o piiOutcome) {
 	if len(o.projects) == 0 {
 		return
 	}
-	s.pii.stats.mu.Lock()
-	defer s.pii.stats.mu.Unlock()
+	p := &s.pii.stats
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for id, d := range o.projects {
-		c := s.pii.stats.projectLocked(id)
-		c.ScrubbedSpans += d.scrubbed
-		c.DroppedSpans += d.dropped
-		c.UnscannableValues += d.unscannable
-		c.addUnresolved(d.unresolved)
+		p.projectLocked(id).add(d)
+		p.totals.add(d)
 	}
 }
 
-// recordPIIRefusal records a request refused because every project's setting
-// was unresolved; states maps each project to its reading's state.
-func (s *Server) recordPIIRefusal(states map[string]string) {
-	s.pii.stats.mu.Lock()
-	defer s.pii.stats.mu.Unlock()
-	for id, state := range states {
-		c := s.pii.stats.projectLocked(id)
-		c.Refusals++
-		c.addUnresolved(state)
+func (s *Server) recordPIIRefusal(actions map[string]piiAction) {
+	p := &s.pii.stats
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.totals.Refusals++
+	p.totals.NeverReadRefusals++
+	for id, action := range actions {
+		if action == piiUnresolved {
+			p.projectLocked(id).Refusals++
+		}
 	}
 }
 
 func (s *Server) recordPIIWalkFailure() {
-	s.pii.stats.mu.Lock()
-	s.pii.stats.walkFailures++
-	s.pii.stats.mu.Unlock()
+	p := &s.pii.stats
+	p.mu.Lock()
+	p.totals.WalkFailures++
+	p.totals.Refusals++
+	p.mu.Unlock()
+	s.log.Error("PII scrub failed; request refused as retryable", "event", "pii_scrub_failed")
 }
 
-// PIIScrubStats reports the PII scrub mode and counters.
+// PIIScrubStats reports totals without copying the per-project map.
 func (s *Server) PIIScrubStats() PIIScrubStats {
-	s.pii.stats.mu.Lock()
-	defer s.pii.stats.mu.Unlock()
-	out := PIIScrubStats{
-		Mode:         s.pii.cfg.Mode.String(),
-		ForceAll:     s.pii.cfg.ForceAll,
-		WalkFailures: s.pii.stats.walkFailures,
-		Projects:     make(map[string]PIIScrubProjectStats, len(s.pii.stats.projects)),
-	}
-	for id, c := range s.pii.stats.projects {
-		cp := *c
-		if c.Unresolved != nil {
-			cp.Unresolved = make(map[string]int64, len(c.Unresolved))
-			for k, v := range c.Unresolved {
-				cp.Unresolved[k] = v
-			}
-		}
-		out.Projects[id] = cp
-	}
+	p := &s.pii.stats
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.totals
+	out.Mode = s.pii.cfg.Mode.String()
 	return out
+}
+
+// PIIScrubMetrics snapshots the totals and the bounded project buckets at
+// the same instant. The metrics handler can format them after unlocking.
+func (s *Server) PIIScrubMetrics() (PIIScrubStats, map[string]PIIScrubProjectStats) {
+	p := &s.pii.stats
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	totals := p.totals
+	totals.Mode = s.pii.cfg.Mode.String()
+	projects := make(map[string]PIIScrubProjectStats, len(p.projects))
+	for id, stats := range p.projects {
+		projects[id] = *stats
+	}
+	return totals, projects
+}
+
+// PIIScrubProjectStats reports a single project or the overflow bucket.
+// Looking up an untracked project does not allocate a counter.
+func (s *Server) PIIScrubProjectStats(id string) PIIScrubProjectStats {
+	p := &s.pii.stats
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c := p.projects[id]; c != nil {
+		return *c
+	}
+	return PIIScrubProjectStats{}
 }

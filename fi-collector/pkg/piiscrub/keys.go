@@ -4,20 +4,52 @@ import "strings"
 
 // keyContentExact holds attribute names whose values are content whatever
 // the other rules say. They are compared with the lower-cased key, so any
-// letter case matches. Conversion stores the fi.llm.* and raw.* values as a
-// span's input and output, query and response are where the adapters copy
-// the last user message and the first output message, and the gen_ai.* names
-// hold tool-call arguments, results and system instructions.
+// letter case matches.
 var keyContentExact = map[string]struct{}{
-	"fi.llm.input":               {},
-	"fi.llm.output":              {},
-	"raw.input":                  {},
-	"raw.output":                 {},
-	"query":                      {},
-	"response":                   {},
-	"gen_ai.tool.call.arguments": {},
-	"gen_ai.tool.call.result":    {},
-	"gen_ai.system_instructions": {},
+	"fi.llm.input":                     {},
+	"fi.llm.output":                    {},
+	"raw.input":                        {},
+	"raw.output":                       {},
+	"query":                            {},
+	"response":                         {},
+	"gen_ai.tool.call.arguments":       {},
+	"gen_ai.tool.call.result":          {},
+	"gen_ai.tool.description":          {},
+	"gen_ai.tool.definitions":          {},
+	"gen_ai.agent.description":         {},
+	"gen_ai.system_instructions":       {},
+	"gen_ai.choice":                    {},
+	"gen_ai.audio.transcript":          {},
+	"gen_ai.voice.transcript":          {},
+	"gen_ai.voice.summary":             {},
+	"gen_ai.voice.from_number":         {},
+	"gen_ai.voice.to_number":           {},
+	"gen_ai.retrieval.query":           {},
+	"gen_ai.retrieval.documents":       {},
+	"gen_ai.reranker.query":            {},
+	"gen_ai.reranker.input_documents":  {},
+	"gen_ai.reranker.output_documents": {},
+	"gen_ai.computer_use.text":         {},
+	"gen_ai.computer_use.result":       {},
+	"gen_ai.evaluation.explanation":    {},
+	"gen_ai.guardrail.result":          {},
+	"gen_ai.guardrail.modified_output": {},
+	"llm.tools":                        {},
+	"audio.transcript":                 {},
+	"retrieval.documents":              {},
+	"reranker.query":                   {},
+	"reranker.input_documents":         {},
+	"reranker.output_documents":        {},
+}
+
+// These attributes describe call endpoints even when the string would not
+// be recognized as a number on its own.
+func keyIsCallNumber(key string) bool {
+	switch keyLower(key) {
+	case "gen_ai.voice.from_number", "gen_ai.voice.to_number":
+		return true
+	}
+	return false
 }
 
 // keyConverterInputOutput holds the names the collector's converter reads

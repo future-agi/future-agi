@@ -264,15 +264,19 @@ func (g *Gate) Check(ctx context.Context) {
 	now := g.cfg.Now()
 	if err != nil {
 		state := GateState(g.state.Load())
+		fields := []any{"event", "trajectory_dedup_gate_check_failed", "reason", "probe_failed", "state", state.String()}
+		var diagnostic interface{ ClickHouseStatus() (int, int) }
+		if errors.As(err, &diagnostic) {
+			status, code := diagnostic.ClickHouseStatus()
+			fields = append(fields, "status", status, "code", code)
+		}
 		switch {
 		case state == GateUnknown:
-			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds",
-				"event", "trajectory_dedup_gate_check_failed", "err", err.Error())
+			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds", fields...)
 		case state == GateOpen && now.Sub(g.lastSuccess) > 2*g.cfg.Interval:
 			g.setLocked(GateClosed, "checks_failing")
 		default:
-			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state",
-				"event", "trajectory_dedup_gate_check_failed", "state", state.String(), "err", err.Error())
+			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state", fields...)
 		}
 		return
 	}

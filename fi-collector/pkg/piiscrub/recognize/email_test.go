@@ -49,7 +49,19 @@ func TestEmailHasDomain(t *testing.T) {
 		{"user@bücher.example.com", true},
 		{"user@example.xn--p1ai", true},
 		{"user@пример.рф", true},
+		{"user@example.XN--P1AI", true},
+		{"user@example。РФ", true},
+		// xn--com- is not a valid A-label; İT lowercases to i + combining dot + t.
+		{"user@example.xn--com-", false},
+		{"user@example.İT", false},
 		{"user@foo.dyndns.org", true},
+		// Ignoring the private rule leaves com as the suffix.
+		{"user@blogspot.com", true},
+		// *.ck consumes host.ck, but !www.ck leaves www as the domain.
+		{"user@host.ck", false},
+		{"user@sub.host.ck", true},
+		{"user@www.ck", true},
+		{"user@example.museum", true},
 		{"user@example.invalid", false},
 		{"user@co.uk", false},
 		{"user@192.0.2.10", false},
@@ -58,9 +70,9 @@ func TestEmailHasDomain(t *testing.T) {
 		{"a?b@example.com", false},
 		{"user@localhost", false},
 	}
-	for _, c := range cases {
+	for i, c := range cases {
 		if got := emailHasDomain(c.match); got != c.want {
-			t.Errorf("emailHasDomain(%q) = %v, want %v", c.match, got, c.want)
+			t.Errorf("domain check for case %d = %v, want %v", i, got, c.want)
 		}
 	}
 }

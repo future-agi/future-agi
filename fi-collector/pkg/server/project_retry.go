@@ -74,7 +74,9 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 	}
 	req, err := decode()
 	if err != nil {
-		return preparedExport{}, &rejection{reason: "malformed", msg: err.Error()}
+		// The transport may have a more specific class and position; never
+		// forward a decoder error (its text can contain request bytes).
+		return preparedExport{}, &rejection{reason: "malformed", decodeClass: "decode", byteOffset: -1}
 	}
 	if _, err := auth.ApplyProjectNameHeader(req.Traces(), headers); err != nil {
 		return preparedExport{}, &rejection{reason: "project", msg: err.Error()}
@@ -118,17 +120,12 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		}
 		// Every resource now carries its final project: scrub per project
 		// before the final shape is priced and anything is converted.
-		pii, rej := s.scrubPII(ctx, ck, result, req.Traces())
-		if rej != nil {
-			return preparedExport{}, rej
+		if out.ingestionHold == "" {
+			out.pii, err = s.scrubPII(ctx, ck, result, req.Traces())
+			if err != nil {
+				return preparedExport{}, err
+			}
 		}
-		out.pii = pii
-	} else {
-		pii, rej := s.scrubPIIUnauthenticated(req.Traces())
-		if rej != nil {
-			return preparedExport{}, rej
-		}
-		out.pii = pii
 	}
 	if err := ctx.Err(); err != nil {
 		return preparedExport{}, err
@@ -144,7 +141,6 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		}
 	}
 	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
-	s.recordPIIOutcome(out.pii)
 	return out, nil
 }
 

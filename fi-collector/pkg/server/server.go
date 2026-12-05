@@ -685,7 +685,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	}
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
 	if err != nil {
-		return ptraceotlp.NewExportResponse(), false, err
+		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
 	}
 	if ctx.Err() != nil {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectProjectUnavailable)
@@ -697,6 +697,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectShutdown)
 	}
+	h.s.recordPIIOutcome(prepared.pii)
 	if deferredUsage == nil {
 		h.s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
 	}
@@ -778,7 +779,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	body, wire, err := s.readOTLPHTTPBody(w, r, gzipped)
 	defer wire.release()
 	if err != nil {
-		s.rejectHTTP(w, ct, s.bodyRejection(err))
+		s.rejectHTTP(w, ct, s.bodyRejection(err, gzipped))
 		return
 	}
 	held, rej := s.leaseWork(r.Context(), body, ct == "application/json", auth.ProjectNameHTTPValues(r.Header))
@@ -790,18 +791,26 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	enqueued := false
 	defer func() { s.settleRows(held.rows, enqueued) }()
 
+	// The decoder can quote the input. Only its failure class and position
+	// leave this callback; preparation sees a constant error across retries.
+	var decodeFailure *rejection
 	prepared, rej := s.prepareExport(r.Context(), func() (ptraceotlp.ExportRequest, error) {
 		req := ptraceotlp.NewExportRequest()
 		if ct == "application/json" {
 			if err := req.UnmarshalJSON(body); err != nil {
-				return req, fmt.Errorf("decode json: %w", err)
+				decodeFailure = &rejection{reason: "malformed", decodeClass: "json_decode", byteOffset: jsoniterByteOffset(err)}
+				return req, errOTLPDecode
 			}
 		} else if err := req.UnmarshalProto(body); err != nil {
-			return req, fmt.Errorf("decode protobuf: %w", err)
+			decodeFailure = &rejection{reason: "malformed", decodeClass: "protobuf_decode", byteOffset: -1}
+			return req, errOTLPDecode
 		}
 		return req, nil
 	}, auth.ProjectNameHTTPValues(r.Header), held)
 	if rej != nil {
+		if decodeFailure != nil {
+			rej = decodeFailure
+		}
 		s.rejectHTTP(w, ct, rej)
 		return
 	}
@@ -817,7 +826,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
-		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "convert: " + err.Error()})
+		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "could not convert OTLP request"})
 		return
 	}
 	if ctx.Err() != nil {
@@ -832,6 +841,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, rejectShutdown)
 		return
 	}
+	s.recordPIIOutcome(prepared.pii)
 	enqueued = len(res.Rows) > 0
 
 	if deferredUsage == nil {
@@ -876,7 +886,7 @@ func setProjectPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
 }
 
 // bodyRejection maps an error from reading an OTLP/HTTP body.
-func (s *Server) bodyRejection(err error) *rejection {
+func (s *Server) bodyRejection(err error, gzipped bool) *rejection {
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge) || errors.Is(err, errInflatedBodyTooLarge) || errors.Is(err, errLeaseTooLarge):
@@ -886,7 +896,10 @@ func (s *Server) bodyRejection(err error) *rejection {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return rejectReadTimeout
 	}
-	return &rejection{reason: "bad_body", msg: err.Error()}
+	if gzipped {
+		return &rejection{reason: "bad_body", msg: "could not read gzip request body", decodeClass: "gzip_body", byteOffset: -1}
+	}
+	return &rejection{reason: "bad_body", msg: "could not read request body", decodeClass: "request_body", byteOffset: -1}
 }
 
 // dropNoRouter is the reason given for a sandbox-key request that arrives
@@ -1289,7 +1302,7 @@ func (s *Server) drainNow(ctx context.Context) {
 		// was stored as a preview. Close the gate so later requests are
 		// written inline, bill these requests raw, and send the refused rows
 		// once more inline on dev's URL instead of dead-lettering them.
-		s.trajGate.ReportSpansSchemaError(err)
+		s.trajGate.ReportSpansSchemaError(gateWriteError(err))
 		trajFallback = true
 		// The resend's error is joined first: it is why the held rows it did
 		// not store were dead-lettered or lost, so its ClickHouse status, if
@@ -1370,6 +1383,16 @@ func writeErrorReason(err error) (string, []any) {
 	return "not_inserted", nil
 }
 
+// The gate logs the error it receives. Give it only the same fixed reason
+// and numeric diagnostics as the drain, not a wrapper around the insert error.
+func gateWriteError(err error) error {
+	reason, fields := writeErrorReason(err)
+	if len(fields) == 0 {
+		return errors.New(reason)
+	}
+	return fmt.Errorf("%s %v", reason, fields)
+}
+
 // unconfirmedRows counts the positions of a drain not confirmed stored.
 func unconfirmedRows(confirmed []bool) int {
 	n := 0
@@ -1415,9 +1438,10 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 		AttemptTimeout: s.trajCfg.ItemsInsertTimeout,
 	}
 	if err := s.writer.InsertTableWith(ctx, trajectory.ItemsTable, traj.ToRows(stamp), opts); err != nil {
+		diagnostic := gateWriteError(err)
 		s.log.Warn("trajectory_items insert failed; falling back to inline spans",
-			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", err)
-		s.trajGate.ReportItemsFailure(err)
+			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", diagnostic)
+		s.trajGate.ReportItemsFailure(diagnostic)
 		traj.RestoreInline()
 		return true, false
 	}

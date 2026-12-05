@@ -258,8 +258,8 @@ func TestPostgresPIIRebindLandsOnNextRead(t *testing.T) {
 	step("source deleted", `UPDATE tracer_project SET deleted = true WHERE id = $1`, false, on)
 }
 
-// Without a column or table the sources need, a hidden project reads unknown
-// and a visible one is read as before.
+// Without source links, a live hidden project redacts, a deleted one stays
+// absent, and a visible project is read as before.
 func TestPostgresPIIFallsBackWithoutLinkColumns(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -278,15 +278,20 @@ func TestPostgresPIIFallsBackWithoutLinkColumns(t *testing.T) {
 			visibleOn := f.piiProject(org, &ws, "visible-on", "observe", piiFlagOn, false, nil)
 			visibleOff := f.piiProject(org, &ws, "visible-off", "observe", piiFlagOff, false, nil)
 			_, hidden := f.piiHiddenProject(org, ws, "{}", visibleOn, visibleOn)
+			_, deleted := f.piiHiddenProject(org, ws, piiFlagOn, "", "")
+			f.exec(`UPDATE tracer_project SET deleted = true WHERE id = $1`, deleted)
 			f.exec(c.drop)
 
 			// A new resolver, so no statement was prepared before the drop.
-			got := readPII(t, routingResolver(pool, columnsPresent), visibleOn, visibleOff, hidden)
+			got := readPII(t, routingResolver(pool, columnsPresent), visibleOn, visibleOff, hidden, deleted)
 			if got[visibleOn] != (PIIRead{Enabled: true, Known: true}) || got[visibleOff] != (PIIRead{Known: true}) {
 				t.Errorf("visible projects: %+v", got)
 			}
-			if got[hidden] != (PIIRead{Hidden: true}) {
-				t.Errorf("hidden project: read = %+v, want unknown", got[hidden])
+			if got[hidden] != (PIIRead{Known: true, Hidden: true, Enabled: true}) {
+				t.Error("live hidden project should redact without source links")
+			}
+			if got[deleted] != (PIIRead{}) {
+				t.Error("deleted hidden project should have no setting")
 			}
 		})
 	}
