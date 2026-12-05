@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessJob } from "src/api/harness/harness";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { getHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessDetailToEnvironment } from "src/api/simulate-environments/harnessDetail";
 import {
@@ -305,6 +309,12 @@ export function harnessJobToEnvironment(item) {
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(item?.benchmark_release
+      ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
+      : {}),
+    ...(item?.upstream_update
+      ? { upstreamUpdate: upstreamUpdateFromApi(item.upstream_update) }
+      : {}),
   };
 
   return { env, world };
@@ -336,6 +346,8 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "benchmarkRelease",
+  "upstreamUpdate",
 ];
 
 const withEarlyDetail = (env, detailEnv) => {
