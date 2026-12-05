@@ -21,10 +21,13 @@ import {
   gradingSampleOf,
 } from "../../_mock/rlGrading";
 import { CELL_SX, TABLE_SX } from "./rlFormat";
+import { benchGraderOf } from "../../_mock/rlBenchmark";
 
 /* Why this grade, in a few words. */
-const gradeWhy = (sample) => {
+const gradeWhy = (sample, bench) => {
   const n = sample.rules.length;
+  if (bench && sample.grade !== "Not scored")
+    return `${bench.name}'s grader ${sample.grade === "Pass" ? "passed" : "failed"} it`;
   if (sample.grade === "Pass") return `all ${n} pass rules held`;
   if (sample.grade === "Fail") {
     const failed = sample.rules.filter((r) => r.state === "failed").length;
@@ -83,7 +86,31 @@ const GRADE_COLOR = {
 */
 export default function RlGradingDrawer({ open, onClose, env, envState }) {
   const [mode, setMode] = useState("pass");
-  const sample = gradingSampleOf(env, envState, mode);
+  const bench = benchGraderOf(env);
+  const ours = gradingSampleOf(env, envState, mode);
+  /* A public benchmark: one check, its own grader's verdict. */
+  const sample = bench
+    ? {
+        title: ours?.title || "a train task",
+        rules: [
+          {
+            id: "grader",
+            text: bench.grader,
+            by: bench.pin ? `${bench.name} @ ${bench.pin}` : bench.name,
+            state:
+              mode === "unscored"
+                ? "unchecked"
+                : mode === "fail"
+                  ? "failed"
+                  : "held",
+          },
+        ],
+        grade:
+          mode === "pass" ? "Pass" : mode === "fail" ? "Fail" : "Not scored",
+        reward: mode === "pass" ? 1 : mode === "fail" ? 0 : null,
+        rewardVersion: ours?.rewardVersion || "v1",
+      }
+    : ours;
   const rewardText = sample?.reward == null ? "None" : String(sample.reward);
   /* A failed rule reads first. */
   const rulesInOrder = sample
@@ -151,7 +178,7 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
                     {sample.grade}
                   </Box>
                   <Box component="span" sx={{ color: "text.secondary" }}>
-                    {` · ${gradeWhy(sample)}`}
+                    {` · ${gradeWhy(sample, bench)}`}
                   </Box>
                 </Line>
                 <Line k="Reward to your trainer" last>
@@ -161,14 +188,16 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
                   <Box component="span" sx={{ color: "text.secondary" }}>
                     {sample.reward == null
                       ? " · never sent as 0"
-                      : ` · reward ${sample.rewardVersion} · plus each rule's name and result`}
+                      : bench
+                        ? ` · from ${bench.name}'s grader`
+                        : ` · reward ${sample.rewardVersion} · plus each rule's name and result`}
                   </Box>
                 </Line>
               </Box>
               <Table size="small" sx={TABLE_SX}>
                 <TableHead>
                   <TableRow>
-                    <TableCell>Pass rule</TableCell>
+                    <TableCell>{bench ? "Check" : "Pass rule"}</TableCell>
                     <TableCell sx={{ width: 110 }}>Checked by</TableCell>
                     <TableCell sx={{ width: 110 }}>Result</TableCell>
                   </TableRow>
@@ -215,7 +244,9 @@ export default function RlGradingDrawer({ open, onClose, env, envState }) {
           }}
         >
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {CHECKS_STAY_ON_OUR_SIDE}
+            {bench
+              ? "The grader's expected answers stay on our side."
+              : CHECKS_STAY_ON_OUR_SIDE}
           </Typography>
         </Box>
       </Box>

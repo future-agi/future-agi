@@ -9,6 +9,7 @@
   access — a split, an API key and attempts metered in credits.
 */
 import { currentEnvVersion } from "./versions";
+import { BENCH_TEST_ONLY, benchGraderOf } from "./rlBenchmark";
 
 export const RELEASE_CHECKS = [
   {
@@ -105,6 +106,8 @@ export const isBrowserRlEnv = (env) => {
 
 export const isRlEnv = (env) => {
   if (!env) return false;
+  /* A test-only public benchmark scores agents, never trains them. */
+  if (benchGraderOf(env)?.testOnly) return false;
   if (isBrowserRlEnv(env)) return true;
   if (env.surface) return env.surface === "chat";
   return (
@@ -121,10 +124,14 @@ export const isRlEnv = (env) => {
  * training tab is left out for these.
  */
 export const rlUnavailableReasonOf = (env) => {
-  if (!env || isRlEnv(env)) return null;
+  if (!env) return null;
+  if (benchGraderOf(env)?.testOnly) return BENCH_TEST_ONLY;
+  if (isRlEnv(env)) return null;
   const surface = env.surface || env.template?.surface;
-  if (surface === "voice") return "Not for voice · sessions are text and tool calls";
-  if (surface === "multi") return "Not for multi-agent · a session drives one model";
+  if (surface === "voice")
+    return "Not for voice · sessions are text and tool calls";
+  if (surface === "multi")
+    return "Not for multi-agent · a session drives one model";
   return "Chat and browser environments only";
 };
 
@@ -209,7 +216,8 @@ export const canLockSplit = (envState) => {
   const { train, test } = nextSplitOf(envState);
   return train.length > 0 && test.length > 0;
 };
-export const LOCK_NEEDS_BOTH = "Needs at least one scenario in train and in test";
+export const LOCK_NEEDS_BOTH =
+  "Needs at least one scenario in train and in test";
 
 /** Move scenarios to train or test before locking. A locked split refuses (409 on the backend). */
 export const moveSplitPatch = (envState, ids, split) => {

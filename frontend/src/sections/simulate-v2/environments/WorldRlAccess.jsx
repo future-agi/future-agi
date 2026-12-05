@@ -7,6 +7,7 @@ import RlAfterLock from "../workspace/rl/RlAfterLock";
 import RlCompareView from "../workspace/rl/RlCompareView";
 import RlRunView from "../workspace/rl/RlRunView";
 import useRlRuns from "../workspace/rl/useRlRuns";
+import { BENCH_TEST_ONLY } from "../_mock/rlBenchmark";
 
 /*
   RL access from the catalogue (rl.md step 1: Catalogue → environment → RL
@@ -80,7 +81,7 @@ export default function WorldRlAccess({ world }) {
     return (
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
         {entry?.release?.testOnly
-          ? "Test only · no training · no RL endpoint"
+          ? BENCH_TEST_ONLY
           : host
             ? `On ${host.name} only · the RL endpoint needs a tested adapter and train/test splits`
             : "The RL endpoint opens once this world passes its release checks and ships as a locked release with train and test splits."}
@@ -115,7 +116,9 @@ export default function WorldRlAccess({ world }) {
   return (
     <Stack spacing={2}>
       <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {`Your trainer, your model. We run the world and grade every attempt${host ? ` · via ${host.name}` : ""}.`}
+        {entry?.benchmark
+          ? `Your trainer, your model. ${entry.benchmark.name}'s own grader grades every attempt.`
+          : `Your trainer, your model. We run the world and grade every attempt${host ? ` · via ${host.name}` : ""}.`}
       </Typography>
       <RlAfterLock
         env={env}

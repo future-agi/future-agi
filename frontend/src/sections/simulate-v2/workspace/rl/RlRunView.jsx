@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { benchGraderOf } from "../../_mock/rlBenchmark";
 import { useMemo, useState } from "react";
 import {
   Box,
@@ -360,6 +361,7 @@ export default function RlRunView({
   onCompare,
 }) {
   const [tab, setTab] = useState("scenarios");
+  const bench = benchGraderOf(env);
   const [attempt, setAttempt] = useState(null);
   /* Attempts filtered by result, and by the pass rule that failed. */
   const [filter, setFilter] = useState("all");
@@ -520,7 +522,8 @@ export default function RlRunView({
       <Box>
         <CustomTabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 1.5 }}>
           <Tab value="scenarios" label="Scenarios" />
-          <Tab value="rules" label="Pass rules" />
+          {/* A benchmark's own grader decides; it has no pass rules of ours. */}
+          {!bench && <Tab value="rules" label="Pass rules" />}
           <Tab value="attempts" label="Attempts" />
           <Tab value="logs" label="Logs" />
         </CustomTabs>

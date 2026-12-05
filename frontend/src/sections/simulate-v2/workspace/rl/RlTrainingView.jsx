@@ -22,6 +22,7 @@ import {
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import { fairExamOf } from "../../_mock/fairExam";
+import { benchGraderOf } from "../../_mock/rlBenchmark";
 import {
   baselineOf,
   costEstimateOf,
@@ -476,6 +477,7 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
     .join(" · ");
   const tests = testResultsOf(env, envState, runs, now);
   const running = runs.filter((r) => r.status === "Running").length;
+  const bench = benchGraderOf(env);
   const credits = runs.reduce((n, r) => n + r.credits, 0);
 
   return (
@@ -484,8 +486,9 @@ export default function RlTrainingView({ env, envState, patch, onGo }) {
         {/* One line: who does what, and the reward. */}
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
-            Your trainer calls this environment; we grade every attempt · Pass 1
-            · Fail 0 · Not scored: no reward
+            {bench
+              ? `Your trainer calls this environment; ${bench.name}'s own grader grades every attempt · Pass 1 · Fail 0 · Not scored: no reward`
+              : "Your trainer calls this environment; we grade every attempt · Pass 1 · Fail 0 · Not scored: no reward"}
           </Typography>
           <TextLink onClick={() => openHelp("grading")}>
             How grading works
