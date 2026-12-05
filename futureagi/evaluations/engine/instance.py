@@ -326,6 +326,36 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _template_organization_id(eval_template):
+    organization_id = getattr(eval_template, "organization_id", None)
+    return str(organization_id) if organization_id else None
+
+
+class ForeignTemplateRefused(ValueError):
+    """The template belongs to another organization than the run's.
+
+    Callers that fall back to building an evaluator themselves when the
+    engine fails re-raise this one, so a refused template is never run.
+    """
+
+
+def refuse_foreign_template(eval_template, organization_id):
+    """Refuse to run another organization's template for this organization.
+
+    Built-in templates have no organization and run anywhere. A run that
+    names no organization is not checked here.
+    """
+    template_org_id = _template_organization_id(eval_template)
+    if (
+        organization_id is not None
+        and template_org_id is not None
+        and str(organization_id) != template_org_id
+    ):
+        raise ForeignTemplateRefused(
+            "Eval template is not available to this organization."
+        )
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -345,6 +375,7 @@ def prepare_eval_config(
     """
     from model_hub.models.choices import ModelChoices
 
+    refuse_foreign_template(eval_template, organization_id)
     eval_type_id = eval_template.config.get("eval_type_id", "")
 
     # CustomCodeEval — only needs the code string
@@ -390,15 +421,27 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
-        )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
-        )
+        # The agent's tools (traces, knowledge bases, connectors) read in the
+        # organization and workspace of the run, as the judge evaluator's
+        # credentials and examples do. The template's own ids are used only
+        # when the caller gives none. The agent never acts as a user a stored
+        # config names; this function is given no user by the run.
+        config.pop("user_id", None)
+        template_org_id = _template_organization_id(eval_template)
+        if organization_id is not None or workspace_id is not None:
+            config["organization_id"] = (
+                str(organization_id) if organization_id is not None else template_org_id
+            )
+            config["workspace_id"] = (
+                str(workspace_id) if workspace_id is not None else None
+            )
+        else:
+            config["organization_id"] = template_org_id
+            config["workspace_id"] = (
+                str(eval_template.workspace_id)
+                if getattr(eval_template, "workspace_id", None)
+                else None
+            )
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
@@ -669,6 +712,8 @@ def create_eval_instance(
 
     if config is None:
         config = {}
+
+    refuse_foreign_template(eval_template, organization_id)
 
     # Resolve version
     org = None

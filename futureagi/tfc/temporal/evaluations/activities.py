@@ -54,6 +54,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             user=evaluation.user,
             workspace=evaluation.workspace,
             eval_config=evaluation.eval_config,
+            organization=evaluation.organization,
         )
 
         # Update evaluation with results

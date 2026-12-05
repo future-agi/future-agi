@@ -44,6 +44,8 @@ class SerializedEvalTemplate:
     type_id: str  # The eval class identifier (e.g., "LlmEvaluator")
     config: Dict[str, Any] = field(default_factory=dict)
     model: Optional[str] = None
+    organization_id: str | None = None
+    workspace_id: str | None = None
 
 
 @dataclass

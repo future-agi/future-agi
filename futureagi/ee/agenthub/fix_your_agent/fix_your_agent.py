@@ -42,6 +42,25 @@ from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
 
 
+def _saved_template_scope(template_id: Any) -> tuple[Any, Any] | None:
+    """The organization and workspace ids of the saved template ``template_id``.
+
+    A template rebuilt from exported execution data keeps the owner of the
+    saved row, so the engine checks it like the saved one. Deleted rows count,
+    as they do when a binding reads its template. A built-in template gives
+    ``(None, None)``. ``None`` when there is no id or no such row: the owner
+    is then unknown, and callers must not run the template.
+    """
+    if not template_id:
+        return None
+    row = (
+        EvalTemplate._base_manager.filter(id=template_id)
+        .values_list("organization_id", "workspace_id")
+        .first()
+    )
+    return row if row else None
+
+
 class SimulationEvaluator(Evaluator):
     """
     Custom evaluator that runs simulations and evaluates them.
@@ -150,6 +169,55 @@ class SimulationEvaluator(Evaluator):
         if not (hasattr(eval_template, "config") and hasattr(eval_template, "id")):
             return False
         return self._resolve_eval_template_for_runner(eval_template) is not None
+
+    def _refuse_foreign_fallback_template(
+        self, eval_template: Any, run_organization_id: Any
+    ) -> None:
+        """Refuse, before the direct path, a template the run may not use.
+
+        The owner comes from the saved row the runner would use, else from the
+        template itself. When neither names one (a built-in template, or one
+        serialized without its owner), it is read from the saved row by id,
+        deleted rows included. The direct path runs a template only when its
+        owner is the run's organization or it is positively a built-in (a
+        saved row with no organization). A run with no organization runs only
+        built-in templates. A failed read or a missing row refuses, so the
+        direct path never runs a template whose owner could not be checked.
+        """
+        from evaluations.engine.instance import (
+            ForeignTemplateRefused,
+            refuse_foreign_template,
+        )
+
+        refusal = "Eval template is not available to this organization."
+        resolved = self._resolve_eval_template_for_runner(eval_template)
+        for candidate in (resolved, eval_template):
+            if candidate is not None and getattr(candidate, "organization_id", None):
+                if run_organization_id is None:
+                    raise ForeignTemplateRefused(refusal)
+                refuse_foreign_template(candidate, run_organization_id)
+                return
+
+        template_id = getattr(eval_template, "id", None)
+        try:
+            scope = _saved_template_scope(template_id)
+        except Exception as e:  # noqa: BLE001 - any failed read refuses the template
+            logger.warning(
+                "[RUN_EVAL] Could not read the owner of eval template "
+                f"id={template_id}; not running it directly: {e}"
+            )
+            raise ForeignTemplateRefused(refusal) from e
+        if scope is None:
+            logger.warning(
+                f"[RUN_EVAL] No saved eval template id={template_id}; "
+                "not running it directly"
+            )
+            raise ForeignTemplateRefused(refusal)
+        owner_id, _ = scope
+        if owner_id is None:
+            return  # a built-in template
+        if run_organization_id is None or str(owner_id) != str(run_organization_id):
+            raise ForeignTemplateRefused(refusal)
 
     def _extract_score_from_eval_result(
         self, result: Any, eval_template: Any
@@ -492,6 +560,8 @@ class SimulationEvaluator(Evaluator):
         Returns:
             Tuple of (score, reason)
         """
+        from evaluations.engine.instance import ForeignTemplateRefused
+
         try:
             # Get the evaluation template
             eval_template = eval_config.eval_template
@@ -664,10 +734,20 @@ class SimulationEvaluator(Evaluator):
                     return 0.0, "Unknown eval result format"
                 except EvaluationDenied:
                     raise
+                except ForeignTemplateRefused:
+                    # The engine refused this template; the direct path below
+                    # must not run it either.
+                    raise
                 except Exception as e:
                     logger.warning(
                         f"[RUN_EVAL] EvalRunner path failed, falling back to direct eval: {e}"
                     )
+
+            # The direct path below runs only a template this organization
+            # may use, whatever made the runner path fail. With no organization
+            # (none given, or its lookup failed) only built-in templates run.
+            run_organization_id = getattr(self.organization, "id", None)
+            self._refuse_foreign_fallback_template(eval_template, run_organization_id)
 
             # try creating a manual instance of evaluation if invalid workspace org object
             import agentic_eval.core_evals.fi_evals as fi_evals
@@ -690,6 +770,20 @@ class SimulationEvaluator(Evaluator):
             # Merge with user config if any (though usually empty for these)
             if eval_config.config:
                 config.update(eval_config.config)
+
+            # The run, not a stored config, names the organization, workspace
+            # and user an evaluator acts for. Only the agent evaluator takes
+            # them, as in the engine.
+            for scope_key in ("organization_id", "workspace_id", "user_id"):
+                config.pop(scope_key, None)
+            if eval_type_id == "AgentEvaluator":
+                run_workspace_id = getattr(self.workspace, "id", None)
+                config["organization_id"] = (
+                    str(run_organization_id) if run_organization_id else None
+                )
+                config["workspace_id"] = (
+                    str(run_workspace_id) if run_workspace_id else None
+                )
 
             # Pass the model name as-is; downstream eval classes resolve it
             # via ModelConfigs and route through the Turing API internally.
@@ -1458,9 +1552,24 @@ class FixYourAgent:
                     else:
                         flat_config = raw_config
 
+                    template_scope = _saved_template_scope(
+                        eval_data.get("eval_template_id")
+                    )
+                    if template_scope is None:
+                        # No saved template to take the owner from: leave
+                        # this evaluation out rather than run it unchecked.
+                        logger.warning(
+                            "Dropping eval config with no saved template",
+                            eval_template_id=eval_data.get("eval_template_id"),
+                        )
+                        continue
+                    template_organization_id, template_workspace_id = template_scope
+
                     # Create EvalTemplate instance (not saved to DB)
                     eval_template = EvalTemplate(
                         id=eval_data.get("eval_template_id"),
+                        organization_id=template_organization_id,
+                        workspace_id=template_workspace_id,
                         name=eval_data.get("eval_template_name"),
                         description=eval_data.get("description"),
                         criteria=eval_data.get("criteria"),

@@ -269,6 +269,7 @@ class StandaloneEvalView(APIView):
                 request.user,
                 sdk_uuid,
                 workspace=request.workspace,
+                organization=getattr(request, "organization", None),
             )
             output_entries[0]["evaluations"].append(response)
             properties = get_mixpanel_properties(
@@ -484,6 +485,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    organization=organization,
                 )
                 output_entries = [{"evaluations": results}]
 
@@ -510,6 +512,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
+                    organization=organization,
                 )
                 output_entries = [{"evaluations": [result]}]
 

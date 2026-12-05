@@ -2674,14 +2674,14 @@ class AgentEvaluator:
             except Exception:
                 pass
 
+        # No user is borrowed from the organization when the run names none:
+        # the tools read by organization and workspace, and a borrowed user
+        # would lend the run that person's access.
         if self.user_id:
             try:
                 user = User.objects.get(id=self.user_id)
             except User.DoesNotExist:
                 pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

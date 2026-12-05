@@ -19,16 +19,20 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        # Get user and workspace from context
+        # Get user, organization and workspace from context. The organization
+        # is the request's (an API key's own), as in the view's lookup.
         request = self.context.get("request")
         user = request.user if request else None
         workspace = getattr(request, "workspace", None)
+        organization = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
 
         try:
             eval_template = EvalTemplate.no_workspace_objects.get(
                 Q(name=eval_templates)
                 & (
-                    Q(organization=user.organization, workspace=workspace)
+                    Q(organization=organization, workspace=workspace)
                     | Q(organization__isnull=True)
                 )
             )

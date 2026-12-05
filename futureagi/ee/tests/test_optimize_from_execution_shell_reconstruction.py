@@ -12,6 +12,16 @@ from unittest.mock import patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_saved_templates():
+    """These shells stand for built-in templates: a saved row with no owner."""
+    with patch(
+        "ee.agenthub.fix_your_agent.fix_your_agent._saved_template_scope",
+        return_value=(None, None),
+    ):
+        yield
+
+
 def _eval_data(
     *,
     template_id="00000000-0000-0000-0000-000000000001",

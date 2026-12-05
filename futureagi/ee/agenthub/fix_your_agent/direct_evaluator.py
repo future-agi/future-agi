@@ -352,8 +352,12 @@ class DirectEvaluator:
         Returns:
             Tuple of (score, reason)
         """
-        from model_hub.views.utils.evals import run_eval_func
+        from evaluations.engine.instance import (
+            ForeignTemplateRefused,
+            refuse_foreign_template,
+        )
         from model_hub.models.evals_metric import EvalTemplate
+        from model_hub.views.utils.evals import run_eval_func
 
         eval_template = eval_config.eval_template
 
@@ -484,8 +488,16 @@ class DirectEvaluator:
 
         except EvaluationDenied:
             raise
+        except ForeignTemplateRefused:
+            # The engine refused this template; the direct path must not run it.
+            raise
         except Exception as e:
             logger.warning(f"run_eval_func failed: {e}", exc_info=True)
+            # The direct path runs only a template this organization may use,
+            # whatever made run_eval_func fail.
+            refuse_foreign_template(
+                eval_template_for_runner, getattr(self.organization, "id", None)
+            )
             # Fallback: direct eval class instantiation
             return self._run_eval_direct(eval_template, updated_mapping)
 

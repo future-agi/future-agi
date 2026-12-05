@@ -4,6 +4,10 @@
 
 ### Bug Fixes
 
+- **evals:** An agent evaluation now reads traces, knowledge bases and connectors in the organization and workspace of the run that started it, rather than those of its template, and does not act as another member of the organization when the run names no user. A template that belongs to another organization is refused for every evaluation type, including in agent prompt and dataset optimization, which no longer fall back to running such a template themselves.
+
+- **sdk:** The v2 eval endpoint now runs, bills and saves an evaluation in the API key's organization rather than its user's home organization, so the key organization's own templates run when the two differ. A knowledge base named by `kb_id` or `knowledge_base_id` must belong to that organization and workspace. A synchronous call naming one from another workspace or organization returns a 400, and an asynchronous evaluation fails. The v1 guardrail endpoint also bills the API key's organization.
+
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
 - **annotations:** Open returned disagreed items from the Agreement tab in the appropriate workspace mode, show when the returned list is capped, and offer persistent recovery for unavailable items.

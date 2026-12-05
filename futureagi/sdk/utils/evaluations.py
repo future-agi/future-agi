@@ -32,6 +32,69 @@ class StandaloneEvaluationError(Exception):
     pass
 
 
+def _run_organization(user, organization=None):
+    """The organization a standalone eval runs and bills in.
+
+    The request's organization (an API key's own) when the caller passes it,
+    else the user's home organization.
+    """
+    return organization if organization is not None else user.organization
+
+
+def _knowledge_base_ids(value):
+    """The knowledge base ids in a ``knowledge_bases`` value: one id, a list of
+    ids, or a mapping of id to on/off, as the evaluators accept them."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, dict):
+        return [str(key) for key, enabled in value.items() if enabled]
+    if isinstance(value, (list, tuple, set)):
+        return [str(item) for item in value if item]
+    return []
+
+
+def _requested_knowledge_bases(eval_config):
+    """Every knowledge base id a request names outside ``kb_id`` and
+    ``knowledge_base_id``: the ``knowledge_bases`` lists and the
+    ``run_config`` overrides, at the top level and inside ``params``."""
+    found = []
+    config = eval_config if isinstance(eval_config, dict) else {}
+    params = config.get("params")
+    for scope in (config, params if isinstance(params, dict) else {}):
+        found.extend(_knowledge_base_ids(scope.get("knowledge_bases")))
+        run_config = scope.get("run_config")
+        if isinstance(run_config, dict):
+            single = run_config.get("knowledge_base_id")
+            if single:
+                found.append(str(single))
+            found.extend(_knowledge_base_ids(run_config.get("knowledge_bases")))
+    return found
+
+
+def _resolve_knowledge_base_id(kb_id, organization, workspace):
+    """``kb_id`` when it names a knowledge base this request may use.
+
+    Raises ``StandaloneEvaluationError`` otherwise, before anything is billed
+    or run.
+    """
+    from django.core.exceptions import ValidationError
+
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    try:
+        found = KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_filter(workspace), id=kb_id, organization=organization
+        ).exists()
+    except (ValidationError, ValueError):
+        found = False
+    if not found:
+        raise StandaloneEvaluationError("Knowledge base not found.")
+    return kb_id
+
+
 def _log_and_deduct_cost_for_standalone_eval(
     user,
     eval_template,
@@ -40,7 +103,9 @@ def _log_and_deduct_cost_for_standalone_eval(
     model=None,
     kb_id=None,
     workspace=None,
+    organization=None,
 ):
+    organization = _run_organization(user, organization)
     log_config = {
         "reference_id": str(user.id),
         "is_futureagi_eval": is_futureagi_eval,
@@ -58,7 +123,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         check_usage = None
 
     if check_usage is not None:
-        usage_check = check_usage(str(user.organization.id), api_call_type)
+        usage_check = check_usage(str(organization.id), api_call_type)
         if not usage_check.allowed:
             from ee.usage.exceptions import UsageLimitExceeded
 
@@ -72,7 +137,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
-            organization=user.organization,
+            organization=organization,
             api_call_type=api_call_type,
             source="standalone_v2",
             source_id=eval_template.id,
@@ -133,12 +198,24 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
-def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+def _run_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    organization=None,
+):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
     )
     from evaluations.constants import FUTUREAGI_EVAL_TYPES
     from evaluations.engine import EvalRequest, run_eval
+
+    # The eval runs, bills and is checked in the request's organization, the
+    # one its template was looked up in, not the user's home organization.
+    organization = _run_organization(user, organization)
 
     eval_type_id = eval_template.config.get("eval_type_id")
     if not eval_type_id:
@@ -150,12 +227,19 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     # in both the top level (legacy/internal callers) and inside ``params``
     # (SDK callers).
     _params = (eval_config or {}).get("params") or {}
-    kb_id = (
-        (eval_config or {}).get("kb_id")
-        or (eval_config or {}).get("knowledge_base_id")
-        or _params.get("kb_id")
-        or _params.get("knowledge_base_id")
-    )
+    kb_candidates = [
+        (eval_config or {}).get("kb_id"),
+        (eval_config or {}).get("knowledge_base_id"),
+        _params.get("kb_id") if isinstance(_params, dict) else None,
+        _params.get("knowledge_base_id") if isinstance(_params, dict) else None,
+    ]
+    kb_id = next((candidate for candidate in kb_candidates if candidate), None)
+    # Every knowledge base the request names must be one this request may
+    # use; all of them reach the engine through the runtime config, including
+    # the knowledge_bases lists and the run_config overrides.
+    for candidate in [*kb_candidates, *_requested_knowledge_bases(eval_config)]:
+        if candidate:
+            _resolve_knowledge_base_id(candidate, organization, workspace)
 
     # Build the runtime_config that is forwarded to the engine. Downstream
     # consumers (``create_eval_instance``) look at top-level keys like
@@ -194,11 +278,10 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     gt_inputs = dict(inputs) if inputs else {}
     from model_hub.services.ground_truth_service import GroundTruthService
 
-    user_org = getattr(user, "organization", None)
     GroundTruthService.inject_context(
         gt_inputs,
         eval_template,
-        organization_id=user_org.id if user_org else None,
+        organization_id=organization.id if organization else None,
         workspace_id=workspace.id if workspace else None,
     )
 
@@ -211,6 +294,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         model=model,
         kb_id=kb_id,
         workspace=workspace,
+        organization=organization,
     )
 
     # --- Run eval via unified engine ---
@@ -222,7 +306,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 model=model,
                 kb_id=kb_id,
                 runtime_config=_engine_runtime_config,
-                organization_id=str(user.organization.id),
+                organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
             )
         )
@@ -320,7 +404,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 and UsageEvent is not None
                 and not _emit_jev_usage(
                     evaluator,
-                    org_id=str(user.organization.id),
+                    org_id=str(organization.id),
                     run_id=(
                         str(api_call_log_row.log_id)
                         if api_call_log_row
@@ -330,7 +414,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             ):
                 emit(
                     UsageEvent(
-                        org_id=str(user.organization.id),
+                        org_id=str(organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
                             model,
@@ -381,6 +465,7 @@ def _create_evaluation(
     trace_eval,
     custom_eval_name,
     span_id,
+    organization=None,
 ):
     """
     Create an evaluation object in the database to store the result of the evaluation.
@@ -392,7 +477,7 @@ def _create_evaluation(
 
     evaluation = Evaluation.objects.create(
         user=user,
-        organization=user.organization,
+        organization=_run_organization(user, organization),
         eval_template=eval_template,
         input_data=inputs,
         eval_config=eval_config,
@@ -432,8 +517,17 @@ def _run_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    organization=None,
 ):
-    result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
+    result = _run_eval(
+        eval_template,
+        inputs,
+        model,
+        user,
+        workspace,
+        eval_config,
+        organization=organization,
+    )
     evaluation = _create_evaluation(
         eval_template,
         inputs,
@@ -444,6 +538,7 @@ def _run_standalone_eval(
         trace_eval,
         custom_eval_name,
         span_id,
+        organization=organization,
     )
     formatted_result = _format_standalone_eval_result(
         eval_template, result, evaluation.id
@@ -464,6 +559,7 @@ def _run_batched_standalone_eval(
     trace_eval,
     custom_eval_name,
     span_id,
+    organization=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -486,6 +582,7 @@ def _run_batched_standalone_eval(
                 trace_eval,
                 custom_eval_name,
                 span_id,
+                organization=organization,
             )
         except EvaluationDenied as denial:
             denial.completed_results = results
@@ -497,11 +594,20 @@ def _run_batched_standalone_eval(
 
 
 def _run_protect(
-    inputs, config, protect_flash, eval_id, user, sdk_uuid, workspace=None
+    inputs,
+    config,
+    protect_flash,
+    eval_id,
+    user,
+    sdk_uuid,
+    workspace=None,
+    organization=None,
 ):
     try:
         from evaluations.engine import EvalRequest, run_eval
 
+        # Runs and bills in the request's organization, as the standalone eval does.
+        organization = _run_organization(user, organization)
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
 
         # Prepare inputs: fill missing required keys with the "input" text
@@ -520,6 +626,7 @@ def _run_protect(
             protect_inputs,
             model="protect_flash" if protect_flash else "protect",
             workspace=workspace,
+            organization=organization,
         )
 
         try:
@@ -532,7 +639,7 @@ def _run_protect(
                     # SDK v1 is also the gateway's runtime guardrail API.
                     # Preserve its verdict defaults, not evaluation errors.
                     protect_runtime=True,
-                    organization_id=str(user.organization.id),
+                    organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
                 )
             )
@@ -628,7 +735,7 @@ def _run_protect(
                 if emit is not None and UsageEvent is not None:
                     emit(
                         UsageEvent(
-                            org_id=str(user.organization.id),
+                            org_id=str(organization.id),
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
