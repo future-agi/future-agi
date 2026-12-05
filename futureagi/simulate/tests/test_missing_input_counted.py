@@ -256,6 +256,75 @@ def test_an_empty_input_is_stored_as_missing_not_as_an_error(
     assert eval_config.status == StatusType.COMPLETED.value
 
 
+# What the hosted harness filed for this call under a result column.
+HARNESS_ROW = {
+    "source": "harness",
+    "name": "harness verdict",
+    "output": "Passed",
+    "output_type": "Pass/Fail",
+    "reason": "the harness graded it",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "held", [False, True], ids=["over_harness_row", "over_placeholder_holding_one"]
+)
+@pytest.mark.parametrize("writer", [_native, _activity], ids=["native", "activity"])
+def test_an_empty_input_on_a_regrade_keeps_the_harness_verdict(
+    writer, held, eval_config, call_execution
+):
+    """A regrade of a harness result column whose input is empty grades
+    nothing, so the harness's own verdict stays: under the row itself, and
+    put back from a regrade's pending placeholder that holds it."""
+    from simulate.utils.verdicts import pending_placeholder
+
+    key = str(eval_config.id)
+    call_execution.eval_outputs = {
+        key: pending_placeholder(dict(HARNESS_ROW)) if held else dict(HARNESS_ROW)
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    evaluator = writer(eval_config, call_execution)
+
+    evaluator.assert_called_once()
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[key] == HARNESS_ROW
+
+
+@pytest.mark.django_db
+def test_the_explanation_summary_leaves_out_a_call_whose_input_was_missing(
+    eval_config, call_execution
+):
+    """The run's explanation summary clusters the reasons graded calls were given. A
+    call whose input was missing has no value to explain, so it is left out, as the
+    error row stored for it before was."""
+    from simulate.utils.eval_explaination_summary import (
+        _collect_eval_data_by_call_execution,
+    )
+    from simulate.utils.processing_outcomes import (
+        build_missing_input_eval_output_payload,
+    )
+
+    key, call = str(eval_config.id), str(call_execution.id)
+    call_execution.eval_outputs = {
+        key: {"output": "Passed", "reason": "grounded", "name": eval_config.name}
+    }
+    graded = _collect_eval_data_by_call_execution([eval_config], [call_execution])
+    assert graded[call][eval_config.name]["eval_value"] == "Passed"
+
+    call_execution.eval_outputs = {
+        key: build_missing_input_eval_output_payload(
+            eval_name=eval_config.name,
+            reason="No input received for 'summary'. Please check your input.",
+            fields=["summary"],
+            output_type="Pass/Fail",
+        )
+    }
+    missing = _collect_eval_data_by_call_execution([eval_config], [call_execution])
+    assert eval_config.name not in missing.get(call, {})
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer", ["native", "activity"])
 def test_another_evaluator_error_is_still_an_error(writer, eval_config, call_execution):

@@ -159,6 +159,95 @@ def test_without_chat_eval_the_run_has_no_live_eval(
     assert build_run_analytics(execution)["evaluations"] == []
 
 
+def test_the_seeded_missing_input_row_is_the_one_the_eval_writer_stores(
+    environment, agent_definition
+):
+    """The input-missing call's row is what record_missing_eval_input stores for the
+    evaluator's own refusal of that call's empty summary (its timestamp aside), and
+    the graded call's row carries the output type the writer derives for the
+    same template."""
+    from model_hub.utils.eval_input_validation import (
+        MissingEvalInputError,
+        validate_eval_inputs,
+    )
+    from simulate.models.test_execution import CallExecution
+    from simulate.utils.processing_outcomes import record_missing_eval_input
+
+    calls = [
+        {"reply": "Refunded.", "outcome": "passed", "eval": "passed"},
+        {"reply": "Looking.", "outcome": "passed", "eval": "input_missing"},
+    ]
+    seeded = _seed_module()._finished_chat_calls(
+        environment, agent_definition, DOCUMENTS, calls, {"name": "e2e-eval"}
+    )
+
+    config = SimulateEvalConfig.objects.get(id=seeded["evalConfigId"])
+    key = str(config.id)
+    graded = CallExecution.objects.get(id=seeded["callIds"]["case-0"])
+    missing = CallExecution.objects.get(id=seeded["callIds"]["case-1"])
+    with pytest.raises(MissingEvalInputError) as refused:
+        validate_eval_inputs(config.eval_template, {"summary": ""})
+    written = SimpleNamespace(eval_outputs={}, save=lambda **_: None)
+    expected = record_missing_eval_input(written, config, refused.value)
+
+    stored = dict(missing.eval_outputs[key])
+    assert stored.pop("timestamp")
+    expected.pop("timestamp")
+    assert stored == expected
+    assert graded.eval_outputs[key]["output_type"] == expected["output_type"]
+
+
+def test_the_seeded_eval_template_is_listed_only_for_the_seeding_org(
+    environment, agent_definition, organization, workspace
+):
+    """A flow's eval template belongs to its worker's org: listed in that org's catalog
+    as a user eval, and not in another org's."""
+    from accounts.models import Organization
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.utils.eval_list import build_eval_list_queryset
+    from model_hub.utils.eval_validators import validate_eval_name
+
+    calls = [{"reply": "Refunded.", "outcome": "passed", "eval": "passed"}]
+    seeded = _seed_module()._finished_chat_calls(
+        environment, agent_definition, DOCUMENTS, calls, {"name": "E2E eval w0"}
+    )
+
+    template = SimulateEvalConfig.objects.get(id=seeded["evalConfigId"]).eval_template
+    assert template.owner == OwnerChoices.USER.value
+    validate_eval_name(template.name)
+    assert (template.organization_id, template.workspace_id) == (
+        organization.id,
+        workspace.id,
+    )
+    assert (
+        build_eval_list_queryset(organization, workspace)
+        .filter(id=template.id)
+        .exists()
+    )
+    other = Organization.objects.create(name=f"Other {uuid.uuid4().hex[:6]}")
+    assert not build_eval_list_queryset(other, None).filter(id=template.id).exists()
+
+
+def test_seed_environment_refuses_chat_eval_without_chat_calls_before_writing(
+    organization, workspace
+):
+    """seed_environment checks its chat options before it builds anything, so a refused
+    seed leaves no half-built Environment in the worker's org."""
+    from simulate.models import HostedHarnessJob
+
+    before = HostedHarnessJob.no_workspace_objects.count()
+
+    with pytest.raises(ValueError, match="chat_eval grades the chat_calls run"):
+        _seed_module().seed_environment(
+            organization,
+            workspace,
+            suffix=uuid.uuid4().hex[:6],
+            chat_eval={"name": "e2e-eval"},
+        )
+
+    assert HostedHarnessJob.no_workspace_objects.count() == before
+
+
 @pytest.mark.parametrize(
     "calls, chat_eval",
     [
