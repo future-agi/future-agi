@@ -151,6 +151,13 @@ func (s *Server) scrubPII(ctx context.Context, ck string, result *auth.ResolveRe
 		}
 	}()
 
+	// A group with no spans produces no rows. Discard it before collecting
+	// project IDs so its metadata needs neither a scan nor a project share.
+	resources := td.ResourceSpans()
+	resources.RemoveIf(func(rs ptrace.ResourceSpans) bool { return piiSpanCount(rs) == 0 })
+	if resources.Len() == 0 {
+		return piiOutcome{}, nil
+	}
 	ids := piiProjectIDs(td)
 	settings := s.pii.settings
 	if settings == nil {

@@ -27,8 +27,10 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 	}
 	for _, existing := range []bool{false, true} {
 		name := "new directory"
+		dirMode := os.FileMode(0o700)
 		if existing {
-			name = "existing owned directory and files"
+			name = "existing shared directory and files"
+			dirMode = 0o750
 		}
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "rows")
@@ -39,7 +41,7 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Set starting modes independently of the test process's umask.
-				if err := os.Chmod(dir, 0o755); err != nil {
+				if err := os.Chmod(dir, dirMode); err != nil {
 					t.Fatal(err)
 				}
 				for _, file := range files {
@@ -56,7 +58,7 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer w.Close()
-			checkDeadLetterMode(t, dir, 0o700)
+			checkDeadLetterMode(t, dir, dirMode)
 			for _, file := range files {
 				if existing {
 					checkDeadLetterMode(t, file, 0o600)
@@ -77,6 +79,7 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 			if err := w.deadLetterCurated("traces", rows, cause); !errors.Is(err, cause) || errors.Is(err, ErrDeadLetterWrite) {
 				t.Fatal("curated dead-letter write failed")
 			}
+			checkDeadLetterMode(t, dir, dirMode)
 			for _, file := range files {
 				checkDeadLetterMode(t, file, 0o600)
 			}
@@ -84,32 +87,42 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 	}
 }
 
+func TestNewRejectsNonCleanDeadLetterFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "work")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	// Do not use filepath.Join for the configured path: it would remove the
+	// very components New must reject before preparing any directory.
+	for _, path := range []string{dir + "/link/../rows/spans.jsonl", "rows/./spans.jsonl", "rows//spans.jsonl", "../spans.jsonl"} {
+		w, err := New(Config{URL: "http://localhost", DeadLetterFile: path})
+		if w != nil {
+			w.Close()
+			t.Fatal("unexpected writer for a non-clean path")
+		}
+		if err == nil || err.Error() != "chwriter: dead_letter_file must be a clean path without '..' components" {
+			t.Fatal("expected a path-independent dead-letter configuration error")
+		}
+	}
+	if _, err := os.Stat("rows"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("invalid configuration must not prepare a directory")
+	}
+}
+
 func TestNewContinuesWhenDeadLetterModeCannotBeRestricted(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX file modes")
 	}
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// The startup permission check does not follow a directory symlink,
+	// including when the collector runs as root.
 	dir := filepath.Join(t.TempDir(), "private-marker-rows")
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := os.Symlink(target, dir); err != nil {
 		t.Fatal(err)
-	}
-	mode := os.FileMode(0o111) // searchable, but cannot be opened for fchmod
-	if os.Geteuid() == 0 {
-		mode = 0o755
-	}
-	if err := os.Chmod(dir, mode); err != nil {
-		t.Fatal(err)
-	}
-	if os.Geteuid() == 0 {
-		// Root ignores mode bits, so use a foreign owner instead.
-		if err := os.Chown(dir, 65534, -1); err != nil {
-			t.Skip("cannot create a foreign-owned test directory")
-		}
-	} else {
-		t.Cleanup(func() {
-			if err := os.Chmod(dir, 0o700); err != nil {
-				t.Error(err)
-			}
-		})
 	}
 	var logs strings.Builder
 	w, err := New(Config{
@@ -121,7 +134,7 @@ func TestNewContinuesWhenDeadLetterModeCannotBeRestricted(t *testing.T) {
 		t.Fatalf("permission tightening must not prevent startup: %v", err)
 	}
 	defer w.Close()
-	checkDeadLetterMode(t, dir, mode)
+	checkDeadLetterMode(t, target, 0o750)
 	out := logs.String()
 	if !strings.Contains(out, `"level":"WARN"`) || !strings.Contains(out, "dead-letter directory") {
 		t.Fatal("configured logger did not receive a dead-letter directory warning")

@@ -902,29 +902,108 @@ func TestPIIDormantOffHistoryIsBounded(t *testing.T) {
 	t0 := newPIIClock().Now()
 	now := t0.Add(2 * piiActiveWindow)
 	const grace = piiActiveWindow
+	put := func(id string, read PIIRead, at time.Time) {
+		s.touchInWorkspace("ws", id, false, at)
+		s.put(id, read, at)
+	}
 	off := PIIRead{Known: true}
-	s.put("old", off, t0)
-	s.put("returning", off, t0)
+	put("old", off, t0)
+	put("returning", off, t0)
 	s.active(now, grace)
 	s.touch("returning", false, now)
 
-	s.put("in-grace", off, now.Add(-grace))
-	s.put("on", PIIRead{Known: true, Enabled: true}, t0)
-	for i := range maxDormantOff {
-		s.put(strconv.Itoa(i), off, t0)
+	put("in-grace", off, now.Add(-grace))
+	put("on", PIIRead{Known: true, Enabled: true}, t0)
+	for i := range maxDormantOffPerWorkspace {
+		put(strconv.Itoa(i), off, t0)
 	}
 	if ids := s.active(now, grace); len(ids) != 1 || ids[0] != "returning" {
 		t.Fatalf("expected only the returning project to refresh, got %d ids", len(ids))
 	}
-	if len(s.m) != maxDormantOff+3 || s.get("old").known {
+	if len(s.m) != maxDormantOffPerWorkspace+3 || s.get("old").known {
 		t.Fatal("past-grace history did not evict its oldest idle off reading")
 	}
 	if !s.get("in-grace").known || !s.get("on").enabled || !s.get("returning").known {
 		t.Fatal("past-grace eviction displaced a protected reading")
 	}
 	s.active(now.Add(time.Nanosecond), grace)
-	if len(s.m) != maxDormantOff+2 || !s.get("in-grace").known {
+	if len(s.m) != maxDormantOffPerWorkspace+2 || !s.get("in-grace").known {
 		t.Fatal("the newly expired reading did not enter the bounded history")
+	}
+}
+
+func TestPIIDormantOffHistoryIsIsolatedByWorkspace(t *testing.T) {
+	clock := newPIIClock()
+	reader := &fakePIIReader{answer: piiAnswer(func(string) (PIIRead, error) { return PIIRead{Known: true}, nil })}
+	a, quiet := newPIIAuth(clock, reader, defaultPIIMaxAge)
+	a.cfg.CacheTTL = time.Minute
+	busy := &ResolveResult{OrgID: quiet.OrgID, WorkspaceID: "ws-busy", Projects: map[string]string{"old": "old"}}
+	ids := make([]string, maxDormantOffPerWorkspace)
+	for i := range ids {
+		ids[i] = strconv.Itoa(i)
+		busy.Projects[ids[i]] = ids[i]
+	}
+	const busyKey = "ck-busy"
+	a.cache.putPositive(busyKey, busy)
+	read := func(key string, result *ResolveResult, id string) PIIReading {
+		return a.ProjectPIIRedactions(t.Context(), key, result, []string{id})[id]
+	}
+	if read(piiKey, quiet, piiVisibleB) != (PIIReading{State: PIIFresh}) || read(busyKey, busy, "old") != (PIIReading{State: PIIFresh}) {
+		t.Fatal("expected an initial off reading in each workspace")
+	}
+	clock.Advance(piiActiveWindow)
+	a.refreshPIISettings(t.Context())
+
+	// Both originals are dormant before the busy workspace adds a full list.
+	got := a.ProjectPIIRedactions(t.Context(), busyKey, busy, ids)
+	for _, id := range ids {
+		if got[id] != (PIIReading{State: PIIFresh}) {
+			t.Fatal("expected an off reading for every new project")
+		}
+	}
+	clock.Advance(piiActiveWindow)
+	a.refreshPIISettings(t.Context())
+	reader.setAnswer(func([]string) (map[string]PIIRead, error) { return nil, errors.New("unavailable") })
+	if r := read(piiKey, quiet, piiVisibleB); r != (PIIReading{State: PIIRefreshFailed, Age: 2 * piiActiveWindow}) {
+		t.Fatalf("quiet workspace lost its past-grace reading: %+v", r)
+	}
+	if r := read(busyKey, busy, "old"); r != (PIIReading{State: PIINeverRead}) {
+		t.Fatalf("displaced project did not require a successful read: %+v", r)
+	}
+}
+
+func TestPIIDormantOffTotalLimit(t *testing.T) {
+	var s piiStore
+	at := newPIIClock().Now()
+	now := at.Add(piiActiveWindow)
+	put := func(workspace, id string) {
+		s.touchInWorkspace(workspace, id, false, at)
+		s.put(id, PIIRead{Known: true}, at)
+	}
+	for i := range maxDormantOffTotal {
+		workspace := strconv.Itoa(i)
+		put(workspace, "old-"+workspace)
+	}
+	s.active(now, 0)
+	put("0", "replacement")
+	put("new-workspace", "extra")
+	s.active(now, 0)
+	if len(s.m) != maxDormantOffTotal || len(s.dormantOff) != maxDormantOffTotal || s.dormantCount != maxDormantOffTotal {
+		t.Fatal("the total history limit was not maintained")
+	}
+	if !s.get("replacement").known || s.get("old-0").known || s.get("extra").known {
+		t.Fatal("a full history must replace only a reading from the same workspace")
+	}
+
+	// Reactivating the only entry frees both the list and its slot.
+	s.touch("replacement", false, now)
+	if _, ok := s.dormantOff["0"]; ok {
+		t.Fatal("empty workspace history was retained")
+	}
+	put("new-workspace", "extra")
+	s.active(now, 0)
+	if s.get("extra").dormant == nil || s.dormantCount != maxDormantOffTotal {
+		t.Fatal("new workspace did not take the freed slot")
 	}
 }
 

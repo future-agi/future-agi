@@ -216,6 +216,29 @@ type openDiagnosticGate struct{ *trajectory.Gate }
 
 func (openDiagnosticGate) Open() bool { return true }
 
+func TestTrajectoryBreakerReason(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		reason string
+	}{
+		{gateWriteError(context.Canceled), "context_ended"},
+		{gateWriteError(errors.New(decodeEchoCanary)), "not_inserted"},
+		{errors.New(decodeEchoCanary), "items_insert_failed"},
+	} {
+		var logs lockedBuffer
+		gate := trajectory.NewGate(trajectory.GateConfig{Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+		gate.ReportItemsFailure(tc.err)
+		out := logs.String()
+		if strings.Contains(out, decodeEchoCanary) {
+			t.Fatal("unexpected error text in gate event")
+		}
+		lines := logEvents(t, out, "trajectory_breaker_open")
+		if len(lines) != 1 || lines[0]["reason"] != tc.reason {
+			t.Errorf("missing gate reason %s", tc.reason)
+		}
+	}
+}
+
 func TestTrajectoryWriteDiagnostics(t *testing.T) {
 	for _, target := range []string{"items", "spans"} {
 		t.Run(target, func(t *testing.T) {
@@ -252,7 +275,7 @@ func TestTrajectoryWriteDiagnostics(t *testing.T) {
 				if len(lines) != 1 || lines[0]["err"] != "clickhouse_error [status 400 code 117]" {
 					t.Error("missing classified diagnostic for inline fallback")
 				}
-				event, reason = "trajectory_breaker_open", "items_insert_failed"
+				event, reason = "trajectory_breaker_open", "clickhouse_error"
 			}
 			lines := logEvents(t, out, event)
 			if len(lines) != 1 || lines[0]["reason"] != reason {

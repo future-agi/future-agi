@@ -21,22 +21,58 @@ type scanCacheKey struct {
 	strict bool
 }
 
-// RequestBudget shares work, never results, among caches in one request.
-// The zero value provides one project share.
-type RequestBudget = recognize.RequestBudget
+// Limit both map growth for short labels and key text for long leaves. The
+// byte limit accommodates distinct text up to the default ingest body size.
+const (
+	maxCacheEntries  = 65_536
+	maxCacheKeyBytes = 16 << 20
+)
+
+// RequestBudget shares finding work and cache capacity, never results, among
+// project caches in one request. They may retain up to 65,536 entries and
+// 16 MiB of key text in total. The zero value provides one project share.
+type RequestBudget struct {
+	findings      recognize.RequestBudget
+	cacheEntries  int
+	cacheKeyBytes int
+}
 
 // NewRequestBudget reserves equal shares for the distinct redacting projects.
 func NewRequestBudget(projects int) *RequestBudget {
-	return recognize.NewRequestBudget(projects)
+	b := new(RequestBudget)
+	b.ReserveProjects(projects)
+	return b
 }
 
-// Cache holds the ScanText results of one batch for one project, so identical
-// text is scanned once. Never share a Cache across projects or requests. A
+// ReserveProjects redivides the remaining finding work, not cache capacity.
+func (b *RequestBudget) ReserveProjects(projects int) { b.findings.ReserveProjects(projects) }
+
+// Project assigns a finding share. A nil request gives a standalone budget.
+func (b *RequestBudget) Project() *recognize.FindingBudget {
+	if b == nil {
+		return new(recognize.FindingBudget)
+	}
+	return b.findings.Project()
+}
+
+// reserveKey charges one insertion after scanning. Cache hits cost nothing.
+func (b *RequestBudget) reserveKey(n int) bool {
+	if b.cacheEntries >= maxCacheEntries || n > maxCacheKeyBytes-b.cacheKeyBytes {
+		return false
+	}
+	b.cacheEntries++
+	b.cacheKeyBytes += n
+	return true
+}
+
+// Cache holds ScanText results for one project while request capacity allows.
+// Misses are always scanned. Never share a Cache across projects or requests. A
 // Cache is not safe for concurrent use. A nil *Cache scans without caching
 // and applies only the per-value limits.
 type Cache struct {
 	results  map[scanCacheKey]string
 	capped   map[string]struct{} // deterministic ValueLimit in either scan mode
+	request  *RequestBudget
 	budget   *recognize.FindingBudget
 	byBudget int
 	byCap    int
@@ -50,7 +86,10 @@ func NewCache() *Cache {
 // NewCacheWithBudget takes one project's share. Reuse the returned Cache for
 // all resource groups of that project. A nil budget gives it the full cap.
 func NewCacheWithBudget(b *RequestBudget) *Cache {
-	return &Cache{results: make(map[scanCacheKey]string), budget: b.Project()}
+	if b == nil {
+		b = new(RequestBudget)
+	}
+	return &Cache{request: b, budget: b.Project()}
 }
 
 // MaskedByBudget counts values masked due to this project's request budget.
@@ -67,8 +106,8 @@ var scanRedact func(text string) string
 //
 //   - Cache hits reuse the scanned result, including after budget exhaustion.
 //     Empty and candidate-free text needs no finding budget. Any candidate
-//     beyond a finding limit masks the entire leaf. A per-value refusal is
-//     cached; a request-budget refusal depends on remaining work and is not.
+//     beyond a finding limit masks the entire leaf. A per-value refusal can
+//     be cached; a request-budget refusal depends on remaining work and is not.
 //   - Text longer than ScanTextMaxRunes code points (Python: spaCy E088)
 //     becomes UnscannableValue in either mode. Within that bound, invalid
 //     UTF-8 (Python: UnicodeError) is masked in strict mode only.
@@ -92,7 +131,7 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			return UnscannableValue, nil
 		}
 		if c.budget == nil {
-			c.budget = new(recognize.FindingBudget)
+			*c = *NewCache() // initialize a zero-value Cache
 		}
 		budget = c.budget
 	}
@@ -102,15 +141,15 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 		case recognize.RequestLimit:
 			c.byBudget++
 		case recognize.ValueLimit:
-			// Each distinct entry already consumed a full per-value allowance.
-			// Keep this small set rather than a reason field on every clean hit.
-			if c.capped == nil {
-				c.capped = make(map[string]struct{})
-			}
-			c.capped[text] = struct{}{}
 			c.byCap++
+			if c.request.reserveKey(len(text)) {
+				if c.capped == nil {
+					c.capped = make(map[string]struct{})
+				}
+				c.capped[text] = struct{}{}
+			}
 		}
-		if cacheable {
+		if cacheable && c.request.reserveKey(len(text)) {
 			if c.results == nil {
 				c.results = make(map[scanCacheKey]string)
 			}

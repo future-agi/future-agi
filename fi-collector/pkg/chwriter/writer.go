@@ -261,6 +261,8 @@ func (w *Writer) SetMaxConcurrentInserts(n int) {
 	}
 }
 
+const defaultDeadLetterFile = "/var/lib/fi-collector/dead_letter.jsonl"
+
 // New constructs a Writer and validates the config. It prepares the dead-letter
 // directory and restricts permissions on existing sinks. The sink files are
 // created lazily on the first failed batch.
@@ -292,7 +294,12 @@ func New(cfg Config) (*Writer, error) {
 		cfg.RequestTimeout = 30 * time.Second
 	}
 	if cfg.DeadLetterFile == "" {
-		cfg.DeadLetterFile = "/var/lib/fi-collector/dead_letter.jsonl"
+		cfg.DeadLetterFile = defaultDeadLetterFile
+	}
+	// Startup opens the parent and basename separately; append opens the full
+	// path. Never clean a configured path across a possible symlink.
+	if p := cfg.DeadLetterFile; filepath.Clean(p) != p || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+		return nil, errors.New("chwriter: dead_letter_file must be a clean path without '..' components")
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o700); err != nil {
 		return nil, fmt.Errorf("chwriter: prepare dead-letter dir: %w", err)
@@ -321,9 +328,10 @@ func New(cfg Config) (*Writer, error) {
 	return w, nil
 }
 
-// MkdirAll and OpenFile don't change pre-existing modes. Restrict the owned
-// directory and the two named sinks on upgrade, without following symlinks at
-// those entries, scanning the volume, or creating either sink early.
+// New directories are created private. On upgrade, only the collector's
+// default directory has its mode tightened: a configured parent may be
+// shared even when owned by the collector user. In either directory, restrict
+// the two named sinks without following symlinks or creating files early.
 func (w *Writer) restrictDeadLetterModes() {
 	dir := filepath.Dir(w.cfg.DeadLetterFile)
 	dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -333,9 +341,7 @@ func (w *Writer) restrictDeadLetterModes() {
 	}
 	defer unix.Close(dfd)
 
-	// A bare filename, filesystem root, or shared temp directory doesn't
-	// designate a collector data directory.
-	if dir != "." && dir != ".." && dir != "/" && dir != filepath.Clean(os.TempDir()) {
+	if w.cfg.DeadLetterFile == defaultDeadLetterFile {
 		if err := restrictOwnedMode(dfd, unix.S_IFDIR, 0o700); err != nil {
 			w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
 		}

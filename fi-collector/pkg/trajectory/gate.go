@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -382,7 +383,8 @@ func ItemsInsertSettingsFor(quorum string, attemptTimeout time.Duration) url.Val
 	}
 }
 
-// An insert error may quote a row. Classify typed failures without using their text.
+// An insert error may quote a row. Emit only fixed labels, whether the
+// caller provides the typed failure or the drain's preclassified diagnostic.
 func itemsFailureReason(err error) string {
 	var diagnostic interface{ ClickHouseStatus() (int, int) }
 	switch {
@@ -390,9 +392,18 @@ func itemsFailureReason(err error) string {
 		return "clickhouse_error"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "context_ended"
-	default:
-		return "items_insert_failed"
+	case err != nil:
+		msg := err.Error()
+		switch msg {
+		case "clickhouse_error", "context_ended", "dead_letter_write_failed", "not_inserted":
+			return msg
+		}
+		// gateWriteError appends numeric status and code to this class.
+		if strings.HasPrefix(msg, "clickhouse_error [status ") {
+			return "clickhouse_error"
+		}
 	}
+	return "items_insert_failed"
 }
 
 // FixedGate returns a gate that is always open or always closed, for tests

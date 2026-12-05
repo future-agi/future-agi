@@ -1072,8 +1072,17 @@ func piiContactList(attrs pcommon.Map, count int) pcommon.Slice {
 }
 
 func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
-	var s Server
+	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+	w := &piiCountingWalk{}
+	s.pii.walk = w.walk
 	td := ptrace.NewTraces()
+	// Neither an empty project nor an empty group of a participating project
+	// should be walked; only distinct projects with spans need a share.
+	for _, id := range []string{piiUnknownProject, piiOnProject} {
+		rs := td.ResourceSpans().AppendEmpty()
+		rs.Resource().Attributes().PutStr(piiProjectIDAttr, id)
+		rs.ScopeSpans().AppendEmpty()
+	}
 	contacts := func(project string, n int) pcommon.Slice {
 		rs := td.ResourceSpans().AppendEmpty()
 		rs.Resource().Attributes().PutStr(piiProjectIDAttr, project)
@@ -1083,10 +1092,19 @@ func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
 	first := contacts(piiOnProject, recognize.MaxRequestFindings)
 	second := contacts(piiOffProject, recognize.MaxRequestFindings/2)
 	contacts(piiDeletedProject, 1)
-	actions := map[string]piiAction{piiOnProject: piiRedact, piiOffProject: piiStaleRedact, piiDeletedProject: piiDeleted}
-	var out piiOutcome
-	if err := s.applyPII(td, actions, &out, new(piiscrub.RequestBudget)); err != nil {
-		t.Fatal("walk failed")
+	s.pii.settings = func(_ context.Context, _ string, _ *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
+		if !slices.Equal(ids, []string{piiOnProject, piiOffProject, piiDeletedProject}) {
+			t.Fatal("expected settings lookup only for projects with spans")
+		}
+		return map[string]auth.PIIReading{
+			piiOnProject:      {State: auth.PIIFresh, Enabled: true},
+			piiOffProject:     {State: auth.PIIStale, Age: time.Hour},
+			piiDeletedProject: {State: auth.PIINeverRead, Deleted: true},
+		}
+	}
+	out, err := s.scrubPII(t.Context(), "", &auth.ResolveResult{}, td, new(piiscrub.RequestBudget))
+	if err != nil || !slices.Equal(w.walked(), []string{piiOnProject, piiOffProject}) {
+		t.Fatal("expected only the two nonempty redacting groups to be walked")
 	}
 	for i := range first.Len() {
 		want := piiscrub.UnscannableValue

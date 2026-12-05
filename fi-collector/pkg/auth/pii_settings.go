@@ -23,9 +23,12 @@ const (
 	// it was last used.
 	piiActiveWindow = 10 * time.Minute
 
-	// maxDormantOff bounds the history of idle OFF settings past their grace
-	// period. Entries still eligible for a grace pass do not compete for it.
-	maxDormantOff = 4096
+	// Past-grace OFF history holds at most 4,096 projects per workspace and
+	// 8,192 per process. Empty lists are removed, so the workspace map
+	// cannot outgrow the retained history.
+	// Entries still eligible for a grace pass do not count toward either limit.
+	maxDormantOffPerWorkspace = 4096
+	maxDormantOffTotal        = 2 * maxDormantOffPerWorkspace
 
 	// piiReadTimeout bounds the synchronous read that readers wait on.
 	piiReadTimeout = 2 * time.Second
@@ -100,14 +103,15 @@ var _ piiSettingsReader = (*PGResolver)(nil)
 
 // piiSetting is one project's entry in piiStore.
 type piiSetting struct {
-	enabled  bool
-	known    bool
-	deleted  bool
-	hidden   bool
-	readAt   time.Time // start of last successful statement; zero: never read
-	failedAt time.Time // start of latest failed refresh, never used to measure grace
-	lastUsed time.Time
-	dormant  *list.Element // position in the store's past-grace OFF history, if any
+	enabled     bool
+	known       bool
+	deleted     bool
+	hidden      bool
+	readAt      time.Time // start of last successful statement; zero: never read
+	failedAt    time.Time // start of latest failed refresh, never used to measure grace
+	lastUsed    time.Time
+	workspaceID string        // from the scoped authentication result, not the setting read
+	dormant     *list.Element // position in this workspace's past-grace OFF history, if any
 }
 
 // needsRead reports whether the entry has no reading that is fresh at now. A
@@ -146,11 +150,12 @@ func (s piiSetting) reading(now time.Time, maxAge time.Duration) PIIReading {
 // none is ever compared with another process's. The zero value is ready to
 // use.
 type piiStore struct {
-	mu         sync.Mutex
-	m          map[string]*piiSetting
-	sweepSet   map[string]struct{} // active projects and idle OFF entries still within grace
-	dormantOff list.List           // idle OFF ids past grace, oldest admission first
-	flights    map[string]*piiFlight
+	mu           sync.Mutex
+	m            map[string]*piiSetting
+	sweepSet     map[string]struct{}   // active projects and idle OFF entries still within grace
+	dormantOff   map[string]*list.List // by workspace, oldest admission first in each list
+	dormantCount int                   // total entries across the lists
+	flights      map[string]*piiFlight
 }
 
 // piiFlight is one synchronous read in progress. Its results, including
@@ -171,8 +176,13 @@ func (s *piiStore) entryLocked(id string) *piiSetting {
 		e = &piiSetting{}
 		s.m[id] = e
 	} else if e.dormant != nil {
-		s.dormantOff.Remove(e.dormant)
+		history := s.dormantOff[e.workspaceID]
+		history.Remove(e.dormant)
 		e.dormant = nil
+		s.dormantCount--
+		if history.Len() == 0 {
+			delete(s.dormantOff, e.workspaceID)
+		}
 	}
 	s.sweepSet[id] = struct{}{}
 	return e
@@ -235,12 +245,19 @@ func (s *piiStore) putReadings(ids []string, reads map[string]PIIRead, at time.T
 	}
 }
 
-// touch marks id as used at now, so the refresh keeps reading it, and
-// returns its entry.
+// touch registers activity without changing the project's workspace.
 func (s *piiStore) touch(id string, hidden bool, now time.Time) piiSetting {
+	return s.touchInWorkspace("", id, hidden, now)
+}
+
+// touchInWorkspace marks id as used and records its workspace when known.
+func (s *piiStore) touchInWorkspace(workspaceID, id string, hidden bool, now time.Time) piiSetting {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.entryLocked(id)
+	if workspaceID != "" {
+		e.workspaceID = workspaceID
+	}
 	if now.After(e.lastUsed) {
 		e.lastUsed = now
 	}
@@ -256,6 +273,31 @@ func (s *piiStore) get(id string) piiSetting {
 		return *e
 	}
 	return piiSetting{}
+}
+
+// retainOffLocked admits a past-grace OFF entry to its workspace's history.
+// At either limit a workspace may replace only its own oldest reading.
+// Without a scoped workspace, or room to start its list, forget the entry:
+// a returning project needs a successful read. The caller holds s.mu.
+func (s *piiStore) retainOffLocked(id string, e *piiSetting) {
+	history := s.dormantOff[e.workspaceID]
+	if history == nil {
+		if e.workspaceID == "" || s.dormantCount >= maxDormantOffTotal {
+			delete(s.m, id)
+			return
+		}
+		if s.dormantOff == nil {
+			s.dormantOff = make(map[string]*list.List)
+		}
+		history = list.New()
+		s.dormantOff[e.workspaceID] = history
+	} else if history.Len() >= maxDormantOffPerWorkspace || s.dormantCount >= maxDormantOffTotal {
+		oldest := history.Remove(history.Front()).(string)
+		delete(s.m, oldest)
+		s.dormantCount--
+	}
+	e.dormant = history.PushBack(id)
+	s.dormantCount++
 }
 
 // active returns only recently used ids for refresh. An idle opt-in stays
@@ -279,11 +321,7 @@ func (s *piiStore) active(now time.Time, grace time.Duration) []string {
 			if now.Sub(e.readAt) <= grace {
 				continue // revisit for eviction, but do not refresh
 			}
-			e.dormant = s.dormantOff.PushBack(id)
-			if s.dormantOff.Len() > maxDormantOff {
-				oldest := s.dormantOff.Remove(s.dormantOff.Front()).(string)
-				delete(s.m, oldest)
-			}
+			s.retainOffLocked(id, e)
 		}
 		delete(s.sweepSet, id)
 	}
@@ -402,7 +440,7 @@ func (a *Authenticator) ProjectPIIRedactions(
 	now, maxAge := a.now(), a.piiMaxAge()
 	var need []string
 	for id, hidden := range scope {
-		if a.pii.touch(id, hidden, now).needsRead(now, maxAge) {
+		if a.pii.touchInWorkspace(result.WorkspaceID, id, hidden, now).needsRead(now, maxAge) {
 			need = append(need, id)
 		}
 	}

@@ -1,6 +1,7 @@
 package piiscrub
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -80,6 +81,53 @@ func TestScanTextCache(t *testing.T) {
 	var zero Cache
 	if got, _ := zero.ScanText("abc", true); got != "scanned" {
 		t.Errorf("zero Cache: ScanText = %q", got)
+	}
+}
+
+func TestScanTextRequestCacheLimits(t *testing.T) {
+	const block = 512 << 10 // below the scan length limit
+	for _, tc := range []struct {
+		name        string
+		n, keyBytes int
+	}{
+		{"entries", maxCacheEntries, 8},
+		{"key bytes", maxCacheKeyBytes / block, block},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewRequestBudget(2)
+			projects := []*Cache{NewCacheWithBudget(b), NewCacheWithBudget(b)}
+			// Exercise real insertions across two project maps, without timing
+			// the recognizers on the filler. Restore them for the misses below.
+			func() {
+				defer scanSwapRedact(func(s string) string { return s })()
+				pad := strings.Repeat("x", tc.keyBytes)
+				for i := range tc.n {
+					id := strconv.Itoa(i)
+					key := id + pad[len(id):]
+					if got, err := projects[i%2].ScanText(key, true); err != nil || got != key {
+						t.Fatal("clean scan changed during cache fill")
+					}
+				}
+			}()
+			for i, c := range projects {
+				if len(c.results) != tc.n/2 {
+					t.Fatal("cache did not fill to the inclusive request limit")
+				}
+				email := []string{"first@example.org", "second@example.org"}[i]
+				if got, err := c.ScanText(email, true); err != nil || got != "<EMAIL_ADDRESS>" {
+					t.Fatal("uncached contact was not redacted after the cache filled")
+				}
+				if got, err := c.ScanText(strings.Repeat("::,", 10_001), false); err != nil || got != UnscannableValue || c.MaskedByCap() != 1 {
+					t.Fatal("per-value refusal did not mask the whole leaf after the cache filled")
+				}
+				if len(c.results) != tc.n/2 || len(c.capped) != 0 {
+					t.Fatal("a project cache grew past the request limit")
+				}
+			}
+			if b.cacheEntries != tc.n || b.cacheKeyBytes != tc.n*tc.keyBytes {
+				t.Fatal("request cache totals do not match retained keys")
+			}
+		})
 	}
 }
 
