@@ -2388,6 +2388,7 @@ export const AgentPlaygroundGraphsBulkDeleteBody = zod.object({
  */
 export const AgentPlaygroundGraphsFromTraceCreateBody = zod.object({
   trace_id: zod.string().uuid(),
+  project_id: zod.string().uuid().optional(),
 });
 
 /**
