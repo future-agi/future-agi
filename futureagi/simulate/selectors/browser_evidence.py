@@ -105,8 +105,12 @@ def browser_evidence(call: CallExecution) -> BrowserEvidence:
     try:
         body = _read(stored)
     except _Unreadable as why:
+        # With its cause: a store that could not give the file is said on the page and logged here, never absorbed.
         logger.warning(
-            "browser_evidence_unreadable", call_execution_id=str(call.id), why=str(why)
+            "browser_evidence_unreadable",
+            call_execution_id=str(call.id),
+            why=str(why),
+            exc_info=True,
         )
         shown["state"] = "unreadable"
         return shown
@@ -242,7 +246,10 @@ def _link(object_key: str) -> str:
 
 
 def _text(value: Any, limit: int = TEXT) -> str:
-    return value[:limit] if isinstance(value, str) else ""
+    # JSON can escape half of a surrogate pair, which UTF-8 cannot hold and the answer could not be written with.
+    if not isinstance(value, str):
+        return ""
+    return value[:limit].encode("utf-8", "replace").decode("utf-8")
 
 
 def _screenshot(
