@@ -831,9 +831,9 @@ the same commit): the draft's red gate can block that ready pull request. Re-run
 check does not help, because it re-runs the draft's run, which fails again by design. To recover,
 mark the draft ready for review; the ready pull request then passes on the draft's new full run,
 which tested the draft's base. For two branches at the same commit, a new commit on the ready
-pull request's own branch also separates the heads. Marking the pull request ready for review (`ready_for_review`) starts a full run,
-which becomes the newest suite for the head commit
-and supersedes the draft's red result. It cancels a draft's run still in progress, or, in the
+pull request's own branch also separates the heads. Marking the pull request ready for review
+(`ready_for_review`) starts a full run, which becomes the newest suite for the head commit and
+supersedes the draft's red result. It cancels a draft's run still in progress, or, in the
 workflows that cancel only on a push (milestones, boot smoke, Collector), waits for it. Until it
 reports, the draft's failed gate is the head's result, so nothing merges early. A ready flip made
 with the workflow token starts no run; push to start one. Merge-group, push, scheduled and manual

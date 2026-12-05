@@ -232,6 +232,9 @@ class DraftPullRequestTest(unittest.TestCase):
                 NEITHER,
                 base,
             )
+            self.assertEqual(
+                decide("pull_request", BASE_REF=base, DRAFT="true", **QUIET), NEITHER
+            )
 
     def test_the_label_still_runs_both_on_a_draft(self):
         for extra in ({}, {"TOOLING_CHANGED": "true"}, {"BUILT_CHANGED": "true"}):
