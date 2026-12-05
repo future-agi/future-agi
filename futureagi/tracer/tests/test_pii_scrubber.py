@@ -697,6 +697,89 @@ class TestScrubPiiInSpanBatch:
         assert spans[0]["attributes"]["fi.span.kind"] == "LLM"
         assert "<EMAIL_ADDRESS>" in spans[0]["attributes"]["fi.input.value"]
 
+    @staticmethod
+    def _event_spans():
+        return [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.span.kind": "LLM"},
+                "events": [
+                    {
+                        "name": "gen_ai.choice",
+                        "timestamp": "2026-12-04T10:00:00",
+                        "attributes": {
+                            "index": 0,
+                            "answer": "Write to jane.doe@example.com",
+                        },
+                    },
+                    {
+                        "name": "exception",
+                        "timestamp": "2026-12-04T10:00:01",
+                        "attributes": {
+                            "exception.type": "ValueError",
+                            "exception.message": "No account for jane.doe@example.com",
+                            "exception.stacktrace": (
+                                "Traceback:\nValueError: jane.doe@example.com"
+                            ),
+                        },
+                    },
+                ],
+            }
+        ]
+
+    def test_event_attributes_are_scrubbed_under_any_name(self):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_pii_in_span_batch
+
+        # Event attribute names are free text, so values of other keys are scanned.
+        assert not _is_content_key("answer")
+        assert not _is_content_key("exception.stacktrace")
+        spans = self._event_spans()
+
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        choice, exception = spans[0]["events"]
+        assert choice == {
+            "name": "gen_ai.choice",
+            "timestamp": "2026-12-04T10:00:00",
+            "attributes": {"index": 0, "answer": "Write to <EMAIL_ADDRESS>"},
+        }
+        assert exception["name"] == "exception"
+        assert exception["timestamp"] == "2026-12-04T10:00:01"
+        attributes = exception["attributes"]
+        assert attributes["exception.type"] == "ValueError"
+        assert attributes["exception.message"] == "No account for <EMAIL_ADDRESS>"
+        assert "<EMAIL_ADDRESS>" in attributes["exception.stacktrace"]
+        assert "jane.doe@example.com" not in json.dumps(spans)
+
+    def test_events_of_a_disabled_project_are_unchanged(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        spans = self._event_spans()
+        scrub_pii_in_span_batch(spans, {"proj": False})
+
+        assert spans == self._event_spans()
+
+    def test_event_attributes_that_are_not_a_dict_are_left_as_sent(self):
+        from tracer.utils import pii_scrubber
+
+        def events():
+            return [
+                {"name": "log", "attributes": "mail jane.doe@example.com"},
+                {"name": "log", "attributes": None},
+                {"name": "log"},
+                "mail jane.doe@example.com",
+            ]
+
+        spans = [{"project_name": "proj", "events": events()}]
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string") as scanned,
+        ):
+            pii_scrubber.scrub_pii_in_span_batch(spans, {"proj": True})
+
+        assert spans[0]["events"] == events()
+        scanned.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # bulk_create_observation_span_task — a project name that is not a string
@@ -753,7 +836,13 @@ class TestParsedResourceAttributes:
 
         return KeyValue(key=key, value=AnyValue(string_value=value))
 
-    def _parsed(self):
+    @staticmethod
+    def _int_kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(int_value=value))
+
+    def _parsed(self, events=()):
         """A protobuf OTLP export, read the way the ingestion task reads one."""
         from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
             ExportTraceServiceRequest,
@@ -775,6 +864,7 @@ class TestParsedResourceAttributes:
             start_time_unix_nano=1792024600000000000,
             end_time_unix_nano=1792024601000000000,
             attributes=[self._kv("fi.span.kind", "LLM")],
+            events=list(events),
         )
         resource = Resource(
             attributes=[
@@ -832,6 +922,89 @@ class TestParsedResourceAttributes:
         stored = converted["observation_span"]["resource_attributes"]
         assert stored["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
         assert stored["service.name"] == "support-bot"
+
+    def test_the_converted_span_stores_scrubbed_span_events(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        events = [
+            Span.Event(
+                time_unix_nano=1792024600500000000,
+                name="gen_ai.choice",
+                attributes=[self._kv("answer", "Write to jane.doe@example.com")],
+            ),
+            Span.Event(
+                time_unix_nano=1792024600600000000,
+                name="exception",
+                attributes=[
+                    self._kv("exception.type", "ValueError"),
+                    self._kv("exception.message", self.RAW),
+                ],
+            ),
+        ]
+        spans = self._parsed(events)
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+
+        stored = converted["observation_span"]["span_events"]
+        assert [event["name"] for event in stored] == ["gen_ai.choice", "exception"]
+        assert stored[0]["attributes"] == {"answer": "Write to <EMAIL_ADDRESS>"}
+        assert stored[1]["attributes"] == {
+            "exception.type": "ValueError",
+            "exception.message": "Escalations go to <EMAIL_ADDRESS>",
+        }
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_integer_span_event_attributes_are_scrubbed_as_integers(self):
+        from types import SimpleNamespace
+
+        from opentelemetry.proto.trace.v1.trace_pb2 import Span
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        # A 10-digit id the phone recogniser accepts as text, and an epoch in
+        # milliseconds; protobuf gives both to the parser as decimal strings.
+        event = Span.Event(
+            time_unix_nano=1792024600500000000,
+            name="user.lookup",
+            attributes=[
+                self._int_kv("user.id", 9876543210),
+                self._int_kv("lookup.at_ms", 1792024600500),
+                self._kv("user.email", "jane.doe@example.com"),
+            ],
+        )
+        spans = self._parsed([event])
+        parsed = spans[0]["events"][0]["attributes"]
+        assert type(parsed["user.id"]) is int
+        assert type(parsed["lookup.at_ms"]) is int
+
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": True})
+
+        expected = {
+            "user.id": 9876543210,
+            "lookup.at_ms": 1792024600500,
+            "user.email": "<EMAIL_ADDRESS>",
+        }
+        assert spans[0]["events"][0]["attributes"] == expected
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        stored = converted["observation_span"]["span_events"]
+        assert stored[0]["attributes"] == expected
+        assert type(stored[0]["attributes"]["user.id"]) is int
 
 
 # ---------------------------------------------------------------------------
@@ -1762,6 +1935,29 @@ class TestBatchScrubCache:
             "second": "mail <EMAIL_ADDRESS>",
         }
         assert scans[self.REDACTED] == 1
+
+    def test_identical_event_text_is_scanned_once(self):
+        text = self.REDACTED
+
+        def exception():
+            return {"name": "exception", "attributes": {"exception.message": text}}
+
+        spans = [
+            {
+                "project_name": "proj",
+                "attributes": {"fi.input.value": text},
+                "events": [exception(), exception()],
+            },
+            {"project_name": "proj", "events": [exception()]},
+        ]
+
+        scans = self._scrub(spans, {"proj": True})
+
+        stored = [event["attributes"] for span in spans for event in span["events"]]
+        assert stored == [{"exception.message": "mail <EMAIL_ADDRESS>"}] * 3
+        assert spans[0]["attributes"]["fi.input.value"] == "mail <EMAIL_ADDRESS>"
+        # Span attributes and events of one project share the batch's results.
+        assert scans == Counter({text: 1})
 
     def test_nothing_is_shared_across_projects_or_calls(self):
         def spans():

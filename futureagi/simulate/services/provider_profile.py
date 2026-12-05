@@ -311,6 +311,8 @@ def read_profile(
             "end_call_message": assistant.get("endCallMessage"),
             "end_call_phrases": assistant.get("endCallPhrases"),
             "reusable_tools": reusable,
+            "server_url": _mapping(assistant.get("server")).get("url")
+            or assistant.get("serverUrl"),
         }
         return cast(dict[str, Any], _safe(profile))
     path = "get-chat-agent" if modality == "chat" else "get-agent"
@@ -578,13 +580,15 @@ def _vapi_tools(profile: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not name or name in seen:
             continue
         seen.add(name)
-        server = _mapping(raw.get("server"))
-        url = server.get("url")
+        url = _mapping(raw.get("server")).get("url")
+        if kind == "function":
+            # Vapi calls a function tool without a server of its own at the assistant's.
+            url = url or profile.get("server_url")
         found.append(
             _tool(
                 name,
                 function.get("description") or raw.get("description"),
-                "http" if url else "builtin",
+                "http" if url or kind == "function" else "builtin",
                 function.get("parameters"),
                 url,
             )

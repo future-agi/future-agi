@@ -288,14 +288,15 @@ export const HOW_IT_WENT = "How it went";
 export const DIAGNOSIS = Object.freeze({
   noTracingProject: "Loads are recorded in traces. This workspace has no tracing project yet.",
   neverFetched: (kind) => `Nobody has fetched this ${kind} yet.`,
-  olderSdk: ({ count, kind, days, minVersion }) =>
-    `${plural(count, "consumer")} fetched this ${kind} in the last ${days} days. None can record loads: they use an SDK older than ${minVersion || "the first version that records loads"}.`,
-  tracingUnavailable: ({ count, kind, days, off, noOtel }) => {
+  notFetchedInWindow: ({ kind, windowValue }) => `Nobody fetched this ${kind} in ${windowPhrase(windowValue)}.`,
+  olderSdk: ({ count, kind, windowValue, minVersion }) =>
+    `${plural(count, "consumer")} fetched this ${kind} in ${windowPhrase(windowValue)}. None can record loads: they use an SDK older than ${minVersion || "the first version that records loads"}.`,
+  tracingUnavailable: ({ count, kind, windowValue, off, noOtel }) => {
     const parts = [
       off ? `${formatCount(off)} ${off === 1 ? "has" : "have"} tracing switched off` : null,
       noOtel ? `${formatCount(noOtel)} ${noOtel === 1 ? "has" : "have"} no OpenTelemetry set up` : null,
     ].filter(Boolean);
-    return `${plural(count, "consumer")} fetched this ${kind} in the last ${days} days. ${parts.join(", ")}.`.replace(/^./, (c) => c.toUpperCase());
+    return `${plural(count, "consumer")} fetched this ${kind} in ${windowPhrase(windowValue)}. ${parts.join(", ")}.`.replace(/^./, (c) => c.toUpperCase());
   },
   nonSdk: ({ fetches, channels }) =>
     `Fetched ${fetches ? `${plural(fetches, "time")} ` : ""}through ${channels}. Loads are recorded only from the Python or TypeScript SDK.`,
