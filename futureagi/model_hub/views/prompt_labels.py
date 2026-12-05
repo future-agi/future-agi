@@ -151,9 +151,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         # workspace-scoped manager, in the caller's organization. Both paths then accept
         # and refuse the same templates (a same-org template with no workspace is visible
         # from the default workspace only).
-        template = PromptTemplate.objects.filter(
-            id=version.original_template_id, organization=org, deleted=False
-        ).first()
+        # Take the parent template lock before detaching, like the assign paths.
+        template = (
+            PromptTemplate.objects.filter(
+                id=version.original_template_id, organization=org, deleted=False
+            )
+            .select_for_update(of=("self",))
+            .first()
+        )
         if template is None:
             return self.gm.bad_request(
                 "You don't have permission to modify this template"
@@ -282,13 +287,18 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "'template_id', 'version' and 'label_id' are required"
             )
 
+        # Lock the parent template row first (same order as
+        # services.prompt_label.assign_labels_to_version) so concurrent moves of
+        # one label under this template, from this endpoint or the bulk path,
+        # run one at a time. ``of=("self",)`` locks the template row only; the
+        # workspace-scoped manager may add an outer join.
         template = get_object_or_404(
             PromptTemplate.objects.filter(
                 id=template_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
                 deleted=False,
-            )
+            ).select_for_update(of=("self",))
         )
 
         try:
@@ -361,13 +371,15 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name or not version_name:
             return self.gm.bad_request("'template_name' and 'version' are required")
 
+        # Lock the parent template row so two set-default calls on one template
+        # cannot each clear the other's default and leave two defaults.
         template = get_object_or_404(
             PromptTemplate.objects.filter(
                 name__exact=template_name,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
                 deleted=False,
-            )
+            ).select_for_update(of=("self",))
         )
 
         try:

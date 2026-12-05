@@ -3329,6 +3329,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         try:
             with transaction.atomic():
+                # Every default and label writer locks the template row first,
+                # so concurrent changes serialise in one lock order.
+                PromptTemplate.objects.filter(id=template.id).select_for_update(
+                    of=("self",)
+                ).first()
                 version_obj = PromptVersion.objects.select_for_update().get(
                     original_template=template,
                     template_version=validated_data.get("version_name"),
@@ -3407,6 +3412,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             now = timezone.now()
             if validated_data.get("set_default"):
                 with transaction.atomic():
+                    # Same template lock as the other default writers.
+                    PromptTemplate.objects.filter(id=template.id).select_for_update(
+                        of=("self",)
+                    ).first()
                     PromptVersion.objects.filter(
                         original_template=template,
                         deleted=False,

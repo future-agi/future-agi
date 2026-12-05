@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - **prompts:** Getting a prompt by label name no longer follows a deleted label. After a label is deleted and recreated with the same name, the lookup follows only the new label's assignment.
+- **prompts:** Assigning a label to a prompt version, removing it, and setting a default version now take a lock on the parent template, so concurrent calls can no longer leave one label on two versions or two default versions.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
