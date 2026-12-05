@@ -20,6 +20,8 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.permissions.utils import get_effective_workspace_level
+from tfc.utils.error_codes import get_error_message
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1600,3 +1602,105 @@ class TestOrgRoleUpdateWorkspaceAccess:
         invite_ws_ids = {entry["workspace_id"] for entry in invite.workspace_access}
         assert str(workspace.id) in invite_ws_ids
         assert str(second_workspace.id) in invite_ws_ids
+
+    # Changing the org level is limited to org Admins and above, as on the
+    # workspace role endpoint. A workspace admin who is only an org Member may
+    # send the target's current org level unchanged (the tests above), but not
+    # a different one: the effective workspace level is max(org level,
+    # workspace level), so a new org level would also change the target's
+    # level in workspaces the actor does not administer.
+
+    def _org_viewer_in_two_workspaces(
+        self, organization, workspace, second_workspace, email
+    ):
+        target = _make_user(organization, email, "Viewer", Level.VIEWER)
+        _add_ws_membership(target, workspace, organization, Level.WORKSPACE_VIEWER)
+        _add_ws_membership(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
+        return target
+
+    def test_workspace_admin_member_cannot_change_org_level(
+        self, organization, workspace, second_workspace
+    ):
+        # Actor: org MEMBER, workspace admin in ``workspace`` only.
+        ws_admin = _make_user(
+            organization, "orglvl-actor-wsadmin@futureagi.com", "Member", Level.MEMBER
+        )
+        _add_ws_membership(ws_admin, workspace, organization, Level.WORKSPACE_ADMIN)
+        ws_admin_client = _make_client(ws_admin, workspace)
+
+        # Target: org VIEWER with a seat in ``second_workspace``, which the
+        # actor does not administer.
+        target = self._org_viewer_in_two_workspaces(
+            organization,
+            workspace,
+            second_workspace,
+            "orglvl-target-viewer@futureagi.com",
+        )
+        assert (
+            get_effective_workspace_level(
+                target, second_workspace.id, organization=organization
+            )
+            == Level.WORKSPACE_VIEWER
+        )
+
+        resp = self._update_role(
+            ws_admin_client,
+            {"user_id": str(target.id), "org_level": Level.MEMBER},
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(resp.json())
+
+        # Org level unchanged.
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.VIEWER
+        target.refresh_from_db()
+        assert target.organization_role == "Viewer"
+
+        # Level in the workspace the actor does not administer unchanged,
+        # both the stored row and the effective level.
+        other_ws_mem = WorkspaceMembership.all_objects.get(
+            user=target, workspace=second_workspace
+        )
+        assert other_ws_mem.is_active is True
+        assert other_ws_mem.level == Level.WORKSPACE_VIEWER
+        assert (
+            get_effective_workspace_level(
+                target, second_workspace.id, organization=organization
+            )
+            == Level.WORKSPACE_VIEWER
+        )
+
+    def test_org_admin_can_change_org_level_viewer_to_member(
+        self, organization, workspace, second_workspace
+    ):
+        org_admin = _make_user(
+            organization, "orglvl-actor-orgadmin@futureagi.com", "Admin", Level.ADMIN
+        )
+        org_admin_client = _make_client(org_admin, workspace)
+
+        target = self._org_viewer_in_two_workspaces(
+            organization,
+            workspace,
+            second_workspace,
+            "orglvl-target-viewer2@futureagi.com",
+        )
+
+        resp = self._update_role(
+            org_admin_client,
+            {"user_id": str(target.id), "org_level": Level.MEMBER},
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        membership = OrganizationMembership.objects.get(
+            user=target, organization=organization
+        )
+        assert membership.level == Level.MEMBER
+        assert resp.json()["result"]["changes"]["org_level"] == {
+            "old": Level.VIEWER,
+            "new": Level.MEMBER,
+        }

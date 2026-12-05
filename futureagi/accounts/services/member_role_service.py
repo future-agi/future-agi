@@ -225,6 +225,15 @@ def _apply_org_level_change(
 
     actor_membership = get_org_membership(actor)
     actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    # Changing an organization level needs org Admin or above, as on the
+    # workspace role endpoint and the invite endpoint. A workspace admin who
+    # is below org Admin may still send the target's current org level
+    # unchanged (to edit workspace access), but may not change it: the
+    # effective workspace level is max(org level, workspace level), so a new
+    # org level also changes the target's level in workspaces the actor does
+    # not administer.
+    if new_level != old_level and actor_level < Level.ADMIN:
+        raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
     if not can_invite_at_level(actor_level, new_level):
         raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
 
