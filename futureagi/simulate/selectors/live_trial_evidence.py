@@ -13,8 +13,10 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import F, Q
+from django.utils import timezone
 
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
     LiveRunStatus,
@@ -69,7 +71,15 @@ from simulate.services.live_listen import (
 )
 from simulate.services.run_results_v3 import eval_rows
 from simulate.services.run_results_v3_scoring import EvalScoringSpec
-from simulate.services.scoring_status import EVAL_STATUSES, normalize_eval_entry
+from simulate.services.scoring_status import (
+    EVAL_STATUSES,
+    CallScoring,
+    ScoringInput,
+    derive_call_scoring,
+    normalize_eval_entry,
+    scoring_input_from_call,
+)
+from simulate.types import worker_subject_id
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.speaker_roles import SpeakerRoleResolver
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
@@ -358,11 +368,15 @@ def _build_live_trial_evidence(
         evals = _project_evals(
             execution=execution,
             call_execution=call_execution,
+            call_metadata=call_metadata,
             graded_body=graded_body,
             eval_configs=eval_configs,
             eval_specs=eval_specs,
+            run_status=run_status,
+            trial_state=trial_state,
             has_receipt=receipt is not None,
             planned_evals=planned_evals,
+            include_call_outputs=True,
         )
         recording = _project_recording(
             call_execution=call_execution,
@@ -422,9 +436,12 @@ def _build_live_trial_evidence(
     evals = _project_evals(
         execution=execution,
         call_execution=call_execution,
+        call_metadata=planned_metadata,
         graded_body={},
         eval_configs=eval_configs,
         eval_specs=eval_specs,
+        run_status=run_status,
+        trial_state=trial_state,
         has_receipt=False,
         planned_evals=planned_evals,
         include_call_outputs=job is None,
@@ -1985,13 +2002,170 @@ def _eval_config_display_name(config: SimulateEvalConfig) -> str:
     return str(config.id)[:_MAX_NAME_LENGTH]
 
 
+def _is_runnable_eval_config(config: SimulateEvalConfig) -> bool:
+    return isinstance(config.mapping, Mapping) and bool(config.mapping)
+
+
+def _scoring_run_status(
+    execution: TestExecution,
+    run_status: LiveRunStatus,
+) -> str:
+    if run_status in {LiveRunStatus.STOPPED, LiveRunStatus.STOP_REQUESTED}:
+        return "cancelled"
+    raw_status = str(execution.status)
+    if run_status in TERMINAL_LIVE_RUN_STATUSES and raw_status not in {
+        "completed",
+        "failed",
+        "cancelled",
+    }:
+        return "failed"
+    return raw_status
+
+
+def _build_trial_scoring(
+    *,
+    execution: TestExecution,
+    call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
+    eval_configs: dict[str, SimulateEvalConfig],
+    run_status: LiveRunStatus,
+    trial_state: LiveTrialState,
+    include_call_outputs: bool,
+) -> CallScoring:
+    runnable_ids = [
+        config_id
+        for config_id, config in eval_configs.items()
+        if _is_runnable_eval_config(config)
+    ]
+    if include_call_outputs:
+        scoring_input = scoring_input_from_call(call_execution, metadata=call_metadata)
+    else:
+        effective_call_status = (
+            CallExecution.CallStatus.ANALYZING.value
+            if trial_state == LiveTrialState.GRADING
+            else CallExecution.CallStatus.ONGOING.value
+            if trial_state == LiveTrialState.RUNNING
+            else CallExecution.CallStatus.CANCELLED.value
+            if trial_state in {LiveTrialState.INTERRUPTED, LiveTrialState.NOT_STARTED}
+            else CallExecution.CallStatus.PENDING.value
+        )
+        scoring_input = ScoringInput(
+            call_status=effective_call_status,
+            metadata={},
+            eval_entries={},
+            csat_scored=False,
+            has_csat_value=False,
+            anchor=call_execution.created_at,
+        )
+    return derive_call_scoring(
+        scoring_input,
+        visible_ids=eval_configs.keys(),
+        runnable_ids=runnable_ids,
+        run_status=_scoring_run_status(execution, run_status),
+        now=timezone.now(),
+    )
+
+
+def _harness_eval_template_name(
+    item_mapping: Mapping[str, Any],
+    fallback_name: str,
+) -> str | None:
+    template_name = str(item_mapping.get("platform_template") or "").strip()
+    if not template_name and item_mapping.get("kind") == "eval":
+        template_name = fallback_name
+    return template_name or None
+
+
+def _load_harness_eval_templates(
+    *,
+    execution: TestExecution,
+    candidates: Sequence[tuple[Mapping[str, Any], str]],
+) -> dict[str, EvalTemplate]:
+    template_names: set[str] = set()
+    for item_mapping, name in candidates:
+        subject = str(item_mapping.get("subject") or "")
+        if worker_subject_id(subject):
+            continue
+        template_name = _harness_eval_template_name(item_mapping, name)
+        if template_name is not None:
+            template_names.add(template_name)
+    if not template_names:
+        return {}
+
+    run_test = execution.run_test
+    visible_scope = Q(organization_id=run_test.organization_id) | Q(
+        organization_id__isnull=True
+    )
+    workspace_scope = Q(workspace_id=run_test.workspace_id) | Q(
+        workspace_id__isnull=True
+    )
+    templates_by_name: dict[str, EvalTemplate] = {}
+    for template in (
+        EvalTemplate.no_workspace_objects.filter(
+            visible_scope,
+            workspace_scope,
+            name__in=template_names,
+            deleted=False,
+        )
+        .only("id", "name", "organization_id", "created_at")
+        .order_by("-organization_id", "-created_at")
+    ):
+        templates_by_name.setdefault(template.name, template)
+    return templates_by_name
+
+
+def _harness_eval_identity(
+    *,
+    run_test_id: uuid.UUID,
+    item_mapping: Mapping[str, Any],
+    name: str,
+    templates_by_name: Mapping[str, EvalTemplate],
+) -> tuple[str, LiveTrialEvalKind]:
+    canonical_kind = str(item_mapping.get("kind") or "checkpoint").strip()[:50]
+    if not canonical_kind:
+        canonical_kind = "checkpoint"
+    subject = str(item_mapping.get("subject") or "")
+    worker = worker_subject_id(subject) or ""
+
+    template_name = _harness_eval_template_name(item_mapping, name)
+    template = (
+        templates_by_name.get(template_name)
+        if not worker and template_name is not None
+        else None
+    )
+    if template is not None:
+        eval_id = str(
+            uuid.uuid5(
+                _HARNESS_EVAL_NAMESPACE,
+                f"{run_test_id}:{template.id}:{name}",
+            )
+        )
+    else:
+        eval_id = str(
+            uuid.uuid5(
+                _HARNESS_EVAL_NAMESPACE,
+                f"{run_test_id}:{canonical_kind}:{subject}:{name}"
+                if worker
+                else f"{run_test_id}:{canonical_kind}:{name}",
+            )
+        )
+    eval_kind = _resolve_eval_kind(
+        raw_kind=canonical_kind.lower(),
+        raw_entry=item_mapping,
+    )
+    return eval_id[:_MAX_NAME_LENGTH], eval_kind
+
+
 def _project_evals(
     *,
     execution: TestExecution,
     call_execution: CallExecution,
+    call_metadata: Mapping[str, Any],
     graded_body: Mapping[str, Any],
     eval_configs: dict[str, SimulateEvalConfig],
     eval_specs: dict[str, EvalScoringSpec],
+    run_status: LiveRunStatus,
+    trial_state: LiveTrialState,
     has_receipt: bool = False,
     planned_evals: Sequence[Any] = (),
     include_call_outputs: bool = True,
@@ -2021,14 +2195,48 @@ def _project_evals(
         if item.get("grading_error") is True
     }
 
+    eval_names = {
+        config_id: _eval_config_display_name(config)
+        for config_id, config in eval_configs.items()
+    }
+    scoring = _build_trial_scoring(
+        execution=execution,
+        call_execution=call_execution,
+        call_metadata=call_metadata,
+        eval_configs=eval_configs,
+        run_status=run_status,
+        trial_state=trial_state,
+        include_call_outputs=include_call_outputs,
+    )
+
     raw_outputs = (
         dict(iter_live_eval_outputs(call_execution.eval_outputs, set(eval_configs)))
         if include_call_outputs and call_execution.eval_outputs
         else {}
     )
-    computed_rows = (
-        eval_rows(call_execution, eval_configs, eval_specs) if raw_outputs else []
-    )
+    if include_call_outputs:
+        computed_rows = eval_rows(
+            call_execution,
+            eval_configs,
+            eval_specs,
+            scoring=scoring,
+            names=eval_names,
+        )
+    else:
+        missing_set = set(scoring.missing)
+        computed_rows = [
+            {
+                "id": config_id,
+                "name": eval_names[config_id],
+                "score": None,
+                "passed": None,
+                "reason": scoring.evals[config_id].reason or "",
+                "status": scoring.evals[config_id].status,
+                "required": is_required(config),
+            }
+            for config_id, config in eval_configs.items()
+            if config_id in missing_set
+        ]
 
     projected: list[LiveTrialEval] = []
     seen_eval_ids: set[str] = set()
@@ -2058,9 +2266,12 @@ def _project_evals(
         seen_eval_names.add(name)
 
         eval_kind = _resolve_eval_kind(raw_kind=raw_kind, raw_entry=raw_entry)
+        row_status = str(row.get("status") or "").strip().lower()
         normalized_status = (
             "failed"
             if is_harness and name in grading_error_eval_names
+            else row_status
+            if row_status in _EVAL_STATUS_VALUES
             else normalize_eval_entry(raw_entry)
         )
         if normalized_status not in _EVAL_STATUS_VALUES:
@@ -2095,17 +2306,38 @@ def _project_evals(
             }
         )
 
-    for item in receipt_eval_items:
-        name = str(item["name"]).strip()[:_MAX_NAME_LENGTH]
-        if name in seen_harness_eval_names:
-            continue
-        raw_kind = str(item.get("kind") or "").strip().lower()
-        eval_kind = _resolve_eval_kind(raw_kind=raw_kind, raw_entry=item)
-        eval_id = str(
-            uuid.uuid5(
-                _HARNESS_EVAL_NAMESPACE,
-                f"{execution.run_test_id}:{raw_kind or eval_kind.value}:{name}",
-            )
+    pending_receipt_items = [
+        (item, str(item["name"]).strip()[:_MAX_NAME_LENGTH])
+        for item in receipt_eval_items
+        if str(item["name"]).strip()[:_MAX_NAME_LENGTH] not in seen_harness_eval_names
+    ]
+    pending_planned_items: list[tuple[Mapping[str, Any], str]] = []
+    if not has_receipt:
+        seen_planned_names: set[str] = set()
+        for item in planned_evals:
+            planned_name = _extract_named_item(item)
+            if (
+                planned_name is None
+                or planned_name in seen_planned_names
+                or planned_name in seen_harness_eval_names
+                or planned_name in seen_eval_names
+                or planned_name in subgoal_names
+            ):
+                continue
+            seen_planned_names.add(planned_name)
+            pending_planned_items.append((_as_mapping(item), planned_name))
+
+    templates_by_name = _load_harness_eval_templates(
+        execution=execution,
+        candidates=[*pending_receipt_items, *pending_planned_items],
+    )
+
+    for item, name in pending_receipt_items:
+        eval_id, eval_kind = _harness_eval_identity(
+            run_test_id=execution.run_test_id,
+            item_mapping=item,
+            name=name,
+            templates_by_name=templates_by_name,
         )
         seen_eval_ids.add(eval_id)
         seen_eval_names.add(name)
@@ -2125,7 +2357,7 @@ def _project_evals(
         )
         projected.append(
             {
-                "id": eval_id[:_MAX_NAME_LENGTH],
+                "id": eval_id,
                 "name": name,
                 "kind": eval_kind.value,
                 "score": score,
@@ -2138,59 +2370,30 @@ def _project_evals(
             }
         )
 
-    for config_id, config in eval_configs.items():
-        if config_id in seen_eval_ids:
+    for item_mapping, planned_name in pending_planned_items:
+        eval_id, eval_kind = _harness_eval_identity(
+            run_test_id=execution.run_test_id,
+            item_mapping=item_mapping,
+            name=planned_name,
+            templates_by_name=templates_by_name,
+        )
+        if eval_id in seen_eval_ids:
             continue
-        display_name = _eval_config_display_name(config)
-        seen_eval_ids.add(config_id)
-        seen_eval_names.add(display_name)
+        seen_eval_ids.add(eval_id)
+        seen_eval_names.add(planned_name)
+        seen_harness_eval_names.add(planned_name)
         projected.append(
             {
-                "id": config_id[:_MAX_NAME_LENGTH],
-                "name": display_name,
-                "kind": LiveTrialEvalKind.EVALUATION.value,
+                "id": eval_id,
+                "name": planned_name,
+                "kind": eval_kind.value,
                 "score": None,
                 "passed": None,
                 "reason": None,
                 "status": "pending",
-                "required": is_required(config),
+                "required": bool(item_mapping.get("required", False)),
             }
         )
-
-    if not has_receipt:
-        for item in planned_evals:
-            planned_name = _extract_named_item(item)
-            if (
-                planned_name is None
-                or planned_name in seen_harness_eval_names
-                or planned_name in seen_eval_names
-                or planned_name in subgoal_names
-            ):
-                continue
-            item_mapping = _as_mapping(item)
-            raw_kind = str(item_mapping.get("kind") or "").strip().lower()
-            eval_kind = _resolve_eval_kind(raw_kind=raw_kind, raw_entry=item_mapping)
-            eval_id = str(
-                uuid.uuid5(
-                    _HARNESS_EVAL_NAMESPACE,
-                    f"{execution.run_test_id}:{raw_kind or eval_kind.value}:{planned_name}",
-                )
-            )
-            seen_eval_ids.add(eval_id)
-            seen_eval_names.add(planned_name)
-            seen_harness_eval_names.add(planned_name)
-            projected.append(
-                {
-                    "id": eval_id[:_MAX_NAME_LENGTH],
-                    "name": planned_name,
-                    "kind": eval_kind.value,
-                    "score": None,
-                    "passed": None,
-                    "reason": None,
-                    "status": "pending",
-                    "required": bool(item_mapping.get("required", False)),
-                }
-            )
 
     return projected
 

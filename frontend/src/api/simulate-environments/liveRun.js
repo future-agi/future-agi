@@ -6,6 +6,7 @@ import axios from "src/utils/axios";
 import logger from "src/utils/logger";
 import {
   FINAL_LIVE_TRIAL_STATES,
+  LIVE_EVAL_STATUS,
   LIVE_EVENTS_DEFAULT_LIMIT,
   LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
@@ -18,6 +19,7 @@ import {
 } from "./liveRun.constants";
 
 export {
+  LIVE_EVAL_STATUS,
   LIVE_EVENTS_DEFAULT_LIMIT,
   LIVE_EVENTS_MAX_PAGES,
   LIVE_LISTEN_UNAVAILABLE_REASON,
@@ -804,6 +806,18 @@ export async function fetchLiveTrialEvidence(
   return response.data;
 }
 
+function hasPendingTrialEvals(evidence) {
+  if (!evidence || !Array.isArray(evidence.evals)) {
+    return false;
+  }
+  return evidence.evals.some(
+    (evalItem) =>
+      evalItem &&
+      typeof evalItem === "object" &&
+      evalItem.status === LIVE_EVAL_STATUS.PENDING,
+  );
+}
+
 function invalidateUnsettledTrials(queryClient, executionId, snapshot = null) {
   const activeCallIds = new Set(
     (snapshot?.trials ?? EMPTY_TRIALS)
@@ -814,6 +828,7 @@ function invalidateUnsettledTrials(queryClient, executionId, snapshot = null) {
     queryKey: liveRunTrialsKeyPrefix(executionId),
     predicate: (query) => {
       if (query.state.data?.final !== true) return true;
+      if (hasPendingTrialEvals(query.state.data)) return true;
       const callExecutionId = query.queryKey[2];
       return activeCallIds.has(callExecutionId);
     },
@@ -1636,10 +1651,16 @@ export function useLiveTrialEvidence(
     },
     enabled: Boolean(executionId) && Boolean(callExecutionId) && enabled,
     staleTime: 0,
-    refetchInterval: pollFallback
-      ? (activeQuery) =>
-          activeQuery.state.data?.final ? false : LIVE_POLL_INTERVAL_MS
-      : false,
+    refetchInterval: (activeQuery) => {
+      const data = activeQuery.state.data;
+      if (!data) {
+        return false;
+      }
+      if (data.final) {
+        return hasPendingTrialEvals(data) ? LIVE_POLL_INTERVAL_MS : false;
+      }
+      return pollFallback ? LIVE_POLL_INTERVAL_MS : false;
+    },
     meta: { errorHandled: true },
   });
 

@@ -1,8 +1,11 @@
 import {
+  LIVE_EVAL_STATUS,
   LIVE_RUN_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun.constants";
+
+export { LIVE_EVAL_STATUS };
 import {
   LIVE_AGENT_CONNECTOR,
   LIVE_STAGE_TYPE,
@@ -41,15 +44,6 @@ export const LIVE_EVAL_KIND_ICON = Object.freeze({
   [LIVE_EVAL_KIND.METRIC]: "solar:chart-square-linear",
   [LIVE_EVAL_KIND.CHECKPOINT]: "solar:checklist-minimalistic-linear",
   [LIVE_EVAL_KIND.EVALUATION]: "solar:shield-check-linear",
-});
-
-export const LIVE_EVAL_STATUS = Object.freeze({
-  SUCCEEDED: "succeeded",
-  PENDING: "pending",
-  FAILED: "failed",
-  ERROR: "error",
-  TIMED_OUT: "timed_out",
-  SKIPPED: "skipped",
 });
 
 export const PROVIDER_DISPLAY_NAME = Object.freeze({

@@ -5,6 +5,7 @@ import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useLiveTrialEvidence } from "src/api/simulate-environments/liveRun";
 import {
+  LIVE_EVAL_STATUS,
   LIVE_TRIAL_STATE,
   LIVE_TRIAL_VERDICT,
 } from "src/api/simulate-environments/liveRun.constants";
@@ -277,6 +278,13 @@ export default function LiveRunView({
   });
   const refetchTrialEvidence = trialEvidence.refetch;
   const isTrialEvidenceFinal = trialEvidence.isFinal;
+  const hasPendingTrialEvals = useMemo(
+    () =>
+      trialEvidence.evals.some(
+        (evalItem) => evalItem?.status === LIVE_EVAL_STATUS.PENDING,
+      ),
+    [trialEvidence.evals],
+  );
 
   useEffect(() => {
     const previous = previousTrialProgressRef.current;
@@ -293,13 +301,14 @@ export default function LiveRunView({
     if (!stateChanged && !verdictChanged) {
       return;
     }
-    if (!isTrialEvidenceFinal || verdictChanged) {
+    if (!isTrialEvidenceFinal || verdictChanged || hasPendingTrialEvals) {
       refetchTrialEvidence?.();
     }
   }, [
     activeTrialId,
     activeTrialState,
     activeTrialVerdict,
+    hasPendingTrialEvals,
     isTrialEvidenceFinal,
     refetchTrialEvidence,
   ]);

@@ -691,6 +691,13 @@ class TestLiveTrialEvidencePreReceipt:
         ]
         source_scenario.save(update_fields=["sub_goals", "updated_at"])
 
+        template_backed_eval = EvalTemplate.objects.create(
+            name=f"Refund Policy Rubric {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "Pass/Fail"},
+        )
+
         job.payload = {
             **(job.payload or {}),
             "metadata": {
@@ -698,6 +705,11 @@ class TestLiveTrialEvidencePreReceipt:
                 "evaluations": [
                     {"name": "Disclosure spoken", "kind": "checkpoint"},
                     "Response accuracy",
+                    {
+                        "name": "Refund rubric",
+                        "kind": "eval",
+                        "platform_template": template_backed_eval.name,
+                    },
                 ],
             },
         }
@@ -713,6 +725,11 @@ class TestLiveTrialEvidencePreReceipt:
             organization=organization,
             config={"output": "Score"},
         )
+        result_only_template = EvalTemplate.objects.create(
+            name=f"Other Scenario Harness Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
         deleted_template = EvalTemplate.objects.create(
             name=f"Deleted Check {uuid.uuid4().hex[:6]}",
             organization=organization,
@@ -722,13 +739,22 @@ class TestLiveTrialEvidencePreReceipt:
             run_test=job.test_execution.run_test,
             eval_template=required_template,
             name="Policy adherence",
-            mapping={},
+            mapping={"transcript": "transcript"},
             config={"required": True},
         )
         optional_config = SimulateEvalConfig.objects.create(
             run_test=job.test_execution.run_test,
             eval_template=optional_template,
             name="",
+            mapping={"transcript": "transcript"},
+            config={},
+        )
+        # Result-only config (mapping={}) created by another scenario's harness ingestion
+        # must never leak as pending onto unrelated trials.
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=result_only_template,
+            name="Other scenario result-only check",
             mapping={},
             config={},
         )
@@ -736,7 +762,7 @@ class TestLiveTrialEvidencePreReceipt:
             run_test=job.test_execution.run_test,
             eval_template=deleted_template,
             name="Deleted eval",
-            mapping={},
+            mapping={"transcript": "transcript"},
             config={},
             deleted=True,
         )
@@ -765,7 +791,7 @@ class TestLiveTrialEvidencePreReceipt:
             ],
         )
 
-        # 1) Pre-receipt while running: planned sub-goals & configured evals appear as pending.
+        # 1) Pre-receipt while running: planned sub-goals & runnable/planned evals appear as pending.
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             live_response = auth_client.get(
                 _trial_evidence_url(job.test_execution_id, call_execution.id)
@@ -797,7 +823,9 @@ class TestLiveTrialEvidencePreReceipt:
             optional_template.name,
             "Disclosure spoken",
             "Response accuracy",
+            "Refund rubric",
         }
+        assert "Other scenario result-only check" not in live_eval_by_name
         assert live_eval_by_name["Policy adherence"] == {
             "id": str(required_config.id),
             "name": "Policy adherence",
@@ -823,11 +851,20 @@ class TestLiveTrialEvidencePreReceipt:
             == LiveTrialEvalKind.CHECKPOINT.value
         )
         assert live_eval_by_name["Disclosure spoken"]["status"] == "pending"
-        assert live_eval_by_name["Disclosure spoken"]["score"] is None
-        assert live_eval_by_name["Disclosure spoken"]["passed"] is None
+        # Omitted `kind` defaults to checkpoint matching `_apply_harness_evaluation_outputs`.
+        assert (
+            live_eval_by_name["Response accuracy"]["kind"]
+            == LiveTrialEvalKind.CHECKPOINT.value
+        )
         assert live_eval_by_name["Response accuracy"]["status"] == "pending"
+        assert (
+            live_eval_by_name["Refund rubric"]["kind"]
+            == LiveTrialEvalKind.EVALUATION.value
+        )
+        assert live_eval_by_name["Refund rubric"]["status"] == "pending"
 
-        # 2) Receipt lands with partial sub-goal grading + harness eval + scored required platform eval.
+        # 2) Receipt lands with partial sub-goals + harness evals (explicit kind, omitted kind,
+        #    and template-backed) + scored required platform eval while optional config is still queued.
         receipt = _make_signed_receipt(
             attempt,
             target,
@@ -858,6 +895,18 @@ class TestLiveTrialEvidencePreReceipt:
                 "passed": True,
                 "reason": "Stated disclosure verbatim.",
             },
+            {
+                "name": "Response accuracy",
+                "passed": True,
+                "reason": "Answered accurately without omitted-kind ID drift.",
+            },
+            {
+                "name": "Refund rubric",
+                "kind": "eval",
+                "platform_template": template_backed_eval.name,
+                "passed": True,
+                "reason": "Met template rubric.",
+            },
         ]
         receipt["digest"] = canonical_digest(
             {key: value for key, value in receipt.items() if key != "digest"}
@@ -874,7 +923,17 @@ class TestLiveTrialEvidencePreReceipt:
                 "status": "completed",
             },
         }
-        call_execution.save(update_fields=["eval_outputs", "updated_at"])
+        call_execution.call_metadata = {
+            **(call_execution.call_metadata or {}),
+            "eval_started": True,
+            "eval_queued": {
+                str(required_config.id): timezone.now().isoformat(),
+                str(optional_config.id): timezone.now().isoformat(),
+            },
+        }
+        call_execution.save(
+            update_fields=["eval_outputs", "call_metadata", "updated_at"]
+        )
 
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             final_response = auth_client.get(
@@ -885,7 +944,6 @@ class TestLiveTrialEvidencePreReceipt:
         _assert_valid_evidence(final_payload)
 
         assert final_payload["final"] is True
-        # Partially graded planned sub-goals preserve the ungraded planned goal as pending.
         assert final_payload["subgoals"] == [
             {
                 "name": "Verify account ownership",
@@ -903,17 +961,28 @@ class TestLiveTrialEvidencePreReceipt:
             },
         ]
         final_eval_by_name = {item["name"]: item for item in final_payload["evals"]}
+        assert "Other scenario result-only check" not in final_eval_by_name
         assert final_eval_by_name["Policy adherence"]["status"] == "succeeded"
         assert final_eval_by_name["Policy adherence"]["passed"] is True
         assert final_eval_by_name["Policy adherence"]["required"] is True
         assert final_eval_by_name["Disclosure spoken"]["status"] == "succeeded"
         assert final_eval_by_name["Disclosure spoken"]["passed"] is True
-        # Stable deterministic ID across pending -> graded transition.
         assert (
             final_eval_by_name["Disclosure spoken"]["id"]
             == live_eval_by_name["Disclosure spoken"]["id"]
         )
-        # Configured platform eval still awaiting async scoring stays pending.
+        # Omitted-kind and template-backed harness eval IDs stay identical from pending -> ingested.
+        assert final_eval_by_name["Response accuracy"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Response accuracy"]["id"]
+            == live_eval_by_name["Response accuracy"]["id"]
+        )
+        assert final_eval_by_name["Refund rubric"]["status"] == "succeeded"
+        assert (
+            final_eval_by_name["Refund rubric"]["id"]
+            == live_eval_by_name["Refund rubric"]["id"]
+        )
+        # Runnable platform eval still queued asynchronously stays pending.
         assert final_eval_by_name[optional_template.name] == {
             "id": str(optional_config.id),
             "name": optional_template.name,
@@ -924,6 +993,123 @@ class TestLiveTrialEvidencePreReceipt:
             "status": "pending",
             "required": False,
         }
+
+    def test_closed_cancelled_and_expired_missing_evals_never_stick_on_pending(
+        self, auth_client, organization, workspace
+    ):
+        job, attempt, executions = _create_vapi_running_job(
+            organization, workspace, key_prefix="eval-scoring-lifecycle"
+        )
+        target = executions[0]
+        call_execution = target.call_execution
+
+        runnable_template = EvalTemplate.objects.create(
+            name=f"Runnable Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        result_only_template = EvalTemplate.objects.create(
+            name=f"Result Only Check {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            config={"output": "Pass/Fail"},
+        )
+        runnable_config = SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=runnable_template,
+            name="Runnable check",
+            mapping={"transcript": "transcript"},
+            config={},
+        )
+        SimulateEvalConfig.objects.create(
+            run_test=job.test_execution.run_test,
+            eval_template=result_only_template,
+            name="Unrelated result-only check",
+            mapping={},
+            config={},
+        )
+
+        receipt = _make_signed_receipt(
+            attempt,
+            target,
+            receipt_status="passed",
+            call_payload={
+                "started_at": timezone.now().isoformat().replace("+00:00", "Z"),
+                "ended_at": (timezone.now() + timedelta(seconds=10))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "duration_ms": 10000,
+                "turns": 1,
+                "recording_artifacts": [],
+            },
+            sub_goals=[],
+        )
+        ingest_result_receipt(attempt, receipt, replay_usage=False)
+
+        # Case 1: Closed call (eval_completed=True) with no output for runnable_config must not stick on pending.
+        call_execution.refresh_from_db()
+        base_metadata = dict(call_execution.call_metadata or {})
+        base_metadata.pop("eval_queued", None)
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": True,
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            closed_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert closed_response.status_code == status.HTTP_200_OK
+        closed_payload = closed_response.json()
+        _assert_valid_evidence(closed_payload)
+        assert all(item["status"] != "pending" for item in closed_payload["evals"])
+        assert all(
+            item["name"] != "Unrelated result-only check"
+            for item in closed_payload["evals"]
+        )
+
+        # Case 2: Expired eval clock (>30 min since dispatch without progress) settles to timed_out.
+        stale_queued_at = (timezone.now() - timedelta(minutes=45)).isoformat()
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+            "eval_queued": {str(runnable_config.id): stale_queued_at},
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            expired_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert expired_response.status_code == status.HTTP_200_OK
+        expired_payload = expired_response.json()
+        _assert_valid_evidence(expired_payload)
+        expired_by_id = {item["id"]: item for item in expired_payload["evals"]}
+        assert expired_by_id[str(runnable_config.id)]["status"] == "timed_out"
+        assert expired_by_id[str(runnable_config.id)]["reason"] is not None
+
+        # Case 3: Cancelled run settles queued eval to skipped instead of pending.
+        call_execution.call_metadata = {
+            **base_metadata,
+            "eval_started": True,
+            "eval_completed": False,
+            "eval_queued": {str(runnable_config.id): timezone.now().isoformat()},
+        }
+        call_execution.save(update_fields=["call_metadata", "updated_at"])
+        job.test_execution.status = TestExecutionModel.ExecutionStatus.CANCELLED
+        job.test_execution.save(update_fields=["status", "updated_at"])
+
+        with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+            cancelled_response = auth_client.get(
+                _trial_evidence_url(job.test_execution_id, call_execution.id)
+            )
+        assert cancelled_response.status_code == status.HTTP_200_OK
+        cancelled_payload = cancelled_response.json()
+        _assert_valid_evidence(cancelled_payload)
+        cancelled_by_id = {item["id"]: item for item in cancelled_payload["evals"]}
+        assert cancelled_by_id[str(runnable_config.id)]["status"] == "skipped"
 
     def test_rerun_reverts_subgoals_and_evals_to_pending_without_leaking_prior_attempt_scores(
         self, auth_client, organization, workspace
@@ -945,7 +1131,7 @@ class TestLiveTrialEvidencePreReceipt:
             run_test=job.test_execution.run_test,
             eval_template=template,
             name="Accuracy check",
-            mapping={},
+            mapping={"transcript": "transcript"},
             config={"required": True},
         )
 
