@@ -1,0 +1,590 @@
+package batch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+)
+
+// RedisStore keeps batches in Redis so every gateway replica sees them. It uses
+// the gateway's access-controlled Redis (the redisstate client built from
+// cfg.Redis), the same one the video store uses.
+//
+// Every key of one batch carries the hash tag {id}, so the batch's scripts
+// stay on one slot in cluster mode. Keys, under the configured prefix:
+//
+//	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash
+//	{id}:req      string the requests (deleted when the batch is terminal)
+//	{id}:res      hash   item index -> result JSON (first write wins)
+//	{id}:started  hash   item index -> fence that sent it upstream
+//	{id}:lease    string "owner:fence", with a TTL; the executor's lease
+//	{id}:used     string marks the id as used until CreatedAt + maxAge, so an id
+//	                     derived from an idempotency key is not reused when the
+//	                     batch's other keys expire earlier
+//	pending       set    ids of unfinished batches, for the reaper
+//
+// The at-most-once guarantee rests on {id}:started (and {id}:res) staying in
+// Redis: the Redis must run with maxmemory-policy noeviction, as the video store
+// already requires.
+//
+// Per-batch keys expire by CreatedAt + maxAge while unfinished; terminal
+// batches get a separate retention period. Request bodies and results are held
+// under this prefix only. No error this store returns carries a body, a result, a key or a
+// Redis error text: a Redis failure surfaces only as a *StoreError.
+type RedisStore struct {
+	client *redisstate.Client
+	prefix string
+	// exec runs a Redis operation through the client's circuit breaker. A field,
+	// so tests can make Redis fail.
+	exec func(fn func(rdb redis.UniversalClient) error) error
+}
+
+// NewRedisStore creates a store whose keys start with prefix.
+func NewRedisStore(client *redisstate.Client, prefix string) *RedisStore {
+	return &RedisStore{client: client, prefix: prefix, exec: client.Do}
+}
+
+// StoreError is how any Redis failure surfaces. It deliberately carries neither
+// the Redis error (which can name a key) nor any value, and it does not wrap
+// one, so nothing that logs or reports the error (the log, Sentry) can learn a
+// batch id, a prompt or a result from it.
+type StoreError struct {
+	Op          string
+	CircuitOpen bool
+}
+
+func (e *StoreError) Error() string {
+	if e.CircuitOpen {
+		return "batch store " + e.Op + ": redis unavailable (circuit open)"
+	}
+	return "batch store " + e.Op + ": redis operation failed"
+}
+
+func (s *RedisStore) key(id, name string) string { return s.prefix + "{" + id + "}:" + name }
+func (s *RedisStore) pendingKey() string         { return s.prefix + "pending" }
+
+func (s *RedisStore) do(op string, fn func(rdb redis.UniversalClient) error) error {
+	err := s.exec(fn)
+	if err == nil {
+		return nil
+	}
+	return &StoreError{Op: op, CircuitOpen: errors.Is(err, redisstate.ErrCircuitOpen)}
+}
+
+var (
+	claimScript = redis.NewScript(`
+local remaining = redis.call('PTTL', KEYS[1])
+if remaining <= 0 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'accepted') == 0 then return 0 end
+if redis.call('EXISTS', KEYS[2]) == 1 then return -2 end
+local fence = redis.call('HINCRBY', KEYS[1], 'fence', 1)
+redis.call('SET', KEYS[2], ARGV[1] .. ':' .. fence, 'PX', math.min(remaining, tonumber(ARGV[2])))
+return fence
+`)
+	// createScript writes meta and the requests in one step (both carry the {id}
+	// tag): either both exist with their TTL, or neither does. The meta has no
+	// 'accepted' field yet: until confirmScript sets it, no replica can claim the
+	// batch, so a submit whose outcome is unknown can never run.
+	//
+	// An existing id is refused (0), in the same step as the check, unless its
+	// batch ended without ever being accepted (discarded: no lease or started
+	// item, so it never ran) and has the same request hash; that one is
+	// replaced. An id whose meta is gone but whose 'used' mark is not is refused
+	// (-1). So an id derived from an idempotency key names at most one batch
+	// that can run.
+	createScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return 0 end
+  if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 0 then return 0 end
+  if redis.call('HGET', KEYS[1], 'request_hash') ~= ARGV[8] then return 0 end
+  redis.call('DEL', KEYS[1])
+elseif redis.call('EXISTS', KEYS[3]) == 1 then
+  return -1
+end
+redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', ARGV[2], 'total', ARGV[3], 'max_conc', ARGV[4],
+  'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8])
+redis.call('PEXPIREAT', KEYS[1], ARGV[7])
+redis.call('SET', KEYS[2], ARGV[6])
+redis.call('PEXPIREAT', KEYS[2], ARGV[7])
+redis.call('SET', KEYS[3], '1')
+redis.call('PEXPIREAT', KEYS[3], ARGV[7])
+return 1
+`)
+	// confirmScript accepts a created batch. Idempotent; refuses a missing or
+	// discarded batch (-1), so a confirm cannot revive a discarded one.
+	confirmScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
+redis.call('HSET', KEYS[1], 'accepted', '1')
+return 1
+`)
+	// discardScript ends a batch that was never accepted, in the same step as the
+	// check, so a batch that may have run is never reported discarded. It refuses
+	// (-1) an accepted or ended batch, or one with a lease or a started item; it
+	// returns 1 only when it ended a never-accepted batch now, and 0 when the
+	// batch does not exist. confirmScript then refuses the discarded batch.
+	discardScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return -1 end
+if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
+if redis.call('EXISTS', KEYS[3]) == 1 then return -1 end
+if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
+redis.call('HSET', KEYS[1], 'status', 'cancelled', 'cancel', '1', 'completed_ns', ARGV[1])
+redis.call('DEL', KEYS[2])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1
+`)
+	renewScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] .. ':' .. ARGV[2] then return 0 end
+local created = redis.call('HGET', KEYS[2], 'created_ns')
+if not created then return 0 end
+-- Drop sub-millisecond digits before converting to a Lua number: Unix nanos
+-- are too large for it to represent exactly.
+local deadline = tonumber(string.sub(created, 1, -7)) + tonumber(ARGV[4])
+for i = 2, #KEYS do
+  redis.call('PEXPIREAT', KEYS[i], deadline)
+end
+local remaining = redis.call('PTTL', KEYS[2])
+if remaining <= 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+redis.call('PEXPIRE', KEYS[1], math.min(remaining, tonumber(ARGV[3])))
+return 1
+`)
+	releaseScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] .. ':' .. ARGV[2] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+	markStartedScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] .. ':' .. ARGV[2] then return -1 end
+local remaining = redis.call('PTTL', KEYS[3])
+if remaining <= 0 then return -1 end
+if redis.call('HGET', KEYS[3], 'cancel') == '1' then return -2 end
+if redis.call('HSETNX', KEYS[2], ARGV[3], ARGV[2]) == 0 then return 0 end
+redis.call('PEXPIRE', KEYS[2], math.min(remaining, tonumber(ARGV[4])))
+return 1
+`)
+	setResultScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] .. ':' .. ARGV[2] then return -1 end
+local remaining = redis.call('PTTL', KEYS[3])
+if remaining <= 0 then return -1 end
+local written = redis.call('HSETNX', KEYS[2], ARGV[3], ARGV[4])
+redis.call('PEXPIRE', KEYS[2], math.min(remaining, tonumber(ARGV[5])))
+return written
+`)
+	cancelScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return 1 end
+redis.call('HSET', KEYS[1], 'cancel', '1')
+if redis.call('HGET', KEYS[1], 'status') == 'processing' then
+  redis.call('HSET', KEYS[1], 'status', 'cancelled')
+end
+return 1
+`)
+	finishScript = redis.NewScript(`
+if redis.call('GET', KEYS[2]) ~= ARGV[1] .. ':' .. ARGV[2] then return 0 end
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  redis.call('DEL', KEYS[2])
+  return -1
+end
+if redis.call('HGET', KEYS[1], 'status') == 'processing' then
+  redis.call('HSET', KEYS[1], 'status', 'completed')
+end
+redis.call('HSET', KEYS[1], 'completed_ns', ARGV[3])
+redis.call('DEL', KEYS[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[4])
+redis.call('PEXPIRE', KEYS[4], ARGV[4])
+redis.call('PEXPIRE', KEYS[5], ARGV[4])
+redis.call('DEL', KEYS[2])
+return 1
+`)
+)
+
+// The decode errors are constant text: a JSON error can quote part of the
+// document, and these documents are prompts and results.
+var (
+	errDecodeRequests = errors.New("batch store: stored requests could not be decoded")
+	errDecodeResult   = errors.New("batch store: a stored result could not be decoded")
+	errEncode         = errors.New("batch store: a value could not be encoded")
+)
+
+func decodeRequests(body string) ([]*models.ChatCompletionRequest, error) {
+	var requests []*models.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(body), &requests); err != nil {
+		return nil, errDecodeRequests
+	}
+	return requests, nil
+}
+
+func decodeResult(body string) (*Result, error) {
+	var r Result
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		return nil, errDecodeResult
+	}
+	return &r, nil
+}
+
+func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.ChatCompletionRequest, maxAge time.Duration) error {
+	body, err := json.Marshal(requests)
+	if err != nil {
+		return errEncode
+	}
+	var created int64
+	err = s.do("create", func(rdb redis.UniversalClient) error {
+		var err error
+		keys := []string{s.key(m.ID, "meta"), s.key(m.ID, "req"), s.key(m.ID, "used")}
+		created, err = createScript.Run(ctx, rdb, keys,
+			m.Owner, m.Status, m.Total, m.MaxConc, m.CreatedAt.UnixNano(), body,
+			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash).Int64()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	switch created {
+	case 1:
+		return nil
+	case -1:
+		return ErrBatchIDUsed
+	}
+	return ErrBatchExists
+}
+
+// Register adds the batch to the list the reaper takes over from. It is separate
+// from Create on purpose: a batch whose creation was not confirmed is never listed.
+func (s *RedisStore) Register(ctx context.Context, id string, maxAge time.Duration) error {
+	return s.do("register", func(rdb redis.UniversalClient) error {
+		_, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+			p.SAdd(ctx, s.pendingKey(), id)
+			p.PExpire(ctx, s.pendingKey(), 2*maxAge) // refreshed by registrations and heartbeats
+			return nil
+		})
+		return err
+	})
+}
+
+// Confirm accepts a created batch so it can be claimed and run.
+func (s *RedisStore) Confirm(ctx context.Context, id string) error {
+	var res int64
+	err := s.do("confirm", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = confirmScript.Run(ctx, rdb, []string{s.key(id, "meta")}).Int64()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if res != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Discard ends a batch that was never accepted; see SharedStore.Discard.
+func (s *RedisStore) Discard(ctx context.Context, id string, at time.Time, retention time.Duration) error {
+	var res int64
+	err := s.do("discard", func(rdb redis.UniversalClient) error {
+		var err error
+		keys := []string{s.key(id, "meta"), s.key(id, "req"), s.key(id, "lease"), s.key(id, "started")}
+		res, err = discardScript.Run(ctx, rdb, keys, at.UnixNano(), retention.Milliseconds()).Int64()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	switch {
+	case res == 0:
+		return ErrNotFound
+	case res < 0:
+		// Left listed: an accepted batch must stay where the reaper finds it.
+		return ErrNotDiscarded
+	}
+	// The batch is ended; unlisting it is cleanup only (the reaper also drops an
+	// ended batch from its list), so a failure here does not undo the discard.
+	_ = s.do("discard", func(rdb redis.UniversalClient) error { return rdb.SRem(ctx, s.pendingKey(), id).Err() })
+	return nil
+}
+
+func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
+	var fields map[string]string
+	err := s.do("meta", func(rdb redis.UniversalClient) error {
+		var err error
+		fields, err = rdb.HGetAll(ctx, s.key(id, "meta")).Result()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		return nil, ErrNotFound
+	}
+	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"]}
+	m.Total, _ = strconv.Atoi(fields["total"])
+	m.MaxConc, _ = strconv.Atoi(fields["max_conc"])
+	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {
+		m.CreatedAt = time.Unix(0, ns)
+	}
+	if ns, err := strconv.ParseInt(fields["completed_ns"], 10, 64); err == nil {
+		t := time.Unix(0, ns)
+		m.CompletedAt = &t
+	}
+	return m, nil
+}
+
+func (s *RedisStore) Results(ctx context.Context, id string) (map[int]*Result, error) {
+	var fields map[string]string
+	err := s.do("results", func(rdb redis.UniversalClient) error {
+		var err error
+		fields, err = rdb.HGetAll(ctx, s.key(id, "res")).Result()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]*Result, len(fields))
+	for k, v := range fields {
+		idx, err := strconv.Atoi(k)
+		if err != nil {
+			continue
+		}
+		r, err := decodeResult(v)
+		if err != nil {
+			return nil, err
+		}
+		out[idx] = r
+	}
+	return out, nil
+}
+
+func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, error) {
+	var fields map[string]string
+	err := s.do("started", func(rdb redis.UniversalClient) error {
+		var err error
+		fields, err = rdb.HGetAll(ctx, s.key(id, "started")).Result()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]bool, len(fields))
+	for k := range fields {
+		if idx, err := strconv.Atoi(k); err == nil {
+			out[idx] = true
+		}
+	}
+	return out, nil
+}
+
+func (s *RedisStore) Requests(ctx context.Context, id string) ([]*models.ChatCompletionRequest, error) {
+	var body string
+	missing := false
+	err := s.do("requests", func(rdb redis.UniversalClient) error {
+		var err error
+		body, err = rdb.Get(ctx, s.key(id, "req")).Result()
+		if errors.Is(err, redis.Nil) {
+			// A missing key is an answer, not a Redis failure for the breaker.
+			missing = true
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if missing {
+		return nil, ErrNotFound
+	}
+	return decodeRequests(body)
+}
+
+func (s *RedisStore) Claim(ctx context.Context, id, owner string, ttl time.Duration) (Lease, error) {
+	var res int64
+	err := s.do("claim", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = claimScript.Run(ctx, rdb, []string{s.key(id, "meta"), s.key(id, "lease")}, owner, ttl.Milliseconds()).Int64()
+		return err
+	})
+	if err != nil {
+		return Lease{}, err
+	}
+	switch {
+	case res == 0:
+		return Lease{}, ErrNotFound
+	case res < 0:
+		return Lease{}, ErrLeaseHeld
+	}
+	return Lease{ID: id, Owner: owner, Fence: res}, nil
+}
+
+func (s *RedisStore) Renew(ctx context.Context, l Lease, ttl, maxAge time.Duration) error {
+	var res int64
+	err := s.do("renew", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = renewScript.Run(ctx, rdb,
+			[]string{s.key(l.ID, "lease"), s.key(l.ID, "meta"), s.key(l.ID, "req"), s.key(l.ID, "started"), s.key(l.ID, "res")},
+			l.Owner, l.Fence, ttl.Milliseconds(), maxAge.Milliseconds()).Int64()
+		if err != nil || res != 1 {
+			return err
+		}
+		// The index is shared across batches (a different Redis Cluster slot).
+		// A batch near its own expiry must not shorten other batches' discovery window.
+		return rdb.PExpire(ctx, s.pendingKey(), 2*maxAge).Err()
+	})
+	if err != nil {
+		return err
+	}
+	if res != 1 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+func (s *RedisStore) Release(ctx context.Context, l Lease) error {
+	return s.do("release", func(rdb redis.UniversalClient) error {
+		return releaseScript.Run(ctx, rdb, []string{s.key(l.ID, "lease")}, l.Owner, l.Fence).Err()
+	})
+}
+
+func (s *RedisStore) Unleased(ctx context.Context) ([]string, error) {
+	var ids []string
+	err := s.do("unleased", func(rdb redis.UniversalClient) error {
+		var err error
+		ids, err = rdb.SMembers(ctx, s.pendingKey()).Result()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		var leased, exists, done, accepted int64
+		err := s.do("unleased", func(rdb redis.UniversalClient) error {
+			pipe, err := rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+				p.Exists(ctx, s.key(id, "lease"))
+				p.Exists(ctx, s.key(id, "meta"))
+				p.HExists(ctx, s.key(id, "meta"), "completed_ns")
+				p.HExists(ctx, s.key(id, "meta"), "accepted")
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			leased = pipe[0].(*redis.IntCmd).Val()
+			exists = pipe[1].(*redis.IntCmd).Val()
+			if pipe[2].(*redis.BoolCmd).Val() {
+				done = 1
+			}
+			if pipe[3].(*redis.BoolCmd).Val() {
+				accepted = 1
+			}
+			return nil
+		})
+		if err != nil {
+			// One id that cannot be checked now must not stop the others from
+			// being taken over; it is looked at again on the next pass.
+			continue
+		}
+		if exists == 0 || done == 1 {
+			// Expired or finished: drop it from the reaper's list.
+			_ = s.do("unleased", func(rdb redis.UniversalClient) error { return rdb.SRem(ctx, s.pendingKey(), id).Err() })
+			continue
+		}
+		if accepted == 0 {
+			// Not confirmed to its submitter (yet, or ever): never run. Left
+			// listed; it is dropped above once it is discarded or its keys expire.
+			continue
+		}
+		if leased == 0 {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (s *RedisStore) MarkStarted(ctx context.Context, l Lease, idx int, maxAge time.Duration) (bool, error) {
+	var res int64
+	err := s.do("mark started", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = markStartedScript.Run(ctx, rdb, []string{s.key(l.ID, "lease"), s.key(l.ID, "started"), s.key(l.ID, "meta")}, l.Owner, l.Fence, idx, maxAge.Milliseconds()).Int64()
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	switch res {
+	case -1:
+		return false, ErrLeaseLost
+	case -2:
+		return false, ErrCancelled
+	}
+	return res == 1, nil
+}
+
+func (s *RedisStore) SetResult(ctx context.Context, l Lease, idx int, r *Result, maxAge time.Duration) error {
+	body, err := json.Marshal(r)
+	if err != nil {
+		return errEncode
+	}
+	var res int64
+	err = s.do("set result", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = setResultScript.Run(ctx, rdb, []string{s.key(l.ID, "lease"), s.key(l.ID, "res"), s.key(l.ID, "meta")}, l.Owner, l.Fence, idx, body, maxAge.Milliseconds()).Int64()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if res < 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+func (s *RedisStore) Cancel(ctx context.Context, id string) (*Meta, error) {
+	var found int64
+	err := s.do("cancel", func(rdb redis.UniversalClient) error {
+		var err error
+		found, err = cancelScript.Run(ctx, rdb, []string{s.key(id, "meta")}).Int64()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if found == 0 {
+		return nil, ErrNotFound
+	}
+	return s.Meta(ctx, id)
+}
+
+func (s *RedisStore) Finish(ctx context.Context, l Lease, at time.Time, retention time.Duration) error {
+	var res int64
+	err := s.do("finish", func(rdb redis.UniversalClient) error {
+		var err error
+		res, err = finishScript.Run(ctx, rdb, []string{s.key(l.ID, "meta"), s.key(l.ID, "lease"), s.key(l.ID, "req"), s.key(l.ID, "res"), s.key(l.ID, "started")},
+			l.Owner, l.Fence, at.UnixNano(), retention.Milliseconds()).Int64()
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if res == -1 {
+		// The batch's state expired mid-run; nothing is left to finish.
+		_ = s.do("finish", func(rdb redis.UniversalClient) error { return rdb.SRem(ctx, s.pendingKey(), l.ID).Err() })
+		return ErrNotFound
+	}
+	if res != 1 {
+		return ErrLeaseLost
+	}
+	return s.do("finish", func(rdb redis.UniversalClient) error { return rdb.SRem(ctx, s.pendingKey(), l.ID).Err() })
+}

@@ -59,9 +59,15 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None):
+    def __init__(self, message, status_code=None, outcome_unknown=False, body=None):
         super().__init__(message)
         self.status_code = status_code
+        # True when the request may have reached the gateway and been acted on
+        # but no answer came back (a timeout or a broken connection).
+        self.outcome_unknown = outcome_unknown
+        # The error answer's text, so a caller can tell the gateway's own error
+        # from a proxy's. Not for logs: it can quote the request.
+        self.body = body
 
 
 class GatewayClient:
@@ -77,14 +83,14 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None):
+    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
         url = f"{self.base_url}{path}"
         try:
             with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
                 resp = client.request(
                     method,
                     url,
-                    headers=self._headers(),
+                    headers={**self._headers(), **(extra_headers or {})},
                     params=params,
                     json=json_body,
                 )
@@ -92,12 +98,19 @@ class GatewayClient:
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    body=resp.text,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
             raise GatewayClientError(f"Cannot connect to gateway at {url}: {e}") from e
         except httpx.TimeoutException as e:
-            raise GatewayClientError(f"Gateway request timed out: {e}") from e
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}", outcome_unknown=True
+            ) from e
+        except httpx.TransportError as e:
+            raise GatewayClientError(
+                f"Gateway request failed: {e}", outcome_unknown=True
+            ) from e
 
     # --- Health ---
 
@@ -219,21 +232,45 @@ class GatewayClient:
 
     # --- Batch API ---
 
-    def submit_batch(self, requests, max_concurrency=5):
+    @staticmethod
+    def _batch_owner_headers(owner):
+        # The gateway keeps the owner with the batch and answers "not found" to
+        # any other owner, so a batch id alone does not open a batch. A batch call
+        # without an owner is never sent: the gateway refuses it anyway.
+        if not owner:
+            raise GatewayClientError("A batch owner is required")
+        return {"X-Agentcc-Batch-Owner": str(owner)}
+
+    def submit_batch(
+        self, requests, max_concurrency=5, owner=None, idempotency_key=None
+    ):
+        # With an Idempotency-Key the gateway returns the first batch to a resubmit
+        # with the same key and owner, so a submit whose answer was lost can be
+        # sent again without the batch running, or being charged, twice.
+        headers = self._batch_owner_headers(owner)
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
         return self._request(
             "POST",
             "/-/batches",
             json_body={"requests": requests, "max_concurrency": max_concurrency},
+            extra_headers=headers,
         )
 
-    def get_batch(self, batch_id):
+    def get_batch(self, batch_id, owner=None):
         return self._request(
-            "GET", f"/-/batches/{batch_id}", params={"batch_id": batch_id}
+            "GET",
+            f"/-/batches/{batch_id}",
+            params={"batch_id": batch_id},
+            extra_headers=self._batch_owner_headers(owner),
         )
 
-    def cancel_batch(self, batch_id):
+    def cancel_batch(self, batch_id, owner=None):
         return self._request(
-            "POST", f"/-/batches/{batch_id}/cancel", params={"batch_id": batch_id}
+            "POST",
+            f"/-/batches/{batch_id}/cancel",
+            params={"batch_id": batch_id},
+            extra_headers=self._batch_owner_headers(owner),
         )
 
     # --- MCP ---

@@ -83,7 +83,12 @@ vi.mock("./EmailAlertsCard", () => ({
 }));
 
 vi.mock("./hooks/useBatchJobs", () => ({
-  useSubmitBatch: () => ({ mutate: vi.fn(), isPending: false }),
+  useSubmitBatch: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    resetIdempotencyKey: vi.fn(),
+    hasUnknownOutcome: () => false,
+  }),
   useBatchStatus: () => ({ data: [], isLoading: false }),
   useCancelBatch: () => ({ mutate: vi.fn(), isPending: false }),
 }));

@@ -13,6 +13,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.status import HTTP_202_ACCEPTED
 from rest_framework.viewsets import ViewSet
 
 from agentcc.guardrail_settings import (
@@ -119,6 +120,107 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+# Batches belong to an organization: the gateway keeps it with the batch and
+# answers "not found" to any other. Without an organization there is nothing to
+# bind a batch to, so no batch call is made.
+BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+# Every batch submit carries an Idempotency-Key: the caller's own, or one made
+# here for the submission. The gateway returns the first batch to a resubmit with
+# the same key and organization, so when its answer is lost (a timeout, a broken
+# connection, or its own "outcome_unknown") the caller gets the key back and can
+# resubmit with it without the batch running, or being charged, twice.
+BATCH_IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
+BATCH_IDEMPOTENCY_KEY_MAX_LEN = 255
+BATCH_IDEMPOTENCY_KEY_INVALID = (
+    "Idempotency-Key must be printable ASCII of at most 255 characters"
+)
+BATCH_OUTCOME_UNKNOWN = "outcome_unknown"
+BATCH_OUTCOME_UNKNOWN_MESSAGE = (
+    "The gateway did not confirm whether the batch was accepted. Resubmit the "
+    "same requests with this Idempotency-Key, or read the batch when a batch_id "
+    "is given. A resubmit with this key does not run the batch twice."
+)
+# The exact text of the gateway's own batch-store 503 (writeBatchStoreUnavailable
+# in agentcc-gateway/internal/server/server.go). For a submit with a key, which
+# this route always sends, the gateway answers it only when the batch is known
+# never to run: its requests could not be encoded (nothing was written), or its
+# discard was applied before it was ever accepted.
+_GATEWAY_BATCH_STORE_UNAVAILABLE = "batch store unavailable, try again"
+
+
+def _is_gateway_own_error_body(body):
+    """Whether an error answer is one of the gateway's own: a JSON object whose
+    "error" is exactly the gateway's batch-store text, or an object with string
+    "message", "type" and "code" (its shared error writer). Proxies answer with
+    text, HTML or other JSON, including {"error": "<their own text>"}."""
+    try:
+        data = json.loads(body or "")
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    error = data.get("error")
+    if isinstance(error, str):
+        return error == _GATEWAY_BATCH_STORE_UNAVAILABLE
+    return isinstance(error, dict) and all(
+        isinstance(error.get(name), str) for name in ("message", "type", "code")
+    )
+
+
+def _batch_submit_outcome_unknown(error):
+    """Whether a failed batch submit may still have been accepted by the gateway.
+
+    Only an explicit refusal is definite: a 4xx other than 408 (including 429),
+    or no status at all (the connection could not be opened, so nothing was
+    sent). A timeout or a broken connection, a 408 (a request timeout, from the
+    gateway or a proxy in front of it, which may answer after the request was
+    passed on), and any 5xx, may come after the request reached the gateway and
+    was acted on (a proxy's 502/504, a gateway 500 from a recovered panic), so
+    the outcome is unknown. The one 5xx kept definite is the gateway's own 503:
+    its batch-store answer, given only when the batch is known never to run, or
+    its shared error envelope, which on this route is written only before the
+    submit handler creates a batch (its middleware and admission checks). A 503
+    in any other shape comes from a proxy in front of it."""
+    if error.outcome_unknown:
+        return True
+    code = error.status_code
+    if code is None:
+        return False
+    if code == 408:
+        return True
+    if code < 500:
+        return False
+    if code == 503:
+        return not _is_gateway_own_error_body(error.body)
+    return True
+
+
+def _batch_idempotency_key(request):
+    """Return the caller's Idempotency-Key, a new one when none was sent, or None
+    when the sent key is not printable ASCII of at most 255 characters (the
+    gateway's rule)."""
+    key = request.headers.get(BATCH_IDEMPOTENCY_KEY_HEADER, "")
+    if not key:
+        return str(uuid.uuid4())
+    if len(key) > BATCH_IDEMPOTENCY_KEY_MAX_LEN:
+        return None
+    if any(not " " <= char <= "~" for char in key):
+        return None
+    return key
+
+
+def _batch_outcome_unknown(idempotency_key, batch_id=None):
+    data = {
+        "status": BATCH_OUTCOME_UNKNOWN,
+        "idempotency_key": idempotency_key,
+        "message": BATCH_OUTCOME_UNKNOWN_MESSAGE,
+    }
+    if batch_id:
+        data["batch_id"] = batch_id
+    return data
+
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
@@ -1659,21 +1761,79 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="submit-batch")
     def submit_batch(self, request, pk=None):
+        idempotency_key = None
+        batch_id = None
         try:
             client = get_gateway_client()
             requests_list = request.validated_data.get("requests", [])
             max_concurrency = request.validated_data.get("max_concurrency", 5)
             if not requests_list:
                 return self._gm.bad_request("requests array is required")
-            result = client.submit_batch(requests_list, max_concurrency)
+            org_id = self._current_org_id(request)
+            if not org_id:
+                return self._gm.forbidden_response(BATCH_ORG_REQUIRED)
+            idempotency_key = _batch_idempotency_key(request)
+            if idempotency_key is None:
+                return self._gm.bad_request(BATCH_IDEMPOTENCY_KEY_INVALID)
+            result = client.submit_batch(
+                requests_list,
+                max_concurrency,
+                owner=org_id,
+                idempotency_key=idempotency_key,
+            )
+            if not isinstance(result, dict):
+                result = {}
             batch_id = result.get("batch_id") or result.get("id")
             if batch_id:
-                org_id = self._current_org_id(request)
-                cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                try:
+                    cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
+                except Exception as e:
+                    # The gateway has the batch; a cache failure must not turn its
+                    # answer into an error. No key or body goes into the log.
+                    logger.warning(
+                        "submit_batch_cache_set_failed", error_type=type(e).__name__
+                    )
+            if result.get("status") == BATCH_OUTCOME_UNKNOWN:
+                logger.warning("submit_batch_outcome_unknown", status_code=202)
+                return self._gm.success_response(
+                    _batch_outcome_unknown(idempotency_key, batch_id),
+                    status=HTTP_202_ACCEPTED,
+                )
+            if not batch_id:
+                # A success without a batch id (an empty answer, or one with no
+                # id) does not say which batch, if any, was accepted: the caller
+                # gets the key to resubmit with, not an empty success.
+                logger.warning("submit_batch_outcome_unknown", reason="no_batch_id")
+                return self._gm.success_response(
+                    _batch_outcome_unknown(idempotency_key),
+                    status=HTTP_202_ACCEPTED,
+                )
             return self._gm.success_response(result)
         except GatewayClientError as e:
+            if idempotency_key and _batch_submit_outcome_unknown(e):
+                # The batch may have been accepted. The caller gets the key back
+                # instead of an error that invites a fresh, second submission.
+                logger.warning(
+                    "submit_batch_outcome_unknown", status_code=e.status_code
+                )
+                return self._gm.success_response(
+                    _batch_outcome_unknown(idempotency_key),
+                    status=HTTP_202_ACCEPTED,
+                )
             return self._gm.bad_request(f"Gateway error: {e}")
         except Exception as e:
+            if idempotency_key:
+                # The submit may have reached the gateway, or it answered and the
+                # handling of its answer failed: the batch may have been accepted,
+                # so the caller gets the key back, not an error that invites a
+                # second submission. No key, body or error text goes into the log.
+                logger.warning(
+                    "submit_batch_outcome_unknown", error_type=type(e).__name__
+                )
+                return self._gm.success_response(
+                    _batch_outcome_unknown(idempotency_key, batch_id),
+                    status=HTTP_202_ACCEPTED,
+                )
             logger.exception("submit_batch_error", error=str(e))
             return self._gm.bad_request(str(e))
 
@@ -1690,10 +1850,13 @@ class AgentccGatewayViewSet(ViewSet):
             batch_id = request.query_params.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
+            org_id = self._current_org_id(request)
+            if not org_id:
+                return self._gm.forbidden_response(BATCH_ORG_REQUIRED)
             owner = cache.get(f"agentcc_batch:{batch_id}")
-            if owner is None or owner != self._current_org_id(request):
+            if not owner or owner != org_id:
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id)
+            result = client.get_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
@@ -1716,10 +1879,13 @@ class AgentccGatewayViewSet(ViewSet):
             batch_id = request.validated_data.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
+            org_id = self._current_org_id(request)
+            if not org_id:
+                return self._gm.forbidden_response(BATCH_ORG_REQUIRED)
             owner = cache.get(f"agentcc_batch:{batch_id}")
-            if owner is None or owner != self._current_org_id(request):
+            if not owner or owner != org_id:
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id)
+            result = client.cancel_batch(batch_id, owner=owner)
             return self._gm.success_response(result)
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
