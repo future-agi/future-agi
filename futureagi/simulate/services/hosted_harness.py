@@ -530,6 +530,9 @@ def create_selected_harness_run(
             "trials must be between 1 and 20",
             status_code=400,
         )
+    from simulate.services.public_benchmarks import enforce_benchmark_run_repeats
+
+    trials = enforce_benchmark_run_repeats(environment, trials)
     max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
     if len(scenario_keys) * trials > max_executions:
         raise HostedHarnessError(
@@ -2331,6 +2334,10 @@ def rerun_calls_in_run(
     from simulate.services.call_rerun import clear_call_for_rerun
     from simulate.services.harness_agent_versions import _side_row, values_gate
     from simulate.services.harness_versioning.backfill import effective_runtime
+    from simulate.services.hosted_harness_gateway import _effective_connector
+    from simulate.services.phone_telephony import (
+        refuse_while_platform_telephony_paused,
+    )
     from simulate.temporal.client import (
         hosted_harness_gateway_workflow_running,
         start_hosted_harness_gateway_workflow,
@@ -2353,19 +2360,26 @@ def rerun_calls_in_run(
         raise HostedHarnessError(
             "call_selection_empty", "select at least one call", status_code=400
         )
-    job_id = (
+    saved = (
         HostedHarnessJob.no_workspace_objects.filter(
             test_execution_id=test_execution.id
         )
-        .values_list("id", flat=True)
+        .values_list("id", "payload")
         .first()
     )
-    if job_id is None:
+    if saved is None:
         raise HostedHarnessError(
             "run_not_rerunnable",
             "this run has no saved harness job to re-run",
             status_code=409,
         )
+    job_id, saved_payload = saved
+    # Paused platform telephony refuses the re-run before any call row is reset, with
+    # `auto` resolved from the credential names as the launch resolves it.
+    credential_names = (saved_payload.get("agent") or {}).get("secret_refs") or {}
+    refuse_while_platform_telephony_paused(
+        saved_payload, _effective_connector(saved_payload, credential_names)
+    )
     # The job and run turn terminal before the previous gateway workflow returns, and
     # starting its id again while it is still exiting would attach to it, not launch.
     try:
@@ -3256,6 +3270,9 @@ def delete_environment(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(locked)
         from simulate.services.harness_versioning.locked_versions import (
             require_no_locked_version,
         )
@@ -4383,6 +4400,9 @@ def record_cleanup(
         adaptation_settled,
         customization_settled,
     )
+    from simulate.services.public_benchmark_runtime.e2b_jobs import (
+        benchmark_job_settled,
+    )
 
     if not verified_absent:
         raise HostedHarnessError(
@@ -4428,8 +4448,12 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        # An adaptation or a copy is settled from its own result, not by its sandbox's end.
-        if adaptation_settled(job) or customization_settled(job):
+        # An adaptation, copy, or benchmark worker job is settled from its own result, not by its sandbox's end.
+        if (
+            adaptation_settled(job)
+            or customization_settled(job)
+            or benchmark_job_settled(job)
+        ):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
             return job
@@ -4485,10 +4509,11 @@ def _settle_job(
         job.environment_id is None
         and job.test_execution_id is None
         and attempt.terminal_stage == "completed"
-        # An adaptation, a design or a copy is completed by its own flow, not by an authoring archive.
+        # An adaptation, a design, a copy, or a benchmark worker is completed by its own flow, not by an authoring archive.
         and not metadata.get("adaptation")
         and not metadata.get("design")
         and not metadata.get("customization")
+        and not metadata.get("benchmark_job")
         and (
             (not job.run_test_id and not _scenario_only_source_build(job))
             or not metadata.get("authoring_object_key")
@@ -4534,6 +4559,31 @@ def _settle_job(
             *finish_deferred_delete(job),
         ]
     )
+    if metadata.get("benchmark_job"):
+        if job.state == HostedHarnessJob.State.COMPLETED:
+            job.state = HostedHarnessJob.State.FAILED
+            job.current_stage = HostedHarnessJob.State.FAILED
+            job.failure = {
+                "domain": "platform_sync",
+                "stage": "running",
+                "code": "benchmark_result_missing",
+                "message": "E2B benchmark worker exited without a recorded result.",
+            }
+            job.save(
+                update_fields=[
+                    "state",
+                    "current_stage",
+                    "failure",
+                    "updated_at",
+                ]
+            )
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            reconcile_benchmark_job_failure,
+        )
+
+        reconcile_benchmark_job_failure(job)
+        project_terminal_job_onto_run(job, now)
+        return
     if (
         job.environment_id is None
         and job.test_execution_id is None

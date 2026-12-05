@@ -4243,7 +4243,11 @@ class TestSessionListQueryBuilder:
 
 @pytest.mark.unit
 class TestUserListQueryBuilder:
-    def test_eval_pass_rate_join_keeps_eval_trace_id_indexable(self):
+    def test_eval_pass_rate_join_compares_eval_trace_id_to_cast_page_key(self):
+        """The eval table's own trace_id is compared to the page key cast to
+        its declared type, and empty page keys are excluded. Read volume is
+        not asserted here; the eval table is still read in full under FINAL.
+        """
         from tracer.services.clickhouse.query_builders.user_list import (
             UserListQueryBuilder,
         )
@@ -4264,6 +4268,11 @@ class TestUserListQueryBuilder:
         assert "ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id," in query
         assert "AS probe LIMIT 0" in query
         assert "toString(eval_scan.trace_id)" not in query
+        # String loggers store trace-less evals as ''; an empty page key must
+        # not join them. INNER JOIN, so the filter cannot drop a user that has
+        # another matching trace.
+        assert "AND ut.trace_id != ''" in query.rsplit("WHERE", 1)[-1]
+        assert "eval_scan.trace_id != ''" not in query
 
     def test_build_excludes_eval_pass_rate_cte(self):
         from tracer.services.clickhouse.query_builders.user_list import (

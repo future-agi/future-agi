@@ -147,7 +147,8 @@ export default function LockedVersionCard({
   const unlockVersion = useUnlockVersion(envId);
   const [confirm, setConfirm] = useState<Confirm>(null);
   // Shown once both reads answer, so no state stands in for the other's.
-  if (!data || !lock) return null;
+  // Public benchmark releases are rendered by BenchmarkReleaseCard instead.
+  if (!data || !lock || data.benchmarkRelease?.isLocked) return null;
 
   const lockedVersions: LockedVersion[] = data.lockedVersions;
   const { defaults } = data;
