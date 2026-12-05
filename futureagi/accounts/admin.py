@@ -17,7 +17,7 @@ from accounts.models.gcp_marketplace import (
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.sos_service import build_sos_handoff_url
+from accounts.services.sos_service import SOS_OPERATORS_GROUP, build_sos_handoff_url
 
 from .models import (
     Organization,
@@ -500,11 +500,13 @@ admin.site.register(BlockedKeyProxy, BlockedKeysAdmin)
 def has_sos_access(user):
     """Whether `user` may start an SOS session.
 
-    The admin exists for SOS support work, so staff status is the grant: any
-    non-superuser staff account sees the SOS page and nothing else. Superusers
-    keep the full admin.
+    Staff status alone is not enough: an active staff account must also be a
+    superuser or a member of the SOS operators group. Non-superusers see the
+    SOS page and nothing else; superusers keep the full admin.
     """
-    return bool(user.is_authenticated and user.is_active and user.is_staff)
+    if not (user.is_authenticated and user.is_active and user.is_staff):
+        return False
+    return user.is_superuser or user.groups.filter(name=SOS_OPERATORS_GROUP).exists()
 
 
 class SOSLoginAdmin(admin.ModelAdmin):
@@ -515,8 +517,9 @@ class SOSLoginAdmin(admin.ModelAdmin):
     gated on the operator's own admin session, so the operator is identifiable
     and the handoff is audit-logged.
 
-    Access requires an active staff account (`is_staff`) — see `has_sos_access`.
-    Superusers qualify, since Django's admin already grants them staff status.
+    Access requires an active staff account that is a superuser or in the SOS
+    operators group — see `has_sos_access`. Staff and superuser accounts cannot
+    be entered.
     """
 
     RESULT_LIMIT = 50
