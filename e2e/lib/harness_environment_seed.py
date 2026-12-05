@@ -226,6 +226,8 @@ TRIAL_STATES = {
     "refused": REFUSED_TRIAL_STATE,
     # Built at seed time: its trial names a stored world_state file by digest (``_browser_trial``).
     "browser": None,
+    # The same with a world door: the browser's refusals are on the record (``_browser_trial``).
+    "browser_door": None,
 }
 
 # A browser environment's one site, a public host name as the environment's create input takes it
@@ -629,7 +631,7 @@ def seed_environment(
         "authoring_object_key": object_key,
         "authoring_revision": authoring_content_digest(body),
     }
-    if trial == "browser":
+    if trial in ("browser", "browser_door"):
         # The environment's create input, read at its pin; the backfill records it on the version.
         payload["browser"] = {"allowed_sites": [BROWSER_SITE]}
     environment.payload = payload
@@ -689,8 +691,10 @@ def seed_environment(
     pending = {"pendingCheckJobId": _pend_check(environment)} if pending_check else {}
     _prove(environment, documents, proofs)
     _archive(environment, documents, archived)
-    if trial == "browser":
-        trial_ids = _browser_trial(environment, definition, documents[0], suffix)
+    if trial in ("browser", "browser_door"):
+        trial_ids = _browser_trial(
+            environment, definition, documents[0], suffix, door=trial == "browser_door"
+        )
     elif trial:
         trial_ids = _finished_trial(
             environment, definition, documents[0], TRIAL_STATES[trial]
@@ -848,12 +852,15 @@ def _store(environment, data, *, kind, content_type, scenario_key):
     return f"sha256:{digest}"
 
 
-def _browser_trial(environment, definition, document, suffix):
-    """A finished trial of a browser environment with no world door, as the kit leaves it: its screenshot stored, and
-    its own world_state file (``futureagi.browser-world-state.v1``) holding the page the browser loaded and the page it
-    was refused, named by digest in the sealed record as ``browser_state_artifact``. The page and the refused host are minted for this seed."""
+def _browser_trial(environment, definition, document, suffix, *, door=False):
+    """A finished trial of a browser environment, as the kit leaves it: its screenshot stored, and its browser's own
+    world_state file (``futureagi.browser-world-state.v1``) holding the page the browser loaded, named by digest in the
+    sealed record as ``browser_state_artifact``. With no world door the file also holds the page the browser was
+    refused; with one (``door``) the record does, on the agent's entry. The page and the refused hosts are minted for
+    this seed."""
     page = f"https://{BROWSER_SITE}/e2e-{suffix}/cart"
-    refused_host = f"ads-{suffix}.example.net"
+    refused_host = f"{'cdn' if door else 'ads'}-{suffix}.example.net"
+    refused = {"host": refused_host, "via": "browser", "what": "navigation"}
     key = document["scenario_key"]
     shot = _store(
         environment,
@@ -862,11 +869,19 @@ def _browser_trial(environment, definition, document, suffix):
         content_type="image/jpeg",
         scenario_key=key,
     )
+    # Where the record is kept: a door trial's world end is in the end state, a no-door trial's is not held.
+    kept = (
+        {"why": "world_end_in_end_state", "in_end_state": ["tables", "action_log"]}
+        if door
+        else {
+            "why": "no_world_door",
+            "recorded": False,
+            "not_held": ["tables", "action_log"],
+        }
+    )
     world_state = {
         "schema": "futureagi.browser-world-state.v1",
-        "why": "no_world_door",
-        "recorded": False,
-        "not_held": ["tables", "action_log"],
+        **kept,
         "browser": {
             "state": "used",
             "complete": True,
@@ -889,14 +904,7 @@ def _browser_trial(environment, definition, document, suffix):
             ],
             "screenshots_capped": False,
         },
-        "blocked": [
-            {
-                "host": refused_host,
-                "via": "browser",
-                "what": "navigation",
-                "at": 101.0,
-            }
-        ],
+        "blocked": [{**refused, "at": 101.0}],
     }
     browser_file = _store(
         environment,
@@ -905,13 +913,37 @@ def _browser_trial(environment, definition, document, suffix):
         content_type="application/json",
         scenario_key=key,
     )
-    trial_state = {
-        "state_changes": [],
-        "recorded": False,
-        "why": "no_world_door",
+    summary = {
         "browser_state_artifact": browser_file,
         "browser": {"state": "used", "complete": True, "rows": 1},
     }
+    if door:
+        # A door trial's record: the agent's entry names what its browser was refused (no ``recorded: False``).
+        trial_state = {
+            "start": {"state": "seeded", "tables": []},
+            "records": {"changes": [], "skipped": [], "truncated": 0},
+            "state_changes": [
+                {
+                    "who": "agent",
+                    "name": "the agent",
+                    "attempted": 0,
+                    "committed": 0,
+                    "refused": 0,
+                    "faulted": 0,
+                    "duplicate": 0,
+                    "committed_actions": [],
+                    "blocked": [{**refused, "count": 1}],
+                }
+            ],
+            **summary,
+        }
+    else:
+        trial_state = {
+            "state_changes": [],
+            "recorded": False,
+            "why": "no_world_door",
+            **summary,
+        }
     ids = _finished_trial(
         environment,
         definition,
@@ -923,7 +955,14 @@ def _browser_trial(environment, definition, document, suffix):
             "status": "passed",
         },
     )
-    return {**ids, "browserPage": page, "refusedHost": refused_host}
+    return {
+        **ids,
+        "browserPage": page,
+        "refusedHost": refused_host,
+        # The stored objects' digests: their links end with ``<environment id>/<digest>``.
+        "screenshotDigest": shot.removeprefix("sha256:"),
+        "browserFileDigest": browser_file.removeprefix("sha256:"),
+    }
 
 
 def _seed_completed_runs(environment, documents, completed_runs):

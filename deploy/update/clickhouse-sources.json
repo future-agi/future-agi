@@ -469,8 +469,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, which starts a validation through the product service with its workflow dispatch patched out and adds no statement; after chat_calls, which writes finished chat calls through the ORM and adds no statement; after the opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; for the environment_needs seed option (TH-10513), which adds a contract key and no statement; and for the browser trial's stored world_state file, which adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "6279466c00f41ab16df1881945303e55eb19be95257de8c5086160c5eb765604"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, which starts a validation through the product service with its workflow dispatch patched out and adds no statement; after chat_calls, which writes finished chat calls through the ORM and adds no statement; after the opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; for the environment_needs seed option (TH-10513), which adds a contract key and no statement; for the browser trial's stored world_state file, which adds no statement; and for the browser door trial, which stores the same two objects and adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "6f4772a1a774d89dd6ee563dc91e9143b37ab3f8847fc176a800819470491a8c"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
