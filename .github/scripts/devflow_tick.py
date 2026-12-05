@@ -103,6 +103,10 @@ NOT_BASE_SIGNALS = frozenset({
     # the blocking aggregate.
     "Extended overlay cloud tests",
     "backend / Extended overlay cloud tests",
+    # Report-only (drift gate step 1); remove when it joins the blocking
+    # aggregate.
+    "API response drift (report)",
+    "backend / API response drift (report)",
     "Base-health breaker",
 })
 BREAKER_LABEL = "base-red"
