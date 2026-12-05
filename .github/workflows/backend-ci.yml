@@ -575,6 +575,7 @@ jobs:
         # The plan job's bare python3 skips this class (no Django or pytest);
         # here a real Django test client writes a templated, redacted record.
         if: matrix.group == 1 && matrix.suite == 'main'
+        timeout-minutes: 3
         run: uv run --no-sync python -I .ci/test_contract_record.py PluginProtocolTest
 
       - name: Check capability fixtures before the legacy EE decorator (one process)

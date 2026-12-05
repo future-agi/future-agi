@@ -802,6 +802,7 @@ class WorkflowTest(unittest.TestCase):
             1,
         )[1].split("\n      - ", 1)[0]
         self.assertIn("        if: matrix.group == 1 && matrix.suite == 'main'\n", step)
+        self.assertIn("        timeout-minutes: 3\n", step)
         self.assertIn(
             "        run: uv run --no-sync python -I"
             " .ci/test_contract_record.py PluginProtocolTest\n",
