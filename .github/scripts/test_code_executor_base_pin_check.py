@@ -1218,12 +1218,22 @@ def copy_sources(text):
             # JSON {"syntax": ...} document; anything that is not an
             # instruction is refused rather than skipped.
             raise AssertionError(f"{where}: unknown instruction {words[0]!r}")
+        if keyword == "ONBUILD":
+            raise AssertionError(f"{where}: an ONBUILD instruction (it runs in another build's context)")
         if keyword == "FROM":
             if len(words) >= 4 and words[-2].upper() == "AS":
                 stages.add(words[-1].lower())  # Docker lower-cases stage names
             continue
         if keyword not in ("RUN", "COPY", "ADD"):
             continue
+        if "<<" in line:
+            # A heredoc's body lines would be read here as instructions (a
+            # FROM ... AS inside one declares a stage BuildKit never sees).
+            raise AssertionError(f"{where}: a heredoc (<<) in {keyword}")
+        if "--" in words[1:]:
+            # COPY -- --from=a server.py /d/: after a bare --, what looks
+            # like a flag is a source.
+            raise AssertionError(f"{where}: a bare -- in {keyword}")
         args = words[1:]
         flags = []
         while args and args[0].startswith("--"):
@@ -1264,6 +1274,8 @@ def copy_sources(text):
         for source in items[:-1]:
             if re.search(r"[*?\[\]$]", source) or "://" in source or source.endswith("/") or source in (".", ""):
                 raise AssertionError(f"{where}: {source!r} is not a single file")
+            if ".." in source.split("/"):
+                raise AssertionError(f"{where}: {source!r} has a .. component")
             sources.append(source)
     return sources
 
@@ -1334,16 +1346,32 @@ class Recipe(unittest.TestCase):
             'ADD --chown=1:1 ["three.txt", "/dest/three.txt"]\n'
             "copy four.txt \\\n"
             "    /dest/\n"
-            "COPY --link ./sub/../five.txt /dest/\n"
+            "COPY --link ./sub/five.txt /dest/\n"
             "RUN echo COPY not.txt /x\n"
             "RUN apt-get install -y --no-install-recommends curl\n"
             "RUN docker run --mount=type=bind,source=/a,target=/b img\n"  # the command's flag, not RUN's
         )
-        self.assertEqual(copy_sources(text), ["one.txt", "two.txt", "three.txt", "four.txt", "./sub/../five.txt"])
+        self.assertEqual(copy_sources(text), ["one.txt", "two.txt", "three.txt", "four.txt", "./sub/five.txt"])
         self.assertEqual(
             missing_from_recipe(text),
-            [f"{pin.BUILD_CONTEXT}/{name}" for name in ("five.txt", "four.txt", "one.txt", "three.txt", "two.txt")],
+            [f"{pin.BUILD_CONTEXT}/{name}" for name in ("four.txt", "one.txt", "sub/five.txt", "three.txt", "two.txt")],
         )
+
+    def test_refuses_heredocs_bare_dashes_onbuild_and_dotdot(self):
+        for text, line, needle in (
+            # A RUN heredoc whose body declares a stage that a later COPY uses:
+            # BuildKit pulls the image evil:latest; a line reader sees a stage.
+            ("FROM x\nRUN cat <<ENV\nFROM y AS evil\nENV\nCOPY --from=evil /a /b\n", 2, "heredoc"),
+            ("FROM x AS a\nCOPY --from=a <<ENV /b\nFROM y AS evil\nENV\n", 2, "heredoc"),
+            ("FROM x\nCOPY <<-EOF /dest/x\nhi\nEOF\n", 2, "heredoc"),
+            ("FROM x AS a\nCOPY -- --from=a server.py /d/\n", 2, "bare --"),
+            ("FROM x\nRUN -- ls /\n", 2, "bare --"),
+            ("FROM x\nONBUILD COPY server.py /srv/\n", 2, "ONBUILD"),
+            ("FROM x\nCOPY ./sub/../server.py /srv/\n", 2, ".. component"),
+            ("FROM x\nCOPY a.txt ../b.txt /dest/\n", 2, ".. component"),
+        ):
+            with self.subTest(text=text):
+                self.assertRefusedAt(text, line, needle)
 
     def test_a_new_copy_in_dockerfile_base_would_fail(self):
         text = dockerfile_base_text() + "\nCOPY server.py /srv/server.py\n"
