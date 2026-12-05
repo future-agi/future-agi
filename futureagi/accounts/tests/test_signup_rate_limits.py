@@ -69,6 +69,7 @@ def capped(no_outbound_email, settings):
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 3
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 5
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 500
     with (
         patch.dict(os.environ, {"ENV_TYPE": "test", "ALLOW_ANY_EMAIL": "true"}),
         patch("accounts.views.signup.is_oss", return_value=False),
@@ -81,6 +82,7 @@ def capped(no_outbound_email, settings):
 def caps_of_one(settings):
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 1
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 1
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 1
 
 
 def _signup(api_client, email, ip=IP):
@@ -133,18 +135,19 @@ class TestSignupIpCap:
         assert events[0]["domain"] == DOMAIN
         assert events[0]["ip"] == IP
 
+    @pytest.mark.parametrize("domain", [DOMAIN, "gmail.com"])
     @override_settings(SIGNUP_MAX_PER_IP_PER_DAY=3)
-    def test_refused_at_cap_leaves_the_counter_unchanged(self, db, api_client):
+    def test_refused_at_cap_leaves_the_counter_unchanged(self, db, api_client, domain):
         cache.set(_ip_key(), 3, 60)
 
-        response = _signup(api_client, f"over@{DOMAIN}")
+        response = _signup(api_client, f"over@{domain}")
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.json()["code"] == "SIGNUP_IP_RATE_LIMITED"
-        assert not _user_exists(f"over@{DOMAIN}")
+        assert not _user_exists(f"over@{domain}")
         assert cache.get(_ip_key()) == 3
         # A refused IP takes no domain slot either.
-        assert cache.get(_domain_key()) is None
+        assert cache.get(_domain_key(domain)) is None
 
     @override_settings(SIGNUP_MAX_PER_IP_PER_DAY=1)
     def test_other_addresses_are_unaffected(self, db, api_client):
@@ -231,6 +234,43 @@ class TestSignupIpCap:
 @pytest.mark.api
 @pytest.mark.usefixtures("capped")
 class TestSignupDomainCap:
+    def test_six_free_mail_signups_are_allowed(self, db, api_client):
+        for i in range(6):
+            email = f"member{i}@gmail.com"
+            response = _signup(api_client, email, ip=OTHER_IPS[i % 2])
+            assert response.status_code == status.HTTP_200_OK
+            assert _user_exists(email)
+        assert cache.get(_domain_key("gmail.com")) == 6
+
+    def test_custom_domain_refuses_sixth_signup(self, db, api_client):
+        cache.set(_domain_key(), 4, 60)
+        assert _signup(api_client, f"fifth@{DOMAIN}").status_code == status.HTTP_200_OK
+
+        response = _signup(api_client, f"sixth@{DOMAIN}")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert not _user_exists(f"sixth@{DOMAIN}")
+        assert cache.get(_domain_key()) == 5
+
+    @pytest.mark.parametrize(
+        "domain",
+        ["gmail.com", "\N{FULLWIDTH LATIN SMALL LETTER G}mail.com"],
+        ids=["ascii", "idna"],
+    )
+    @override_settings(SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY=1)
+    def test_free_mail_cap_counts_per_normalized_domain(self, db, api_client, domain):
+        assert _signup(api_client, "first@Gmail.COM").status_code == status.HTTP_200_OK
+
+        response = _signup(api_client, f"second@{domain}", ip=OTHER_IPS[0])
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.json()["code"] == "SIGNUP_DOMAIN_RATE_LIMITED"
+        assert cache.get(_domain_key("gmail.com")) == 1
+        assert cache.get(_ip_key(OTHER_IPS[0])) == 0
+        other = _signup(api_client, "other@outlook.com")
+        assert other.status_code == status.HTTP_200_OK
+
     @override_settings(
         SIGNUP_MAX_PER_IP_PER_DAY=1, SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=2
     )
