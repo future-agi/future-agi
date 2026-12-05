@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0036_merge_platform_emit_and_invite_accepted_by"),
-        ("simulate", "0144_hosted_harness_scenario_batch_index"),
+        ("simulate", "0146_harness_benchmark_import_e2b_jobs"),
     ]
 
     operations = [

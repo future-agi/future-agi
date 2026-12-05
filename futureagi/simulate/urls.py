@@ -159,6 +159,7 @@ from .views.agent_versions import (
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
+from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
@@ -242,6 +243,9 @@ router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
     basename="harness-environment",
+)
+router.register(
+    r"harness-benchmarks", HarnessBenchmarkViewSet, basename="harness-benchmark"
 )
 router.register(r"harness-releases", HarnessReleaseViewSet, basename="harness-release")
 router.register(

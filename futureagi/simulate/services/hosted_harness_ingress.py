@@ -81,6 +81,9 @@ def _public_base_url(request) -> str:
     return value
 
 
+public_base_url = _public_base_url
+
+
 def create_ingress_proxy_url(
     request,
     attempt: HostedHarnessAttempt,
