@@ -76,13 +76,40 @@ def _turns(size):
     ]
 
 
-def _suggested(data, query):
-    """The read a cut read suggests, and what that read returns."""
-    result = TraceExplorerTool()._get_path(data, query)
-    assert len(_body(result)) > GET_MAX_CHARS
-    # The cut marker's suggested query is the last one quoted in the read.
-    suggested = re.findall(r"`([^`]+)`", result.content)[-1]
-    return suggested, TraceExplorerTool()._get_path(data, suggested)
+def _read(data, query):
+    return TraceExplorerTool()._get_path(data, query)
+
+
+def _hints(result):
+    """The reads a cut read's marker suggests, in order."""
+    marker = result.content.rsplit("[truncated", 1)
+    return re.findall(r"`([^`]+)`", marker[1]) if len(marker) == 2 else []
+
+
+def _cut(result):
+    return "[truncated" in result.content
+
+
+def _follow(data, query, limit=60):
+    """Every read reached by following the hints from ``query``: (query, body) of each read that is not cut."""
+    whole, todo, seen = [], [query], set()
+    while todo and len(seen) < limit:
+        one = todo.pop(0)
+        if one in seen:
+            continue
+        seen.add(one)
+        result = _read(data, one)
+        assert not result.is_error, result.content
+        if _cut(result):
+            hints = _hints(result)
+            keys = re.search(r"\(keys: ([^)]*)\)", result.content)
+            if keys:
+                # An object is read one key at a time: every key it names.
+                hints = [f"{one}.{key}" for key in keys.group(1).split(", ")]
+            todo.extend(hints)
+        else:
+            whole.append((one, _body(result)))
+    return whole
 
 
 @pytest.mark.parametrize("size", [200, 600])
@@ -96,7 +123,7 @@ def _suggested(data, query):
         ("transcript[-40:]", slice(-40, None)),
     ],
 )
-def test_a_cut_read_suggests_one_read_that_fits_from_the_start_of_what_was_asked(
+def test_a_cut_list_suggests_two_reads_that_fit_from_the_start_of_what_was_asked(
     size, query, asked
 ):
     turns = _turns(size)
@@ -104,16 +131,20 @@ def test_a_cut_read_suggests_one_read_that_fits_from_the_start_of_what_was_asked
     if len(json.dumps(turns[asked], indent=2)) <= GET_MAX_CHARS:
         pytest.skip("this read is not cut")
 
-    suggested, read = _suggested(data, query)
-    part = json.loads(_body(read))
+    first, after, *rest = _hints(_read(data, query))
+    parts = [json.loads(_body(_read(data, one))) for one in (first, after)]
 
-    # Read whole, never itself cut, and a different read from the one asked.
-    assert len(_body(read)) <= GET_MAX_CHARS
-    assert suggested != query
-    part = part if isinstance(part, list) else [part]
-    assert part and part == turns[asked][: len(part)]
-    # One slice or index of the list itself, never a slice of a slice.
-    assert suggested.count("[") == 1
+    # Each read whole, the second going on where the first stopped, within what was asked.
+    assert all(not _cut(_read(data, one)) for one in (first, after))
+    assert parts[0] + parts[1] == turns[asked][: len(parts[0]) + len(parts[1])]
+    # One slice of the list itself, never a slice of a slice.
+    assert first.count("[") == 1 and after.count("[") == 1
+    # Following the hints, the rest included, reads every item asked for, once and in order.
+    items = []
+    for _, body in _follow(data, query):
+        part = json.loads(body)
+        items.extend(part if isinstance(part, list) else [part])
+    assert items == turns[asked]
 
 
 @pytest.mark.parametrize(
@@ -127,18 +158,57 @@ def test_a_cut_read_suggests_one_read_that_fits_from_the_start_of_what_was_asked
 def test_a_suggested_read_never_runs_past_the_asked_stop(query, asked):
     turns = _turns(4500)
     data = {"transcript": turns}
+    indexes = range(60)[asked]
 
-    suggested, read = _suggested(data, query)
-    part = (
-        json.loads(_body(read))
-        if not read.is_error and len(_body(read)) <= GET_MAX_CHARS
-        else None
-    )
+    for one in _hints(_read(data, query)):
+        read = [int(n) for n in re.findall(r"-?\d+", one)]
+        assert indexes[0] <= read[0] and read[-1] <= indexes[-1] + 1
 
-    if part is None:
-        # One item larger than a read: the suggestion is that single item.
-        assert re.fullmatch(r"transcript\[\d+\]", suggested)
-        assert int(suggested[11:-1]) == range(60)[asked][0]
-    else:
-        part = part if isinstance(part, list) else [part]
-        assert part and part == turns[asked][: len(part)]
+
+def test_one_large_item_among_small_ones_does_not_shrink_every_read():
+    turns = _turns(100)
+    turns[0] = {"speaker": "agent", "text": "H" * 3900}
+    data = {"transcript": turns}
+
+    first, after, _rest = _hints(_read(data, "transcript"))
+
+    assert first == "transcript[0]"
+    # The small items after it are read many at a time, not one by one.
+    low, high = (int(n) for n in re.findall(r"\d+", after))
+    assert low == 1 and high - low > 10 and not _cut(_read(data, after))
+
+
+def test_every_field_of_a_tool_call_too_long_for_one_read_is_read_whole_by_its_hints():
+    calls = [
+        {"name": f"tool_{n}", "arguments": "a" * 2000, "result": "r" * 2000}
+        for n in range(4)
+    ]
+    data = {"harness": {"tool_calls": calls}}
+
+    bodies = [body for _, body in _follow(data, "harness.tool_calls")]
+
+    for call in calls:
+        for value in call.values():
+            assert any(value in body for body in bodies)
+
+
+def test_a_long_text_is_read_to_its_end_by_character_ranges():
+    text = "".join(f"{n:05d}" for n in range(2500))
+    data = {"transcript": [{"speaker": "agent", "text": text}]}
+
+    first = _read(data, "transcript[0].text")
+    read = _body(first).split("\n... [truncated", 1)[0]
+    hints = _hints(first)
+    while hints:
+        result = _read(data, hints[0])
+        read += _body(result).split("\n... [truncated", 1)[0]
+        hints = _hints(result)
+        if not _cut(result):
+            nxt = len(read)
+            hints = (
+                [f"transcript[0].text[{nxt}:{nxt + GET_MAX_CHARS}]"]
+                if nxt < len(text)
+                else []
+            )
+
+    assert read == text

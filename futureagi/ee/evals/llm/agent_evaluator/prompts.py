@@ -106,9 +106,11 @@ HARNESS_CALL_PATH: str = (
     '`get` query="harness.sub_goals" → `get` query="transcript" → '
     '`get` query="harness.tool_calls" and query="harness.world" → '
     "`search` for an order id, amount or name the agent mentioned. One "
-    "`get` returns a limited amount of text: when a list is cut, read the "
-    'rest in slices, e.g. query="transcript[20:40]", so the end of the call '
-    "is read too.\n"
+    "`get` returns a limited amount of text: when a read is cut, follow the "
+    "reads its end suggests (a list in slices such as "
+    'query="transcript[20:40]", an object one key at a time, a long text by '
+    "character ranges) so every part, the end of the call included, is "
+    "read.\n"
 )
 
 

@@ -94,7 +94,8 @@ class TraceExploreInput(PydanticBaseModel):
         description=(
             "For 'get': a dot/bracket path like `transcript[0].content` or "
             "`metrics.user_wpm`; `[a:b]` reads items a to b-1 of a list, e.g. "
-            "`transcript[20:40]`. For 'search': a substring to find. For "
+            "`transcript[20:40]`, or characters a to b-1 of a text. For "
+            "'search': a substring to find. For "
             "'span_detail': the span ID or name."
         ),
     )
@@ -303,9 +304,10 @@ class TraceExplorerTool(BaseTool):
                         return ToolResult.error(f"Unclosed bracket in path: {path}")
                     idx = path[i + 1 : end]
                     if ":" in idx:
-                        if not isinstance(current, list):
+                        # A list is sliced by items, a text by characters.
+                        if not isinstance(current, (list, str)):
                             return ToolResult.error(
-                                f"Cannot slice [{idx}] a non-list at '{path[:i]}'"
+                                f"Cannot slice [{idx}] a value that is not a list or a text at '{path[:i]}'"
                             )
                         bounds = idx.split(":")
                         try:
@@ -357,12 +359,7 @@ class TraceExplorerTool(BaseTool):
         else:
             rendered = str(current)
         if len(rendered) > GET_MAX_CHARS:
-            more = (
-                f" This list has {len(current)} items: read it in parts, "
-                f"e.g. `{_first_part(path, sliced, len(current) * GET_MAX_CHARS // len(rendered) - 1)}`."
-                if isinstance(current, list)
-                else ""
-            )
+            more = _read_on(path, sliced, current)
             rendered = (
                 rendered[:GET_MAX_CHARS]
                 + f"\n... [truncated, {len(rendered)} chars total.{more}]"
@@ -831,15 +828,59 @@ class TraceExplorerTool(BaseTool):
         return " | ".join(parts)
 
 
-def _first_part(path: str, sliced: tuple[str, range] | None, fits: int) -> str:
-    """A read of the first ``fits`` items of what ``path`` names, sized so it is not cut again. ``fits`` is
-    below the number of items read (the read was cut), so a path ending in a slice is read from that slice's
-    own start and never past its stop; when no more than one item fits, one item is read."""
+# Room kept in a read for the brackets and indentation around a part's items.
+_PART_MARGIN = 200
+
+
+def _windows(sizes: list[int], first: int) -> list[tuple[int, int]]:
+    """The first two reads of a list, each as many whole items as fit in one read (at least one), by the items'
+    own rendered sizes. Indexes are absolute, counted from ``first``."""
+    windows: list[tuple[int, int]] = []
+    low = 0
+    while low < len(sizes) and len(windows) < 2:
+        high, used = low, 0
+        while high < len(sizes) and (
+            high == low or used + sizes[high] <= GET_MAX_CHARS - _PART_MARGIN
+        ):
+            used += sizes[high]
+            high += 1
+        windows.append((first + low, first + high))
+        low = high
+    return windows
+
+
+def _read_on(path: str, sliced: tuple[str, range] | None, value) -> str:
+    """How to read the rest of a value cut at one read: a list in parts of whole items, an object one key at a
+    time, a text by character ranges. A path that ends in a slice is read on from that slice's own start."""
     base, kept = sliced if sliced is not None else (path, None)
     first = kept.start if kept is not None else 0
-    if fits <= 1:
-        return f"{base}[{first}]"
-    return f"{base}[{first}:{first + fits}]"
+    if isinstance(value, dict):
+        keys = [str(key) for key in value][:20]
+        return (
+            f" This object is too long for one read: read one key at a time, e.g. `{path}.{keys[0]}`"
+            f" (keys: {', '.join(keys)})."
+        )
+    if isinstance(value, str):
+        stop = first + len(value)
+        nxt = (first + GET_MAX_CHARS, min(first + 2 * GET_MAX_CHARS, stop))
+        return f" This text has {len(value)} characters: read the rest by range, e.g. `{base}[{nxt[0]}:{nxt[1]}]`."
+    if not isinstance(value, list):
+        return ""
+    sizes = [
+        len(json.dumps(item, default=str, indent=2, ensure_ascii=False)) + 4
+        for item in value
+    ]
+    windows = _windows(sizes, first)
+    # One item larger than a read is read by its index, then by its keys or characters.
+    reads = [
+        f"`{base}[{low}]`" if high - low == 1 else f"`{base}[{low}:{high}]`"
+        for low, high in windows
+    ]
+    rest = windows[-1][1]
+    end = first + len(value)
+    if rest < end:
+        reads.append(f"`{base}[{rest}:{end}]` for the rest")
+    return f" This list has {len(value)} items: read it in parts, e.g. {', then '.join(reads)}."
 
 
 def _extract_spans(data):
