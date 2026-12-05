@@ -467,6 +467,11 @@ def _fetch_prompt_versions(
                     "original_template__name": prompt_template_name,
                     "original_template__organization": organization_id,
                     "labels__name": prompt_template_label,
+                    # Same filter() call as the name, so one live label row must match both.
+                    "labels__deleted": False,
+                    # A soft-deleted version or template never resolves.
+                    "deleted": False,
+                    "original_template__deleted": False,
                 }
 
                 if prompt_template_version:
@@ -491,13 +496,14 @@ def _fetch_prompt_versions(
                 ).values_list("promptlabel_id", flat=True)
 
                 req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name
+                    id__in=prompt_labels_ids, name=label_name, deleted=False
                 ).first()
 
-                prompt_versions_cache[key] = {
-                    "prompt_version_id": str(prompt_version.id),
-                    "prompt_label_id": str(req_label.id),
-                }
+                if req_label is not None:
+                    prompt_versions_cache[key] = {
+                        "prompt_version_id": str(prompt_version.id),
+                        "prompt_label_id": str(req_label.id),
+                    }
 
     return prompt_versions_cache
 
@@ -633,6 +639,10 @@ def _link_prompt_version(
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Must match the filters built in _fetch_prompt_versions (same cache key).
+                "labels__deleted": False,
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
