@@ -6,9 +6,11 @@ exists in another organization's project B, and check that no read on the
 mapping path returns B's trace.
 """
 
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 
 # Cycle-breaker -- same rationale as ``test_session_path_resolver``.
 import model_hub.tasks  # noqa: F401, E402
@@ -216,16 +218,21 @@ def test_get_trace_without_a_project_reads_nothing(
     # an id that exists.
     settings.EVAL_SPAN_READ_SOURCE = source
 
+    reader_calls = []
+
     def _no_reader():
-        raise AssertionError("a trace read without a project reached ClickHouse")
+        # Recorded, not raised: get_trace catches reader errors and falls back.
+        reader_calls.append(True)
+        raise RuntimeError("a trace read without a project reached ClickHouse")
 
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _no_reader)
     for missing in (None, ""):
         with pytest.raises(Trace.DoesNotExist):
             get_trace(str(scoped["own_trace"].id), project_id=missing)
+    assert reader_calls == []
 
 
-def _span(project, trace, name, marker):
+def _span(project, trace, name, marker, start_time=None):
     return ObservationSpan.objects.create(
         id=f"span_{uuid4().hex[:16]}",
         project=project,
@@ -233,6 +240,7 @@ def _span(project, trace, name, marker):
         name=name,
         observation_type="llm",
         input={"q": marker},
+        start_time=start_time,
     )
 
 
@@ -240,8 +248,16 @@ def test_postgres_trace_spans_skip_another_projects_span(scoped, settings):
     # A span stored under another project can name this project's trace id.
     settings.EVAL_SPAN_READ_SOURCE = "postgres"
     own_trace = scoped["own_trace"]
-    _span(scoped["own_project"], own_trace, "own span", OWN_MARKER)
-    _span(scoped["other_project"], own_trace, "other span", OTHER_MARKER)
+    now = timezone.now()
+    _span(scoped["own_project"], own_trace, "own span", OWN_MARKER, now)
+    # Earlier, so without the project filter it would sort first and anchor.
+    _span(
+        scoped["other_project"],
+        own_trace,
+        "other span",
+        OTHER_MARKER,
+        now - timedelta(seconds=5),
+    )
 
     assert [s.name for s in _ordered_trace_spans(own_trace)] == ["own span"]
     assert _find_anchor_span(own_trace).name == "own span"
