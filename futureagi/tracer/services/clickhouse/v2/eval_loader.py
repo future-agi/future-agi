@@ -480,7 +480,8 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
     from tracer.models.trace_session import TraceSession
 
     if _read_source() != "clickhouse":
-        return TraceSession.objects.get(id=session_id)
+        # The same session id can name another project's session.
+        return TraceSession.objects.get(id=session_id, project=project)
 
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
         resolve_session_fields,
@@ -508,7 +509,7 @@ def get_trace_session(session_id: str, *, project: Project) -> TraceSession:
                 f"TraceSession {session_id} not in ClickHouse for project "
                 f"{project.id} (CH-direct; PG fallback disabled)"
             )
-        return TraceSession.objects.get(id=session_id)
+        return TraceSession.objects.get(id=session_id, project=project)
 
     obj = TraceSession(
         id=session_id,

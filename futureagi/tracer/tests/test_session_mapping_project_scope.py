@@ -22,6 +22,7 @@ from tracer.models.trace_session import TraceSession  # noqa: E402
 from tracer.services.clickhouse.v2.eval_loader import (  # noqa: E402
     filter_observation_spans_by_trace,
     get_trace,
+    get_trace_session,
 )
 from tracer.utils.eval import (  # noqa: E402
     _MISSING,
@@ -182,3 +183,24 @@ def test_clickhouse_fallback_spans_are_pinned_to_project(scoped, settings):
         str(other_trace.id), project_id=str(scoped["other_project"].id)
     )
     assert [s.name for s in in_own_project] == ["other span"]
+
+
+@pytest.mark.parametrize("source", ["postgres", "clickhouse"])
+def test_get_trace_session_is_pinned_to_project(scoped, settings, monkeypatch, source):
+    # In ClickHouse mode no session fields are found, so the read falls back to
+    # Postgres, which is the read under test in both modes.
+    settings.EVAL_SPAN_READ_SOURCE = source
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+        lambda ids, **kwargs: {},
+    )
+    other_session = TraceSession.objects.create(
+        project=scoped["other_project"], name="other session"
+    )
+
+    with pytest.raises(TraceSession.DoesNotExist):
+        get_trace_session(str(other_session.id), project=scoped["own_project"])
+
+    # Control: the session is found in its own project.
+    found = get_trace_session(str(other_session.id), project=scoped["other_project"])
+    assert str(found.id) == str(other_session.id)
