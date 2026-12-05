@@ -234,9 +234,7 @@ def test_run_directory_is_removed_on_timeout_and_error(
 
 
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
-def test_run_directory_is_removed_when_the_script_cannot_be_written(
-    executor, language
-):
+def test_run_directory_is_removed_when_the_script_cannot_be_written(executor, language):
     with (
         mock.patch.object(executor, "_write_script", side_effect=OSError("disk full")),
         mock.patch.object(executor.subprocess, "run") as jail,
