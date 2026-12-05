@@ -91,3 +91,23 @@ GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 # 404 to every route it does not serve, as Vapi does for an unknown assistant,
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
+
+# Per-org Live View disable toggle for E2E-17 (test image only; never loaded in prod).
+from simulate.services import live_view_flag as _live_view_flag
+
+E2E_LIVE_VIEW_DISABLED_ORG_PREFIX = "e2e:live_view_disabled_org:"
+_product_live_view_enabled = _live_view_flag.live_view_enabled
+
+
+def _e2e_live_view_enabled(org=None) -> bool:
+    if org is not None:
+        org_id = getattr(org, "id", org)
+        if org_id is not None:
+            from django.core.cache import cache
+
+            if cache.get(f"{E2E_LIVE_VIEW_DISABLED_ORG_PREFIX}{org_id}"):
+                return False
+    return _product_live_view_enabled(org=org)
+
+
+_live_view_flag.live_view_enabled = _e2e_live_view_enabled

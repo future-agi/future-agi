@@ -725,6 +725,13 @@ async def _start_deferred_hosted_harness_cancel_workflow_async(
 
 
 def start_agent_fix_issue_workflow(job_id: str) -> str:
+    from simulate.testing.fake_guest.driver import (
+        dispatch_fake_agent_fix_issue_workflow,
+        is_fake_guest_driver_active,
+    )
+
+    if is_fake_guest_driver_active():
+        return dispatch_fake_agent_fix_issue_workflow(job_id)
     return async_to_sync(_start_agent_fix_issue_workflow_async)(job_id)
 
 
