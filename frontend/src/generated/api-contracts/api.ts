@@ -1345,6 +1345,7 @@ import type {
   RunAnalyticsV3ResponseApi,
   RunCallsV3ResponseApi,
   RunExportV3RequestApi,
+  RunLimitRefusalApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
   RunPromptColumnConfigResponseApi,
@@ -1562,6 +1563,8 @@ import type {
   SimulationEvidenceResponseApi,
   SimulationPreviewErrorApi,
   SimulationPreviewPageApi,
+  SimulationRunPolicyApi,
+  SimulationRunPolicyWriteApi,
   SimulatorAgentApi,
   SimulatorAgentDeleteResponseApi,
   SimulatorAgentListResponseApi,
@@ -89009,9 +89012,14 @@ export type simulateApiHarnessEnvironmentsRunResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsRunResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateApiHarnessEnvironmentsRunResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 403>;
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 422>;
 };
 
 export type simulateApiHarnessEnvironmentsRunResponseSuccess =
@@ -89020,6 +89028,7 @@ export type simulateApiHarnessEnvironmentsRunResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsRunResponseError = (
   | simulateApiHarnessEnvironmentsRunResponse403
+  | simulateApiHarnessEnvironmentsRunResponse422
   | simulateApiHarnessEnvironmentsRunResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -91911,9 +91920,14 @@ export type simulateApiHarnessJobsRunsResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessJobsRunsResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateApiHarnessJobsRunsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 403>;
+  status: Exclude<HTTPStatusCodes, 202 | 403 | 422>;
 };
 
 export type simulateApiHarnessJobsRunsResponseSuccess =
@@ -91922,6 +91936,7 @@ export type simulateApiHarnessJobsRunsResponseSuccess =
   };
 export type simulateApiHarnessJobsRunsResponseError = (
   | simulateApiHarnessJobsRunsResponse403
+  | simulateApiHarnessJobsRunsResponse422
   | simulateApiHarnessJobsRunsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -95114,6 +95129,119 @@ export const simulateApiPersonasDuplicate = async (
   );
 };
 
+export type simulateApiRunPolicyListResponse200 = {
+  data: SimulationRunPolicyApi;
+  status: 200;
+};
+
+export type simulateApiRunPolicyListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateApiRunPolicyListResponseSuccess =
+  simulateApiRunPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunPolicyListResponseError = (
+  | simulateApiRunPolicyListResponse404
+  | simulateApiRunPolicyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunPolicyListResponse =
+  | simulateApiRunPolicyListResponseSuccess
+  | simulateApiRunPolicyListResponseError;
+
+export const getSimulateApiRunPolicyListUrl = () => {
+  return `/simulate/api/run-policy/`;
+};
+
+/**
+ * Return the current workspace's per-run simulation credit ceiling.
+ */
+export const simulateApiRunPolicyList = async (
+  options?: RequestInit,
+): Promise<simulateApiRunPolicyListResponse> => {
+  return apiMutator<simulateApiRunPolicyListResponse>(
+    getSimulateApiRunPolicyListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiRunPolicyUpdateResponse200 = {
+  data: SimulationRunPolicyApi;
+  status: 200;
+};
+
+export type simulateApiRunPolicyUpdateResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiRunPolicyUpdateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiRunPolicyUpdateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
+export type simulateApiRunPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 422>;
+};
+
+export type simulateApiRunPolicyUpdateResponseSuccess =
+  simulateApiRunPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRunPolicyUpdateResponseError = (
+  | simulateApiRunPolicyUpdateResponse403
+  | simulateApiRunPolicyUpdateResponse404
+  | simulateApiRunPolicyUpdateResponse422
+  | simulateApiRunPolicyUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiRunPolicyUpdateResponse =
+  | simulateApiRunPolicyUpdateResponseSuccess
+  | simulateApiRunPolicyUpdateResponseError;
+
+export const getSimulateApiRunPolicyUpdateUrl = () => {
+  return `/simulate/api/run-policy/`;
+};
+
+/**
+ * Set or clear the current workspace's per-run simulation credit ceiling.
+ */
+export const simulateApiRunPolicyUpdate = async (
+  simulationRunPolicyWriteApi: SimulationRunPolicyWriteApi,
+  options?: RequestInit,
+): Promise<simulateApiRunPolicyUpdateResponse> => {
+  return apiMutator<simulateApiRunPolicyUpdateResponse>(
+    getSimulateApiRunPolicyUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(simulationRunPolicyWriteApi),
+    },
+  );
+};
+
 export type simulateApiRunTestsListResponse200 = {
   data: RunTestResponseApi[];
   status: 200;
@@ -97754,6 +97882,11 @@ export type simulateRunTestsExecuteCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsExecuteCreateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
+};
+
 export type simulateRunTestsExecuteCreateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -97761,7 +97894,7 @@ export type simulateRunTestsExecuteCreateResponse500 = {
 
 export type simulateRunTestsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 422 | 500>;
 };
 
 export type simulateRunTestsExecuteCreateResponseSuccess =
@@ -97772,6 +97905,7 @@ export type simulateRunTestsExecuteCreateResponseError = (
   | simulateRunTestsExecuteCreateResponse400
   | simulateRunTestsExecuteCreateResponse403
   | simulateRunTestsExecuteCreateResponse404
+  | simulateRunTestsExecuteCreateResponse422
   | simulateRunTestsExecuteCreateResponse500
   | simulateRunTestsExecuteCreateResponseDefault
 ) & {
@@ -100154,8 +100288,13 @@ export type simulateTestExecutionsRerunCallsCreateResponse404 = {
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponse409 = {
-  data: ErrorResponseApi;
+  data: RunLimitRefusalApi;
   status: 409;
+};
+
+export type simulateTestExecutionsRerunCallsCreateResponse422 = {
+  data: RunLimitRefusalApi;
+  status: 422;
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponse500 = {
@@ -100170,7 +100309,10 @@ export type simulateTestExecutionsRerunCallsCreateResponse503 = {
 
 export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 202 | 400 | 404 | 409 | 500 | 503>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
+  >;
 };
 
 export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
@@ -100183,6 +100325,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
+  | simulateTestExecutionsRerunCallsCreateResponse422
   | simulateTestExecutionsRerunCallsCreateResponse500
   | simulateTestExecutionsRerunCallsCreateResponse503
   | simulateTestExecutionsRerunCallsCreateResponseDefault

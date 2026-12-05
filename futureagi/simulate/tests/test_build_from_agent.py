@@ -47,6 +47,7 @@ from simulate.services.harness_agent_versions import (
     version_recording_plan,
     version_values_for,
 )
+from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.harness_design_review import refreshed_agent
 from simulate.services.hosted_harness import HostedHarnessError, _bound_definition
 from simulate.services.hosted_harness_gateway import (
@@ -530,6 +531,46 @@ def test_build_preflight_names_the_version_its_check_and_its_code(
     }
 
 
+def _code_check(auth_client, agent):
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    body = auth_client.get(url).json()
+    return body, next(one for one in body["checks"] if one["name"] == "code")
+
+
+def test_build_preflight_lets_a_pinned_commit_build_before_its_code_is_stored(
+    auth_client, agent, production
+):
+    body, code = _code_check(auth_client, agent)
+
+    assert body["ok"] is True
+    assert code == {
+        "name": "code",
+        "status": "ok",
+        "message": "the commit is pinned; its code is fetched on the first build",
+    }
+
+
+def test_build_preflight_blocks_a_github_version_with_no_pinned_commit(
+    auth_client, agent, production
+):
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version=production
+    )
+    runtime.source = {
+        key: value for key, value in runtime.source.items() if key != "commit_sha"
+    }
+    runtime.save(update_fields=["source"])
+
+    body, code = _code_check(auth_client, agent)
+
+    assert body["ok"] is False
+    assert code == {
+        "name": "code",
+        "status": "blocked",
+        "message": "no commit is pinned; sync the agent to pin one",
+    }
+
+
 def test_build_preflight_refuses_a_version_the_build_would_refuse(
     auth_client, client, workspace, gates, agent
 ):
@@ -619,6 +660,42 @@ def test_build_preflight_warns_of_the_values_a_version_lacks_and_is_still_ok(
         if one["status"] == "warning"
     ]
     assert warning["message"].endswith("supplies it.")
+
+
+def test_build_preflight_lists_the_missing_names_and_which_are_files(
+    auth_client, agent, production
+):
+    _lacking(
+        production,
+        ["ANTHROPIC_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS_JSON", "SCAN_FILE"],
+        preflight_report={"source_scan": {"required_files": ["SCAN_FILE"]}},
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["ok"] is True
+    assert body["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "SCAN_FILE",
+    ]
+    assert body["credential_files"] == [
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "SCAN_FILE",
+    ]
+
+
+def test_build_preflight_lists_no_missing_names_when_none_are(
+    auth_client, agent, production
+):
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["missing"] == []
+    assert body["credential_files"] == []
 
 
 def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
@@ -2031,6 +2108,115 @@ def test_an_agent_whose_type_cannot_run_the_connector_is_not_recorded(user, work
     # refused rather than recorded.
     assert connect_kind({**fields, "api_key": row["api_key"]}) == "vapi"
     assert version_recording_plan(version.agent_definition, version) is None
+
+
+PROBES = "simulate.services.harness_agent_versions._probe_values"
+DEAD_KEY = {"ANTHROPIC_API_KEY": "sk-dead"}
+
+
+def _dead_key(values):
+    if values.get("ANTHROPIC_API_KEY") != "sk-dead":
+        return []
+    return [
+        ProbeResult(
+            provider="anthropic",
+            label="Anthropic",
+            aliases=("ANTHROPIC_API_KEY",),
+            ok=False,
+            message="invalid x-api-key",
+            rejected=True,
+        )
+    ]
+
+
+def test_build_preflight_blocks_on_the_keys_its_check_found_rejected(
+    auth_client, agent, production
+):
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=production
+    ).update(preflight_report={"rejected": ["ANTHROPIC_API_KEY"]})
+
+    with patch(PROBES) as probes:
+        bodies = [
+            auth_client.get(
+                f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+            ).json()
+            for _ in range(3)
+        ]
+
+    probes.assert_not_called()
+    for body in bodies:
+        assert body["ok"] is False
+        assert body["invalid"] == ["ANTHROPIC_API_KEY"]
+        keys = next(one for one in body["checks"] if one["name"] == "keys")
+        assert keys["status"] == "blocked"
+
+
+def test_build_preflight_never_calls_the_providers(auth_client, agent, production):
+    with (
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value=DEAD_KEY,
+        ),
+        patch(PROBES, side_effect=_dead_key) as probes,
+    ):
+        body = auth_client.get(
+            f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+        ).json()
+
+    probes.assert_not_called()
+    assert body["ok"] is True, body
+    assert body["invalid"] == []
+
+
+def test_a_build_from_an_agent_with_a_rejected_key_is_refused_before_any_job(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,
+    production,  # noqa: F811
+):
+    with (
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value=DEAD_KEY,
+        ),
+        patch(PROBES, side_effect=_dead_key),
+    ):
+        response = _post(client, workspace, _creation(agent))
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["error"] == "agent_preflight_failed"
+    assert body["preflight_report"]["invalid"] == ["ANTHROPIC_API_KEY"]
+    assert body["agent_definition_id"] == str(agent.id)
+    assert "sk-dead" not in response.content.decode()
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+
+
+def test_legacy_others_phone_agent_skips_tracing_project_check(
+    auth_client, organization, workspace
+):
+    phone_agent = AgentDefinition.objects.create(
+        agent_name="Legacy clinic line",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="others",
+        contact_number="+14155550199",
+        inbound=False,
+        organization=organization,
+        workspace=workspace,
+    )
+    phone_agent.create_version(
+        description="Answer clinic calls.",
+        commit_message="v1",
+        status="active",
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{phone_agent.id}/build-preflight/"
+    ).json()
+
+    assert not any(check["name"] == "tracing_project" for check in body["checks"])
 
 
 @pytest.mark.parametrize(
