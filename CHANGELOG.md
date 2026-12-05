@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **auth:** New `GET /health/auth/` for uptime checks of sign-in and sign-up. It needs no credentials or reCAPTCHA, reads no user and makes no database writes. It answers 200 with `auth-stack-ok` when the cache, the database and token encryption all respond, and 503 when any of them is down.
+
 ### Bug Fixes
 
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
