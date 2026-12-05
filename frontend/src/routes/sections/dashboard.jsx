@@ -591,6 +591,9 @@ const AgentEnvironmentsTab = lazyWithRetry(
       "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
     ),
 );
+const AgentEpochsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
 const AgentPlayground = lazyWithRetry(
   () => import("src/sections/agent-playground/AgentPlayground"),
 );
@@ -1464,6 +1467,17 @@ export const dashboardRoutes = (
             },
             { path: "versions", element: <AgentVersionsTab /> },
             { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "epochs",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <AgentEpochsTab />
+                </CapabilityGate>
+              ),
+            },
           ],
         },
         {

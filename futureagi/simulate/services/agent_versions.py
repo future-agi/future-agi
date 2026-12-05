@@ -139,19 +139,6 @@ def latest_version(definition: AgentDefinition) -> AgentVersion | None:
     return _versions_of(definition).first()
 
 
-def _is_phone_definition(definition: AgentDefinition) -> bool:
-    provider = str(definition.provider or "")
-    if provider == "phone":
-        return True
-    return (
-        provider == "others"
-        and definition.agent_type == AgentDefinition.AgentTypeChoices.VOICE
-        and bool(str(definition.contact_number or "").strip())
-        and not str(definition.assistant_id or "").strip()
-        and not str(definition.websocket_url or "").strip()
-    )
-
-
 def _runtime(version: AgentVersion | None) -> HarnessAgentVersionRuntime | None:
     if version is None:
         return None
@@ -1263,22 +1250,12 @@ def build_preflight(
             }
         )
     from simulate.services.agent_connect import found_check_required
-    from simulate.services.agent_overview import observe_project
 
     if found_check_required(definition):
         check(
             "found_check",
             False,
             "check what we found about this agent first",
-        )
-    phone = (
-        runtime is not None and runtime.source_kind == SourceKind.PHONE
-    ) or _is_phone_definition(definition)
-    if not phone and observe_project(definition) is None:
-        check(
-            "tracing_project",
-            False,
-            "Link a tracing project first. It does not need traces yet.",
         )
     files = credential_file_names(runtime.preflight_report if runtime else None)
     return {

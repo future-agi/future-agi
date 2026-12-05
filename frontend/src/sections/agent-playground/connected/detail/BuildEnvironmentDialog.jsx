@@ -303,8 +303,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
-  const lacksTracingProject =
-    !isPhone && projectStateKnown && !waitingForDetail && !effectiveProject;
   const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
   const versions = useMemo(
     () =>
@@ -393,28 +391,28 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const warned =
     !blocked &&
     (preflight.data.checks ?? []).some((check) => check.status === "warning");
-  const reason = lacksTracingProject
-    ? "Link a tracing project first"
-    : !name.trim()
-      ? "Name it first"
-      : !scenarioCount
-        ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
-        : !version
-          ? "Pick a version to build from"
-          : preflight.isLoading
-            ? "Checking the version"
-            : preflight.isError
-              ? errorMessage(preflight.error)
-              : rejectedKeys.length
-                ? canEdit
-                  ? "Replace the rejected keys first"
-                  : "Ask an editor to replace the rejected keys"
-                : preflight.data && !preflight.data.ok
-                  ? "Fix what the preflight found first"
-                  : "";
+  const reason =
+    !canEdit && rejectedKeys.length
+      ? "Ask an editor to replace the rejected keys"
+      : !canEdit
+        ? "You don't have permission to build an environment."
+        : !name.trim()
+          ? "Name it first"
+          : !scenarioCount
+            ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
+            : !version
+              ? "Pick a version to build from"
+              : preflight.isLoading
+                ? "Checking the version"
+                : preflight.isError
+                  ? errorMessage(preflight.error)
+                  : rejectedKeys.length
+                    ? "Replace the rejected keys first"
+                    : preflight.data && !preflight.data.ok
+                      ? "Fix what the preflight found first"
+                      : "";
   const canBuild =
-    !lacksTracingProject &&
-    !waitingForDetail &&
+    canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&

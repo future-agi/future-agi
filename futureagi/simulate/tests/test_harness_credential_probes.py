@@ -183,6 +183,9 @@ def test_livekit_target_probe_passes_once_the_dispatched_agent_joins(sleep, came
     assert calls[-1][1] == {"room": room}
 
 
+PAST_THE_JOIN_DEADLINE = [0.0, 0.0, LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS + 1.0]
+
+
 def _probe_until_deadline(post, ticks):
     with (
         patch("simulate.services.harness_credential_probes.requests.post", post),
@@ -198,7 +201,7 @@ def _probe_until_deadline(post, ticks):
 def test_livekit_target_probe_ignores_an_unrelated_agent_while_unassigned():
     post, calls = _livekit_server(participants=[[UNRELATED_AGENT]])
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert "ListParticipants" not in [method for method, _ in calls]
@@ -209,7 +212,7 @@ def test_livekit_target_probe_waits_for_the_assigned_identity_to_join():
         jobs=[[TARGET_IDENTITY]], participants=[[UNRELATED_AGENT]]
     )
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert [method for method, _ in calls].count("ListParticipants") == 1
@@ -237,7 +240,12 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
-            side_effect=[0.0, 0.0, 4.0, 8.0],
+            side_effect=[
+                0.0,
+                0.0,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS / 2,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
+            ],
         ),
     ):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)

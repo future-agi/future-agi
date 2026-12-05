@@ -269,7 +269,6 @@ function PathCell({
   title,
   body,
   unlocks,
-  waiting,
   done,
   action,
   secondary,
@@ -303,11 +302,6 @@ function PathCell({
               Done
             </Typography>
           </Stack>
-        )}
-        {waiting && (
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`· ${waiting}`}
-          </Typography>
         )}
       </Stack>
       <Typography sx={{ typography: "s2_1", fontWeight: 500 }}>
@@ -367,7 +361,6 @@ PathCell.propTypes = {
   title: PropTypes.node,
   body: PropTypes.node,
   unlocks: PropTypes.string,
-  waiting: PropTypes.string,
   done: PropTypes.bool,
   action: PropTypes.object,
   secondary: PropTypes.object,
@@ -392,8 +385,8 @@ const CONFIRM = {
 
 /**
  * Next steps on the Agent Detail Overview tab:
- * - Legacy unlinked agents show a required "Link a tracing project" gate first,
- *   cannot hide Next steps, and keep Build environment disabled until linked.
+ * - Legacy unlinked agents show "Link a tracing project" and cannot hide Next
+ *   steps, while Build environment is enabled right away.
  * - Linked agents can hide Next steps (stored in localStorage) and can build
  *   an environment immediately, even while waiting for the first trace.
  * - Supports `?setup=tracing` to auto-open inline Set up tracing.
@@ -555,7 +548,7 @@ export default function AgentNextSteps({ agent }) {
   } else if (noProject) {
     traces = {
       title: "Get its traces",
-      body: "No tracing project yet. Link one first.",
+      body: "No tracing project yet. Link the project its traces land in, or create one.",
       unlocks:
         "Error Feed finds issues in real calls, and Epoch can repair them.",
       action: panelOpen
@@ -704,7 +697,6 @@ export default function AgentNextSteps({ agent }) {
     : {
         title: "Build an environment",
         body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
-        waiting: noProject ? "After its tracing project is linked" : undefined,
         actionNode: (
           <BuildEnvironmentButton
             agent={agent}
@@ -752,9 +744,7 @@ export default function AgentNextSteps({ agent }) {
               minWidth: 0,
             }}
           >
-            {noProject
-              ? "Link a tracing project first, then either way below."
-              : "Do either first; the other is here when you need it."}
+            Do either first; the other is here when you need it.
           </Typography>
         )}
         {(isPhone || (tracesDone && envDone)) && <Box sx={{ flex: 1 }} />}
@@ -788,7 +778,7 @@ export default function AgentNextSteps({ agent }) {
               mb: 0.75,
             }}
           >
-            Needed before its next run or fix · 1 left
+            Needed for Error Feed and real-call tracing · 1 left
           </Typography>
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Iconify
