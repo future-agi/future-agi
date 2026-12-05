@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { within } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 
 import { render, screen, userEvent } from "src/utils/test-utils";
 import { LIVE_TRIAL_STATE } from "src/api/simulate-environments/liveRun.constants";
@@ -715,5 +715,74 @@ describe("ToolLog component", () => {
     const errorDetail = screen.getByTestId("tool-log-detail-err-2");
     const errorResultPre = errorDetail.querySelectorAll("pre")[1];
     expect(errorResultPre).toHaveStyle({ color: "rgb(185, 28, 28)" });
+  });
+
+  it("auto-scrolls on arriving live tool calls only when near the bottom and respects manual scroll-up", () => {
+    const scrollToSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+      configurable: true,
+      value: scrollToSpy,
+    });
+
+    const makeEvidence = (toolCount) => ({
+      turns: Array.from({ length: toolCount }, (_, index) => ({
+        scenario_key: "mcp-scroll__t1",
+        turn: index + 1,
+        role: "agent",
+        participant: "MCP Tool Agent",
+        start_ms: (index + 1) * 100,
+        end_ms: (index + 1) * 100 + 50,
+        text: "",
+        truncated: false,
+        interrupted: false,
+        tool_calls: [
+          {
+            id: `tc-scroll-${index + 1}`,
+            name: `tool_${index + 1}`,
+            status: "ok",
+            latency_ms: 50,
+            args_preview: "{}",
+            result_preview: '{"ok":true}',
+          },
+        ],
+        handoff: null,
+      })),
+      final: false,
+    });
+
+    const { rerender } = render(
+      <ToolLog trial={MCP_TRIAL} evidence={makeEvidence(1)} isLive />,
+    );
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    scrollToSpy.mockClear();
+
+    const scrollContainer = screen.getByTestId("tool-log-scroll-container");
+    Object.defineProperty(scrollContainer, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+    Object.defineProperty(scrollContainer, "clientHeight", {
+      configurable: true,
+      value: 300,
+    });
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      value: 100,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    // User scrolled up -> arriving tool call must NOT yank scroll position.
+    rerender(<ToolLog trial={MCP_TRIAL} evidence={makeEvidence(2)} isLive />);
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // User scrolls back near bottom (distance 20px <= 48px) -> auto-scroll resumes.
+    Object.defineProperty(scrollContainer, "scrollTop", {
+      configurable: true,
+      value: 680,
+    });
+    fireEvent.scroll(scrollContainer);
+
+    rerender(<ToolLog trial={MCP_TRIAL} evidence={makeEvidence(3)} isLive />);
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
 });

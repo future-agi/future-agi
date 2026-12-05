@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography, keyframes } from "@mui/material";
 
@@ -25,6 +32,7 @@ const livePulseAnimation = keyframes`
 `;
 
 const LIVE_PULSE = `${livePulseAnimation} 1.4s ease-in-out infinite`;
+const NEAR_BOTTOM_THRESHOLD_PX = 48;
 
 const VISUALLY_HIDDEN_SX = {
   position: "absolute",
@@ -107,6 +115,7 @@ export default function ToolLog({
   const idPrefix = useId();
   const scrollContainerRef = useRef(null);
   const previousRowCountRef = useRef(0);
+  const isNearBottomRef = useRef(true);
   const [openRowIds, setOpenRowIds] = useState(() => new Set());
   const [errorsOnly, setErrorsOnly] = useState(false);
 
@@ -130,12 +139,24 @@ export default function ToolLog({
     setOpenRowIds(new Set());
     setErrorsOnly(false);
     previousRowCountRef.current = 0;
+    isNearBottomRef.current = true;
   }, [trialIdentity]);
+
+  const handleScroll = useCallback((event) => {
+    const container = event.currentTarget;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    isNearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_PX;
+  }, []);
 
   useEffect(() => {
     const previousCount = previousRowCountRef.current;
     previousRowCountRef.current = rows.length;
-    if (!trialIsLive || rows.length <= previousCount) {
+    if (
+      !trialIsLive ||
+      rows.length <= previousCount ||
+      !isNearBottomRef.current
+    ) {
       return;
     }
     const container = scrollContainerRef.current;
@@ -310,6 +331,8 @@ export default function ToolLog({
 
       <Box
         ref={scrollContainerRef}
+        onScroll={handleScroll}
+        data-testid="tool-log-scroll-container"
         sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}
       >
         <Box

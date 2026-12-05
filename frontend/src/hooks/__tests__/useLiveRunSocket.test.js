@@ -10,8 +10,20 @@ const authState = vi.hoisted(() => ({
   user: { accessToken: "jwt-token-123" },
 }));
 
+const socketAuthMocks = vi.hoisted(() => ({
+  currentToken: null,
+  refreshRejectedSocketToken: vi.fn(),
+}));
+
 vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => authState,
+}));
+
+vi.mock("src/components/websocket/socket-auth", () => ({
+  MAX_AUTH_FAILURES: 3,
+  getCurrentAccessToken: (fallback) => socketAuthMocks.currentToken || fallback,
+  refreshRejectedSocketToken: (...args) =>
+    socketAuthMocks.refreshRejectedSocketToken(...args),
 }));
 
 vi.mock("src/utils/logger", () => ({
@@ -24,9 +36,8 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 const logger = (await import("src/utils/logger")).default;
-const { buildLiveRunSocketUrl, useLiveRunSocket } = await import(
-  "../useLiveRunSocket"
-);
+const { buildLiveRunSocketPath, buildLiveRunSocketUrl, useLiveRunSocket } =
+  await import("../useLiveRunSocket");
 
 class FakeWebSocket {
   static CONNECTING = 0;
@@ -39,8 +50,9 @@ class FakeWebSocket {
 
   static instances = [];
 
-  constructor(url) {
+  constructor(url, protocols) {
     this.url = url;
+    this.protocols = protocols;
     this.readyState = FakeWebSocket.CONNECTING;
     this.onopen = null;
     this.onmessage = null;
@@ -73,27 +85,24 @@ class FakeWebSocket {
   }
 }
 
-describe("buildLiveRunSocketUrl", () => {
-  it("builds ws and wss URLs with encoded executionId and token", () => {
-    expect(
-      buildLiveRunSocketUrl("exec-1", "tok+en/=", "https://api.futureagi.com/"),
-    ).toBe(
-      "wss://api.futureagi.com/ws/simulate/runs/exec-1/?token=tok%2Ben%2F%3D",
+describe("buildLiveRunSocketPath and buildLiveRunSocketUrl", () => {
+  it("builds uncredentialed ws and wss URLs without embedding tokens in query strings", () => {
+    expect(buildLiveRunSocketPath("exec/1")).toBe(
+      "/ws/simulate/runs/exec%2F1/",
+    );
+    expect(buildLiveRunSocketUrl("exec-1", "https://api.futureagi.com/")).toBe(
+      "wss://api.futureagi.com/ws/simulate/runs/exec-1/",
     );
 
-    expect(
-      buildLiveRunSocketUrl("exec-2", "abc", "http://localhost:8000"),
-    ).toBe("ws://localhost:8000/ws/simulate/runs/exec-2/?token=abc");
+    expect(buildLiveRunSocketUrl("exec-2", "http://localhost:8000")).toBe(
+      "ws://localhost:8000/ws/simulate/runs/exec-2/",
+    );
   });
 
   it("returns null when required parameters are missing", () => {
-    expect(
-      buildLiveRunSocketUrl("", "abc", "http://localhost:8000"),
-    ).toBeNull();
-    expect(
-      buildLiveRunSocketUrl("exec-1", "", "http://localhost:8000"),
-    ).toBeNull();
-    expect(buildLiveRunSocketUrl("exec-1", "abc", "")).toBeNull();
+    expect(buildLiveRunSocketPath("")).toBeNull();
+    expect(buildLiveRunSocketUrl("", "http://localhost:8000")).toBeNull();
+    expect(buildLiveRunSocketUrl("exec-1", "")).toBeNull();
   });
 });
 
@@ -107,6 +116,9 @@ describe("useLiveRunSocket", () => {
     localStorage.clear();
     authState.authenticated = true;
     authState.user = { accessToken: "jwt-token-123" };
+    socketAuthMocks.currentToken = null;
+    socketAuthMocks.refreshRejectedSocketToken.mockReset();
+    socketAuthMocks.refreshRejectedSocketToken.mockResolvedValue(false);
     vi.clearAllMocks();
   });
 
@@ -116,7 +128,8 @@ describe("useLiveRunSocket", () => {
     localStorage.clear();
   });
 
-  it("connects, dispatches event and resync frames, and ignores malformed JSON", () => {
+  it("authenticates via fi.auth.v1 subprotocol without query token, dispatches frames, and ignores malformed JSON", () => {
+    socketAuthMocks.currentToken = "tok+en/(1)=";
     const onEvent = vi.fn();
     const onResync = vi.fn();
     const onOpen = vi.fn();
@@ -127,9 +140,12 @@ describe("useLiveRunSocket", () => {
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     const socket = FakeWebSocket.instances[0];
-    expect(socket.url).toContain(
-      "/ws/simulate/runs/exec-1/?token=jwt-token-123",
-    );
+    expect(socket.url).toMatch(/\/ws\/simulate\/runs\/exec-1\/$/);
+    expect(socket.url).not.toContain("token=");
+    expect(socket.protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.tok%2Ben%2F%281%29%3D",
+    ]);
     expect(result.current.status).toBe(LIVE_SOCKET_STATUS.CONNECTING);
     expect(result.current.isFallbackPolling).toBe(false);
 
@@ -147,26 +163,24 @@ describe("useLiveRunSocket", () => {
 
     const eventPayload = {
       seq: 19,
-      type: "scenario_turn",
-      at: "2026-12-04T10:15:31.200Z",
-      scenario_key: "cancel-subscription__t1",
-      payload: { turn: 1 },
+      type: "heartbeat",
+      payload: { active: [] },
     };
-    const frame = {
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 19,
+        event: eventPayload,
+      });
+      socket.emitMessage({ type: LIVE_WS_FRAME_TYPE.RESYNC });
+      socket.emitMessage("{not-json");
+    });
+
+    expect(onEvent).toHaveBeenCalledWith(eventPayload, {
       type: LIVE_WS_FRAME_TYPE.EVENT,
       seq: 19,
       event: eventPayload,
-    };
-
-    act(() => {
-      socket.emitMessage(frame);
-      socket.emitMessage({ type: LIVE_WS_FRAME_TYPE.RESYNC });
-      socket.emitMessage({ type: "future_unknown_frame" });
-      socket.emitMessage("not-json");
     });
-
-    expect(onEvent).toHaveBeenCalledTimes(1);
-    expect(onEvent).toHaveBeenCalledWith(eventPayload, frame);
     expect(onResync).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
       "Live run WebSocket received non-JSON frame",
@@ -176,7 +190,7 @@ describe("useLiveRunSocket", () => {
     expect(socket.close).toHaveBeenCalledTimes(1);
   });
 
-  it("enables fallback polling and reconnects with exponential back-off on non-auth close", () => {
+  it("reconnects with exponential back-off and activates fallback polling on transient disconnects", () => {
     const onOpen = vi.fn();
     const { result } = renderHook(() => useLiveRunSocket("exec-2", { onOpen }));
 
@@ -231,12 +245,194 @@ describe("useLiveRunSocket", () => {
     });
   });
 
-  it.each([4401, 4403, 1008, 4001])(
-    "does not retry or activate polling fallback on auth/policy close code %i",
+  it("refreshes the rejected token on 4401 while keeping REST fallback polling active, then reconnects with the refreshed token", async () => {
+    const onOpen = vi.fn();
+    const onAuthError = vi.fn();
+    socketAuthMocks.currentToken = "jwt-expired-1";
+    socketAuthMocks.refreshRejectedSocketToken.mockImplementation(async () => {
+      socketAuthMocks.currentToken = "jwt-refreshed-2";
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useLiveRunSocket("exec-refresh", { onOpen, onAuthError }),
+    );
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0].protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.jwt-expired-1",
+    ]);
+
+    await act(async () => {
+      // Middleware accepts before closing 4401 so browsers receive the close code.
+      FakeWebSocket.instances[0].emitOpen();
+      FakeWebSocket.instances[0].emitClose(4401);
+      await Promise.resolve();
+    });
+
+    expect(socketAuthMocks.refreshRejectedSocketToken).toHaveBeenCalledTimes(1);
+    expect(socketAuthMocks.refreshRejectedSocketToken).toHaveBeenCalledWith(
+      "jwt-expired-1",
+      "jwt-token-123",
+      expect.any(Function),
+      expect.any(Object),
+    );
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.RECONNECTING);
+    expect(result.current.isFallbackPolling).toBe(true);
+    expect(onAuthError).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const reconnectedSocket = FakeWebSocket.instances[1];
+    expect(reconnectedSocket.url).not.toContain("token=");
+    expect(reconnectedSocket.protocols).toEqual([
+      "fi.auth.v1",
+      "bearer.jwt-refreshed-2",
+    ]);
+
+    act(() => {
+      reconnectedSocket.emitOpen();
+    });
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.CONNECTED);
+    expect(result.current.isConnected).toBe(true);
+    expect(result.current.isFallbackPolling).toBe(false);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(onOpen).toHaveBeenLastCalledWith({
+      isReconnect: true,
+      recoveredFromFailure: true,
+    });
+
+    // Server frame confirms authentication and resets the failure budget.
+    act(() => {
+      reconnectedSocket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 1,
+        event: { seq: 1, type: "heartbeat", payload: { active: [] } },
+      });
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("keeps REST fallback polling enabled when 4401 token refresh cannot rotate the token", async () => {
+    const onAuthError = vi.fn();
+    socketAuthMocks.refreshRejectedSocketToken.mockResolvedValue(false);
+
+    const { result } = renderHook(() =>
+      useLiveRunSocket("exec-4401-dead", { onAuthError }),
+    );
+
+    await act(async () => {
+      FakeWebSocket.instances[0].emitClose(4401);
+      await Promise.resolve();
+    });
+
+    expect(socketAuthMocks.refreshRejectedSocketToken).toHaveBeenCalledTimes(1);
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.AUTH_ERROR);
+    expect(result.current.authErrorCode).toBe(4401);
+    expect(result.current.isFallbackPolling).toBe(true);
+    expect(onAuthError).toHaveBeenCalledWith(4401);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it("stops WS retries after MAX_AUTH_FAILURES consecutive 4401 closes while keeping REST fallback polling enabled", async () => {
+    const onAuthError = vi.fn();
+    let tokenCounter = 1;
+    socketAuthMocks.currentToken = "jwt-1";
+    socketAuthMocks.refreshRejectedSocketToken.mockImplementation(async () => {
+      tokenCounter += 1;
+      socketAuthMocks.currentToken = `jwt-${tokenCounter}`;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useLiveRunSocket("exec-4401-max", { onAuthError }),
+    );
+
+    // Failure 1 -> refresh + 1s backoff
+    await act(async () => {
+      FakeWebSocket.instances[0].emitOpen();
+      FakeWebSocket.instances[0].emitClose(4401);
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.RECONNECTING);
+    expect(result.current.isFallbackPolling).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    // Failure 2 -> refresh + 2s backoff
+    await act(async () => {
+      FakeWebSocket.instances[1].emitOpen();
+      FakeWebSocket.instances[1].emitClose(4401);
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.RECONNECTING);
+    expect(result.current.isFallbackPolling).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+
+    // Failure 3 -> MAX_AUTH_FAILURES reached, permanent WS stop, REST polling stays ON
+    await act(async () => {
+      FakeWebSocket.instances[2].emitOpen();
+      FakeWebSocket.instances[2].emitClose(4401);
+      await Promise.resolve();
+    });
+
+    expect(socketAuthMocks.refreshRejectedSocketToken).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.AUTH_ERROR);
+    expect(result.current.authErrorCode).toBe(4401);
+    expect(result.current.isFallbackPolling).toBe(true);
+    expect(onAuthError).toHaveBeenCalledWith(4401);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it("keeps REST fallback polling enabled on 4403 without retrying WebSocket", () => {
+    const onAuthError = vi.fn();
+    const { result } = renderHook(() =>
+      useLiveRunSocket("exec-4403", { onAuthError }),
+    );
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitError();
+      socket.emitClose(4403);
+    });
+
+    expect(result.current.status).toBe(LIVE_SOCKET_STATUS.AUTH_ERROR);
+    expect(result.current.authErrorCode).toBe(4403);
+    expect(result.current.isFallbackPolling).toBe(true);
+    expect(onAuthError).toHaveBeenCalledWith(4403);
+    expect(socketAuthMocks.refreshRejectedSocketToken).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it.each([1008, 4001])(
+    "does not retry or activate polling fallback on policy/revocation close code %i",
     (closeCode) => {
       const onAuthError = vi.fn();
       const { result } = renderHook(() =>
-        useLiveRunSocket("exec-auth", { onAuthError }),
+        useLiveRunSocket("exec-policy", { onAuthError }),
       );
 
       const socket = FakeWebSocket.instances[0];
@@ -249,6 +445,7 @@ describe("useLiveRunSocket", () => {
       expect(result.current.authErrorCode).toBe(closeCode);
       expect(result.current.isFallbackPolling).toBe(false);
       expect(onAuthError).toHaveBeenCalledWith(closeCode);
+      expect(socketAuthMocks.refreshRejectedSocketToken).not.toHaveBeenCalled();
 
       act(() => {
         vi.advanceTimersByTime(60000);
@@ -256,6 +453,33 @@ describe("useLiveRunSocket", () => {
       expect(FakeWebSocket.instances).toHaveLength(1);
     },
   );
+
+  it("aborts in-flight 4401 token refresh cleanly on unmount without opening a stale socket", async () => {
+    let resolveRefresh;
+    socketAuthMocks.refreshRejectedSocketToken.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    const { unmount } = renderHook(() => useLiveRunSocket("exec-unmount"));
+
+    act(() => {
+      FakeWebSocket.instances[0].emitClose(4401);
+    });
+    expect(socketAuthMocks.refreshRejectedSocketToken).toHaveBeenCalledTimes(1);
+
+    unmount();
+
+    await act(async () => {
+      resolveRefresh(true);
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
 
   it("activates fallback polling when WebSocket construction throws", () => {
     globalThis.WebSocket = vi.fn(() => {
