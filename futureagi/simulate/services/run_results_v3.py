@@ -618,7 +618,9 @@ def eval_rows(
         rows.append(
             {
                 "id": str(eval_id),
-                "name": data.get("name") or str(eval_id),
+                "name": data.get("name")
+                or (names or {}).get(str(eval_id))
+                or str(eval_id),
                 "type": data.get("output_type") or "",
                 "value": value,
                 "score": round(score, 4) if score is not None else None,

@@ -14,8 +14,10 @@ from typing import Any, BinaryIO, TypeGuard, cast
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from django.conf import settings
 from django.db import IntegrityError, connections, transaction
-from django.db.models import Avg, Count, Q, Sum
+from django.db.models import Avg, Count, F, Q, Sum
+from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -149,6 +151,21 @@ _STRICT_STORABLE_EVENT_TYPES = frozenset(
     }
 )
 _LIVE_VIEW_EVENT_TYPES = frozenset(LiveViewEventType.values)
+_SNAPSHOT_MUTATING_EVENT_TYPES = frozenset(
+    {
+        "stage_changed",
+        "parallelism_degraded",
+        "terminal",
+        "scenario_started",
+        "scenario_retried",
+        "call_connected",
+        AlkV14EventType.SCENARIO_TURN,
+        AlkV14EventType.SCENARIO_GRADING,
+        AlkV14EventType.PROVIDER_PAUSED,
+        AlkV14EventType.PROVIDER_RESUMED,
+        AlkV14EventType.CALL_MONITOR,
+    }
+)
 _LIVE_TURN_ROLES = frozenset(LiveTurnRole.values)
 _LIVE_TOOL_CALL_STATUSES = frozenset(LiveToolCallStatus.values)
 _CALL_MONITOR_PROVIDERS = frozenset(CallMonitorProvider.values)
@@ -309,7 +326,6 @@ def ingest_event_batch(
         _assert_current_attempt(attempt)
         from simulate.selectors.live_run import invalidate_live_run_snapshot
 
-        invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if any(event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events):
             # Lock the job after the attempt (same order as artifact/manifest ingestion)
             # so platform-assigned live_seq stays strictly contiguous across attempts.
@@ -329,9 +345,14 @@ def ingest_event_batch(
         pending_live_events: list[tuple[int, dict[str, Any]]] = []
         started_scenario_keys: set[str] = set()
         any_accepted = False
+        projected_state_changed = False
         for event, (cleaned_payload, payload_changed, payload_is_json_primitive) in zip(
             events, prepared_payloads, strict=True
         ):
+            is_new_event = (
+                event["event_id"] not in existing_by_id
+                and event["sequence"] not in existing_by_sequence
+            )
             rejection, canonical_payload_bytes = _validate_event_with_payload_bytes(
                 attempt,
                 event,
@@ -345,6 +366,8 @@ def ingest_event_batch(
                 rejected.append(rejection)
             else:
                 any_accepted = True
+                if is_new_event and event["type"] in _SNAPSHOT_MUTATING_EVENT_TYPES:
+                    projected_state_changed = True
             listen_op = _store_event(
                 attempt,
                 event,
@@ -404,6 +427,8 @@ def ingest_event_batch(
             HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
                 **{field: getattr(attempt.job, field) for field in job_update_fields}
             )
+        if projected_state_changed:
+            invalidate_live_run_snapshot(attempt.job.test_execution_id)
         if pending_live_events and attempt.job.test_execution_id is not None:
             publish_live_run_events(attempt.job.test_execution_id, pending_live_events)
         result = {
@@ -1283,25 +1308,58 @@ def _redact_call_monitor_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _trial_already_finished(attempt: HostedHarnessAttempt, scenario_key: str) -> bool:
-    if (
+def _finished_trial_keys(
+    attempt: HostedHarnessAttempt, scenario_keys: set[str]
+) -> set[str]:
+    if not scenario_keys:
+        return set()
+    finished: set[str] = set()
+    receipt_rows = (
         HostedHarnessReceipt.no_workspace_objects.filter(
             job_id=attempt.job_id,
             attempt_number__gte=attempt.attempt_number,
         )
         .filter(
-            Q(execution__execution_key=scenario_key)
-            | Q(execution__isnull=True, scenario__scenario_key=scenario_key)
+            Q(execution__execution_key__in=scenario_keys)
+            | Q(execution__isnull=True, scenario__scenario_key__in=scenario_keys)
         )
-        .exists()
-    ):
-        return True
-    return HostedHarnessEvent.no_workspace_objects.filter(
-        attempt=attempt,
-        event_type=AlkV14EventType.SCENARIO_GRADING,
-        accepted=True,
-        payload__scenario_key=scenario_key,
-    ).exists()
+        .values_list("execution__execution_key", "scenario__scenario_key")
+    )
+    for execution_key, scenario_key in receipt_rows:
+        matched_key = execution_key or scenario_key
+        if matched_key in scenario_keys:
+            finished.add(matched_key)
+
+    remaining_keys = scenario_keys - finished
+    if not remaining_keys:
+        return finished
+
+    latest_lifecycle_rows = (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            attempt=attempt,
+            event_type__in=(
+                AlkV14EventType.SCENARIO_GRADING,
+                "scenario_retried",
+                "scenario_started",
+            ),
+            accepted=True,
+        )
+        .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
+        .filter(_payload_scenario_key__in=remaining_keys)
+        .order_by(
+            "_payload_scenario_key", F("live_seq").desc(nulls_last=True), "-sequence"
+        )
+        .distinct("_payload_scenario_key")
+        .values_list("_payload_scenario_key", "event_type")
+    )
+    for scenario_key, event_type in latest_lifecycle_rows:
+        if event_type == AlkV14EventType.SCENARIO_GRADING:
+            finished.add(scenario_key)
+    return finished
+
+
+def _trial_already_finished(attempt: HostedHarnessAttempt, scenario_key: str) -> bool:
+    return scenario_key in _finished_trial_keys(attempt, {scenario_key})
 
 
 def _parse_positive_seconds(raw: object) -> int | None:
@@ -1342,44 +1400,69 @@ def _configured_call_duration_seconds(job: HostedHarnessJob) -> int:
     return DEFAULT_LISTEN_CALL_LENGTH_SECONDS
 
 
+def _monitored_calls_started_at(
+    attempt: HostedHarnessAttempt, scenario_keys: set[str]
+) -> dict[str, datetime]:
+    """Authoritative platform start times for monitored calls on this attempt."""
+    if not scenario_keys:
+        return {}
+    started_by_key: dict[str, datetime] = {}
+    for execution_key, started_at in HostedHarnessExecution.no_workspace_objects.filter(
+        job_id=attempt.job_id,
+        execution_key__in=scenario_keys,
+        call_execution__started_at__isnull=False,
+    ).values_list("execution_key", "call_execution__started_at"):
+        if execution_key not in started_by_key and started_at is not None:
+            started_by_key[execution_key] = started_at
+
+    missing_keys = scenario_keys - started_by_key.keys()
+    if missing_keys:
+        for (
+            scenario_key,
+            started_at,
+        ) in HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=attempt.job_id,
+            scenario_key__in=missing_keys,
+            call_execution__started_at__isnull=False,
+        ).values_list("scenario_key", "call_execution__started_at"):
+            if scenario_key not in started_by_key and started_at is not None:
+                started_by_key[scenario_key] = started_at
+
+    still_missing = scenario_keys - started_by_key.keys()
+    if still_missing:
+        event_priority = (
+            "call_connected",
+            "scenario_started",
+            AlkV14EventType.CALL_MONITOR,
+        )
+        earliest_by_key_type: dict[tuple[str, str], datetime] = {}
+        for scenario_key, event_type, created_at in (
+            HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                event_type__in=event_priority,
+                accepted=True,
+            )
+            .annotate(_payload_scenario_key=KeyTextTransform("scenario_key", "payload"))
+            .filter(_payload_scenario_key__in=still_missing)
+            .order_by("sequence")
+            .values_list("_payload_scenario_key", "event_type", "created_at")
+        ):
+            key_type = (scenario_key, event_type)
+            if key_type not in earliest_by_key_type and created_at is not None:
+                earliest_by_key_type[key_type] = created_at
+        for scenario_key in still_missing:
+            for event_type in event_priority:
+                recorded_at = earliest_by_key_type.get((scenario_key, event_type))
+                if recorded_at is not None:
+                    started_by_key[scenario_key] = recorded_at
+                    break
+    return started_by_key
+
+
 def _monitored_call_started_at(
     attempt: HostedHarnessAttempt, scenario_key: str
 ) -> datetime | None:
-    """Authoritative platform start time for the monitored call on this attempt."""
-    execution = (
-        HostedHarnessExecution.no_workspace_objects.select_related("call_execution")
-        .filter(job_id=attempt.job_id, execution_key=scenario_key)
-        .first()
-    )
-    call = execution.call_execution if execution is not None else None
-    if call is None:
-        registration = (
-            HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
-            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
-            .first()
-        )
-        call = registration.call_execution if registration is not None else None
-    if call is not None and call.started_at is not None:
-        return call.started_at
-    for event_type in (
-        "call_connected",
-        "scenario_started",
-        AlkV14EventType.CALL_MONITOR,
-    ):
-        recorded_at = (
-            HostedHarnessEvent.no_workspace_objects.filter(
-                attempt=attempt,
-                event_type=event_type,
-                accepted=True,
-                payload__scenario_key=scenario_key,
-            )
-            .order_by("sequence")
-            .values_list("created_at", flat=True)
-            .first()
-        )
-        if recorded_at is not None:
-            return recorded_at
-    return None
+    return _monitored_calls_started_at(attempt, {scenario_key}).get(scenario_key)
 
 
 def _run_or_attempt_inactive_for_listen(
@@ -1452,16 +1535,21 @@ def _apply_pending_listen_ops(
                 scenario_keys={scenario_key for scenario_key, _ in to_store},
             )
             return
+        store_keys = {scenario_key for scenario_key, _ in to_store}
+        finished_keys = _finished_trial_keys(fresh_attempt, store_keys)
+        started_at_by_key = _monitored_calls_started_at(
+            fresh_attempt, store_keys - finished_keys
+        )
         max_call_seconds = _configured_call_duration_seconds(fresh_job)
         now = timezone.now()
         for (scenario_key, provider), data in to_store.items():
-            if _trial_already_finished(fresh_attempt, scenario_key):
+            if scenario_key in finished_keys:
                 clear_listen_url(
                     execution_id=execution_id,
                     scenario_key=scenario_key,
                 )
                 continue
-            call_started_at = _monitored_call_started_at(fresh_attempt, scenario_key)
+            call_started_at = started_at_by_key.get(scenario_key)
             expires_at_raw = data["expires_at"]
             expires_at = (
                 _parse_rfc3339_datetime(expires_at_raw)
@@ -1715,7 +1803,6 @@ def _store_event(
         if (
             not attempt.terminal_event_received
             and attempt.job.cancel_requested_at is None
-            and not _trial_already_finished(attempt, scenario_key)
         ):
             provider = payload["provider"]
             if provider == CallMonitorProvider.VAPI.value:
@@ -1889,6 +1976,47 @@ def _parse_rfc3339_datetime(value: object) -> datetime | None:
     return parsed
 
 
+def _allowed_listen_host_suffixes() -> tuple[str, ...]:
+    raw_suffixes = getattr(
+        settings,
+        "LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES",
+        (".vapi.ai",),
+    )
+    if isinstance(raw_suffixes, str):
+        suffixes = tuple(
+            part.strip().lower() for part in raw_suffixes.split(",") if part.strip()
+        )
+    else:
+        suffixes = tuple(
+            str(part).strip().lower() for part in raw_suffixes if str(part).strip()
+        )
+    if (
+        getattr(settings, "TESTING", False)
+        or getattr(settings, "ALLOW_FAKE_HARNESS_GUEST", False)
+    ) and suffixes == (".vapi.ai",):
+        suffixes = (*suffixes, ".vapi.example", "localhost", "127.0.0.1")
+    return suffixes
+
+
+def _hostname_matches_allowed_suffixes(
+    hostname: str, suffixes: tuple[str, ...]
+) -> bool:
+    normalized_host = hostname.lower().rstrip(".")
+    for raw_suffix in suffixes:
+        normalized_suffix = raw_suffix.strip().lower().rstrip(".")
+        if not normalized_suffix:
+            continue
+        if normalized_suffix.startswith("."):
+            bare_domain = normalized_suffix[1:]
+            if normalized_host == bare_domain or normalized_host.endswith(
+                normalized_suffix
+            ):
+                return True
+        elif normalized_host == normalized_suffix:
+            return True
+    return False
+
+
 def _is_valid_listen_url(value: object) -> bool:
     if (
         not isinstance(value, str)
@@ -1903,7 +2031,23 @@ def _is_valid_listen_url(value: object) -> bool:
         _ = parsed.port
     except ValueError:
         return False
-    return parsed.scheme in {"ws", "wss"} and bool(parsed.hostname)
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return False
+    allow_insecure_ws = bool(
+        getattr(settings, "DEBUG", False)
+        or getattr(settings, "TESTING", False)
+        or getattr(settings, "ALLOW_FAKE_HARNESS_GUEST", False)
+    )
+    allowed_schemes = {"wss", "ws"} if allow_insecure_ws else {"wss"}
+    if parsed.scheme not in allowed_schemes:
+        return False
+    return _hostname_matches_allowed_suffixes(
+        parsed.hostname, _allowed_listen_host_suffixes()
+    )
 
 
 def _is_valid_livekit_room_name(value: object) -> bool:
@@ -2142,7 +2286,7 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
 
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
     if (
-        attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        getattr(attempt, "state", None) == HostedHarnessAttempt.State.SUPERSEDED
         or attempt.attempt_number < attempt.job.current_attempt_number
     ):
         raise HostedHarnessError(
@@ -2485,17 +2629,18 @@ def _apply_receipt_to_call(
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
+        existing_provider_call_data = getattr(call, "provider_call_data", None)
         if tool_trace is not None:
-            provider_data = dict(call.provider_call_data or {})
+            provider_data = dict(existing_provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
             livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
-        elif isinstance(call.provider_call_data, dict):
-            existing_livekit = call.provider_call_data.get("livekit")
+        elif isinstance(existing_provider_call_data, dict):
+            existing_livekit = existing_provider_call_data.get("livekit")
             if isinstance(existing_livekit, dict) and "tool_calls" in existing_livekit:
-                provider_data = dict(call.provider_call_data)
+                provider_data = dict(existing_provider_call_data)
                 cleaned_livekit = dict(existing_livekit)
                 cleaned_livekit.pop("tool_calls", None)
                 if cleaned_livekit:

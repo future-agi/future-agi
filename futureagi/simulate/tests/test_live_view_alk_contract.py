@@ -112,7 +112,6 @@ _SECRET_VAPI_LISTEN_URL = (
     f"wss://monitor.vapi.example/calls/call-contract-1/listen?sig={_SECRET_VAPI_TOKEN}"
 )
 _SECRET_TURN_API_KEY = "sk-live-contract-secret-value-4f9b2c8e"
-_LIVEKIT_ROOM_NAME = "sim-contract-room-9a8b7c"
 _LIVEKIT_ORIGIN_URL = "wss://livekit.contract.example"
 _LIVEKIT_TRAILING_SLASH_URL = f"{_LIVEKIT_ORIGIN_URL}/"
 _SECRET_LIVEKIT_API_KEY = "lk_contract_api_key_sentinel_8a4b2c"
@@ -1570,9 +1569,10 @@ def test_ci_contract_livekit_call_monitor_redacted_and_projected(
     cross_org_client = _create_cross_org_client()
     guest_client = _guest_client(capability)
     now = timezone.now()
+    livekit_room_name = f"harness-{str(job.id)[:8]}-a{capability.attempt.attempt_number}-{scenario_key}-s1-contract"
     monitor_expires_at = _format_rfc3339_millis(now + timedelta(minutes=10))
     base_forbidden_secrets = (
-        _LIVEKIT_ROOM_NAME,
+        livekit_room_name,
         _LIVEKIT_ORIGIN_URL,
         _SECRET_LIVEKIT_API_KEY,
         _SECRET_LIVEKIT_API_SECRET,
@@ -1617,7 +1617,7 @@ def test_ci_contract_livekit_call_monitor_redacted_and_projected(
                 payload={
                     "scenario_key": scenario_key,
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _LIVEKIT_ROOM_NAME,
+                    "room_name": livekit_room_name,
                     "livekit_url": _LIVEKIT_TRAILING_SLASH_URL,
                     "expires_at": monitor_expires_at,
                 },
@@ -1651,7 +1651,7 @@ def test_ci_contract_livekit_call_monitor_redacted_and_projected(
             execution_id=execution.id, scenario_key=scenario_key
         )
         assert cached_monitor is not None
-        assert cached_monitor["room_name"] == _LIVEKIT_ROOM_NAME
+        assert cached_monitor["room_name"] == livekit_room_name
         assert cached_monitor["livekit_url"] == _LIVEKIT_ORIGIN_URL
 
         _, minted_token = _assert_active_monitor_access_control(
@@ -1662,7 +1662,7 @@ def test_ci_contract_livekit_call_monitor_redacted_and_projected(
             expected_mode=LiveListenMode.LIVEKIT.value,
             expected_provider=CallMonitorProvider.LIVEKIT.value,
             expected_livekit_url=_LIVEKIT_ORIGIN_URL,
-            expected_livekit_room=_LIVEKIT_ROOM_NAME,
+            expected_livekit_room=livekit_room_name,
             expected_livekit_key=_SECRET_LIVEKIT_API_KEY,
             expected_livekit_secret=_SECRET_LIVEKIT_API_SECRET,
             forbidden_secrets=base_forbidden_secrets,
@@ -1797,7 +1797,7 @@ def test_ci_contract_livekit_call_monitor_redacted_and_projected(
     _assert_no_secrets_in_logs(
         caplog,
         (
-            _LIVEKIT_ROOM_NAME,
+            livekit_room_name,
             _SECRET_LIVEKIT_API_KEY,
             _SECRET_LIVEKIT_API_SECRET,
             minted_token,
@@ -3232,8 +3232,9 @@ def test_real_alk_hosted_entrypoint_livekit_call_monitor_against_local_platform(
     sim_secrets_path = tmp_path / "sim_secrets.json"
     sim_secrets_path.write_text("{}", encoding="utf-8")
 
+    livekit_room_name = f"harness-{str(job.id)[:8]}-a{capability.attempt.attempt_number}-{scenario_key}-s1-contract"
     base_forbidden_secrets = (
-        _LIVEKIT_ROOM_NAME,
+        livekit_room_name,
         _LIVEKIT_ORIGIN_URL,
         _SECRET_LIVEKIT_API_KEY,
         _SECRET_LIVEKIT_API_SECRET,
@@ -3273,7 +3274,7 @@ def test_real_alk_hosted_entrypoint_livekit_call_monitor_against_local_platform(
             await self._adapter.call_monitor(
                 scenario_key=scenario.scenario_key,
                 provider=outbound.CallMonitorProvider.LIVEKIT,
-                room_name=_LIVEKIT_ROOM_NAME,
+                room_name=livekit_room_name,
                 livekit_url=_LIVEKIT_TRAILING_SLASH_URL,
                 expires_at=expires_at,
             )
@@ -3297,7 +3298,7 @@ def test_real_alk_hosted_entrypoint_livekit_call_monitor_against_local_platform(
                     expected_mode=LiveListenMode.LIVEKIT.value,
                     expected_provider=CallMonitorProvider.LIVEKIT.value,
                     expected_livekit_url=_LIVEKIT_ORIGIN_URL,
-                    expected_livekit_room=_LIVEKIT_ROOM_NAME,
+                    expected_livekit_room=livekit_room_name,
                     expected_livekit_key=_SECRET_LIVEKIT_API_KEY,
                     expected_livekit_secret=_SECRET_LIVEKIT_API_SECRET,
                     forbidden_secrets=base_forbidden_secrets,
@@ -3398,7 +3399,7 @@ def test_real_alk_hosted_entrypoint_livekit_call_monitor_against_local_platform(
         "reason": None,
     }
     assert mid_call_observations["cached_monitor"] is not None
-    assert mid_call_observations["cached_monitor"]["room_name"] == _LIVEKIT_ROOM_NAME
+    assert mid_call_observations["cached_monitor"]["room_name"] == livekit_room_name
     assert mid_call_observations["cached_monitor"]["livekit_url"] == _LIVEKIT_ORIGIN_URL
     assert (
         get_livekit_monitor(execution_id=execution_id, scenario_key=scenario_key)
@@ -3452,7 +3453,7 @@ def test_real_alk_hosted_entrypoint_livekit_call_monitor_against_local_platform(
     _assert_no_secrets_in_logs(
         caplog,
         (
-            _LIVEKIT_ROOM_NAME,
+            livekit_room_name,
             _SECRET_LIVEKIT_API_KEY,
             _SECRET_LIVEKIT_API_SECRET,
             minted_token,

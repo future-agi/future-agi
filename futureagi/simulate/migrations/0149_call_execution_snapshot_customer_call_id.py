@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+UPDATE_SCOPE = ("postgres:simulate_call_execution_snapshot",)
+
 
 class Migration(migrations.Migration):
     dependencies = [

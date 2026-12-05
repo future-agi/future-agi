@@ -95,6 +95,24 @@ _CUSTOMER_LK_SECRET = "lk_customer_secret_sentinel_fedcba9876543210"
 _SECRET_ROOM_NAME = "harness-room-secret-42"
 
 
+def _harness_room_name(
+    job: HostedHarnessJob,
+    *,
+    scenario_key: str = "cancel-subscription__t1",
+    attempt_number: int | None = None,
+    slot: int = 1,
+    suffix: str = "secret42",
+) -> str:
+    resolved_attempt = (
+        attempt_number
+        if attempt_number is not None
+        else (job.current_attempt_number or 1)
+    )
+    return (
+        f"harness-{str(job.id)[:8]}-a{resolved_attempt}-{scenario_key}-s{slot}-{suffix}"
+    )
+
+
 @pytest.fixture(autouse=True)
 def _clear_cache_around_test():
     cache.clear()
@@ -488,6 +506,7 @@ def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_plat
         connector=connector,
         idempotency_key=f"lvb14-lk-{connector}",
     )
+    room_name = _harness_room_name(job)
     long_expiry = (timezone.now() + timedelta(seconds=600)).strftime(
         "%Y-%m-%dT%H:%M:%S.000Z"
     )
@@ -498,7 +517,7 @@ def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_plat
         payload={
             "scenario_key": "cancel-subscription__t1",
             "provider": CallMonitorProvider.LIVEKIT.value,
-            "room_name": _SECRET_ROOM_NAME,
+            "room_name": room_name,
             "livekit_url": _PLATFORM_LK_URL,
             "expires_at": long_expiry,
         },
@@ -547,7 +566,7 @@ def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_plat
         token=resolved["livekit_token"],
         api_key=_PLATFORM_LK_KEY,
         api_secret=_PLATFORM_LK_SECRET,
-        expected_room=_SECRET_ROOM_NAME,
+        expected_room=room_name,
         max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
         now_epoch=before_epoch,
     )
@@ -556,7 +575,7 @@ def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_plat
         token=resolved_second["livekit_token"],
         api_key=_PLATFORM_LK_KEY,
         api_secret=_PLATFORM_LK_SECRET,
-        expected_room=_SECRET_ROOM_NAME,
+        expected_room=room_name,
         max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
         now_epoch=before_epoch,
     )
@@ -566,7 +585,7 @@ def test_universal_livekit_call_monitor_mints_subscribe_only_hidden_jwt_for_plat
     assert _PLATFORM_LK_KEY not in caplog.text
     assert _PLATFORM_LK_SECRET not in caplog.text
     assert resolved["livekit_token"] not in caplog.text
-    assert _SECRET_ROOM_NAME not in caplog.text
+    assert room_name not in caplog.text
 
 
 def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
@@ -578,6 +597,7 @@ def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
         connector=LiveAgentConnector.RETELL.value,
         idempotency_key="lvb14-lk-short-ttl",
     )
+    room_name = _harness_room_name(job)
     short_expiry = (timezone.now() + timedelta(seconds=75)).strftime(
         "%Y-%m-%dT%H:%M:%S.000Z"
     )
@@ -591,7 +611,7 @@ def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _SECRET_ROOM_NAME,
+                    "room_name": room_name,
                     "livekit_url": f"{_PLATFORM_LK_URL}/",
                     "expires_at": short_expiry,
                 },
@@ -614,7 +634,7 @@ def test_livekit_viewer_token_ttl_clamped_to_remaining_monitor_ttl(
         token=resolved["livekit_token"],
         api_key=_PLATFORM_LK_KEY,
         api_secret=_PLATFORM_LK_SECRET,
-        expected_room=_SECRET_ROOM_NAME,
+        expected_room=room_name,
         max_ttl_seconds=75,
         now_epoch=before_epoch,
     )
@@ -657,6 +677,7 @@ def test_customer_livekit_agent_uses_encrypted_provider_credentials_not_platform
         agent_version=agent_version,
         agent_definition=agent_definition,
     )
+    customer_room = _harness_room_name(job, suffix="cust99")
     future_expiry = (timezone.now() + timedelta(minutes=3)).strftime(
         "%Y-%m-%dT%H:%M:%S.000Z"
     )
@@ -670,7 +691,7 @@ def test_customer_livekit_agent_uses_encrypted_provider_credentials_not_platform
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-room-99",
+                    "room_name": customer_room,
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": future_expiry,
                 },
@@ -697,7 +718,7 @@ def test_customer_livekit_agent_uses_encrypted_provider_credentials_not_platform
         token=resolved["livekit_token"],
         api_key=_CUSTOMER_LK_KEY,
         api_secret=_CUSTOMER_LK_SECRET,
-        expected_room="customer-room-99",
+        expected_room=customer_room,
         max_ttl_seconds=180,
         now_epoch=before_epoch,
     )
@@ -730,7 +751,7 @@ def test_customer_livekit_agent_uses_encrypted_provider_credentials_not_platform
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-room-99",
+                    "room_name": _harness_room_name(job_cross, suffix="cust99"),
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": future_expiry,
                 },
@@ -793,6 +814,7 @@ def test_customer_livekit_agent_resolves_secret_refs_and_fails_closed_when_missi
             },
         },
     )
+    vault_room = _harness_room_name(job, suffix="vault1")
     ingest_event_batch(
         capability.attempt,
         [
@@ -803,7 +825,7 @@ def test_customer_livekit_agent_resolves_secret_refs_and_fails_closed_when_missi
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-vault-room-1",
+                    "room_name": vault_room,
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": None,
                 },
@@ -821,7 +843,7 @@ def test_customer_livekit_agent_resolves_secret_refs_and_fails_closed_when_missi
         token=resolved["livekit_token"],
         api_key=_CUSTOMER_LK_KEY,
         api_secret=_CUSTOMER_LK_SECRET,
-        expected_room="customer-vault-room-1",
+        expected_room=vault_room,
         max_ttl_seconds=LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS,
         now_epoch=before_epoch,
     )
@@ -846,7 +868,7 @@ def test_customer_livekit_agent_resolves_secret_refs_and_fails_closed_when_missi
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-no-creds-room",
+                    "room_name": _harness_room_name(job_missing, suffix="nocreds"),
                     "livekit_url": _PLATFORM_LK_URL,
                     "expires_at": None,
                 },
@@ -897,7 +919,7 @@ def test_vapi_and_livekit_monitors_coexist_prefer_vapi_fallback_to_livekit_and_c
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _SECRET_ROOM_NAME,
+                    "room_name": _harness_room_name(job),
                     "livekit_url": _PLATFORM_LK_URL,
                     "expires_at": livekit_expiry,
                 },
@@ -973,6 +995,7 @@ def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
         connector=LiveAgentConnector.RETELL.value,
         idempotency_key="lvb14-origin-mismatch",
     )
+    room_name = _harness_room_name(job)
     ingest_event_batch(
         capability.attempt,
         [
@@ -983,7 +1006,7 @@ def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _SECRET_ROOM_NAME,
+                    "room_name": room_name,
                     "livekit_url": "wss://attacker.evil.example",
                     "expires_at": None,
                 },
@@ -1007,7 +1030,7 @@ def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
     store_livekit_monitor(
         execution_id=execution.id,
         scenario_key="cancel-subscription__t1",
-        room_name=_SECRET_ROOM_NAME,
+        room_name=room_name,
         livekit_url="ws://platform-lk.futureagi.example",
     )
     with override_settings(**_platform_livekit_settings()):
@@ -1019,7 +1042,7 @@ def test_livekit_origin_mismatch_and_missing_credentials_fail_closed(
     store_livekit_monitor(
         execution_id=execution.id,
         scenario_key="cancel-subscription__t1",
-        room_name=_SECRET_ROOM_NAME,
+        room_name=room_name,
         livekit_url=_PLATFORM_LK_URL,
     )
     with (
@@ -1286,6 +1309,7 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
         connector=LiveAgentConnector.RETELL.value,
         idempotency_key="lvb14-t17-surfaces",
     )
+    t17_room = _harness_room_name(job)
     future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
         "%Y-%m-%dT%H:%M:%S.000Z"
     )
@@ -1314,7 +1338,7 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _SECRET_ROOM_NAME,
+                    "room_name": t17_room,
                     "livekit_url": _PLATFORM_LK_URL,
                     "expires_at": future_expiry,
                 },
@@ -1340,7 +1364,7 @@ def test_t17_zero_leaks_across_snapshot_events_ws_and_shared_report(
     assert live_resp.status_code == 200
     snapshot_json = live_resp.content.decode("utf-8")
     for forbidden in (
-        _SECRET_ROOM_NAME,
+        t17_room,
         _PLATFORM_LK_URL,
         _PLATFORM_LK_KEY,
         _PLATFORM_LK_SECRET,
@@ -1520,7 +1544,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
     }
 
     # 2. Retell run: authenticated member gets mode=livekit with real subscribe-only hidden JWT.
-    _retell_job, retell_exec, retell_call, retell_cap = _setup_hosted_voice_or_text_run(
+    retell_job, retell_exec, retell_call, retell_cap = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
         connector=LiveAgentConnector.RETELL.value,
@@ -1528,6 +1552,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
         idempotency_key=f"lv-b14-http-retell-{uuid.uuid4().hex}",
         scenario_key=scenario_key,
     )
+    retell_room = _harness_room_name(retell_job, scenario_key=scenario_key)
     ingest_event_batch(
         retell_cap.attempt,
         [
@@ -1544,7 +1569,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
                 payload={
                     "scenario_key": scenario_key,
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": _SECRET_ROOM_NAME,
+                    "room_name": retell_room,
                     "livekit_url": f"{_PLATFORM_LK_URL}/",
                     "expires_at": future_expiry,
                 },
@@ -1573,7 +1598,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
     assert isinstance(token, str) and token
     decoded = jwt.decode(token, _PLATFORM_LK_SECRET, algorithms=["HS256"])
     assert decoded["iss"] == _PLATFORM_LK_KEY
-    assert decoded["video"]["room"] == _SECRET_ROOM_NAME
+    assert decoded["video"]["room"] == retell_room
     assert decoded["video"]["roomJoin"] is True
     assert decoded["video"]["canSubscribe"] is True
     assert decoded["video"]["canPublish"] is False
@@ -1584,7 +1609,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
     all_logs = "\n".join(record.getMessage() for record in caplog.records)
     for secret in (
         token,
-        _SECRET_ROOM_NAME,
+        retell_room,
         _PLATFORM_LK_KEY,
         _PLATFORM_LK_SECRET,
         _SECRET_VAPI_URL,
@@ -1600,7 +1625,7 @@ def test_live_trial_http_endpoint_serves_vapi_ws_and_livekit_with_no_store_and_a
     assert anon_vapi.status_code == 401
     assert anon_retell.status_code == 401
     assert _SECRET_VAPI_TOKEN not in anon_vapi.content.decode("utf-8")
-    assert _SECRET_ROOM_NAME not in anon_retell.content.decode("utf-8")
+    assert retell_room not in anon_retell.content.decode("utf-8")
     assert "livekit_token" not in anon_retell.content.decode("utf-8")
 
     other_org = Organization.objects.create(name="Other Listen Org")
@@ -1656,7 +1681,7 @@ def test_scenario_retried_clears_stale_monitors_including_same_batch_replacement
 
     future_expiry = (timezone.now() + timedelta(minutes=8)).isoformat()
     scenario_key = "cancel-subscription__t1"
-    _job, execution, call, capability = _setup_hosted_voice_or_text_run(
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
         workspace,
         connector=LiveAgentConnector.VAPI.value,
@@ -1754,7 +1779,7 @@ def test_scenario_retried_clears_stale_monitors_including_same_batch_replacement
             ),
         ],
     )
-    fresh_room = "harness-room-attempt-3"
+    fresh_room = _harness_room_name(job, scenario_key=scenario_key, slot=3)
     ingest_event_batch(
         capability.attempt,
         [
@@ -1934,6 +1959,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
     job.payload = payload
     job.save(update_fields=["payload", "updated_at"])
 
+    cfg_room = _harness_room_name(job, suffix="cfg1")
     ingest_event_batch(
         capability.attempt,
         [
@@ -1944,7 +1970,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-config-room-1",
+                    "room_name": cfg_room,
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": None,
                 },
@@ -1960,7 +1986,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
         resolved["livekit_token"], _CUSTOMER_LK_SECRET, algorithms=["HS256"]
     )
     assert decoded["iss"] == _CUSTOMER_LK_KEY
-    assert decoded["video"]["room"] == "customer-config-room-1"
+    assert decoded["video"]["room"] == cfg_room
     assert decoded["video"]["canSubscribe"] is True
     assert decoded["video"]["canPublish"] is False
     assert decoded["video"]["canPublishData"] is False
@@ -1974,7 +2000,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
         store_livekit_monitor(
             execution_id=execution.id,
             scenario_key="cancel-subscription__t1",
-            room_name="customer-config-room-1",
+            room_name=cfg_room,
             livekit_url=untrusted_url,
             provider=CallMonitorProvider.LIVEKIT.value,
             expires_at=timezone.now() + timedelta(minutes=5),
@@ -1991,7 +2017,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
     store_livekit_monitor(
         execution_id=execution.id,
         scenario_key="cancel-subscription__t1",
-        room_name="customer-config-room-upper",
+        room_name=_harness_room_name(job, suffix="cfgupper"),
         livekit_url=_CUSTOMER_LK_WS_URL,
         provider=CallMonitorProvider.LIVEKIT.value,
         expires_at=timezone.now() + timedelta(minutes=5),
@@ -2054,7 +2080,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-version-cfg-room",
+                    "room_name": _harness_room_name(v_job, suffix="vcfg"),
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": None,
                 },
@@ -2084,7 +2110,7 @@ def test_customer_livekit_config_url_fallback_with_secret_refs_and_origin_pinnin
                 payload={
                     "scenario_key": "cancel-subscription__t1",
                     "provider": CallMonitorProvider.LIVEKIT.value,
-                    "room_name": "customer-nokey-room",
+                    "room_name": _harness_room_name(nokey_job, suffix="nokey"),
                     "livekit_url": _CUSTOMER_LK_WS_URL,
                     "expires_at": None,
                 },
@@ -2268,3 +2294,163 @@ def test_t17_non_monitor_events_strip_livekit_api_key_secret_token_and_listen_ur
         "listen_url",
     ):
         assert forbidden not in ws_json
+
+
+def test_livekit_room_name_prefix_mismatch_fails_closed(
+    organization, workspace
+) -> None:
+    from simulate.services.live_listen import _mint_livekit_viewer_token
+
+    scenario_key = "cancel-subscription__t1"
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.PHONE.value,
+        idempotency_key=f"lvb14-prefix-check-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    other_job_id = str(uuid.uuid4())[:8]
+    attempt_number = capability.attempt.attempt_number
+
+    invalid_room_names = (
+        f"harness-{other_job_id}-a{attempt_number}-{scenario_key}-s1-other",
+        f"harness-{str(job.id)[:8]}-a{attempt_number + 1}-{scenario_key}-s1-wrongattempt",
+        f"harness-{str(job.id)[:8]}-a{attempt_number}-other-scenario__t1-s1-wrongscen",
+        "arbitrary-production-room-99",
+    )
+    for bad_room in invalid_room_names:
+        store_livekit_monitor(
+            execution_id=execution.id,
+            scenario_key=scenario_key,
+            room_name=bad_room,
+            livekit_url=_PLATFORM_LK_URL,
+        )
+        with override_settings(**_platform_livekit_settings()):
+            resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+        assert resolved["available"] is False, bad_room
+        assert resolved["livekit_token"] is None
+        assert resolved["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+    expected_prefix = f"harness-{str(job.id)[:8]}-a{attempt_number}-{scenario_key}-s"
+    with pytest.raises(ValueError, match="prefix"):
+        _mint_livekit_viewer_token(
+            api_key=_PLATFORM_LK_KEY,
+            api_secret=_PLATFORM_LK_SECRET,
+            room_name="arbitrary-production-room-99",
+            expected_room_prefix=expected_prefix,
+            ttl_seconds=60,
+        )
+
+
+def test_auto_connector_with_provider_source_never_mints_platform_livekit_token(
+    organization, workspace
+) -> None:
+    scenario_key = "cancel-subscription__t1"
+    job, execution, call, _capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.VAPI.value,
+        source_kind="provider",
+        idempotency_key=f"lvb14-auto-connector-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    payload = dict(job.payload or {})
+    agent_section = dict(payload.get("agent") or {})
+    agent_section["connector"] = "auto"
+    payload["agent"] = agent_section
+    payload["source"] = {"kind": "provider", "provider": LiveAgentConnector.VAPI.value}
+    job.payload = payload
+    job.save(update_fields=["payload", "updated_at"])
+
+    store_livekit_monitor(
+        execution_id=execution.id,
+        scenario_key=scenario_key,
+        room_name=_harness_room_name(job, scenario_key=scenario_key),
+        livekit_url=_PLATFORM_LK_URL,
+    )
+    with override_settings(**_platform_livekit_settings()):
+        resolved = resolve_trial_listen(job, call, execution, trial_is_running=True)
+    assert resolved["available"] is False
+    assert resolved["livekit_token"] is None
+    assert resolved["reason"] == LiveListenUnavailableReason.NOT_READY.value
+
+
+def test_livekit_token_mint_emits_structured_audit_log_without_token(
+    auth_client,
+    user,
+    organization,
+    workspace,
+    caplog,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("LIVEKIT_URL", _PLATFORM_LK_URL)
+    monkeypatch.setenv("LIVEKIT_API_KEY", _PLATFORM_LK_KEY)
+    monkeypatch.setenv("LIVEKIT_API_SECRET", _PLATFORM_LK_SECRET)
+
+    scenario_key = "cancel-subscription__t1"
+    job, execution, call, capability = _setup_hosted_voice_or_text_run(
+        organization,
+        workspace,
+        connector=LiveAgentConnector.RETELL.value,
+        source_kind="provider",
+        idempotency_key=f"lvb14-audit-log-{uuid.uuid4().hex}",
+        scenario_key=scenario_key,
+    )
+    room_name = _harness_room_name(job, scenario_key=scenario_key)
+    future_expiry = (timezone.now() + timedelta(minutes=5)).isoformat()
+    ingest_event_batch(
+        capability.attempt,
+        [
+            _build_signed_event(
+                capability,
+                sequence=1,
+                event_type=LiveViewEventType.SCENARIO_STARTED.value,
+                payload={"scenario_key": scenario_key},
+            ),
+            _build_signed_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": scenario_key,
+                    "provider": CallMonitorProvider.LIVEKIT.value,
+                    "room_name": room_name,
+                    "livekit_url": _PLATFORM_LK_URL,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+
+    trial_url = f"/simulate/v3/test-executions/{execution.id}/live/trials/{call.id}/"
+    caplog.clear()
+    with (
+        caplog.at_level(logging.INFO, logger="simulate.services.live_listen"),
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+    ):
+        resp = auth_client.get(trial_url)
+
+    assert resp.status_code == 200
+    listen = resp.json()["listen"]
+    assert listen["available"] is True
+    minted_token = listen["livekit_token"]
+    assert isinstance(minted_token, str) and minted_token
+
+    audit_records = [
+        record
+        for record in caplog.records
+        if getattr(record, "event", None) == "live_listen_livekit_token_minted"
+    ]
+    assert len(audit_records) == 1
+    audit = audit_records[0]
+    assert getattr(audit, "user_id", None) == str(user.id)
+    assert getattr(audit, "execution_id", None) == str(execution.id)
+    assert getattr(audit, "scenario_key", None) == scenario_key
+    ttl_seconds = getattr(audit, "ttl_seconds", None)
+    assert (
+        isinstance(ttl_seconds, int)
+        and 0 < ttl_seconds <= LIVEKIT_VIEWER_TOKEN_MAX_TTL_SECONDS
+    )
+    assert minted_token not in caplog.text
+    assert room_name not in caplog.text
+    assert _PLATFORM_LK_SECRET not in caplog.text

@@ -626,6 +626,13 @@ class LiveTrialRowSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Timestamp when the trial ended, or null while still running.",
     )
+    duration_ms = serializers.IntegerField(
+        min_value=0,
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text="Authoritative trial duration in milliseconds, or null before completion.",
+    )
     turn_count = serializers.IntegerField(
         min_value=0,
         help_text="Number of turns observed for this trial so far.",
@@ -1051,6 +1058,21 @@ class RunSubmitUnconfirmedSerializer(serializers.Serializer):
         max_length=255,
         help_text="Idempotency key to pass to GET .../runs/by-idempotency-key/?key=.",
     )
+    environment_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Environment ID of the committed child run when known.",
+    )
+    run_test_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="RunTest ID of the committed child run when known.",
+    )
+    test_execution_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="TestExecution ID of the committed child run when known.",
+    )
 
 
 class HarnessRunSubmitResponseSerializer(serializers.Serializer):
@@ -1125,6 +1147,24 @@ class HarnessRunSubmitResponseSerializer(serializers.Serializer):
                                 "Idempotency key to pass to "
                                 "GET .../runs/by-idempotency-key/?key=."
                             ),
+                        },
+                        "environment_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": True,
+                            "description": "Environment ID of the committed child run when known.",
+                        },
+                        "run_test_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": True,
+                            "description": "RunTest ID of the committed child run when known.",
+                        },
+                        "test_execution_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": True,
+                            "description": "TestExecution ID of the committed child run when known.",
                         },
                     },
                 },

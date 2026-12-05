@@ -2102,3 +2102,230 @@ def test_t17_concurrent_threads_serialize_monitor_write_and_cancel_cleanup(
         )
         is None
     )
+
+
+def test_is_valid_listen_url_enforces_wss_and_vapi_host_suffix_in_production() -> None:
+    from django.test import override_settings
+
+    from simulate.services.hosted_harness_ingestion import _is_valid_listen_url
+
+    with override_settings(
+        DEBUG=False,
+        TESTING=False,
+        ALLOW_FAKE_HARNESS_GUEST=False,
+        LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES=(".vapi.ai",),
+    ):
+        assert (
+            _is_valid_listen_url(
+                "wss://phone-call-websocket.us-west-2.vapi.ai/listen?k=1"
+            )
+            is True
+        )
+        assert _is_valid_listen_url("wss://vapi.ai/listen") is True
+        assert (
+            _is_valid_listen_url("ws://phone-call-websocket.us-west-2.vapi.ai/listen")
+            is False
+        )
+        assert _is_valid_listen_url("wss://evilvapi.ai/listen") is False
+        assert _is_valid_listen_url("wss://attacker.example/listen") is False
+        assert _is_valid_listen_url("ws://localhost:8080/listen") is False
+        assert (
+            _is_valid_listen_url("wss://user:pass@phone-call-websocket.vapi.ai/listen")
+            is False
+        )
+
+    with override_settings(
+        DEBUG=True,
+        TESTING=False,
+        ALLOW_FAKE_HARNESS_GUEST=False,
+        LIVE_VIEW_VAPI_LISTEN_HOST_SUFFIXES=(".vapi.ai", "localhost"),
+    ):
+        assert _is_valid_listen_url("ws://localhost:8080/listen") is True
+        assert (
+            _is_valid_listen_url("ws://phone-call-websocket.us-west-2.vapi.ai/listen")
+            is True
+        )
+        assert _is_valid_listen_url("ws://attacker.example/listen") is False
+
+
+def test_call_monitor_cached_on_retried_call_after_prior_scenario_grading(
+    organization,
+) -> None:
+    from simulate.models import CallExecution
+    from simulate.services.live_listen import resolve_trial_listen
+    from simulate.services.live_listen_cache import get_listen_url
+
+    job, capability = _setup_running_attempt(
+        organization, idempotency_key="retry-after-grading-listen"
+    )
+    attempt = capability.attempt
+    call = CallExecution.no_workspace_objects.filter(
+        test_execution_id=job.test_execution_id,
+    ).first()
+    assert call is not None
+    retry_listen_url = (
+        "wss://monitor.vapi.example/calls/retry-call-001/listen?sig=retry123"
+    )
+    future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+
+    res = ingest_event_batch(
+        attempt,
+        [
+            _build_event(
+                capability,
+                sequence=1,
+                event_type="scenario_started",
+                payload={"scenario_key": "cancel-subscription__t1"},
+            ),
+            _build_event(
+                capability,
+                sequence=2,
+                event_type=AlkV14EventType.SCENARIO_GRADING.value,
+                payload={"scenario_key": "cancel-subscription__t1"},
+            ),
+            _build_event(
+                capability,
+                sequence=3,
+                event_type="scenario_retried",
+                payload={"scenario_key": "cancel-subscription__t1"},
+            ),
+            _build_event(
+                capability,
+                sequence=4,
+                event_type=AlkV14EventType.CALL_MONITOR.value,
+                payload={
+                    "scenario_key": "cancel-subscription__t1",
+                    "provider": CallMonitorProvider.VAPI.value,
+                    "listen_url": retry_listen_url,
+                    "expires_at": future_expiry,
+                },
+            ),
+        ],
+    )
+    assert res == {"acked_through_sequence": 4, "rejected": []}
+    assert (
+        get_listen_url(
+            execution_id=job.test_execution_id,
+            scenario_key="cancel-subscription__t1",
+        )
+        == retry_listen_url
+    )
+    resolved = resolve_trial_listen(
+        job,
+        call,
+        job.test_execution,
+        trial_is_running=True,
+        scenario_key="cancel-subscription__t1",
+    )
+    assert resolved["available"] is True
+    assert resolved["url"] == retry_listen_url
+
+
+def test_ingest_event_batch_invalidates_snapshot_only_when_projected_state_changes(
+    organization,
+) -> None:
+    job, capability = _setup_running_attempt(
+        organization, idempotency_key="snapshot-invalidate-selective"
+    )
+    attempt = capability.attempt
+    hb_event = _build_event(
+        capability,
+        sequence=1,
+        event_type=AlkV14EventType.HEARTBEAT.value,
+        payload={"active": ["cancel-subscription__t1"], "queued": 0},
+    )
+    started_event = _build_event(
+        capability,
+        sequence=2,
+        event_type="scenario_started",
+        payload={"scenario_key": "cancel-subscription__t1"},
+    )
+    invalid_event = _build_event(
+        capability,
+        sequence=3,
+        event_type="unknown_future_event",
+        payload={"foo": "bar"},
+    )
+
+    with patch(
+        "simulate.selectors.live_run.invalidate_live_run_snapshot"
+    ) as mock_invalidate:
+        res_hb = ingest_event_batch(attempt, [hb_event])
+        assert res_hb["rejected"] == []
+        mock_invalidate.assert_not_called()
+
+        res_started = ingest_event_batch(attempt, [started_event])
+        assert res_started["rejected"] == []
+        mock_invalidate.assert_called_once_with(job.test_execution_id)
+
+        mock_invalidate.reset_mock()
+
+        res_dup = ingest_event_batch(attempt, [started_event])
+        assert res_dup["rejected"] == []
+        mock_invalidate.assert_not_called()
+
+        res_rej = ingest_event_batch(attempt, [invalid_event])
+        assert len(res_rej["rejected"]) == 1
+        mock_invalidate.assert_not_called()
+
+
+def test_call_monitor_batch_uses_constant_queries_independent_of_batch_size(
+    organization,
+) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    scenario_keys = tuple(f"bulk-monitor-{index:02d}__t1" for index in range(1, 21))
+    _job, capability = _setup_running_attempt(
+        organization,
+        idempotency_key="bulk-call-monitor-o1-queries",
+        scenario_keys=scenario_keys,
+    )
+    attempt = capability.attempt
+    future_expiry = (timezone.now() + timedelta(minutes=5)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z"
+    )
+
+    small_batch = [
+        _build_event(
+            capability,
+            sequence=1,
+            event_type=AlkV14EventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": scenario_keys[0],
+                "provider": CallMonitorProvider.VAPI.value,
+                "listen_url": "wss://monitor.vapi.example/calls/small-1/listen?sig=s1",
+                "expires_at": future_expiry,
+            },
+        )
+    ]
+    large_batch = [
+        _build_event(
+            capability,
+            sequence=offset + 2,
+            event_type=AlkV14EventType.CALL_MONITOR.value,
+            payload={
+                "scenario_key": scenario_key,
+                "provider": CallMonitorProvider.VAPI.value,
+                "listen_url": f"wss://monitor.vapi.example/calls/large-{offset}/listen?sig=l{offset}",
+                "expires_at": future_expiry,
+            },
+        )
+        for offset, scenario_key in enumerate(scenario_keys[1:])
+    ]
+
+    with CaptureQueriesContext(connection) as small_ctx:
+        res_small = ingest_event_batch(attempt, small_batch)
+    assert res_small == {"acked_through_sequence": 1, "rejected": []}
+
+    with CaptureQueriesContext(connection) as large_ctx:
+        res_large = ingest_event_batch(attempt, large_batch)
+    assert res_large == {"acked_through_sequence": 20, "rejected": []}
+
+    # Batch of 19 call_monitor events must stay O(1) vs a 1-event batch (no per-event N+1).
+    assert len(large_ctx) <= len(small_ctx) + 2, (
+        f"Expected O(1) SQL queries for 19 call_monitor events, "
+        f"got {len(large_ctx)} vs {len(small_ctx)} for 1 event"
+    )

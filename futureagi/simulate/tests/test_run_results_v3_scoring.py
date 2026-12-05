@@ -578,3 +578,32 @@ def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
         {"order_lookup": "Order-lookup worker"},
     )
     assert named[0]["display_name"] == "read_only (Order-lookup worker)"
+
+
+def test_eval_rows_falls_back_to_names_map_when_eval_output_omits_name():
+    eval_id = str(uuid.uuid4())
+    fallback_id = str(uuid.uuid4())
+    call = SimpleNamespace(
+        eval_outputs={
+            eval_id: {
+                "source": "harness",
+                "output": 0.92,
+                "output_type": "numeric",
+                "status": "completed",
+                "reason": "Followed policy",
+            },
+            fallback_id: {
+                "source": "harness",
+                "output": 0.5,
+                "output_type": "numeric",
+                "status": "completed",
+                "reason": "",
+            },
+        }
+    )
+
+    rows = eval_rows(call, {}, names={eval_id: "Policy adherence"})
+    by_id = {row["id"]: row for row in rows}
+
+    assert by_id[eval_id]["name"] == "Policy adherence"
+    assert by_id[fallback_id]["name"] == fallback_id

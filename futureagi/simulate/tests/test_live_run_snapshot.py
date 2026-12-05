@@ -1904,3 +1904,102 @@ class TestRunLiveSnapshotEndpoint:
         with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
             denied = client.get(url, HTTP_X_WORKSPACE_ID=str(isolated_workspace.id))
         assert denied.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_snapshot_orders_events_by_live_seq_and_resets_connected_on_retry(
+    organization, workspace
+):
+    from simulate.selectors.live_run import _project_attempt_events
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_ingestion import canonical_digest
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-live-seq-retry",
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example",
+        provider_ref="snap-live-seq-retry-sandbox",
+    ).attempt
+    now = timezone.now()
+
+    def _ev(*, seq: int, live_seq: int, event_type: str, payload: dict):
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"evt-{uuid.uuid4().hex}",
+            attempt=attempt,
+            sequence=seq,
+            live_seq=live_seq,
+            stage="running",
+            event_type=event_type,
+            payload=payload,
+            digest=canonical_digest(payload),
+            emitted_at=now,
+            accepted=True,
+        )
+
+    _ev(
+        seq=101,
+        live_seq=1010,
+        event_type=LiveViewEventType.SCENARIO_STARTED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+    _ev(
+        seq=102,
+        live_seq=1011,
+        event_type=LiveViewEventType.CALL_CONNECTED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+    _ev(
+        seq=105,
+        live_seq=1012,
+        event_type=LiveViewEventType.SCENARIO_TURN.value,
+        payload={"scenario_key": "s-retry", "turn": 0, "role": "caller", "text": "old"},
+    )
+    _ev(
+        seq=103,
+        live_seq=1015,
+        event_type=LiveViewEventType.SCENARIO_RETRIED.value,
+        payload={"scenario_key": "s-retry"},
+    )
+
+    projection = _project_attempt_events(job, attempt)
+    trial_state = projection.by_scenario_key["s-retry"]
+    assert trial_state.started is True
+    assert trial_state.connected is False
+    assert trial_state.grading is False
+    assert trial_state.turn_count == 0
+
+
+def test_load_trial_sources_caps_at_max_live_view_trials(organization, workspace):
+    from simulate.constants.live_view import MAX_LIVE_VIEW_TRIALS
+    from simulate.selectors.live_run import _load_trial_sources
+
+    job = _create_run_for_script(
+        organization,
+        workspace,
+        load_script("legacy_guest_no_turns"),
+        key_prefix="snap-trial-cap",
+    )
+    execution = job.test_execution
+    assert execution is not None
+    seed_call = CallExecution.no_workspace_objects.filter(
+        test_execution=execution
+    ).first()
+    assert seed_call is not None
+    CallExecution.no_workspace_objects.bulk_create(
+        [
+            CallExecution(
+                test_execution=execution,
+                scenario_id=seed_call.scenario_id,
+                status=CallExecution.CallStatus.REGISTERED,
+                call_metadata={"harness_scenario_key": f"sc-cap-{index:04d}"},
+            )
+            for index in range(MAX_LIVE_VIEW_TRIALS + 15)
+        ]
+    )
+
+    sources = _load_trial_sources(execution, None, frozenset())
+    assert len(sources) == MAX_LIVE_VIEW_TRIALS

@@ -17,11 +17,11 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="hostedharnessevent",
             name="live_seq",
-            field=models.PositiveBigIntegerField(blank=True, null=True),
+            field=models.BigIntegerField(blank=True, null=True),
         ),
         migrations.AddField(
             model_name="hostedharnessjob",
             name="live_event_seq",
-            field=models.PositiveBigIntegerField(db_default=0, default=0),
+            field=models.BigIntegerField(db_default=0, default=0),
         ),
     ]

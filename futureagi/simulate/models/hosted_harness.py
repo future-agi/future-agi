@@ -229,7 +229,7 @@ class HostedHarnessJob(BaseModel):
     graded_at = models.DateTimeField(null=True, blank=True)
     # Monotonic platform-assigned counter across attempts for contiguous live-view event cursors.
     # db_default too: older containers during rolling deploys insert jobs without this column.
-    live_event_seq = models.PositiveBigIntegerField(default=0, db_default=0)
+    live_event_seq = models.BigIntegerField(default=0, db_default=0)
     run_group = models.ForeignKey(
         "simulate.SimulationRunGroup",
         on_delete=models.SET_NULL,
@@ -512,7 +512,7 @@ class HostedHarnessEvent(BaseModel):
         HostedHarnessAttempt, on_delete=models.CASCADE, related_name="events"
     )
     sequence = models.PositiveBigIntegerField()
-    live_seq = models.PositiveBigIntegerField(null=True, blank=True)
+    live_seq = models.BigIntegerField(null=True, blank=True)
     stage = models.CharField(max_length=64)
     event_type = models.CharField(max_length=64)
     payload = models.JSONField(null=True, blank=True)

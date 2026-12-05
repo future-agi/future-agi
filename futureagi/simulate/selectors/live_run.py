@@ -13,7 +13,7 @@ from typing import Any, TypedDict, cast
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Case, JSONField, Max, Q, Value, When
+from django.db.models import Case, F, JSONField, Max, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -27,6 +27,7 @@ from simulate.constants.live_ended_reasons import (
     resolve_live_ended_reason,
 )
 from simulate.constants.live_view import (
+    MAX_LIVE_VIEW_TRIALS,
     TERMINAL_LIVE_RUN_STATUSES,
     CallMonitorProvider,
     LiveAgentConnector,
@@ -906,7 +907,7 @@ def _project_attempt_events(
     # avoid deserializing full utterance text and tool_calls payloads.
     event_rows = list(
         attempt_events.filter(event_type__in=_LIVE_VIEW_EVENT_TYPES)
-        .order_by("sequence")
+        .order_by(F("live_seq").asc(nulls_last=True), "sequence")
         .annotate(
             _payload_scenario_key=KeyTextTransform("scenario_key", "payload"),
             _payload_turn=KeyTextTransform("turn", "payload"),
@@ -965,6 +966,7 @@ def _project_attempt_events(
                 trial_state.started_at = emitted_at
         elif event_type == LiveViewEventType.SCENARIO_RETRIED.value:
             trial_state.started = True
+            trial_state.connected = False
             trial_state.grading = False
             trial_state.turn_indices.clear()
             trial_state.fallback_turn_count = 0
@@ -1094,7 +1096,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
-            )
+            )[:MAX_LIVE_VIEW_TRIALS]
         )
         if execution_rows:
             return [
@@ -1127,7 +1129,7 @@ def _load_trial_sources(
                 "call_execution__ended_reason",
                 "call_execution__scenario__name",
                 "call_execution__scenario__metadata",
-            )
+            )[:MAX_LIVE_VIEW_TRIALS]
         )
         if registration_rows:
             return [
@@ -1153,7 +1155,7 @@ def _load_trial_sources(
             "ended_reason",
             "scenario__name",
             "scenario__metadata",
-        )
+        )[:MAX_LIVE_VIEW_TRIALS]
     )
     return [_trial_source_from_call_row(row, must_pass_keys) for row in call_rows]
 

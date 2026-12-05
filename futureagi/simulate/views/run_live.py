@@ -292,7 +292,11 @@ class RunLiveTrialView(APIView):
             )
             if call_execution is None:
                 return _trial_not_found_response()
-            evidence = get_live_trial_evidence(execution, call_execution)
+            evidence = get_live_trial_evidence(
+                execution,
+                call_execution,
+                user_id=getattr(request.user, "id", None),
+            )
         response = Response(evidence, status=status.HTTP_200_OK)
         response["Cache-Control"] = "no-store"
         return response

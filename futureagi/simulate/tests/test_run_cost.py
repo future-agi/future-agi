@@ -217,8 +217,16 @@ def _seed_pricing(
     voice_usd_per_min: str = "0.08",
     text_usd_per_token: str = "0.000002",
 ) -> None:
-    from ee.usage.models.usage import PlanPricing
+    from ee.usage.models.usage import PlanEntitlement, PlanPricing
 
+    PlanEntitlement.no_workspace_objects.filter(
+        feature__in=(
+            "free_voice_sim_minutes",
+            "free_voice_sim_minutes_minutes",
+            "free_text_sim_tokens",
+            "free_text_sim_tokens_tokens",
+        )
+    ).delete()
     PlanPricing.no_workspace_objects.filter(
         dimension__in=("voice_sim_minutes", "text_sim_tokens"),
         organization=organization,
@@ -1668,8 +1676,11 @@ def test_crossing_free_and_paid_tier_boundaries_uses_prior_period_usage(
 def test_unresolved_pricing_keeps_sealed_run_provisional_until_charge_settles(
     auth_client, organization, workspace
 ):
-    from ee.usage.models.usage import PlanPricing, UsageEventLog
+    from ee.usage.models.usage import PlanEntitlement, PlanPricing, UsageEventLog
 
+    PlanEntitlement.no_workspace_objects.filter(
+        feature__in=("free_voice_sim_minutes", "free_voice_sim_minutes_minutes")
+    ).delete()
     PlanPricing.no_workspace_objects.filter(dimension="voice_sim_minutes").delete()
 
     execution, job, attempt = _create_hosted_run(
@@ -1704,7 +1715,13 @@ def test_unresolved_pricing_keeps_sealed_run_provisional_until_charge_settles(
         details={"usage_sealed_at": (t0 + timedelta(minutes=1)).isoformat()},
     )
 
-    with override_settings(SIMULATE_LIVE_VIEW_ENABLED=True):
+    with (
+        override_settings(SIMULATE_LIVE_VIEW_ENABLED=True),
+        patch(
+            "ee.usage.services.config.BillingConfig.get_pricing_tiers",
+            return_value=[],
+        ),
+    ):
         provisional_resp = auth_client.get(_cost_url(execution.id))
         assert provisional_resp.status_code == status.HTTP_200_OK
         provisional_data = provisional_resp.json()
