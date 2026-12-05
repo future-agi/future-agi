@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **evals:** Errors raised while an SDK evaluation runs now return a clear error instead of a server error where the request was at fault: an unknown or ambiguous evaluation name, a misconfigured template, insufficient credits or a reached usage limit, and a denied evaluation. The evaluation's usage record is marked failed whenever recording its result fails, instead of staying in progress.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
 
