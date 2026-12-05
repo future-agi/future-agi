@@ -1,6 +1,6 @@
 import structlog
 from django.db import transaction
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Q
 from django.http import Http404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
@@ -181,7 +181,11 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
             queryset = queryset.filter(test_execution_id=test_execution_id)
 
         if self.action == "list":
-            queryset = queryset.annotate(trial_count=Count("trials"))
+            # Count live trials only, matching the soft-delete filter on
+            # obj.trials; the list serializer reads this instead of querying.
+            queryset = queryset.annotate(
+                trial_count=Count("trials", filter=Q(trials__deleted=False))
+            )
 
         return queryset
 
