@@ -9,6 +9,7 @@ try:
 except ImportError:
     ExplanationAgent = _ee_stub("ExplanationAgent")
 from simulate.models import CallExecution, SimulateEvalConfig
+from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
 
 
 def _get_cluster_dict_by_eval(run_test, execution_id):
@@ -202,7 +203,12 @@ def _collect_eval_data_by_call_execution(eval_configs, call_executions):
                 if call_exec_id not in eval_data_by_call_execution:
                     eval_data_by_call_execution[call_exec_id] = {}
 
-                if eval_data.get("error"):
+                # An errored eval, or one whose input was missing, has no value
+                # to explain.
+                if (
+                    eval_data.get("error")
+                    or eval_data.get("reason_code") == REASON_INPUT_MISSING
+                ):
                     continue
 
                 # Add this eval config's data to the call execution

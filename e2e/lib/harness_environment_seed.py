@@ -546,6 +546,7 @@ def seed_environment(
     documents = _documents(
         refunds, lookups, suffix, refund_worker_budget=refund_worker_budget
     )
+    _check_chat_options(chat_calls, chat_eval, trial, len(documents))
     if actors:
         documents = _with_actor(documents)
     if use_cases:
@@ -668,15 +669,8 @@ def seed_environment(
         if trial
         else {}
     )
-    if chat_eval is not None and not chat_calls:
-        raise ValueError("chat_eval grades the chat_calls run; give chat_calls too")
     if chat_calls:
-        if trial:
-            raise ValueError("chat_calls and trial each make the run; pick one")
-        if len(chat_calls) > len(documents):
-            raise ValueError(
-                "chat_calls needs a scenario per call; raise refunds or lookups"
-            )
+        # Checked with _check_chat_options before the Environment was built.
         trial_ids = _finished_chat_calls(
             environment, definition, documents, chat_calls, chat_eval
         )
@@ -955,35 +949,85 @@ def _seed_batches(environment, documents, batches):
 CHAT_EVAL_RESULTS = ("passed", "failed", "input_missing")
 
 
-def _chat_eval_output(result, name):
-    """A call's stored result for one eval config, in the shape the eval writer stores it.
+def _chat_eval_output(result, config):
+    """A call's stored result for one eval config, as the eval writer stores it.
 
-    Pinned from futureagi/simulate/tests/test_missing_input_counted.py
-    (test_run_analytics_count_missing_inputs_apart_and_the_counts_add_up), which holds the writer and the run
-    analytics to these shapes."""
+    An input-missing row is built by the writer's own builder from the evaluator's own refusal of an empty
+    summary; a graded row carries the output type the writer derives for the template. Held to the writer by
+    futureagi/simulate/tests/test_e2e_seed_chat_eval.py."""
+    from model_hub.utils.eval_input_validation import (
+        MissingEvalInputError,
+        validate_eval_inputs,
+    )
+    from simulate.utils.eval_summary import derive_kpi_output_type
+    from simulate.utils.processing_outcomes import (
+        build_missing_input_eval_output_payload,
+    )
+
+    output_type = derive_kpi_output_type(config.eval_template)
     if result == "input_missing":
-        return {
-            "status": "skipped",
-            "reason_code": "input_missing",
-            "missing_fields": ["summary"],
-            "reason": "No input received for 'summary'. Please check your input.",
-            "output": None,
-            "output_type": "Pass/Fail",
-            "name": name,
-        }
-    return {"status": "completed", "output": result.capitalize(), "output_type": "Pass/Fail", "name": name}
+        try:
+            validate_eval_inputs(config.eval_template, {"summary": ""})
+        except MissingEvalInputError as refusal:
+            return build_missing_input_eval_output_payload(
+                eval_name=config.name,
+                reason=str(refusal),
+                fields=refusal.fields,
+                output_type=output_type,
+            )
+        raise RuntimeError("the seeded eval's template did not refuse an empty summary")
+    return {"status": "completed", "output": result.capitalize(), "output_type": output_type, "name": config.name}
+
+
+def _check_chat_calls(calls, chat_eval):
+    """Refuse chat calls (and their eval results) the seed cannot write, before anything is written."""
+    if chat_eval is not None and not (isinstance(chat_eval.get("name"), str) and chat_eval["name"]):
+        raise ValueError("chat_eval needs the eval's name")
+    for one in calls:
+        if one.get("outcome") not in ("passed", "failed"):
+            raise ValueError(f"a chat call's outcome is passed or failed, not {one.get('outcome')!r}")
+        if one.get("reply") is not None and not isinstance(one["reply"], str):
+            raise ValueError("a chat call's reply is text or None")
+        if chat_eval is None and "eval" in one:
+            raise ValueError("a chat call's eval result needs chat_eval")
+        if chat_eval is not None and one.get("eval") not in CHAT_EVAL_RESULTS:
+            raise ValueError(f"a chat call's eval is one of {CHAT_EVAL_RESULTS}, not {one.get('eval')!r}")
+
+
+def _check_chat_options(chat_calls, chat_eval, trial, scenario_count):
+    """seed_environment's chat options, checked before it builds anything: a refused seed leaves no half-built
+    Environment in the worker's org."""
+    if chat_eval is not None and not chat_calls:
+        raise ValueError("chat_eval grades the chat_calls run; give chat_calls too")
+    if not chat_calls:
+        return
+    if trial:
+        raise ValueError("chat_calls and trial each make the run; pick one")
+    if len(chat_calls) > scenario_count:
+        raise ValueError("chat_calls needs a scenario per call; raise refunds or lookups")
+    _check_chat_calls(chat_calls, chat_eval)
+
+
+def _chat_eval_template_name(name):
+    """A user eval's name is lowercase letters, digits, '-' and '_' (model_hub.utils.eval_validators)."""
+    slug = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "-" for ch in name.lower())
+    return f"{slug.strip('-') or 'e2e-eval'}-template"
 
 
 def _chat_eval_config(environment, chat_eval):
-    """A live eval config on the Environment's run, named by the flow, mapping a field of the call."""
-    from model_hub.models.choices import StatusType
+    """A live eval config on the Environment's run, named by the flow, mapping a field of the call. Its template is
+    a pass/fail user eval of the worker's org and workspace, so no other org's catalog lists it."""
+    from model_hub.models.choices import OwnerChoices, StatusType
     from model_hub.models.evals_metric import EvalTemplate
     from simulate.models.eval_config import SimulateEvalConfig
 
     template = EvalTemplate.objects.create(
-        name=f"{chat_eval['name']} template",
+        name=_chat_eval_template_name(chat_eval["name"]),
         config={"prompt": "Judge the summary", "required_keys": ["summary"]},
+        output_type_normalized="pass_fail",
+        owner=OwnerChoices.USER.value,
         organization=environment.organization,
+        workspace=environment.workspace,
     )
     return SimulateEvalConfig.objects.create(
         name=chat_eval["name"],
@@ -1004,17 +1048,7 @@ def _finished_chat_calls(environment, definition, documents, calls, chat_eval=No
     from simulate.models.chat_message import ChatMessageModel
     from simulate.models.test_execution import CallExecution, TestExecution
 
-    if chat_eval is not None and not (isinstance(chat_eval.get("name"), str) and chat_eval["name"]):
-        raise ValueError("chat_eval needs the eval's name")
-    for one in calls:
-        if one.get("outcome") not in ("passed", "failed"):
-            raise ValueError(f"a chat call's outcome is passed or failed, not {one.get('outcome')!r}")
-        if one.get("reply") is not None and not isinstance(one["reply"], str):
-            raise ValueError("a chat call's reply is text or None")
-        if chat_eval is None and "eval" in one:
-            raise ValueError("a chat call's eval result needs chat_eval")
-        if chat_eval is not None and one.get("eval") not in CHAT_EVAL_RESULTS:
-            raise ValueError(f"a chat call's eval is one of {CHAT_EVAL_RESULTS}, not {one.get('eval')!r}")
+    _check_chat_calls(calls, chat_eval)
     config = _chat_eval_config(environment, chat_eval) if chat_eval is not None else None
     execution = TestExecution.objects.create(
         run_test_id=environment.run_test_id,
@@ -1046,7 +1080,7 @@ def _finished_chat_calls(environment, definition, documents, calls, chat_eval=No
             # e2e_seed_check is not a live eval config, so it does not move the call's outcome; chat_eval's is.
             eval_outputs={
                 "e2e_seed_check": {"output_bool": one["outcome"] == "passed"},
-                **({str(config.id): _chat_eval_output(one["eval"], config.name)} if config else {}),
+                **({str(config.id): _chat_eval_output(one["eval"], config)} if config else {}),
             },
         )
         if one.get("reply") is not None:
