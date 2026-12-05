@@ -2404,7 +2404,7 @@ def _conversation_utterance(attrs: dict, *, last_agent: bool = False) -> str | N
 
 
 def trace_judge(
-    trace_id: str, project_id: str | None
+    trace_id: str, project_id: str | uuid.UUID | None
 ) -> tuple[str | None, float | None]:
     """The evaluator's reasoning + score for this trace — the lowest-scoring
     eval (the one explaining the failure), so the reason and the score badge
@@ -2485,7 +2485,7 @@ def _session_judges_batch(
 
 
 def _avg_session_eval_score(
-    session_ids: list[str], *, project_id: str | None
+    session_ids: list[str], *, project_id: str | uuid.UUID | None
 ) -> float | None:
     """Average session-target eval score over the given sessions
     (bool counted 0/1 via EVAL_SCORE_EXPR). Only ``project_id``'s eval
@@ -3157,7 +3157,7 @@ def _avg_eval_score(
     trace_ids: list[str],
     score_q: Q = _SPAN_EVAL_SCORE_Q,
     *,
-    project_id: str | None,
+    project_id: str | uuid.UUID | None,
 ) -> float | None:
     """Average eval score over a list of traces; ``None`` when nothing scored.
 
