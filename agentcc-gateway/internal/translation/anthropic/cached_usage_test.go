@@ -1,0 +1,162 @@
+package anthropic_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
+
+// Anthropic counts tokens read from cache apart from input_tokens; the two add
+// up to the prompt count. A reply that put the whole prompt in input_tokens and
+// the cached part beside it would count the cached part twice.
+
+func cachedUsage(prompt, completion int, details string) *models.Usage {
+	u := &models.Usage{PromptTokens: prompt, CompletionTokens: completion, TotalTokens: prompt + completion}
+	if details != "" {
+		raw := json.RawMessage(details)
+		u.PromptTokensDetails = &raw
+	}
+	return u
+}
+
+func textReply(usage *models.Usage) *models.ChatCompletionResponse {
+	content, _ := json.Marshal("ok")
+	return &models.ChatCompletionResponse{
+		ID:    "chatcmpl-cached",
+		Model: "gemini-3.7-flash",
+		Choices: []models.Choice{
+			{Message: models.Message{Role: "assistant", Content: content}, FinishReason: "stop"},
+		},
+		Usage: usage,
+	}
+}
+
+func usageOf(t *testing.T, body []byte) map[string]interface{} {
+	t.Helper()
+	usage, ok := decodeResponse(t, body)["usage"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("reply has no usage: %s", body)
+	}
+	return usage
+}
+
+func assertSplit(t *testing.T, where string, usage map[string]interface{}, input, cached float64) {
+	t.Helper()
+	if usage["input_tokens"] != input {
+		t.Errorf("%s: input_tokens = %v, want %v", where, usage["input_tokens"], input)
+	}
+	if usage["cache_read_input_tokens"] != cached {
+		t.Errorf("%s: cache_read_input_tokens = %v, want %v", where, usage["cache_read_input_tokens"], cached)
+	}
+}
+
+func TestReply_SplitsTheCachedCountFromTheInputCount(t *testing.T) {
+	body, err := tr.ResponseFromCanonical(textReply(cachedUsage(80000, 120, `{"cached_tokens":40000}`)))
+	if err != nil {
+		t.Fatalf("ResponseFromCanonical: %v", err)
+	}
+	usage := usageOf(t, body)
+	assertSplit(t, "reply", usage, 40000, 40000)
+	if usage["output_tokens"] != float64(120) {
+		t.Errorf("output_tokens = %v, want 120", usage["output_tokens"])
+	}
+}
+
+func TestReplyWithShortenedToolNames_SplitsTheCachedCountFromTheInputCount(t *testing.T) {
+	shortName := strings.Repeat("a", 64)
+	resp := textReply(cachedUsage(80000, 120, `{"cached_tokens":40000}`))
+	body, err := tr.ResponseFromCanonicalWithMapping(resp, map[string]string{shortName: strings.Repeat("a", 70)})
+	if err != nil {
+		t.Fatalf("ResponseFromCanonicalWithMapping: %v", err)
+	}
+	assertSplit(t, "reply with shortened tool names", usageOf(t, body), 40000, 40000)
+}
+
+func TestStream_MessageDeltaSplitsTheCachedCountFromTheInputCount(t *testing.T) {
+	chunks := []models.StreamChunk{
+		{ID: "g", Model: "gemini-3.7-flash", Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}}},
+		{
+			ID: "g", Model: "gemini-3.7-flash",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   cachedUsage(80000, 120, `{"cached_tokens":40000}`),
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	var deltas int
+	for _, e := range collectEvents(t, events, errs) {
+		if e["_event"] != "message_delta" {
+			continue
+		}
+		deltas++
+		usage, _ := e["usage"].(map[string]interface{})
+		assertSplit(t, "message_delta", usage, 40000, 40000)
+	}
+	if deltas != 1 {
+		t.Fatalf("want one message_delta, got %d", deltas)
+	}
+}
+
+func TestStream_MessageStartSplitsTheCachedCountFromTheInputCount(t *testing.T) {
+	chunks := []models.StreamChunk{
+		{
+			ID:      "c",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}},
+			Usage:   cachedUsage(300, 0, `{"cached_tokens":200}`),
+		},
+		{
+			ID:      "c",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   cachedUsage(300, 40, `{"cached_tokens":200}`),
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	var starts int
+	for _, e := range collectEvents(t, events, errs) {
+		if e["_event"] != "message_start" {
+			continue
+		}
+		starts++
+		message, _ := e["message"].(map[string]interface{})
+		usage, _ := message["usage"].(map[string]interface{})
+		assertSplit(t, "message_start", usage, 100, 200)
+	}
+	if starts != 1 {
+		t.Fatalf("want one message_start, got %d", starts)
+	}
+}
+
+// Pins: what passes on dev too.
+
+func TestReply_WithoutACachedCountHasNoCacheField(t *testing.T) {
+	for _, details := range []string{"", `{"cached_tokens":0}`, `{"audio_tokens":3}`, `not json`} {
+		body, err := tr.ResponseFromCanonical(textReply(cachedUsage(500, 7, details)))
+		if err != nil {
+			t.Fatalf("ResponseFromCanonical: %v", err)
+		}
+		usage := usageOf(t, body)
+		if usage["input_tokens"] != float64(500) {
+			t.Errorf("details %q: input_tokens = %v, want 500", details, usage["input_tokens"])
+		}
+		if _, present := usage["cache_read_input_tokens"]; present {
+			t.Errorf("details %q: cache_read_input_tokens present, want it left out", details)
+		}
+	}
+}
+
+func TestReply_ACachedCountAboveThePromptNeverMakesTheInputNegative(t *testing.T) {
+	for _, details := range []string{`{"cached_tokens":900}`, `{"cached_tokens":-5}`} {
+		body, err := tr.ResponseFromCanonical(textReply(cachedUsage(500, 7, details)))
+		if err != nil {
+			t.Fatalf("ResponseFromCanonical: %v", err)
+		}
+		usage := usageOf(t, body)
+		input, _ := usage["input_tokens"].(float64)
+		cached, _ := usage["cache_read_input_tokens"].(float64)
+		if input < 0 || input+cached != 500 {
+			t.Errorf("details %q: input_tokens %v + cache_read_input_tokens %v, want a non-negative input summing to 500", details, input, cached)
+		}
+	}
+}
