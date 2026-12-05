@@ -885,7 +885,8 @@ export default function EnvironmentWorkspace() {
   const locked = source === "client" && !!envState.seededFromTemplate;
 
   const activeTab = tab;
-  const onTabChange = (id) => setTab(id);
+  // `extra` and `opts` ride through to setTab, e.g. a replacing navigation.
+  const onTabChange = (id, extra, opts) => setTab(id, extra, opts);
 
   const onFork = () => {
     const fork = buildFork(env, envState, new Date().toISOString());
