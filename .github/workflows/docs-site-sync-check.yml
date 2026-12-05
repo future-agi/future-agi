@@ -71,10 +71,10 @@ jobs:
       - name: Write the diff
         id: diff
         run: |
-          # sync can create a page that is missing; intent-to-add makes new files show in the diff.
-          git -C .docs-checkout add -A --intent-to-add
-          git -C .docs-checkout diff > docs-site-sync.diff
-          git -C .docs-checkout diff --stat
+          # sync can create a page that is missing; staging everything and diffing the index includes new files.
+          git -C .docs-checkout add -A
+          git -C .docs-checkout diff --cached > docs-site-sync.diff
+          git -C .docs-checkout diff --cached --stat
           if [ -s docs-site-sync.diff ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
