@@ -897,7 +897,7 @@ def serialize_job(
             if conversation is not None
             else None
         ),
-        "versioning": versioning_flags(),
+        "versioning": versioning_flags(job),
     }
 
 
@@ -1983,8 +1983,10 @@ class HostedHarnessProvider:
         from simulate.services.harness_releases import (
             adaptation_payload,
             check_agent_connection,
+            connect_target,
             connected_agent_connection,
             organization_agent_version,
+            refuse_pending_connect,
             visible_suite,
         )
         from simulate.services.hosted_harness import (
@@ -2021,7 +2023,13 @@ class HostedHarnessProvider:
             agent_version = organization_agent_version(
                 organization, workspace, data["agent_version_id"], for_adaptation=True
             )
-            suite = visible_suite(organization, data["suite_id"])
+            target = None
+            if data.get("environment_id"):
+                target = self._job(request, data["environment_id"])
+                suite = connect_target(target, data.get("suite_id"))
+                refuse_pending_connect(target)
+            else:
+                suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
             source: dict[str, Any] | None = None
             code_agent: dict[str, Any] | None = None
@@ -2068,6 +2076,7 @@ class HostedHarnessProvider:
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
+                target=target,
                 source=source,
                 code_agent=code_agent,
             )
@@ -2216,6 +2225,7 @@ class HostedHarnessProvider:
     def create_design(self, request) -> Response:
         """Start designing an environment (contract §7.9): a hosted job whose payload carries
         `metadata.design`, from requirements and optionally a root template and documents."""
+        from simulate.models import HarnessDesignDocument
         from simulate.services.harness_designs import design_payload
         from simulate.services.harness_releases import visible_suite
         from simulate.services.hosted_harness import HostedHarnessError
@@ -2231,7 +2241,16 @@ class HostedHarnessProvider:
         data = request.validated_data
         try:
             selection = data.get("source_selection")
-            if not selection and data.get("document_ids"):
+            document_ids = data.get("document_ids")
+            # Audio is never captured for review, so an audio-only upload skips it.
+            audio_only = bool(document_ids) and not (
+                HarnessDesignDocument.no_workspace_objects.filter(
+                    organization=organization, id__in=document_ids, deleted=False
+                )
+                .exclude(content_type__startswith="audio/")
+                .exists()
+            )
+            if not selection and document_ids and not audio_only:
                 selection = {
                     "document_ids": data["document_ids"],
                     "document_purposes": {},
@@ -2248,13 +2267,14 @@ class HostedHarnessProvider:
                 name=data["name"],
                 requirements=data["requirements"],
                 personal_data_mode=data.get("personal_data_mode"),
-                modality=data["modality"],
+                modality=data.get("modality"),
                 template_suite=(
                     visible_suite(organization, data["template_suite_id"])
                     if data.get("template_suite_id")
                     else None
                 ),
                 source_selection=selection,
+                document_ids=document_ids if audio_only and not selection else None,
                 target_table=data.get("target_table"),
                 workspace_id=getattr(request_workspace(request), "id", None),
             )

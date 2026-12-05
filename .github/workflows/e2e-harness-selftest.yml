@@ -19,6 +19,11 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
+      # Read by the backend shard runner pin (scripts/backend-shard-runner.test.mjs).
+      - ".github/workflows/backend-queue-ci.yml"
+      - ".github/actions/backend-test-packages/action.yml"
+      - ".github/actions/backend-test-packages/environment/action.yml"
+      - ".github/actions/backend-test-packages/lock-wheels/action.yml"
       - ".github/workflows/api-contracts.yml"
       - ".github/workflows/contracts-regen.yml"
       # contracts-regen.test.mjs reads these: a new generator must re-run it.
@@ -53,6 +58,10 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/backend-queue-ci.yml"
+      - ".github/actions/backend-test-packages/action.yml"
+      - ".github/actions/backend-test-packages/environment/action.yml"
+      - ".github/actions/backend-test-packages/lock-wheels/action.yml"
       - ".github/workflows/api-contracts.yml"
       - ".github/workflows/contracts-regen.yml"
       # contracts-regen.test.mjs reads these: a new generator must re-run it.
