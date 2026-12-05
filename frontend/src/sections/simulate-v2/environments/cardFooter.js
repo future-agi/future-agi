@@ -48,10 +48,10 @@ export const cardFooterOf = (world, count) => {
       ? world.rl
         ? short
           ? "RL"
-          : "RL endpoint"
+          : "RL training"
         : short
           ? "No RL"
-          : "No RL endpoint yet"
+          : "No RL training yet"
       : null;
   const line = [size != null && `${size} tasks`, splitsLineOf(world), rl]
     .filter(Boolean)
