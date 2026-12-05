@@ -45,6 +45,8 @@ const VoiceLeftPanel = ({
   extraTabs = NO_EXTRA_TABS,
   tab,
   onTabChange,
+  errorTurns = null,
+  onOpenLogLine = null,
 }) => {
   const isSimulate = data?.module === "simulate";
   const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
@@ -199,6 +201,8 @@ const VoiceLeftPanel = ({
                       participants={data?.participants}
                       hasCustomer={data?.has_customer}
                       embedded={embedded}
+                      errorTurns={errorTurns}
+                      onOpenLogLine={onOpenLogLine}
                     />
                   </Box>
                 </ShowComponent>
@@ -243,6 +247,8 @@ VoiceLeftPanel.propTypes = {
   extraTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   tab: PropTypes.string,
   onTabChange: PropTypes.func,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
 };
 
 export default VoiceLeftPanel;
