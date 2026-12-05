@@ -13,10 +13,13 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import ipaddress
 import json
 import os
+import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+
+from django.core.exceptions import ImproperlyConfigured
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
@@ -208,11 +211,6 @@ CORS_ORIGIN_REGEX_WHITELIST = CORS_ALLOWED_ORIGIN_REGEXES  # legacy alias
 
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-
-# Scope the CORS middleware to API / ingest paths only. Admin pages, static
-# files, and Django admin don't need CORS headers.
-# CORS_URLS_REGEX = r"^/(api/|tracer/|v1/|oauth/|static/).*$"
-CORS_URLS_REGEX = r"^/(?!admin/|docs/|swagger|__debug__/).*$"
 
 # Extend django-cors-headers' defaults with tracing + workspace headers we
 # actually read. Using `default_headers` means we automatically pick up any
@@ -816,6 +814,65 @@ CLOUD_DEPLOYMENT = os.environ.get("CLOUD_DEPLOYMENT", "")
 API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
+
+
+def _django_admin_enabled():
+    value = os.getenv("DJANGO_ADMIN_ENABLED", "").strip().lower()
+    if not value:
+        return not is_cloud_env(CLOUD_DEPLOYMENT)
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ImproperlyConfigured("DJANGO_ADMIN_ENABLED must be true or false")
+
+
+DJANGO_ADMIN_ENABLED = _django_admin_enabled()
+DJANGO_ADMIN_PATH = os.getenv("DJANGO_ADMIN_PATH", "admin/")
+# Require literal URL segments, not Django path converters, encoded separators,
+# or dot segments that browsers and proxies may normalize differently.
+_admin_path_parts = DJANGO_ADMIN_PATH.split("/")
+_reserved_admin_prefixes = {
+    "__debug__",
+    "accounts",
+    "agent-playground",
+    "agentcc",
+    "ai-tools",
+    "api",
+    "call-websocket",
+    "docs",
+    "falcon-ai",
+    "health",
+    "integrations",
+    "mcp",
+    "model-hub",
+    "saml2_auth",
+    "sdk",
+    "simulate",
+    "static",
+    "swagger",
+    "telemetry",
+    "tracer",
+    "usage",
+    "v1",
+}
+if (
+    not re.fullmatch(r"(?:[a-zA-Z0-9._~-]+/)+", DJANGO_ADMIN_PATH)
+    or any(part in (".", "..") for part in _admin_path_parts)
+    or _admin_path_parts[0] in _reserved_admin_prefixes
+):
+    raise ImproperlyConfigured(
+        "DJANGO_ADMIN_PATH must be a non-empty relative URL path of literal "
+        "segments, ending with '/' and without a leading '/', dot segments, "
+        "or a reserved application prefix"
+    )
+
+# Admin and documentation pages do not need CORS headers.
+_cors_excluded = ["docs/", "swagger", "__debug__/"]
+if DJANGO_ADMIN_ENABLED:
+    _admin_cors_prefix = re.escape(DJANGO_ADMIN_PATH.rstrip("/"))
+    _cors_excluded.append(rf"{_admin_cors_prefix}(?:/|$)")
+CORS_URLS_REGEX = rf"^/(?!{'|'.join(_cors_excluded)}).*$"
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
