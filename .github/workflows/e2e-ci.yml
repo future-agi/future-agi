@@ -2484,7 +2484,11 @@ jobs:
     # failure never changes the required verdict. Default permissions (read).
     name: Record the tested merge candidate
     needs: [changes, e2e-tests]
-    if: ${{ github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
+    # !cancelled(): without a status check the implicit success() also needs
+    # every job upstream of e2e-tests to succeed, and selected-out jobs such as
+    # error-feed are skipped, so the receipt would not be recorded (the same
+    # shape as Backend CI's receipt).
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

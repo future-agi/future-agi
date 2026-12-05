@@ -266,22 +266,38 @@ const EVENTS = [
   ["pull_request", true, "3", "dev", false, true],
 ];
 
+// Evaluates what the workflows hold, not this file's constants: each heavy
+// job's draft term, each gate's condition and its draft step's condition.
 test("a draft's run skips the heavy jobs, and its gate runs and fails", () => {
-  for (const [event_name, draft, run_attempt, base_ref, heavy, fails] of EVENTS) {
-    const github = {
-      event_name,
-      run_attempt,
-      base_ref,
-      event: event_name === "pull_request" ? { pull_request: { draft, base: { ref: base_ref } } } : {},
-    };
-    const label = `${event_name} draft=${draft} attempt=${run_attempt} base=${base_ref}`;
-    assert.equal(evaluate(NOT_DRAFT, github), heavy, label);
-    // The gate is never skipped: a skipped required check would count as
-    // passing for any other pull request on the same head commit.
-    assert.equal(evaluate(GATE, github), true, label);
-    assert.equal(evaluate(DRAFT_STEP_IF, github), fails, label);
+  for (const [file, spec] of Object.entries(WORKFLOWS)) {
+    const { jobs } = load(file);
+    const terms = spec.heavy.map((name) => {
+      const term = (conjuncts(jobs[name].if) ?? []).find((t) => t.includes("pull_request.draft"));
+      assert.ok(term, `${file} ${name}: no draft term in ${jobs[name].if}`);
+      return [name, term];
+    });
+    const gate = spec.gate ? jobs[spec.gate[0]] : null;
+    const step = gate?.steps.find((s) => s.name === DRAFT_STEP);
+    if (gate) {
+      assert.ok(step, `${file}: no draft step`);
+      assert.doesNotMatch(step.if, /base_ref|run_attempt/, file);
+    }
+    for (const [event_name, draft, run_attempt, base_ref, heavy, fails] of EVENTS) {
+      const github = {
+        event_name,
+        run_attempt,
+        base_ref,
+        event: event_name === "pull_request" ? { pull_request: { draft, base: { ref: base_ref } } } : {},
+      };
+      const label = `${file} ${event_name} draft=${draft} attempt=${run_attempt} base=${base_ref}`;
+      for (const [name, term] of terms) assert.equal(evaluate(term, github), heavy, `${name} ${label}`);
+      if (!gate) continue;
+      // The gate is never skipped: a skipped required check would count as
+      // passing for any other pull request on the same head commit.
+      assert.equal(evaluate(gate.if, github), true, label);
+      assert.equal(evaluate(step.if, github), fails, label);
+    }
   }
-  assert.doesNotMatch(DRAFT_STEP_IF, /base_ref|run_attempt/);
 });
 
 test("a heavy job's draft term must be a top-level && term", () => {
@@ -304,13 +320,20 @@ test("a heavy job's draft term must be a top-level && term", () => {
 
 test("the ready_for_review run replaces a draft's run or waits for it", () => {
   const run = (action, run_attempt = "1") => ({ event_name: "pull_request", event: { action }, run_attempt });
-  // BY_REF: the newer run cancels the draft's run still in progress.
-  assert.equal(evaluate(BY_REF.cancel, run("ready_for_review")), true);
-  // BY_PR: only a push cancels; the ready_for_review run queues behind the
-  // draft's run and is not cancelled by it.
-  assert.equal(evaluate(BY_PR.cancel, run("ready_for_review")), false);
-  assert.equal(evaluate(BY_PR.cancel, run("synchronize")), true);
-  assert.equal(evaluate(BY_PR.cancel, run("synchronize", "2")), false);
+  // Each workflow's own cancel-in-progress, not this file's constants.
+  for (const [file, spec] of Object.entries(WORKFLOWS)) {
+    const cancel = load(file).concurrency["cancel-in-progress"];
+    if (spec.concurrency === BY_REF) {
+      // The newer run cancels the draft's run still in progress.
+      assert.equal(evaluate(cancel, run("ready_for_review")), true, file);
+    } else {
+      // Only a push cancels; the ready_for_review run queues behind the
+      // draft's run and is not cancelled by it.
+      assert.equal(evaluate(cancel, run("ready_for_review")), false, file);
+      assert.equal(evaluate(cancel, run("synchronize")), true, file);
+      assert.equal(evaluate(cancel, run("synchronize", "2")), false, file);
+    }
+  }
 });
 
 for (const [file, spec] of Object.entries(WORKFLOWS)) {
@@ -470,4 +493,8 @@ test("Frontend Develop Pass fails when the plan selected checks that were skippe
   const status = (env) =>
     spawnSync("bash", ["-c", verdict.run], { encoding: "utf8", env: { ...process.env, ...env } }).status;
   assert.equal(status({ CHANGES: "success", FRONTEND: "true", QUALITY: "skipped", BUILD: "skipped" }), 1);
+  // Both checks ran and passed, or nothing was selected: this step passes as
+  // before (on a draft the draft step still fails the gate).
+  assert.equal(status({ CHANGES: "success", FRONTEND: "true", QUALITY: "success", BUILD: "success" }), 0);
+  assert.equal(status({ CHANGES: "success", FRONTEND: "false", QUALITY: "skipped", BUILD: "skipped" }), 0);
 });

@@ -661,29 +661,33 @@ class CandidateScope(unittest.TestCase):
         # one, and nothing in them depends on such an event. Backend CI and
         # E2E CI also start on ready_for_review: a draft's runs skip their
         # heavy jobs, and marking it ready starts the full run. Their gate is
-        # never skipped: it runs and fails on a draft's run.
-        draft_gate = "    if: ${{ always() }}\n"
-        for workflow, job, check, types, condition in (
+        # never skipped: it runs, and its draft step fails it on a draft's run.
+        draft_step = (
+            "      - name: Fail while the pull request is a draft\n"
+            "        if: ${{ !cancelled() && github.event_name == 'pull_request'"
+            " && github.event.pull_request.draft }}\n"
+        )
+        for workflow, job, check, types, draft in (
             (
                 "backend-ci",
                 "backend-tests",
                 "Backend Tests Pass",
                 "opened, synchronize, reopened, ready_for_review",
-                draft_gate,
+                True,
             ),
             (
                 "e2e-ci",
                 "e2e-tests",
                 "E2E Tests Pass",
                 "opened, synchronize, reopened, ready_for_review",
-                draft_gate,
+                True,
             ),
             (
                 "python-lint",
                 "python-lint-pass",
                 "Python Lint Pass",
                 "opened, synchronize, reopened",
-                "    if: ${{ always() }}\n",
+                False,
             ),
         ):
             text = (SCRIPTS.parent / "workflows" / (workflow + ".yml")).read_text()
@@ -704,7 +708,9 @@ class CandidateScope(unittest.TestCase):
                     rf"(?ms)^  {job}:\n(.*?)(?=^  [a-z0-9_-]+:\n|\Z)", text
                 )[1]
                 self.assertRegex(block, rf"(?m)^    name: {check}( #.*)?$")
-                self.assertIn(condition, block)
+                self.assertIn("    if: ${{ always() }}\n", block)
+                if draft:
+                    self.assertIn(draft_step, block)
                 suffix = (
                     "-candidate"
                     if workflow == "python-lint"

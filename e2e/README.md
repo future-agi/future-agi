@@ -824,9 +824,15 @@ On a draft, the required aggregators `Backend Tests Pass` and `E2E Tests Pass` (
 failure to fix: on every attempt of a draft's run, into any base, the gate runs and fails rather
 than skips. Its check sits on the head commit, which another pull request can share, and GitHub
 counts a skipped required check as passing; a failing one blocks every pull request on that head
-instead. GitHub itself refuses to merge a draft pull request or add it to the merge queue, so the
-red check costs nothing while the pull request stays a draft. Marking the pull request ready for
-review (`ready_for_review`) starts a full run, which becomes the newest suite for the head commit
+instead. GitHub itself refuses to merge a draft pull request or add it to the merge queue, so for
+the draft itself the red check costs nothing while it stays a draft. It can cost a ready pull
+request that shares the draft's head commit (one branch opened into two bases, or two branches at
+the same commit): the draft's red gate can block that ready pull request. Re-running the red
+check does not help, because it re-runs the draft's run, which fails again by design. To recover,
+mark the draft ready for review; the ready pull request then passes on the draft's new full run,
+which tested the draft's base. For two branches at the same commit, a new commit on the ready
+pull request's own branch also separates the heads. Marking the pull request ready for review (`ready_for_review`) starts a full run,
+which becomes the newest suite for the head commit
 and supersedes the draft's red result. It cancels a draft's run still in progress, or, in the
 workflows that cancel only on a push (milestones, boot smoke, Collector), waits for it. Until it
 reports, the draft's failed gate is the head's result, so nothing merges early. A ready flip made
@@ -861,10 +867,10 @@ not at merge time: the base can move after it. A receipt is written by the produ
 workflow, which for a pull request comes from that pull request's merge commit, so this check has
 the same trust as the required checks. If `CI_SCOPE_MODE` ever narrows the suites, a retargeted
 pull request whose suite was not selected records no receipt and stays red into main. A draft's
-runs record no receipt either, and this check does not run again on `ready_for_review`: a pull
-request retargeted into main while it was a draft stays red after it is marked ready, until its
-next push or edit. Until the repository owner makes it required on main, push a commit after a
-retarget into main if it is red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
+runs record no receipt either, so for a pull request retargeted into main while it was a draft this
+check is red; it also starts on `ready_for_review`, and then waits for the full runs that marking
+it ready starts, as it does after a push. Until the repository owner makes it required on main,
+push a commit after a retarget into main if it is red. Update CI is not required and still starts on edits and labels (`update-rehearsal` starts the
 Real rehearsals).
 
 To rebalance after flows were added or got slower, download the `e2e-merged-results-distributed`
