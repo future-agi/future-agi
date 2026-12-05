@@ -36,6 +36,7 @@ import { RoomEvent, Track } from "livekit-client";
 import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
 import {
   CALL_PLAYER_COPY,
+  CALL_TIMELINE_LAYOUT,
   LISTEN_LIVE_MODE,
   LIVE_TOOL_CALL_STATUS,
   LIVE_TURN_ROLE,
@@ -1294,5 +1295,181 @@ describe("CallPlayer integration with useLiveTrialEvidence (MSW)", () => {
     expect(
       screen.queryByTestId("call-listen-live-button"),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("CallPlayer waveform bar density parity", () => {
+  const readBarMetrics = (container, laneRole) =>
+    Array.from(
+      container.querySelectorAll(
+        `[data-lane-role="${laneRole}"] rect[data-waveform-bar="true"]`,
+      ),
+    ).map((element) => ({
+      x: Number(element.getAttribute("x")),
+      width: Number(element.getAttribute("width")),
+      height: Number(element.getAttribute("height")),
+    }));
+
+  it("renders dense continuous waveform bars on short 3-second calls with gaps only during silence", () => {
+    const shortEvidence = {
+      final: true,
+      turns: [
+        {
+          scenario_key: "short__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 0,
+          end_ms: 1300,
+          text: "Hi, I need a quick status check.",
+          truncated: false,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+        {
+          scenario_key: "short__t1",
+          turn: 1,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Support Agent",
+          start_ms: 1700,
+          end_ms: 3000,
+          text: "Your order shipped today.",
+          truncated: false,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      recording: null,
+      listen: { available: false, url: null },
+    };
+
+    const { container, rerender } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial(),
+        evidence: shortEvidence,
+      }),
+    );
+
+    const callerBars = readBarMetrics(container, LIVE_TURN_ROLE.CALLER);
+    const agentBars = readBarMetrics(container, LIVE_TURN_ROLE.AGENT);
+
+    // 1.3s of a 3s call spans ~433 viewBox units -> ~103 dense bars, never ~8 sparse sticks.
+    expect(callerBars.length).toBeGreaterThanOrEqual(90);
+    expect(agentBars.length).toBeGreaterThanOrEqual(90);
+
+    for (let index = 1; index < callerBars.length; index += 1) {
+      const previous = callerBars[index - 1];
+      const current = callerBars[index];
+      const gap = current.x - (previous.x + previous.width);
+      expect(gap).toBeGreaterThan(0.5);
+      expect(gap).toBeLessThan(2.5);
+    }
+
+    // Real silence window between 1.3s (433.3) and 1.7s (566.7) has no bars on either lane.
+    const allBars = [...callerBars, ...agentBars];
+    allBars.forEach((bar) => {
+      expect(bar.x).toBeGreaterThanOrEqual(0);
+      expect(bar.x + bar.width).toBeLessThanOrEqual(
+        CALL_TIMELINE_LAYOUT.VIEWBOX_WIDTH + 0.01,
+      );
+      const barCenter = bar.x + bar.width / 2;
+      expect(barCenter < 434 || barCenter > 566).toBe(true);
+    });
+
+    // Re-rendering with the same call stays deterministic without flicker.
+    rerender(
+      createElement(
+        ThemeProvider,
+        { theme: testTheme },
+        createElement(CallPlayer, {
+          run: createVapiRun(),
+          trial: createFinishedTrial(),
+          evidence: shortEvidence,
+        }),
+      ),
+    );
+    expect(readBarMetrics(container, LIVE_TURN_ROLE.CALLER)).toEqual(
+      callerBars,
+    );
+    expect(readBarMetrics(container, LIVE_TURN_ROLE.AGENT)).toEqual(agentBars);
+  });
+
+  it("maintains consistent non-overlapping bar density on long 60-second calls", () => {
+    const longEvidence = {
+      final: true,
+      turns: [
+        {
+          scenario_key: "long__t1",
+          turn: 0,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 0,
+          end_ms: 6000,
+          text: "I have a detailed billing question about my last three invoices.",
+          truncated: false,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+        {
+          scenario_key: "long__t1",
+          turn: 1,
+          role: LIVE_TURN_ROLE.AGENT,
+          participant: "Support Agent",
+          start_ms: 8000,
+          end_ms: 16000,
+          text: "Let me pull up each of those invoices and walk through the charges.",
+          truncated: false,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+        {
+          scenario_key: "long__t1",
+          turn: 2,
+          role: LIVE_TURN_ROLE.CALLER,
+          participant: "Margaret Whitaker",
+          start_ms: 54000,
+          end_ms: 60000,
+          text: "That clears everything up, thank you.",
+          truncated: false,
+          interrupted: false,
+          tool_calls: [],
+          handoff: null,
+        },
+      ],
+      recording: { duration_ms: 60000 },
+      listen: { available: false, url: null },
+    };
+
+    const { container } = renderWithTheme(
+      createElement(CallPlayer, {
+        run: createVapiRun(),
+        trial: createFinishedTrial(),
+        evidence: longEvidence,
+      }),
+    );
+
+    const agentBars = readBarMetrics(container, LIVE_TURN_ROLE.AGENT);
+    // 8s turn of 60s spans ~133.3 viewBox units -> ~32 bars at ~4.2-unit pitch.
+    expect(agentBars.length).toBeGreaterThanOrEqual(28);
+    expect(agentBars.length).toBeLessThanOrEqual(36);
+
+    for (let index = 1; index < agentBars.length; index += 1) {
+      const previous = agentBars[index - 1];
+      const current = agentBars[index];
+      const gap = current.x - (previous.x + previous.width);
+      expect(gap).toBeGreaterThan(0.5);
+      expect(gap).toBeLessThan(2.5);
+      expect(current.width).toBeGreaterThanOrEqual(
+        CALL_TIMELINE_LAYOUT.MIN_WAVEFORM_BAR_WIDTH,
+      );
+      expect(current.width).toBeLessThanOrEqual(
+        CALL_TIMELINE_LAYOUT.MAX_WAVEFORM_BAR_WIDTH,
+      );
+    }
   });
 });

@@ -4,6 +4,7 @@ import {
   CALL_LANE_ID,
   CALL_MARKER_KIND,
   CALL_PLAYER_COPY,
+  CALL_TIMELINE_LAYOUT,
   LIVE_TOOL_CALL_STATUS,
   LIVE_TURN_ROLE,
 } from "../callPlayer.constants";
@@ -356,5 +357,40 @@ describe("callTimeline pure helpers", () => {
     expect(findActiveTurnAtTime(turns, 1.2)?.id).toBe("t0");
     expect(findActiveTurnAtTime(turns, 5.0)?.id).toBe("t1");
     expect(findActiveTurnAtTime([], 1.0)).toBeNull();
+  });
+
+  it("scales turn waveform bar count to rendered turn width deterministically across short and long calls", () => {
+    const turn = {
+      id: "turn-density",
+      start: 0,
+      end: 1.65,
+      role: LIVE_TURN_ROLE.AGENT,
+    };
+
+    const shortCallWidth = 550;
+    const shortCallBars = buildTurnBars(turn, { turnWidth: shortCallWidth });
+    const shortCallRepeat = buildTurnBars(turn, { turnWidth: shortCallWidth });
+    expect(shortCallBars).toEqual(shortCallRepeat);
+    expect(shortCallBars).toHaveLength(
+      Math.round(shortCallWidth / CALL_TIMELINE_LAYOUT.WAVEFORM_BAR_PITCH),
+    );
+    expect(shortCallWidth / shortCallBars.length).toBeGreaterThanOrEqual(4);
+    expect(shortCallWidth / shortCallBars.length).toBeLessThanOrEqual(5);
+
+    const longCallWidth = 66.7;
+    const longCallBars = buildTurnBars(turn, { turnWidth: longCallWidth });
+    expect(longCallBars).toHaveLength(
+      Math.round(longCallWidth / CALL_TIMELINE_LAYOUT.WAVEFORM_BAR_PITCH),
+    );
+    expect(longCallWidth / longCallBars.length).toBeGreaterThanOrEqual(4);
+    expect(longCallWidth / longCallBars.length).toBeLessThanOrEqual(5);
+
+    const tinyWidthBars = buildTurnBars(turn, { turnWidth: 4 });
+    expect(tinyWidthBars).toHaveLength(1);
+
+    [...shortCallBars, ...longCallBars, ...tinyWidthBars].forEach((ratio) => {
+      expect(ratio).toBeGreaterThanOrEqual(0.15);
+      expect(ratio).toBeLessThanOrEqual(1);
+    });
   });
 });
