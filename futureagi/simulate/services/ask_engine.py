@@ -2,9 +2,9 @@
 
 A person who has seen the check before launch (``ask_selection``) launches the
 ask. The launch:
-- saves one eval template per typed question, the way Instant Eval saves one
-  (its tag, its model, its shape), so they appear in the organisation's eval
-  library as Instant Eval's do;
+- reuses an identical saved eval template for each typed question, or saves one
+  the way Instant Eval saves one (its tag, its model, its shape), so they appear
+  in the organisation's eval library as Instant Eval's do;
 - writes the ask and one pending result row per call and question;
 - queues one job.
 
@@ -64,7 +64,9 @@ from simulate.services.ask_selection import (
     LaunchRefused,
     Question,
     check_before_launch,
+    grading_deadline_seconds,
     launch_gate,
+    refuse_without_agent_evaluator,
 )
 from simulate.services.call_evidence import (
     READER_VERSION,
@@ -76,6 +78,7 @@ from simulate.services.call_evidence import (
     read_call_evidence,
     storable_note,
 )
+from simulate.services.harness_agent_versions import advisory_xact_lock
 from tfc.ee_gates import describe_jev_error
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
@@ -86,6 +89,11 @@ logger = structlog.get_logger(__name__)
 # INSTANT_EVAL_MODEL, INSTANT_EVAL_TAG). A typed question is saved as it saves one.
 TYPED_QUESTION_MODEL = "jev-latest"
 TEMPLATE_TAG = "instant-eval"
+# Bound on candidate templates examined per typed question when looking for an
+# identical saved template (oldest first within the same org, workspace, tag,
+# eval type, model and criteria). Past this cap, launch saves a new template so
+# reuse never scans unbounded rows.
+MAX_REUSE_CANDIDATES = 50
 # Instant Eval's limits on a question (the same file), with categories held to 8
 # on the run page.
 MAX_QUESTION_LENGTH = 2000
@@ -181,7 +189,8 @@ class Definition:
     inputs: tuple[tuple[str, Kind], ...]
     descriptions: Mapping[str, str] = field(default_factory=dict)
     # A configured eval: the template it runs on, and its own criteria before any
-    # block was added. A typed question has neither; its template is saved at launch.
+    # block was added. A typed question has neither; its template is reused or
+    # saved at launch.
     eval_template_id: str | None = None
     own_criteria: str | None = None
     # The run's modality a configured eval's keys were read for, so the launch can
@@ -199,6 +208,13 @@ class Definition:
     @property
     def priced_by_use(self) -> bool:
         # A configured eval runs on a platform model, billed on what it uses.
+        return self.eval_template_id is not None
+
+    @property
+    def configured(self) -> bool:
+        """A configured eval, not a typed question (the launch reuses or saves a
+        template for a typed one, so a stored question's template id does not tell
+        them apart)."""
         return self.eval_template_id is not None
 
     def as_question(self) -> Question:
@@ -221,6 +237,7 @@ class Definition:
                 self.criteria if self.own_criteria is None else self.own_criteria
             ),
             "modality": self.modality,
+            "configured": self.configured,
         }
 
 
@@ -304,11 +321,96 @@ CONFIGURED_BLOCK_HEAD = "The inputs to judge, each given in full:"
 _NOT_OFFERED = "This eval can't be asked over saved calls yet."
 
 
-def configured_eval(key: str, template, *, modality: str) -> Definition:
-    """A configured eval as a definition: its own keys, each read as one kind; its own
-    criteria, with one block after them naming any input they don't name; its model
-    and labels. Only an agent evaluator with a choice answer is offered here, whose
-    limits the step checks before sending. The template is not changed."""
+# What an input of a configured eval may read: every kind the step can send, which is
+# every kind but the recording (it sends text only). The same rule a typed question
+# has, kept here once for the mapping's one validator.
+SENDABLE_KINDS: tuple[Kind, ...] = tuple(kind for kind in Kind if kind != Kind.AUDIO)
+
+
+def _required_keys(template) -> list[str]:
+    """The eval's own inputs, sorted: a save in the library rebuilds required_keys
+    from a set, so the same keys can come back in another order, and that is the
+    same question."""
+    keys = (template.config or {}).get("required_keys")
+    return sorted(str(k) for k in keys) if isinstance(keys, list) else []
+
+
+def proposed_mapping(template, modality: str) -> dict[str, Kind]:
+    """The mapping the check proposes: each of the eval's own keys read as the kind
+    the one table gives it on a run of this modality. A key no kind fills, or that
+    only the recording fills, is left out: the person chooses what it reads."""
+    proposed: dict[str, Kind] = {}
+    for key in _required_keys(template):
+        kind = kind_for_key(key, modality)
+        if kind is not None and kind != Kind.AUDIO:
+            proposed[key] = kind
+    return proposed
+
+
+def validate_mapping(
+    keys: Sequence[str], mapping: Mapping[str, Any]
+) -> tuple[tuple[str, Kind], ...]:
+    """The inputs a mapping gives an eval whose own inputs are ``keys``: one kind for
+    each, in the eval's own order. The one validator, used by the check and by the
+    launch. The mapping's keys are exactly the eval's own: an unknown key and a
+    missing key are each refused with a code of their own, and each value must be a
+    kind the step can send. Only the eval's own keys are ever returned, so nothing a
+    request names reaches the criteria."""
+    own = set(keys)
+    if unknown := sum(1 for sent in mapping if sent not in own):
+        raise LaunchRefused(
+            "mapping_unknown_key",
+            "The mapping names an input this eval does not have.",
+            unknown=unknown,
+        )
+    if missing := [key for key in keys if key not in mapping]:
+        raise LaunchRefused(
+            "mapping_missing_key",
+            f"Choose what each input reads. Missing: {', '.join(missing)}.",
+            missing=len(missing),
+        )
+    read: list[tuple[str, Kind]] = []
+    for key in keys:
+        value = mapping[key]
+        kind = _sendable_kind(value)
+        if kind is None:
+            raise LaunchRefused(
+                "mapping_kind_invalid",
+                f"An input can read one of: {', '.join(k.value for k in SENDABLE_KINDS)}.",
+                input=key,
+            )
+        read.append((key, kind))
+    return tuple(read)
+
+
+def _sendable_kind(value: Any) -> Kind | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        kind = Kind(value)
+    except ValueError:
+        return None
+    return kind if kind in SENDABLE_KINDS else None
+
+
+def configured_eval(
+    key: str,
+    template,
+    *,
+    modality: str,
+    mapping: Mapping[str, Any] | None = None,
+) -> Definition:
+    """A configured eval as a definition: its own keys, each read as the one kind the
+    ``mapping`` gives it; its own criteria, with one block after them naming any input
+    they don't name; its model and labels. Only an agent evaluator with a choice answer
+    is offered here, whose limits the step checks before sending. The template is not
+    changed.
+
+    There is one path and it takes a mapping. With none, the mapping the check
+    proposes is used, and an eval it cannot map every key of is not offered."""
+    # The code first: without it every check below that asks the evaluator answers
+    # "not offered", which would hide why.
+    refuse_without_agent_evaluator()
     config = template.config or {}
     labels = _labels_of(template)
     if (
@@ -322,20 +424,9 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         # A decision model is billed per answer and keyed per organisation, which
         # the gate checks only for a typed question.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    keys = config.get("required_keys")
-    # Sorted: a save in the library rebuilds required_keys from a set, so the same
-    # keys can come back in another order, and that is the same question.
-    keys = sorted(str(k) for k in keys) if isinstance(keys, list) else []
-    read: list[tuple[str, Kind]] = []
-    for k in keys:
-        kind = kind_for_key(k, modality)
-        if kind is None or kind == Kind.AUDIO:
-            # A key no kind fills, or the recording: the step sends text only.
-            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-        read.append((k, kind))
-    if not read:
+    keys = _required_keys(template)
+    if not keys:
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    inputs = tuple(read)
     own, held_by_version = _own_criteria(template)
     if not own or not own.strip():
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
@@ -343,6 +434,12 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         # The evaluator fills these from context its caller passes; an ask passes
         # none, so they would be graded with that context missing.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    if mapping is None:
+        mapping = proposed_mapping(template, modality)
+        if set(mapping) != set(keys):
+            # A key no kind fills: with no mapping from a person, it is not offered.
+            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    inputs = validate_mapping(keys, mapping)
     unnamed = [(k, kind) for k, kind in inputs if not _names(own, k)]
     if unnamed and held_by_version:
         # The version's own text replaces what the step sends, so a block added
@@ -443,19 +540,113 @@ _GRADED_TEMPLATE_FIELDS = (
 )
 
 
-def template_digest(template) -> str:
-    """A hash of what the template grades with, as it is stored now."""
-    graded = {name: getattr(template, name) for name in _GRADED_TEMPLATE_FIELDS}
-    config = graded["config"]
+def _normalize_config_required_keys(config: Any) -> Any:
+    """Sort ``required_keys`` when present as a list, leaving every other key
+    untouched. The update view rebuilds inputs from a set in an order that
+    differs between processes: the same keys in another order are the same
+    question while the criteria text stays unchanged."""
     if isinstance(config, dict) and isinstance(config.get("required_keys"), list):
-        # The update view rebuilds the inputs from a set, in an order that differs
-        # between processes: the same inputs in another order are the same question.
-        graded["config"] = {
+        return {
             **config,
             "required_keys": sorted(config["required_keys"], key=str),
         }
+    return config
+
+
+def template_digest(template) -> str:
+    """A hash of what the template grades with, as it is stored now."""
+    graded = {name: getattr(template, name) for name in _GRADED_TEMPLATE_FIELDS}
+    graded["config"] = _normalize_config_required_keys(graded["config"])
     encoded = json.dumps(graded, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+# Every EvalTemplateVersion concrete field is either compared column by column
+# against what a fresh save's version 1 holds, or listed below with the reason
+# it is not compared. A test checks both against EvalTemplateVersion._meta.
+_VERSION_FIELDS_COMPARED: tuple[str, ...] = (
+    "prompt_messages",
+    "config_snapshot",
+    "criteria",
+    "model",
+    "choice_scores",
+    "pass_threshold",
+    "output_type_normalized",
+    "error_localizer_enabled",
+)
+
+_VERSION_FIELDS_NOT_COMPARED: dict[str, str] = {
+    "id": "Row primary key; unique per saved version.",
+    "eval_template": "Foreign key to the candidate template already under inspection.",
+    "version_number": "Checked by _as_launched against a fresh save's version 1.",
+    "is_default": "Default-version flag; get_default resolves the active version.",
+    "created_by": "Version author; typed-question templates are shared across the workspace.",
+    "organization": "Tenant scope; enforced by the candidate template prefilter.",
+    "workspace": "Workspace scope; enforced by the candidate template prefilter.",
+    "eval_tags": "Tags do not affect grading; the live template's instant-eval tag is prefiltered.",
+    "created_at": "Creation timestamp; oldest candidate template is chosen by created_at and id.",
+    "updated_at": "Update timestamp; does not affect grading.",
+    "deleted": "Soft-delete flag; get_default returns only non-deleted versions.",
+    "deleted_at": "Soft-delete timestamp; get_default returns only non-deleted versions.",
+}
+
+
+def _strict_equal(left: Any, right: Any) -> bool:
+    """Type-strict structural equality for JSON/scalar version snapshot values.
+
+    Rejects bool/int conflation (True == 1), NaN, and unsupported types so
+    anything the matcher cannot compare with certainty is treated as no match.
+    """
+    if left is None or right is None:
+        return left is right
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left is right
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        if math.isnan(left) or math.isnan(right):
+            return False
+        return left == right
+    if isinstance(left, str) and isinstance(right, str):
+        return left == right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _strict_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict) and isinstance(right, dict):
+        if left.keys() != right.keys():
+            return False
+        return all(_strict_equal(left[k], right[k]) for k in left)
+    return False
+
+
+def _version_matches_built(version, built) -> bool:
+    """Whether ``version`` matches, column for column, what a fresh save's
+    version 1 holds for ``built``."""
+    expected = {
+        "prompt_messages": [],
+        "config_snapshot": _normalize_config_required_keys(built.config),
+        "criteria": built.criteria,
+        "model": built.model,
+        "choice_scores": built.choice_scores,
+        "pass_threshold": built.pass_threshold,
+        "output_type_normalized": built.output_type_normalized,
+        "error_localizer_enabled": built.error_localizer_enabled,
+    }
+    for field_name in _VERSION_FIELDS_COMPARED:
+        if field_name not in expected:
+            return False
+        actual = getattr(version, field_name, None)
+        if field_name == "config_snapshot":
+            if not isinstance(actual, dict):
+                return False
+            actual = _normalize_config_required_keys(actual)
+        if not _strict_equal(actual, expected[field_name]):
+            return False
+    return True
+
+
+def _template_lock_name(organization_id, workspace_id, content_digest: str) -> str:
+    workspace_part = "none" if workspace_id is None else str(workspace_id)
+    return f"simulate-ask-template:{organization_id}:{workspace_part}:{content_digest}"
 
 
 # --- the template, saved as Instant Eval saves one --------------------------------------
@@ -483,14 +674,11 @@ def _template_name(question: str, at) -> str:
     return f"{'-'.join(words) or 'instant-eval'}-{stamp}"[:255]
 
 
-def save_question_template(
-    definition: Definition, *, organization, workspace_id, user, at
-):
-    """The eval template a typed question runs on, with its first version: the
-    shape Instant Eval's create call saves (an LLM judge on its model, a choice
-    answer, mustache variables, a Jev mapping). Returns (template, version number)."""
+def _build_question_template(definition: Definition, *, organization, workspace_id):
+    """Build the unsaved EvalTemplate and validated config for a typed question,
+    writing nothing to the database."""
     from model_hub.models.choices import OwnerChoices
-    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+    from model_hub.models.evals_metric import EvalTemplate
     from model_hub.utils.jev_templates import validate_jev_template_save
 
     choice_scores = _choice_scores(definition)
@@ -539,13 +727,8 @@ def save_question_template(
         raise LaunchRefused(
             "question_invalid", "This question can't be saved for the decision model."
         )
-    name = _template_name(definition.name, at)
-    step = 0
-    while _name_taken(EvalTemplate, name, organization):
-        step += 1
-        name = _template_name(definition.name, at + timedelta(seconds=step))
-    template = EvalTemplate.no_workspace_objects.create(
-        name=name,
+    template = EvalTemplate(
+        name="",
         organization=organization,
         workspace_id=workspace_id,
         owner=OwnerChoices.USER.value,
@@ -564,17 +747,143 @@ def save_question_template(
         choice_scores=choice_scores,
         error_localizer_enabled=False,
     )
+    return template, config
+
+
+def _find_question_template(
+    built,
+    definition: Definition,
+    *,
+    organization,
+    workspace_id,
+):
+    """Find the oldest saved workspace template carrying ``TEMPLATE_TAG`` that
+    passes ``_as_launched`` and whose default version matches ``built`` column
+    for column. Returns ``(template, version_number)`` or ``None``."""
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+
+    expected_question = {
+        **definition.as_json(),
+        "template_version": 1,
+        "template_digest": template_digest(built),
+    }
+    candidates = EvalTemplate.no_workspace_objects.filter(
+        organization=organization,
+        workspace_id=workspace_id,
+        owner=OwnerChoices.USER.value,
+        visible_ui=True,
+        deleted=False,
+        eval_tags__contains=[TEMPLATE_TAG],
+        eval_type=built.eval_type,
+        model=built.model,
+        criteria=built.criteria,
+    ).order_by("created_at", "id")[:MAX_REUSE_CANDIDATES]
+    for candidate in candidates:
+        if not _as_launched(
+            candidate, expected_question, organization.id, workspace_id
+        ):
+            continue
+        default_version = EvalTemplateVersion.objects.get_default(candidate)
+        if (
+            default_version is None
+            or default_version.version_number != 1
+            or not _version_matches_built(default_version, built)
+        ):
+            continue
+        return candidate, default_version.version_number
+    return None
+
+
+def _persist_question_template(
+    built, definition: Definition, *, organization, workspace_id, user, at
+):
+    """Persist a built typed-question template with a unique name and its first
+    version. Returns ``(template, version_number)``."""
+    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+
+    name = _template_name(definition.name, at)
+    step = 0
+    while _name_taken(EvalTemplate, name, organization):
+        step += 1
+        name = _template_name(definition.name, at + timedelta(seconds=step))
+    built.name = name
+    built.organization = organization
+    built.workspace_id = workspace_id
+    built.save(force_insert=True)
     version = EvalTemplateVersion.objects.create_version(
-        eval_template=template,
+        eval_template=built,
         prompt_messages=[],
-        config_snapshot=config,
-        criteria=definition.criteria,
-        model=definition.model,
+        config_snapshot=built.config,
+        criteria=built.criteria,
+        model=built.model,
         user=user,
         organization=organization,
         workspace=_workspace(workspace_id),
     )
-    return template, version.version_number
+    return built, version.version_number
+
+
+def _find_or_persist_question_template(
+    built,
+    definition: Definition,
+    *,
+    expected_digest: str,
+    organization,
+    workspace_id,
+    user,
+    at,
+):
+    """Find an identical saved template or persist ``built``, returning
+    ``(template, version_number, stored_digest)``. Must run under the
+    content's advisory lock."""
+    found = _find_question_template(
+        built,
+        definition,
+        organization=organization,
+        workspace_id=workspace_id,
+    )
+    if found is not None:
+        template, version = found
+        # Store what the match compared so an edit committed after the match
+        # cannot slip in as "as launched".
+        return template, version, expected_digest
+    template, version = _persist_question_template(
+        built,
+        definition,
+        organization=organization,
+        workspace_id=workspace_id,
+        user=user,
+        at=at,
+    )
+    # Read back as stored, so a grading compares like with like.
+    template.refresh_from_db()
+    return template, version, template_digest(template)
+
+
+def save_question_template(
+    definition: Definition, *, organization, workspace_id, user, at
+):
+    """Find an identical saved eval template for a typed question or save a new
+    one with its first version: the shape Instant Eval's create call saves (an
+    LLM judge on its model, a choice answer, mustache variables, a Jev mapping).
+    Returns (template, version number)."""
+    built, _ = _build_question_template(
+        definition, organization=organization, workspace_id=workspace_id
+    )
+    digest = template_digest(built)
+    with transaction.atomic():
+        advisory_xact_lock(_template_lock_name(organization.id, workspace_id, digest))
+        template, version, _ = _find_or_persist_question_template(
+            built,
+            definition,
+            expected_digest=digest,
+            organization=organization,
+            workspace_id=workspace_id,
+            user=user,
+            at=at,
+        )
+        return template, version
 
 
 def _name_taken(model, name, organization) -> bool:
@@ -611,11 +920,15 @@ def launch_ask(
     workspace_id,
     asked_by,
     accepted_credits: float | None,
+    accepted_answers: int | None = None,
+    answers_required: bool = False,
     launch_key: uuid.UUID | None = None,
 ) -> SimulateAsk:
     """Launch an ask the person has seen and accepted. The check before launch and
-    its gate run again here; a cost that changed since it was shown is refused.
-    Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
+    its gate run again here; a cost that changed since it was shown is refused, and
+    so is a number of answers that is not the one shown (``accepted_answers``, which
+    ``answers_required`` makes mandatory: a question priced by use has no cost to hold
+    the launch to). Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
     unique in the organisation, so a second launch under it fails to save
     (IntegrityError) before anything is queued."""
     definitions = list(definitions)
@@ -644,6 +957,20 @@ def launch_ask(
             if not question.priced_by_use
         ),
     )
+    if accepted_answers is None:
+        if answers_required:
+            raise LaunchRefused(
+                "answers_required",
+                "Say how many answers you accepted: check this ask again.",
+                answers=shown["answers"],
+            )
+    elif shown["answers"] != accepted_answers:
+        raise LaunchRefused(
+            "answers_changed",
+            "The number of answers this ask would make changed since it was shown. "
+            "Check it again.",
+            answers=shown["answers"],
+        )
     if shown["credits_estimate"] != accepted_credits:
         raise LaunchRefused(
             "cost_changed",
@@ -651,29 +978,45 @@ def launch_ask(
             credits_estimate=shown["credits_estimate"],
         )
     at = timezone.now()
+    # Validate every typed question before taking advisory locks or writing rows.
+    typed_built: dict[int, tuple[Any, str, str]] = {}
+    for index, definition in enumerate(definitions):
+        if definition.eval_template_id is None:
+            built, _ = _build_question_template(
+                definition, organization=organization, workspace_id=workspace_id
+            )
+            digest = template_digest(built)
+            lock_name = _template_lock_name(organization.id, workspace_id, digest)
+            typed_built[index] = (built, digest, lock_name)
     with transaction.atomic():
+        for lock_name in sorted({entry[2] for entry in typed_built.values()}):
+            advisory_xact_lock(lock_name)
         questions = []
         for index, definition in enumerate(definitions):
             if definition.eval_template_id is not None:
                 template, version = _configured_template(
                     definition, organization, workspace_id
                 )
+                # Read back as stored, so a grading compares like with like.
+                template.refresh_from_db()
+                stored_digest = template_digest(template)
             else:
-                template, version = save_question_template(
+                built, expected_digest, _ = typed_built[index]
+                template, version, stored_digest = _find_or_persist_question_template(
+                    built,
                     definition,
+                    expected_digest=expected_digest,
                     organization=organization,
                     workspace_id=workspace_id,
                     user=asked_by,
                     at=at + timedelta(seconds=index),
                 )
-            # Read back as stored, so a grading compares like with like.
-            template.refresh_from_db()
             questions.append(
                 {
                     **definition.as_json(),
                     "eval_template_id": str(template.id),
                     "template_version": version,
-                    "template_digest": template_digest(template),
+                    "template_digest": stored_digest,
                     "version": question_version(definition, str(template.id), version),
                 }
             )
@@ -726,8 +1069,13 @@ def _configured_template(definition: Definition, organization, workspace_id):
         "question_changed", "This eval was changed. Choose it again."
     )
     try:
+        # Rebuilt from the mapping the question holds, by the same function the check
+        # used, so a mapping that is not the table's proposal is not "changed".
         offered = configured_eval(
-            definition.key, template, modality=definition.modality or ""
+            definition.key,
+            template,
+            modality=definition.modality or "",
+            mapping=dict(definition.inputs),
         )
     except LaunchRefused:
         raise changed from None
@@ -866,17 +1214,48 @@ def _grade_one(row_id: str, deadline: float) -> str:
     """One row, isolated: a failure here is logged and leaves the others running;
     the job's close and settle still run."""
     try:
-        return _grade_when_free(row_id, deadline)
+        return _grade_when_free(
+            row_id, deadline, longest=_longest_grading_seconds(row_id)
+        )
     except Exception:  # noqa: BLE001 - logged; one row must not end the job
         logger.exception("simulate_ask_row_failed", row_id=row_id)
         return "failed"
 
 
-def _grade_when_free(row_id: str, deadline: float) -> str:
+def _longest_grading_seconds(row_id: str) -> float:
+    """The longest this row's grading can take, from its question: read where the
+    gate reads it (``grading_deadline_seconds``), never copied."""
+    question = (
+        _results()
+        .filter(id=row_id)
+        .values_list("question_definition", flat=True)
+        .first()
+    )
+    configured = isinstance(question, Mapping) and bool(question.get("configured"))
+    return grading_deadline_seconds(
+        Question(name="", kinds=(), decision_model="", priced_by_use=configured)
+    )
+
+
+def _grade_when_free(
+    row_id: str, deadline: float, longest: float = GRADING_DEADLINE_SECONDS
+) -> str:
+    """Grade the row once the organisation has a place for it, unless it would end
+    too late. The job's time is worked out from a typed grading: one starts only
+    before ``deadline`` and ends within ``GRADING_DEADLINE_SECONDS`` after it. A row
+    whose longest grading is longer (a configured eval) starts only while it would
+    still end by then: ``now + longest < deadline + GRADING_DEADLINE_SECONDS``. The
+    test comes before each try at the claim, so a row that waited for a place is
+    tested again at the time it would start. A row that does not fit is not claimed,
+    is not sent to the evaluator and costs nothing; it ends as one past the deadline
+    does (closed by the settle). For a typed row ``longest`` is the typed deadline,
+    so the latest start is ``deadline`` itself."""
+    latest_start = deadline + (GRADING_DEADLINE_SECONDS - longest)
     wait = BUSY_WAIT_SECONDS
     while True:
-        if time.monotonic() >= deadline:
-            # Past the job's time, nothing more is graded or charged.
+        if time.monotonic() >= latest_start:
+            # Too late for this row to end in the job's time: nothing more is
+            # graded or charged.
             return "not_run"
         outcome = grade_row(row_id)
         if outcome != "busy":
@@ -1222,6 +1601,8 @@ def _grade(row) -> dict[str, Any]:
             # measured is what is sent. An eval with examples can then answer
             # differently here than in a run.
             with_examples=False,
+            # An ask's inputs are read as text, for either kind of question.
+            read_inputs_as_text=True,
         )
     except EvaluationDenied:
         raise

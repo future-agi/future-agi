@@ -62,11 +62,28 @@ class AskSelectionSerializer(serializers.Serializer):
         return attrs
 
 
+# What a request may name about one configured eval's mapping: its own inputs are few.
+MAX_MAPPING_KEYS = 50
+MAX_MAPPING_TEXT = 255
+
+
+class AskConfiguredEvalRefSerializer(serializers.Serializer):
+    """The eval a question runs: its name, and the run's own config of it when the
+    person chose it from the run's evals. Only an eval the run offers can be named."""
+
+    name = serializers.CharField(max_length=255, trim_whitespace=True)
+    eval_config_id = serializers.UUIDField(required=False)
+
+
 class AskQuestionSerializer(serializers.Serializer):
+    """A typed question (``question``, its answer and ``kinds``), or a configured eval
+    (``configured_eval`` and a ``mapping`` of each of its inputs to the one kind it
+    reads), never both. The mapping is the one source of an eval's kinds."""
+
     # The engine's own limits, so a question too long is refused before Check
     # reads anything.
     question = serializers.CharField(
-        max_length=MAX_QUESTION_LENGTH, trim_whitespace=True
+        max_length=MAX_QUESTION_LENGTH, trim_whitespace=True, required=False
     )
     answer_type = serializers.ChoiceField(
         choices=[one.value for one in AnswerType], default=AnswerType.YES_NO.value
@@ -82,10 +99,58 @@ class AskQuestionSerializer(serializers.Serializer):
         required=False,
         default=dict,
     )
+    # No default: a list sent with a configured eval is then told apart, and refused.
     kinds = serializers.ListField(
         child=serializers.ChoiceField(choices=[one.value for one in Kind]),
         min_length=1,
+        required=False,
     )
+    configured_eval = AskConfiguredEvalRefSerializer(required=False)
+    # Free text on purpose: what is not an input of the eval, or not a kind the step
+    # can send, is refused by the one validator with its own code, not here.
+    mapping = serializers.DictField(
+        child=serializers.CharField(max_length=MAX_MAPPING_TEXT, allow_blank=True),
+        required=False,
+    )
+
+    _TYPED_ONLY = ("question", "answer_type", "labels", "descriptions")
+
+    def to_internal_value(self, data):
+        attrs = super().to_internal_value(data)
+        # Read from what was sent, not from attrs: the typed fields have defaults.
+        return self._one_kind_of_question(attrs, data if isinstance(data, dict) else {})
+
+    def _one_kind_of_question(self, attrs, sent):
+        if "configured_eval" in attrs:
+            clash = [name for name in self._TYPED_ONLY if name in sent]
+            if clash:
+                raise serializers.ValidationError(
+                    dict.fromkeys(
+                        clash, "A configured eval has no typed question fields."
+                    )
+                )
+            if "mapping" not in attrs:
+                raise serializers.ValidationError(
+                    {"mapping": "Say what each input of the eval reads."}
+                )
+            if len(attrs["mapping"]) > MAX_MAPPING_KEYS:
+                raise serializers.ValidationError(
+                    {"mapping": f"At most {MAX_MAPPING_KEYS} inputs."}
+                )
+            # ``kinds`` is kept, to be refused with its own code by the engine's step.
+            return attrs
+        if "mapping" in attrs:
+            raise serializers.ValidationError(
+                {"mapping": "A typed question has no mapping."}
+            )
+        missing = {
+            name: "This field is required."
+            for name in ("question", "kinds")
+            if name not in attrs
+        }
+        if missing:
+            raise serializers.ValidationError(missing)
+        return attrs
 
 
 class AskCheckRequestSerializer(serializers.Serializer):
@@ -100,6 +165,10 @@ class AskAcceptedSerializer(serializers.Serializer):
 
     requested = serializers.IntegerField(min_value=1)
     credits_estimate = serializers.FloatField(allow_null=True)
+    # The check's ``answers``. Required when a question is priced by use (a
+    # configured eval): it has no estimate, so this number is what the launch is
+    # held to. A launch of typed questions only may leave it out.
+    answers = serializers.IntegerField(min_value=0, required=False)
 
 
 class AskLaunchRequestSerializer(AskCheckRequestSerializer):
@@ -174,12 +243,21 @@ class AskCountsSerializer(serializers.Serializer):
     rate = AskRateSerializer()
 
 
+class AskConfiguredEvalSummarySerializer(serializers.Serializer):
+    """The eval a question ran and what each of its inputs read, by kind."""
+
+    name = serializers.CharField()
+    mapping = serializers.DictField(child=serializers.CharField())
+
+
 class AskQuestionSummarySerializer(serializers.Serializer):
     key = serializers.CharField()
     name = serializers.CharField()
     answer_type = serializers.CharField()
     labels = serializers.ListField(child=serializers.CharField())
     kinds = serializers.ListField(child=serializers.CharField())
+    # Null for a typed question.
+    configured_eval = AskConfiguredEvalSummarySerializer(allow_null=True)
     counts = AskCountsSerializer()
 
 

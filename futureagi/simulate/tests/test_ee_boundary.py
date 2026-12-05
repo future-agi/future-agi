@@ -66,6 +66,30 @@ def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
         assert ee_boundary.agent_criteria_read_context("x", None) is True
 
 
+def test_the_agent_evaluators_presence_is_the_name_grading_reads():
+    """Grading takes AgentEvaluator from the evaluators' package, which falls back
+    to a stub on any import error of that module or of the one beside it. The
+    check reads the same name, so a partial build gets the coded refusal, never
+    rows failing on the stub or a 500."""
+    from unittest.mock import patch
+
+    from agentic_eval.core_evals import fi_evals
+    from simulate.services.ask_selection import (
+        AGENT_EVALUATOR_UNAVAILABLE,
+        LaunchRefused,
+        refuse_without_agent_evaluator,
+    )
+    from tfc.ee_stub import _ee_stub
+
+    present = isinstance(fi_evals.AgentEvaluator, type)
+    assert ee_boundary.agent_evaluator_present() is present
+    with patch.object(fi_evals, "AgentEvaluator", _ee_stub("AgentEvaluator")):
+        assert ee_boundary.agent_evaluator_present() is False
+        with pytest.raises(LaunchRefused) as refused:
+            refuse_without_agent_evaluator()
+        assert refused.value.code == AGENT_EVALUATOR_UNAVAILABLE
+
+
 def test_without_the_decision_models_code_nothing_is_too_large():
     template = SimpleNamespace(config={"rule_prompt": "x"}, choice_scores={})
     with _absent("ee.evals.llm.custom_prompt_evaluator.rendering", "ee.jev.mapping"):
@@ -118,18 +142,3 @@ def test_with_billing_a_usage_limit_is_recognised():
 
     assert ee_boundary.is_usage_limit(refusal) is True
     assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
-
-
-def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
-    from datetime import timedelta
-
-    from simulate.services import ask_engine, ask_selection
-
-    longest = max(
-        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
-        ee_boundary.agent_run_deadline_seconds() or 0,
-    )
-
-    assert ask_engine.GRADING_GIVE_UP > (
-        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
-    )

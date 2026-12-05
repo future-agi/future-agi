@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **simulate:** Reuse an organisation workspace's existing `instant-eval` template when a typed run question grades identically to it, instead of creating a duplicate library copy on every ask.
+
 ### Bug Fixes
 
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.

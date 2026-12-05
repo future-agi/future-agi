@@ -210,6 +210,11 @@ def run_eval_func(
             kb_id=kb_id,
             runtime_config=config,
         )
+        if kwargs.get("read_inputs_as_text"):
+            # An ask's inputs are read as text: the evaluator takes none for media.
+            # Set on the instance, not passed in the run's keywords, which reach the
+            # evaluator as template variables.
+            eval_instance.read_inputs_as_text = True
 
         if not mappings:
             for key, value in config.items():
@@ -281,8 +286,14 @@ def run_eval_func(
             source_config.update({"model": str(model)})
         if config is not None:
             source_config.update(config)
+        # Only the keyword below sets the meter's text mark, never a caller's
+        # own eval configuration.
+        source_config.pop("inputs_as_text", None)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        if kwargs.get("read_inputs_as_text"):
+            # The meter reads this caller's inputs as text too.
+            source_config["inputs_as_text"] = True
 
         # Stamp which eval version produced this result so the Usage tab can
         # show it per row. Callers that already resolved a version (e.g. a
@@ -425,11 +436,17 @@ def run_eval_func(
         if partial_input_warning:
             response["warnings"] = [partial_input_warning]
 
-        response["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
-            eval_template=template,
-            eval_inputs=_run_kwargs,
-            organization_id=org.id if org else None,
-            workspace_id=workspace.id if workspace else None,
+        # Examples are for a caller that wants them: with examples off the stores
+        # are not read and the response holds none.
+        response["ground_truth_examples"] = (
+            GroundTruthService.resolve_preview_examples(
+                eval_template=template,
+                eval_inputs=_run_kwargs,
+                organization_id=org.id if org else None,
+                workspace_id=workspace.id if workspace else None,
+            )
+            if with_examples
+            else None
         )
 
         metadata = response.get("metadata")
