@@ -9338,5 +9338,39 @@ describe("annotator annotation filter (TH-4710)", () => {
 
       document.body.removeChild(anchorEl);
     });
+
+    it("keeps focus in the search field on a pointer pick, so Escape closes the values", async () => {
+      const user = userEvent.setup();
+      const { anchorEl } = renderVoiceAnnotatorPanel();
+
+      await user.click(screen.getByRole("button", { name: "Property" }));
+      await user.type(
+        screen.getByPlaceholderText("Search properties..."),
+        "Annotator",
+      );
+      await user.click(await findAnnotatorOption());
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      await user.click(trigger);
+      const search = screen.getByPlaceholderText("Search values...");
+      expect(search).toHaveFocus();
+
+      const bilalRow = await screen.findByRole("radio", { name: "Bilal Khan" });
+      await user.click(bilalRow);
+      await waitFor(() =>
+        expect(bilalRow).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(search).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument(),
+      );
+
+      document.body.removeChild(anchorEl);
+    });
   });
 });

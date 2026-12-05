@@ -3861,6 +3861,10 @@ function ValuePicker({
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
                 tabIndex={0}
+                // A pointer press keeps focus where it was (the search
+                // field), so Escape still reaches the popover after the
+                // list re-renders; Tab still reaches the row.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleValue(opt)}
                 onKeyDown={clickOnActivationKey}
                 sx={{
