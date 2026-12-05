@@ -277,6 +277,25 @@ export interface AcceptInvitationRequestApi {
   repeat_password: string;
 }
 
+export interface AWSMarketplaceLaunchClaimRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  code: string;
+}
+
+export interface AWSMarketplaceLaunchClaimResultApi {
+  /** @minLength 1 */
+  message: string;
+  linked: boolean;
+}
+
+export interface AWSMarketplaceLaunchClaimResponseApi {
+  status: boolean;
+  result: AWSMarketplaceLaunchClaimResultApi;
+}
+
 export interface AWSMarketplaceSignupRequestApi {
   /** @minLength 1 */
   onboarding_token: string;

@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1455,
+  endpointCount: 1456,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -20,6 +20,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/accounts/2fa/verify/totp/": ["post"],
       "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
       "/accounts/activate/{uidb64}/{token}/": ["get"],
+      "/accounts/aws-marketplace/launch-claim/": ["post"],
       "/accounts/aws-marketplace/launch-software/": ["post"],
       "/accounts/aws-marketplace/signup/": ["post"],
       "/accounts/aws-marketplace/verify-token/": ["post"],
@@ -1902,6 +1903,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/accounts/2fa/verify/totp/": ["post"],
   "/accounts/accept-invitation/{uidb64}/{token}/": ["get", "post"],
   "/accounts/activate/{uidb64}/{token}/": ["get"],
+  "/accounts/aws-marketplace/launch-claim/": ["post"],
   "/accounts/aws-marketplace/launch-software/": ["post"],
   "/accounts/aws-marketplace/signup/": ["post"],
   "/accounts/aws-marketplace/verify-token/": ["post"],
