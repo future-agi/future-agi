@@ -104,7 +104,9 @@ describe("TraceDetailDrawerV2 'Iterate in agent playground' action", () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    // Restore only the axios spy: restoreAllMocks would also wipe the
+    // global matchMedia mock from setupTests that the drawer needs.
+    axios.post.mockRestore?.();
   });
 
   it("lists the action between the prompt workbench and tags", () => {
