@@ -2,15 +2,8 @@ name: Standalone staged update rehearsal
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/update-standalone-rehearsal.yml
-      - bin/update
-      - deploy/update/**
-      - deploy/tests/update_e2e/rehearse_real_standalone.sh
-      - deploy/tests/update_e2e/standalone_pg_dump.sh
-      - deploy/tests/update_e2e/standalone_rehearsal_env.sh
-      - scripts/generate_update_manifest.py
+  schedule:
+    - cron: '47 3 * * *'
 
 permissions:
   contents: read
