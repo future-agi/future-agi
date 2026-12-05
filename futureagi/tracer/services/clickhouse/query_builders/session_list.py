@@ -81,9 +81,9 @@ CANDIDATE_ROOT_SCAN_FLOOR_PARAM = "candidate_root_scan_start_us"
 class ResolvedSpanSource(Enum):
     """Internal compiler relations, never parsed from request data.
 
-    SamplingQuery owns this CTE: it elects one physical winner before applying
-    live/watermark predicates and resolving remaps. A table name alone does not
-    establish that contract; ordinary TABLE overrides still require FINAL.
+    SamplingQuery owns this CTE: it supplies live winners with remaps resolved,
+    as of the arrival cutoff for a closed snapshot. A table name alone does
+    not establish that contract; ordinary TABLE overrides still require FINAL.
     """
 
     SAMPLING = "sampling_source"

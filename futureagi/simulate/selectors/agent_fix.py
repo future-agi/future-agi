@@ -99,7 +99,12 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
-from simulate.services.harness_environment import environment_name
+from simulate.services.harness_environment import (
+    environment_name,
+    environment_ref,
+    filter_for_list,
+    with_version_contract,
+)
 from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     runnable_eval_configs,
@@ -1676,17 +1681,64 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
     )
 
 
-def fix_runs_for_environment(
-    environment: HostedHarnessJob, states: list[str] | None = None
+def listed_epochs(
+    environments: QuerySet[HostedHarnessJob],
+    *,
+    states: list[str] | None = None,
+    search: str | None = None,
 ) -> QuerySet[AgentFixRun]:
-    """An environment's fixes, newest first; with `states`, only those in them."""
-    fixes = AgentFixRun.no_workspace_objects.filter(environment=environment)
+    """The epochs of ``environments`` a list shows. With ``states``, only those in them;
+    with ``search``, only those whose environment's name, as the Environments list
+    searches it, or whose agent's name holds it."""
+    fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
     if states:
         fixes = fixes.filter(state__in=states)
+    term = (search or "").strip()
+    if term:
+        fixes = fixes.filter(
+            Q(environment__in=filter_for_list(environments, search=term).values("id"))
+            | Q(base_agent_version__agent_definition__agent_name__icontains=term)
+        )
+    return fixes
+
+
+def epoch_environments(
+    environments: QuerySet[HostedHarnessJob],
+) -> list[dict[str, Any]]:
+    """The ``environments`` that have an epoch, newest first, as a list's Environment filter
+    offers them: all of them, whichever page, state or search the list is on."""
+    with_epochs = Exists(
+        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    )
+    return [
+        environment_ref(job)
+        for job in with_version_contract(environments.filter(with_epochs))
+        # What ``environment_ref`` reads, so a list call skips the rest of each row.
+        .only("id", "name", "payload", "stage_outputs")
+        .order_by("-created_at", "-id")
+    ]
+
+
+def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """``fixes`` (from listed_epochs) newest first, with what a list row reads."""
     return fix_runs_for_read(
         fixes.select_related("base_agent_version", "source_run")
         # The id breaks ties, so a page holds still while fixes are added.
         .order_by("-created_at", "-id")
+    )
+
+
+def epoch_counts(
+    fixes: QuerySet[AgentFixRun], environment_ids: Collection[UUID]
+) -> dict[UUID, int]:
+    """How many of ``fixes`` each of ``environment_ids`` has, across every page: what an
+    environment's group on a list says, when one page holds only some of them."""
+    return dict(
+        fixes.filter(environment_id__in=environment_ids)
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id"))
+        .values_list("environment_id", "n")
     )
 
 

@@ -144,6 +144,11 @@ jobs:
               - 'futureagi/tracer/services/clickhouse/oss_cdc_migrations/**'
               - 'futureagi/tracer/services/clickhouse/schema.py'
               - 'futureagi/simulate/migrations/**'
+              - 'futureagi/tfc/temporal/eval_tasks/registration.py'
+              - 'futureagi/tfc/temporal/eval_tasks/search_attributes.py'
+              - 'futureagi/tfc/management/commands/register_eval_task_search_attributes.py'
+              - 'deploy/tests/temporal_registration_witness.py'
+              - 'deploy/tests/test_temporal_registration_witness.py'
               - 'scripts/assert-oss-trials.sh'
               - 'scripts/test-assert-oss-trials.sh'
               - '.github/workflows/standalone-ci.yml'
@@ -556,12 +561,28 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Test the Temporal registration witnesses
+        run: python3 -I -m unittest discover -s deploy/tests -p test_temporal_registration_witness.py
       - name: Test the trials column assertion
         run: scripts/test-assert-oss-trials.sh
       - name: Reclaim runner disk
         run: scripts/reclaim-runner-disk.sh
       - name: Install from this checkout on empty Distributed volumes
         run: ./bin/install --distributed --from-source -y
+      - name: Verify fresh 0093 registration in the application Temporal namespace
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          witness=deploy/tests/temporal_registration_witness.py
+          # Do not print or upload bootstrap logs; the witness emits a fixed verdict only.
+          docker compose logs --no-color --no-log-prefix postgres-schema-bootstrap 2>/dev/null |
+            python3 -I "$witness" migration
+          # The backend has the pinned SDK and the app namespace. Only list attributes.
+          docker compose exec -T backend python -I - types < "$witness" 2>/dev/null || {
+            echo 'Unable to confirm all four Keyword attributes in application Temporal' >&2
+            exit 1
+          }
       # The installer waits for the backend, which depends on the completed
       # PeerDB CDC bootstrap. Standalone's outbox would test a different path.
       - name: Check the trials column in the installed ClickHouse database

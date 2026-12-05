@@ -34,6 +34,7 @@ from simulate.models.harness_versioning import (
 )
 from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.selectors.environment_documents import registration_key
+from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
 from simulate.services.harness_versioning.versions import (
@@ -433,12 +434,20 @@ class LockedVersionSplits:
 
     id: UUID
     label: str
+    # The suite version of its pair, whose members the splits key.
+    suite_version_id: UUID
     splits: Mapping[str, str]
 
     @property
     def test_keys(self) -> frozenset[str]:
         return frozenset(
             key for key, split in self.splits.items() if split == TaskSplit.TEST
+        )
+
+    @property
+    def train_keys(self) -> frozenset[str]:
+        return frozenset(
+            key for key, split in self.splits.items() if split == TaskSplit.TRAIN
         )
 
 
@@ -450,29 +459,47 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     its test split: its check runs use the same pair. The launch reads it once and
     records it, so an unlock mid-Epoch changes nothing."""
     if run.locked_version_id is not None:
-        locked_version = HarnessLockedVersion.no_workspace_objects.get(
-            id=run.locked_version_id
+        return _splits(
+            HarnessLockedVersion.no_workspace_objects.get(id=run.locked_version_id)
         )
-        suite_version_id = locked_version.suite_version_id
-    else:
-        if run.environment_version_id is None or run.suite_version_id is None:
-            return None
-        found = _locked_version(run.environment_version_id, run.suite_version_id)
-        if found is None:
-            return None
-        locked_version = found
-        suite_version_id = run.suite_version_id
+    if run.environment_version_id is None or run.suite_version_id is None:
+        return None
+    return pair_locked_version(run.environment_version_id, run.suite_version_id)
+
+
+def pair_locked_version(
+    environment_version_id: UUID, suite_version_id: UUID
+) -> LockedVersionSplits | None:
+    """The pair's locked version, with its splits; None when the pair isn't locked,
+    and an unlocked one doesn't count."""
+    found = _locked_version(environment_version_id, suite_version_id)
+    return _splits(found) if found is not None else None
+
+
+def _splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
     # The lock's roster, as it locked them: a later rule, an edit or a new default
     # never moves a scenario into or out of its test split.
     members = locked_version_members(locked_version.id)
     keys = HarnessSuiteMember.no_workspace_objects.filter(
-        suite_version_id=suite_version_id, scenario_id__in=members
+        suite_version_id=locked_version.suite_version_id, scenario_id__in=members
     ).values_list("scenario_id", "scenario_key")
     return LockedVersionSplits(
         id=locked_version.id,
         label=locked_version.label,
+        suite_version_id=locked_version.suite_version_id,
         splits={key: members[scenario_id] for scenario_id, key in keys},
     )
+
+
+def _require_not_composition(job: HostedHarnessJob) -> None:
+    """An environment started from a prebuilt one runs its sealed releases, which have
+    no version pair to lock yet."""
+    if composition_of(job) is not None:
+        raise HostedHarnessError(
+            "lock_not_ready",
+            "Locking isn't available yet for an environment started from a prebuilt one.",
+            status_code=409,
+        )
 
 
 def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
@@ -482,6 +509,7 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
     from simulate.services.harness_versioning.read import _label, require_versioning
 
     require_versioning()
+    _require_not_composition(job)
     if job.environment_version_id is None or job.suite_version_id is None:
         raise HostedHarnessError(
             "lock_not_ready",
@@ -553,6 +581,8 @@ def lock_version(
     """Lock the default pair the caller saw. A newer default refuses the lock."""
     with transaction.atomic():
         locked = lock_environment(environment)
+        # Before the pair check: a copy of a prebuilt environment has no pair to match.
+        _require_not_composition(locked)
         for piece, seen in (
             ("environment", environment_version_id),
             ("suite", suite_version_id),

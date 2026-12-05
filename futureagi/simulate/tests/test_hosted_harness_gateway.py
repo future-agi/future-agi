@@ -100,6 +100,11 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.e2b_commands import (
+    E2BBackedSandbox,
+    StopAtCommand,
+    fake_e2b_module,
+)
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
 from simulate.tests.test_agent_setup_service import source_agent
 from tfc.ee_loader import has_ee
@@ -7721,3 +7726,165 @@ def test_a_build_yield_is_served_with_the_stage_outputs_from_the_build_and_its_a
         "its plan has one order state and two refund paths",
         build_yield,
     )
+
+
+# A weaker setting than the platform's: handlers in the harness process. A hosted command never
+# runs with it.
+_WEAKER_ISOLATION = {"ALK_HANDLER_ISOLATION": "process"}
+
+
+def _e2b() -> _Daytona:
+    """The fake client, shaped as E2B: the gateway takes its E2B branches, not Daytona's."""
+    client = _Daytona()
+    client.name = "e2b"
+    client.runtime_digest = "build-1"
+    client.max_egress_domains = None
+    return client
+
+
+def _export_isolation_setting(monkeypatch) -> None:
+    """Let the guest settings a run and its chat export carry ALK_HANDLER_ISOLATION, so a weaker
+    value in the platform's settings reaches the adapter."""
+    from simulate.services import hosted_harness_gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "ALK_GUEST_SETTINGS",
+        (*gateway_module.ALK_GUEST_SETTINGS, "ALK_HANDLER_ISOLATION"),
+    )
+
+
+def _every_command_isolates_handlers(sandbox: E2BBackedSandbox) -> None:
+    sent = sandbox.all_envs()
+    assert sent
+    for env in sent:
+        assert env["ALK_HANDLER_ISOLATION"] == "namespace"
+
+
+@pytest.mark.django_db
+def test_authoring_on_e2b_runs_its_commands_with_handler_isolation(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b_module())
+    job = _unbound_job()
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox, stop_at="authoring_entrypoint")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._provider_import_authoring_material", lambda *_: ({}, "")
+    )
+    # Authoring passes on every platform setting but LiveKit's, so this one reaches the adapter.
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash", **_WEAKER_ISOLATION},
+    )
+
+    with pytest.raises(StopAtCommand):
+        gateway.author(job)
+
+    fragment = "fi.alk.harness.authoring_entrypoint"
+    [handed] = client.sandbox.handed(fragment)
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [authoring] = client.sandbox.envs(fragment)
+    assert authoring["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert authoring["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.mark.django_db
+def test_a_launch_on_e2b_runs_its_session_with_handler_isolation(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-handler-isolation"
+    )
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    _export_isolation_setting(monkeypatch)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+            "SIMULATOR_STT_PROVIDER": "deepgram",
+            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": "3600",
+            **_WEAKER_ISOLATION,
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    [handed] = client.sandbox.handed("python -m fi.alk.harness.hosted_entrypoint ")
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, session)] = client.sandbox.background()
+    assert "python -m fi.alk.harness.hosted_entrypoint " in command
+    assert session["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert session["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] == "3600"
+    assert session["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_chat_beside_a_run_on_e2b_starts_with_handler_isolation(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="chat-handler-isolation"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    attempt.provider_ref = "sandbox-1"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    _export_isolation_setting(monkeypatch)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash", **_WEAKER_ISOLATION},
+    )
+
+    lease = gateway.ensure_conversation_runtime(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example",
+    )
+
+    assert lease.state == "starting"
+    [handed] = client.sandbox.handed("python -m fi.alk.harness.hosted_chat_entrypoint ")
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, chat)] = client.sandbox.background()
+    assert "python -m fi.alk.harness.hosted_chat_entrypoint " in command
+    assert chat["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
+    assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)

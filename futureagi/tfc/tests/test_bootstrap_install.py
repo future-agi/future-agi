@@ -983,7 +983,8 @@ def test_register_search_attributes_adds_only_the_missing_ones(
     assert service.requests == [
         ("list", "futureagi-helm"),
         ("add", "futureagi-helm", sorted(SEARCH_ATTRIBUTE_NAMES[1:])),
-        ("list", "futureagi-helm"),
+        ("list", "futureagi-helm"),  # Verify the add before returning.
+        ("list", "futureagi-helm"),  # The second registration is a no-op.
     ]
     assert logged == [
         "registered the eval-task search attributes",

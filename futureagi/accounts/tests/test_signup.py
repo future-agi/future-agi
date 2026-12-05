@@ -2486,6 +2486,19 @@ class TestDisposableEmailDomains:
         assert is_disposable_email_domain("uberip.com")
         assert is_disposable_email_domain("mail.uberip.com")
 
+    @pytest.mark.parametrize(
+        "domain",
+        ["acme-corp.io", "euploading.com", "futureagi-probe.com", "securitytest.net"],
+    )
+    def test_bulk_signup_domains_are_refused(self, db, domain):
+        """Domains seen only on bulk throwaway sign-ups are refused, and so is
+        any subdomain of them."""
+        from accounts.utils import is_disposable_email_domain, is_work_email
+
+        assert is_disposable_email_domain(domain)
+        assert is_disposable_email_domain(f"mail.{domain}")
+        assert not is_work_email(f"someone@{domain}")
+
     def test_the_local_set_does_not_swallow_its_parent_domain(self):
         """`insight-travel.my.id` is one host under the `my.id` public suffix,
         not the whole namespace -- listing it must not block every `.my.id`."""

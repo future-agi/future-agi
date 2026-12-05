@@ -13,7 +13,7 @@ const WORLD_CHANGES_TAB = 'World state';
 // The lanes, in the order the diagram draws them: caller, coordinator, then each participant as it first acts.
 // The refund hand-off the record could not place comes from the unknown lane, drawn before the worker it reached.
 const LANE_HEADS = [
-  'Follow Caller',
+  'Follow User',
   'Follow Returns coordinator',
   'Follow Order-lookup worker',
   'Follow Not tied to a participant',

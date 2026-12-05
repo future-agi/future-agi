@@ -29,9 +29,15 @@ from pathlib import Path
 import yaml
 
 if __package__:
+    from .controller_diagnostics import capture as package_capture
     from .witnesses import PROGRAM
+
+    capture_controller = package_capture
 else:
+    from controller_diagnostics import capture as script_capture
     from witnesses import PROGRAM
+
+    capture_controller = script_capture
 
 ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / "deploy/helm/futureagi"
@@ -1229,6 +1235,14 @@ class Fixture:
         except Exception as exc:
             error = str(exc)
             print("FAIL " + error, flush=True)
+            if self.cluster_attempted:
+                try:
+                    capture_controller(self)
+                except Exception as diagnostic_error:  # noqa: BLE001
+                    # Evidence collection must not mask the failure or prevent teardown.
+                    self.save(
+                        "controller-capture-error.json", type(diagnostic_error).__name__
+                    )
         finally:
             try:
                 self.cleanup()

@@ -14,7 +14,10 @@ import {
 import { alpha } from "@mui/material/styles";
 
 import Iconify from "src/components/iconify";
-import { COMPARE_COPY } from "../../workspace.constants";
+import {
+  COMPARE_COPY,
+  lockedVersionSplitLabel,
+} from "../../workspace.constants";
 import { compareRunColorValue } from "./compareCells";
 
 // One pill per compared run, bordered in its colour: its number, its agent and
@@ -71,6 +74,19 @@ export default function CompareRunPills({
             {` · ${run.passRate == null ? "-" : `${run.passRate}%`}`}
             {run.measured ? ` ${run.passed}/${run.measured}` : ""}
           </Typography>
+          {/* Outside the cut label above, so the split always shows. */}
+          {(run.split || run.lockedVersion) && (
+            <Typography
+              noWrap
+              sx={{
+                typography: "s3",
+                fontWeight: 600,
+                color: "text.secondary",
+              }}
+            >
+              {lockedVersionSplitLabel(run.lockedVersion, run.split)}
+            </Typography>
+          )}
           {run.isBaseline && (
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
               {COMPARE_COPY.baseline}
@@ -149,6 +165,8 @@ CompareRunPills.propTypes = {
       passRate: PropTypes.number,
       passed: PropTypes.number,
       measured: PropTypes.number,
+      split: PropTypes.string,
+      lockedVersion: PropTypes.shape({ label: PropTypes.string }),
     }),
   ).isRequired,
   candidates: PropTypes.array,

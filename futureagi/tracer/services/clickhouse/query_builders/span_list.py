@@ -2087,6 +2087,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         limit: int | None = None,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        resolved_candidate_spans_table: str | None = None,
+        observation_types: tuple[str, ...] = (),
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
 
@@ -2100,7 +2102,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         arrival time (``created_at``) instead of event time (``start_time``), so a
         span whose ingestion lagged its ``start_time`` is still picked up. ``None``
         keeps the ``start_time`` window used by the UI list and historical tasks.
+
+        For a compiler-owned resolved relation, return (trace_id, id) so that
+        projecting the matching rows cannot transfer eligibility between traces.
         """
+        id_columns = "id" if resolved_candidate_spans_table is None else "trace_id, id"
         start_date, end_date = self.parse_time_range(self.filters)
         if created_at_floor is not None:
             self.params["created_at_floor"] = created_at_floor
@@ -2120,6 +2126,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
             project_ids=self.project_ids,
+            resolved_candidate_spans_table=resolved_candidate_spans_table,
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -2148,15 +2155,19 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             limit_fragment = "LIMIT %(id_limit)s"
             self.params["id_limit"] = int(limit)
 
+        if observation_types:
+            self.params["otypes"] = observation_types
+            filter_fragment += " AND observation_type IN %(otypes)s"
+
         query = f"""
-        SELECT id
+        SELECT {id_columns}
         FROM {self.TABLE}
         {self.project_where()}
           {time_where}{datetime_fragment}
           {pv_fragment}
           {filter_fragment}
         {order_fragment}
-        LIMIT 1 BY id
+        LIMIT 1 BY {id_columns}
         {limit_fragment}
         """
         return query, self.params

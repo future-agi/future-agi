@@ -76,8 +76,15 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
 const useSelfImprovementOpen = vi.fn();
 // Fix my agent is a beta capability; each test sets whether the org has it.
 const fixMyAgentAllowed = vi.fn();
+// The deployment's coding-agent setting, as the capabilities read carries it.
+const codingAgentOn = vi.fn();
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
+  useCapabilities: () => ({
+    data: { coding_agent_attempts_enabled: codingAgentOn() },
+    isLoading: false,
+    isError: false,
+  }),
   useFeatureAllowed: (feature) => ({
     allowed: feature === "fix_my_agent" ? fixMyAgentAllowed() : true,
     isLoading: false,
@@ -87,6 +94,12 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
 vi.mock("../fixmyagent/selfImprovement", async (importOriginal) => ({
   ...(await importOriginal()),
   useSelfImprovementOpen: () => useSelfImprovementOpen(),
+}));
+
+// The brief drawer reads its brief itself; stub it to a marker naming its run.
+vi.mock("../fixmyagent/CodingAgentBriefDrawer", () => ({
+  default: ({ open, sourceRunId }) =>
+    open ? <div>{`coding-agent-brief:${sourceRunId}`}</div> : null,
 }));
 
 // The launch drawer hosts the heavy product optimizer form; stub it to a marker
@@ -511,6 +524,7 @@ beforeEach(() => {
   fixLaunchOptions.mockReturnValue({ options: undefined });
   useSelfImprovementOpen.mockReturnValue(true);
   fixMyAgentAllowed.mockReturnValue(true);
+  codingAgentOn.mockReturnValue(false);
   enqueueSnackbar.mockReset();
   runEvaluationsAgain.mockReset();
   runEvaluationsAgain.mockReturnValue(new Promise(() => {}));
@@ -2352,5 +2366,102 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("raw server text")).toBeNull();
+  });
+});
+
+describe("RunDetail Fix with your coding agent", () => {
+  const NAME = "Fix with your coding agent";
+  const failing = (yes) => ({
+    options: {
+      scenarios: [
+        { key: "case", name: "case", failing_sub_goals: yes ? ["booked"] : [] },
+      ],
+    },
+  });
+
+  // A finished run with a failing case, unless a test says otherwise.
+  beforeEach(() => fixLaunchOptions.mockReturnValue(failing(true)));
+
+  it.each([
+    ["a run where every case passed", { status: "passed" }],
+    ["a cancelled run where nothing failed", { status: "cancelled" }],
+  ])("is not offered on %s", (_label, identity) => {
+    codingAgentOn.mockReturnValue(true);
+    fixLaunchOptions.mockReturnValue(failing(false));
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, ...identity },
+      stats: STATS,
+    });
+    renderDetail();
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it("is offered on a cancelled run with failing cases", () => {
+    codingAgentOn.mockReturnValue(true);
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, status: "cancelled" },
+      stats: STATS,
+    });
+    renderDetail();
+    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
+  });
+
+  it("is not offered while coding-agent attempts are off", () => {
+    renderDetail();
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it("is not offered to an org without Epoch", () => {
+    codingAgentOn.mockReturnValue(true);
+    fixMyAgentAllowed.mockReturnValue(false);
+    renderDetail();
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it.each([
+    ["a running run", { status: "running" }],
+    ["a stopping run", { status: "cancelling" }],
+    ["a fix's check run", { fixRun: { id: "check", label: "check" } }],
+  ])("is not offered on %s", (_label, identity) => {
+    codingAgentOn.mockReturnValue(true);
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, ...identity },
+      stats: STATS,
+    });
+    renderDetail();
+    expect(screen.queryByRole("button", { name: NAME })).toBeNull();
+  });
+
+  it("opens the run's brief from the header without starting a diagnosis", async () => {
+    codingAgentOn.mockReturnValue(true);
+    const request = vi.fn();
+    useDebugAnalysis.mockReturnValue(
+      debugHook({ ...ANALYSIS, status: "not_requested" }, { request }),
+    );
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.hover(screen.getByRole("button", { name: NAME }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your coding agent (Claude Code, Cursor, Codex) gets a brief, writes the fix in your repo, and sends each attempt back. Future AGI checks every attempt and gives a verdict.",
+    );
+    await user.click(screen.getByRole("button", { name: NAME }));
+
+    expect(screen.getByText("coding-agent-brief:ex1")).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("is not offered in Debug failures, which charges for a diagnosis", async () => {
+    codingAgentOn.mockReturnValue(true);
+    const user = userEvent.setup();
+    renderDetail();
+    // The header offers it on this run.
+    expect(screen.getByRole("button", { name: NAME })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Debug failures" }));
+    const drawer = await screen.findByRole("presentation");
+    expect(
+      Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
+    ).not.toContain(NAME);
   });
 });

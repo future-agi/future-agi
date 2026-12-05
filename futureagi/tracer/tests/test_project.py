@@ -372,6 +372,19 @@ class TestObserveProjectListAPI:
         assert "max_rows_to_read" not in call_kwargs["settings"]
         assert call_kwargs["settings"]["max_bytes_to_read"] == 36 * 1024 * 1024 * 1024
         assert call_kwargs["settings"]["max_memory_usage"] == 36 * 1024 * 1024 * 1024
+        for key in (
+            "read_overflow_mode",
+            "read_overflow_mode_leaf",
+            "group_by_overflow_mode",
+            "sort_overflow_mode",
+            "result_overflow_mode",
+            "timeout_overflow_mode",
+            "set_overflow_mode",
+            "join_overflow_mode",
+            "transfer_overflow_mode",
+            "distinct_overflow_mode",
+        ):
+            assert call_kwargs["settings"][key] == "throw"
         assert call_kwargs["settings"]["max_result_rows"] == 1_000
         assert call_kwargs["settings"]["max_result_bytes"] == 16 * 1024 * 1024
 

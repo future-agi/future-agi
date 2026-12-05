@@ -32,7 +32,8 @@ const GateLoading = () => (
   </Stack>
 );
 
-export default function CapabilityGate({ feature, children }) {
+// `label` names the feature in the fallback, so a user never reads its key.
+export default function CapabilityGate({ feature, label, children }) {
   const { data, isLoading, isError, refetch } = useCapabilities();
 
   if (isLoading) {
@@ -98,9 +99,11 @@ export default function CapabilityGate({ feature, children }) {
       />
       <Typography variant="h5">This feature requires an upgrade.</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 480 }}>
-        {reasonCode
-          ? `Access to "${feature}" is restricted: ${reasonCode}.`
-          : `"${feature}" is not included in your current license. Upgrade to unlock this feature.`}
+        {label
+          ? `${label} is not included in your current license. Upgrade to unlock this feature.`
+          : reasonCode
+            ? `Access to "${feature}" is restricted: ${reasonCode}.`
+            : `"${feature}" is not included in your current license. Upgrade to unlock this feature.`}
       </Typography>
       <Button
         variant="contained"
@@ -117,5 +120,6 @@ export default function CapabilityGate({ feature, children }) {
 
 CapabilityGate.propTypes = {
   feature: PropTypes.string.isRequired,
+  label: PropTypes.string,
   children: PropTypes.node,
 };

@@ -18,7 +18,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.evidence_import import DatasetColumns
-from simulate.selectors.agent_environments import listed_environment_jobs, owned_by
+from simulate.selectors.agent_environments import owned_by
 from simulate.selectors.agent_fix_issue import issue_scenarios
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -61,6 +61,7 @@ from simulate.serializers.harness_actors import (
     HarnessActorViewQuerySerializer,
     HarnessActorViewSerializer,
     HarnessActorWriteSerializer,
+    HarnessActorWrittenSerializer,
     HarnessEnvironmentFileRoleSerializer,
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
@@ -172,6 +173,7 @@ from simulate.services.harness_environment import (
 from simulate.services.harness_provider import (
     _usage_limit_response,
     get_harness_provider,
+    listed_environments,
     request_organization,
     request_workspace,
     scope_jobs,
@@ -352,12 +354,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def _scoped_jobs(self, request):
         # An adaptation in review is listed until it's done, awaiting approval of its design
         # first; see LISTED.
-        return scope_jobs(
-            listed_environment_jobs().filter(
-                organization=request_organization(request)
-            ),
-            request,
-        )
+        return listed_environments(request)
 
     def _queryset(self, request):
         return annotate_for_list(self._scoped_jobs(request))
@@ -784,7 +781,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["POST"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -818,7 +815,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["PUT"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -831,7 +828,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["DELETE"],
         operation_id="simulate_api_harness-environments_delete_actor",
     )
@@ -1796,6 +1793,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.selectors.debug_failures import connected_call_counts
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare import run_versions
         from simulate.services.run_compare_page import build_compare_page
         from simulate.views.run_results_v3 import _execution_payload
 
@@ -1846,7 +1844,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 "Compare this run once it finishes",
                 details=details,
             )
-        page = build_compare_page(runs, query)
+        pinned = run_version_labels(wanted, readiness=True)
+        page = build_compare_page(runs, query, run_versions(wanted, pinned))
         # The run detail's ordinal: its place among the run test's runs.
         ordinals = (
             user_executions()
@@ -1860,7 +1859,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
-        pinned = run_version_labels(wanted, readiness=True)
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):

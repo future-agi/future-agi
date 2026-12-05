@@ -60,6 +60,7 @@ jobs:
         if: github.event_name == 'merge_group'
         uses: actions/github-script@v7
         with:
+          retries: 3
           result-encoding: string
           script: |
             const { head_sha, base_ref } = context.payload.merge_group;
@@ -74,6 +75,8 @@ jobs:
             });
             const landedBase = comparison.merge_base_commit?.sha;
             if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
+            // A head already on the target has no diff; do not report a passing path-filter skip.
+            if (landedBase === head_sha) throw new Error('Empty merge group: head already landed on target branch');
             return landedBase;
       - name: Select frontend checks
         id: filter

@@ -737,11 +737,19 @@ const traceRow = (raw) => ({
   latencyMs: raw.latency_ms ?? null,
 });
 
-/** A scenario's trials in one run, lined up step by step by who asked whom (or who called which tool). */
+/**
+ * A scenario's trials in one run, lined up step by step by who asked whom (or who called which tool).
+ * @param {string} testExecutionId The run.
+ * @param {string} scenarioKey The scenario whose trials to line up.
+ * @param {boolean} [toolCalls] Also a column for each tool called.
+ * @param {?number[]} [compare] Two trial numbers to put side by side; the response's `comparison` says, row by row,
+ *   whether they went the same way.
+ */
 export function useTrialRoutes(
   testExecutionId,
   scenarioKey,
   toolCalls = false,
+  compare = null,
 ) {
   return useQuery({
     queryKey: [
@@ -749,11 +757,16 @@ export function useTrialRoutes(
       testExecutionId,
       scenarioKey,
       toolCalls,
+      compare,
     ],
     queryFn: async () => {
       const response = await simulateV3TestExecutionTrialRoutes(
         testExecutionId,
-        { scenario_key: scenarioKey, tool_calls: toolCalls },
+        {
+          scenario_key: scenarioKey,
+          tool_calls: toolCalls,
+          ...(compare ? { compare: compare.join(",") } : {}),
+        },
       );
       return response.data;
     },

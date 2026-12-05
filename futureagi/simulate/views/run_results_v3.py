@@ -72,6 +72,7 @@ from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
+from simulate.services.harness_trial_routes import TrialNotCompared
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
 from simulate.services.run_call_match import MATCH_FILTERS
@@ -1238,12 +1239,20 @@ class RunTrialRoutesV3View(APIView):
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
         query = request.validated_query_data
-        routes = scenario_trial_routes(
-            execution,
-            query["scenario_key"],
-            timezone.now(),
-            tool_calls=query.get("tool_calls", False),
-        )
+        try:
+            routes = scenario_trial_routes(
+                execution,
+                query["scenario_key"],
+                timezone.now(),
+                tool_calls=query.get("tool_calls", False),
+                compare=query.get("compare"),
+            )
+        except TrialNotCompared:
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                "Both trials must be trials of this scenario whose routes can be compared.",
+                code="trial_not_compared",
+            )
         return Response(TrialRoutesResponseSerializer(routes).data)
 
 

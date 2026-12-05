@@ -21,6 +21,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services import harness_releases
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import (
@@ -34,6 +35,7 @@ from simulate.services.hosted_harness import (
     grades_nothing,
     sub_goal_catalogue,
 )
+from simulate.tests import test_harness_compositions as compositions
 from simulate.tests.test_harness_versioning_backfill import _legacy, _RealisticStorage
 from tfc.constants.levels import Level
 
@@ -412,7 +414,50 @@ class TestPlanSplits:
         assert (second.train, second.test) == (0, len(tested))
 
 
+@pytest.fixture
+def copy(organization, workspace, monkeypatch):
+    """An environment started from a prebuilt one, with a suite large enough to lock."""
+    archives = {}
+    monkeypatch.setattr(harness_releases, "_download", archives.__getitem__)
+    monkeypatch.setattr(harness_releases, "_upload", archives.__setitem__)
+    suite = compositions._suite(
+        archives,
+        compositions._environment(organization),
+        [f"s{index}" for index in range(20)],
+    )
+    return compositions._hosted(organization, workspace, suite)
+
+
 class TestLock:
+    def test_a_copy_of_a_prebuilt_environment_cannot_lock_yet(self, auth_client, copy):
+        message = (
+            "Locking isn't available yet for an environment started from a prebuilt"
+            " one."
+        )
+
+        lock = _preview(auth_client, copy)
+        # Any pair: a copy has none of its own to match.
+        response = auth_client.post(
+            f"{BASE}/{copy.id}/versions/lock/",
+            {
+                "environment_version_id": str(uuid.uuid4()),
+                "suite_version_id": str(uuid.uuid4()),
+            },
+            format="json",
+        )
+
+        assert (copy.environment_version_id, copy.suite_version_id) == (None, None)
+        assert (lock["can_lock"], lock["refusal"]) == (
+            False,
+            {"code": "lock_not_ready", "message": message},
+        )
+        assert response.status_code == 409
+        assert (response.json()["error"], response.json()["message"]) == (
+            "lock_not_ready",
+            message,
+        )
+        assert not HarnessLockedVersion.no_workspace_objects.exists()
+
     def test_locks_the_default_pair_with_its_splits(
         self, auth_client, user, workspace, storage
     ):

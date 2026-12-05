@@ -284,7 +284,9 @@ function withNullableFields(name, schema) {
 // upgrade. Never insert native unions/null types into the Swagger 2 input, or
 // disable validation to make a nonconforming input pass.
 function normalizeManagementSpec(spec) {
-  const featureRoute = (route) => route.startsWith("/model-hub/skills/") || route === "/tracer/trace/skill-projection/";
+  const featureRoute = (route) =>
+    route.startsWith("/model-hub/skills/") ||
+    route === "/tracer/trace/skill-projection/";
   // Only normalize definitions owned by Skills here. The target's existing
   // operations keep their reviewed nullability and generated-client guards.
   const featureSchemas = new Set();
@@ -319,11 +321,13 @@ function normalizeManagementSpec(spec) {
     }
     return { ...schema, properties };
   }
-  const paths = Object.fromEntries(Object.entries(spec.paths || {}).map(([route, item]) => {
-    if (!featureRoute(route)) return [route, item];
-    visit(item);
-    return [route, normalizeSwaggerSchema(item)];
-  }));
+  const paths = Object.fromEntries(
+    Object.entries(spec.paths || {}).map(([route, item]) => {
+      if (!featureRoute(route)) return [route, item];
+      visit(item);
+      return [route, normalizeSwaggerSchema(item)];
+    }),
+  );
   return {
     ...spec,
     paths,
@@ -351,7 +355,9 @@ function normalizeManagementSpec(spec) {
             "HarnessCompareChange",
           ].includes(name)
             ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name) ? normalizeSwaggerSchema(schema) : sharedSchema(name, withNullableFields(name, schema)),
+            : featureSchemas.has(name)
+              ? normalizeSwaggerSchema(schema)
+              : sharedSchema(name, withNullableFields(name, schema)),
         ]),
       ),
     },
@@ -1212,6 +1218,14 @@ export type ${jsonAlias} = JsonValueApi;`,
         `HarnessRunPinnedVersionsApi.${field} nullable`,
       );
     }
+    // A verify that held back a sample names no locked version.
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface HarnessVerifyResultApi {",
+      "locked_version: RunLockedVersionLabelApi;",
+      "locked_version: RunLockedVersionLabelApi | null;",
+      "HarnessVerifyResultApi.locked_version nullable",
+    );
     schemas = assertReplaceInNamedBlock(
       schemas,
       "export interface HarnessRunWarningApi {",
@@ -1811,6 +1825,13 @@ export type ${jsonAlias} = JsonValueApi;`,
       /("(?:agent|environment|suite|locked_version)": zod\.object\(\{[^{}]*\}\))/g,
       "$1.nullable()",
       "SimulateApiHarnessEnvironmentsRunPlanResponse.versions nullable",
+    );
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsVerifyDetailResponse =",
+      /("locked_version": zod\.object\(\{[^{}]*\}\))/g,
+      "$1.nullable()",
+      "SimulateApiHarnessEnvironmentsVerifyDetailResponse.locked_version nullable",
     );
     for (const [anchor, label] of [
       ['"label": zod.string().min(1).optional()', "label"],
@@ -2775,7 +2796,8 @@ async function main() {
           [
             "Generated OpenAPI clients are out of date. Run `yarn contracts:generate`.",
             ...changed.map(
-              (name) => `  - ${path.relative(frontendRoot, path.join(outputDir, name))}`,
+              (name) =>
+                `  - ${path.relative(frontendRoot, path.join(outputDir, name))}`,
             ),
           ].join("\n"),
         );

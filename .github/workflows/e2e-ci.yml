@@ -88,6 +88,8 @@ jobs:
       stacks: ${{ steps.stacks.outputs.stacks }}
       shard_totals: ${{ steps.shards.outputs.totals }}
       today: ${{ steps.shards.outputs.today }}
+      db: ${{ steps.db.outputs.db }}
+      db_artifact: ${{ steps.db.outputs.artifact }}
       journeys: ${{ steps.journeys.outputs.journeys }}
     steps:
       - name: Validate host update fallibility opt-in
@@ -277,6 +279,62 @@ jobs:
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           [[ $created =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})T ]]
           echo "today=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - name: Find each stack's saved database dump for this commit
+        id: db
+        # One leg per stack of a dev push migrates a scratch database with
+        # that stack's own image and saves a dump of it, named by what that
+        # migrate reads (futureagi/.ci/e2e_db.py). The next dev push with the
+        # same inputs compares that dump with its own fresh migrate. Nothing
+        # restores it yet: these runs show whether a migrate here can be
+        # reproduced. Each stack has its own dump.
+        #
+        # Only a dump saved by a successful dev push of this workflow is
+        # fetched. No dump, or any failure here, means there is nothing to
+        # compare; it never fails the plan.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STACKS: ${{ steps.stacks.outputs.stacks }}
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/e2e-db-tools" records="$RUNNER_TEMP/e2e-db-record"
+          mkdir "$tools" "$records"
+          for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
+            git show "$GITHUB_SHA:futureagi/.ci/$tool" > "$tools/$tool"
+          done
+          # Every stack's key is written before any fetch. The timeout can cut
+          # a fetch off: a leg with a key and nothing found saves a fresh dump,
+          # a leg with no key cannot run its control and fails.
+          db='{}'
+          for stack in $(jq -r '.[]' <<< "$STACKS"); do
+            key=$(python3 -I "$tools/e2e_db.py" key "$stack" --root "$GITHUB_WORKSPACE")
+            db=$(jq -c --arg stack "$stack" --arg key "$key" '.[$stack] = {key: $key, found: false}' <<< "$db")
+            echo "db=$db" >> "$GITHUB_OUTPUT"
+          done
+          for stack in $(jq -r '.[]' <<< "$STACKS"); do
+            key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
+            if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
+              python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
+              echo "artifact=e2e-db-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+              db=$(jq -c --arg stack "$stack" '.[$stack].found = true' <<< "$db")
+              echo "db=$db" >> "$GITHUB_OUTPUT"
+            else
+              rm -rf "${records:?}/$stack"
+            fi
+          done
+      - name: Hand the saved database dumps to the legs that compare them
+        if: steps.db.outputs.artifact != ''
+        # The plan must not fail for this either. The leg then finds no
+        # artifact to download and fails on the dev push, where it is seen.
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ steps.db.outputs.artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+          if-no-files-found: error
+          retention-days: 1
       - name: Select the registered Skills journeys this change can affect
         id: journeys
         env:
@@ -355,15 +413,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # A release-please pull request into main pairs the satellites with the
+      # release/dev-<sha9> pointer of the release it follows, never with their
+      # own release-please branches; other events print an empty pointer.
+      - name: Derive the release pointer
+        id: pointer
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          python3 -I .github/scripts/test_release_pointer.py
+          python3 -I .github/scripts/release-pointer.py
       - name: Resolve matching public branches independently
         id: refs
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
           PR_BASE: ${{ github.base_ref }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+          RELEASE_POINTER: ${{ steps.pointer.outputs.pointer }}
         run: |
           if [[ $GITHUB_EVENT_NAME == merge_group ]]; then BRANCH=${QUEUE_BASE#refs/heads/}; fi
-          sources=$(python3 -I e2e/stack/resolve-skill-refs.py -- "${BRANCH:?missing target branch}" "$PR_BASE")
+          sources=$(python3 -I e2e/stack/resolve-skill-refs.py --release-pointer="$RELEASE_POINTER" -- "${BRANCH:?missing target branch}" "$PR_BASE")
           echo "sources=$sources" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
@@ -900,14 +970,23 @@ jobs:
       # fail closed; defaults lacking the harness use the pinned bootstrap from
       # SDK PR #35. Both suites still run after Playwright on a booted stack.
       # Last shard only: every later SDK step runs only when this one succeeded.
+      # The same release pointer the skill-packages job derives (see there).
+      - name: Derive the release pointer
+        id: release-pointer
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
       - name: Resolve the futureagi-sdk ref
         id: sdk-ref
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && env.E2E_LAST_SHARD == 'true' && steps.release-pointer.outcome == 'success' }}
         env:
           QUEUE_BASE_REF: ${{ github.event.merge_group.base_ref }}
           SDK_REF_INPUT: ${{ inputs.sdk-ref }}
           HEAD_REF: ${{ github.head_ref || github.ref_name }}
           BASE_REF: ${{ github.base_ref || github.ref_name }}
+          RELEASE_POINTER: ${{ steps.release-pointer.outputs.pointer }}
         run: |
           python3 -I .github/scripts/test_resolve_sdk_test_ref.py
           python3 -I .github/scripts/resolve-sdk-test-ref.py
@@ -942,12 +1021,32 @@ jobs:
           if grep -q -- '--workspace-user-key' sdkgen/local_api_key.py; then key_flag=(--workspace-user-key); fi
           python sdkgen/local_api_key.py --signup "${key_flag[@]}" --base-url http://localhost:8100 --label "gh${{ github.run_id }}"
 
+      # The SDK live suites decide which Skills cases are required from the product
+      # contract this run is paired with and from the stack's effective Skills
+      # enablement, read from the running backend rather than copied from env.
+      - name: Read the stack's effective Skills enablement
+        id: skills-enablement
+        if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
+        run: |
+          service=backend
+          [ "$E2E_STACK" = standalone ] && service=app
+          # A settings read, not a management command: the mutation-free startup guard
+          # (model_hub/apps.py) refuses an interactive shell command, and startup stays mutation-free.
+          out=$(bin/e2e compose exec -T "$service" python -c \
+            "import django; django.setup(); from django.conf import settings; print('skills-consumption=' + ('true' if getattr(settings, 'SKILLS_CONTEXT_CONSUMPTION_ENABLED', False) else 'false'))")
+          enabled=$(printf '%s\n' "$out" | sed -n 's/^skills-consumption=\(true\|false\)$/\1/p' | tail -1)
+          [ -n "$enabled" ] || { echo "::error::Could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED from the $service service"; exit 1; }
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "Skills consumption on this stack: $enabled"
+
       - name: Python SDK live suite
         id: sdk-python
         if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
         working-directory: futureagi-sdk
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: PYTHONPATH=python pytest -q python/tests/platform
 
       - name: TypeScript SDK live suite
@@ -956,6 +1055,8 @@ jobs:
         working-directory: futureagi-sdk/typescript/futureagi
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: |
           npx --yes pnpm@8.15.0 install --ignore-workspace --frozen-lockfile --ignore-scripts
           npx --yes pnpm@8.15.0 run test:live
@@ -1018,6 +1119,44 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # The scratch control (futureagi/.ci/e2e-db-control.sh), on one leg per
+      # stack of a dev push and after its suite, so no pull request or queue
+      # run waits for it. Not shard 1, which always gets the longest spec
+      # file, and not the last, which runs the once-per-stack steps.
+      # It runs when the suite failed too: a wrong dump is one reason a suite
+      # fails. The step's environment holds no secret; the migrate runs with
+      # the stack's committed settings (e2e/stack/e2e.env, or
+      # standalone-e2e.env on Standalone).
+      - name: Download the saved database dump
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.changes.outputs.db_artifact }}
+          path: ${{ runner.temp }}/e2e-db-record
+      - name: Compare the saved database dump with a fresh migrate, and save one
+        id: db-control
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 }}
+        # Two migrates from zero when there is no saved dump yet (about 6
+        # minutes each), one when there is.
+        timeout-minutes: 30
+        env:
+          KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          FOUND: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+          PRODUCE: "true"
+          RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
+          OUT: ${{ runner.temp }}/e2e-db-out
+        run: bash futureagi/.ci/e2e-db-control.sh
+      - name: Save the database dump for later dev runs
+        if: ${{ !cancelled() && steps.db-control.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # Named by its migrate inputs. Public: the E2E image holds no
+          # private code, and the migrate ran with no secret.
+          name: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
+          path: ${{ runner.temp }}/e2e-db-out
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
       - name: Capture backend lifecycle on failure
         if: failure() && steps.boot.outcome == 'success'
         run: |

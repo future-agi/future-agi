@@ -19,8 +19,10 @@ from uuid import UUID
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
+from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
+from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
@@ -33,6 +35,9 @@ from simulate.services.run_compare import trial_passed, wilson_interval
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
+# A verify run's payload metadata key: the locked version whose test split it held
+# back. A verify without one held back a sample.
+VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -49,6 +54,9 @@ class HeldBack:
     scenario_keys: tuple[str, ...]
     # Every other case of a suite the set was carried to: the coding agent saw them.
     seen_keys: tuple[str, ...]
+    # The locked version of the default pair the set was chosen on, whose test split
+    # it holds back; None off one.
+    locked_version_id: UUID | None = None
 
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
@@ -58,10 +66,12 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
     )
     if not isinstance(stored, Mapping):
         return None
+    locked_version_id = stored.get("locked_version_id")
     return HeldBack(
         suite_version_id=UUID(str(stored["suite_version_id"])),
         scenario_keys=tuple(stored["scenario_keys"]),
         seen_keys=tuple(stored.get("seen_keys") or ()),
+        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
     )
 
 
@@ -326,8 +336,18 @@ def version_verify(
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
     when every sub-goal held; one nothing decided counts as neither. The range is the
-    95% Wilson interval of the trial pass rate, once the run has finished."""
+    95% Wilson interval of the trial pass rate, once the run has finished. It says how
+    the cases were chosen: a verify that ran before its pair was locked held back a
+    sample, and stays one."""
     metadata = (run.payload or {}).get("metadata") or {}
+    locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
+    lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(id=locked_version_id)
+        .values_list("label", "unlocked_at")
+        .first()
+        if locked_version_id
+        else None
+    )
     cases = len(metadata.get("selected_scenario_keys") or [])
     passed = failed = total = 0
     for call_metadata in HostedHarnessExecution.no_workspace_objects.filter(
@@ -353,4 +373,8 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
         "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "held_back_by": "lock" if lock is not None else "sample",
+        "locked_version": (
+            locked_version_ref(locked_version_id, *lock) if lock is not None else None
+        ),
     }

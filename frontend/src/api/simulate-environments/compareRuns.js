@@ -92,6 +92,11 @@ export function mapCompareRun(raw) {
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,
     environmentLabel: ex.environment_version?.label ?? null,
+    // The split the run took and the lock it ran under; null for neither.
+    split: ex.split ?? null,
+    lockedVersion: ex.locked_version ?? null,
+    // Against the baseline: false when the two ran different versions or splits.
+    comparable: raw?.comparability?.comparable !== false,
     passRate:
       wholeRun.pass_rate == null ? null : Math.round(wholeRun.pass_rate),
     measured: wholeRun.measured ?? 0,

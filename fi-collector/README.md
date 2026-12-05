@@ -400,6 +400,24 @@ obsolete and rejected at startup. Use the byte-budget settings above. gRPC gzip
 remains disabled because its decompression cannot be covered by the wire leases;
 HTTP gzip is supported and budgeted.
 
+The admin listener (`:9464` by default) also serves `/metrics` in the
+Prometheus text format, always with HTTP 200, even while `/healthz` answers
+503. It has no labels:
+
+| Series | Type | When |
+|---|---|---|
+| `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
+| `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
+| `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
+
+While usage events are enabled, the collector also checks those counters every
+60 seconds and, only when the dropped or failed totals grew, logs one warning
+with the message `usage loss` and the fields `dropped_total`, `failed_total`,
+`dropped_delta`, `failed_delta` and `interval_seconds`.
+
 ## End-to-end benchmark and current evidence
 
 See [benchmark design and runbook](benchmark/README.rst) for safe defaults, the

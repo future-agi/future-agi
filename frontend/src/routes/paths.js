@@ -83,7 +83,8 @@ export const paths = {
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
-      contextRollout: (id) => `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
+      contextRollout: (id) =>
+        `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
     },
     workbench: `${ROOTS.DASHBOARD}/workbench`,
     getstarted: `${ROOTS.DASHBOARD}/get-started`,
@@ -125,6 +126,8 @@ export const paths = {
         compare: (envId, runIds) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/compare?runs=${runIds.map(encodeURIComponent).join(",")}`,
       },
+      // Every Epoch across the workspace's environments.
+      epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {

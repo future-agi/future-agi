@@ -137,7 +137,7 @@ Sentry.init({
       ),
     );
     if (fromViteDeps) return null;
-    // Drop errors originating entirely inside the Mixpanel/rrweb session
+    // Drop errors originating entirely inside the rrweb session
     // recorder. These surface as generic "reading 'logs'" TypeErrors thrown
     // from third-party recorder internals (no app frames) and are not
     // actionable application bugs.

@@ -28,14 +28,16 @@ from pytest import SubtestReport
 SHOWN_ID_LENGTH = 300
 
 
-def record(nodeids, path):
+def receipt_nodeid(nodeid, full_nodeids):
+    return nodeid if full_nodeids else nodeid[:SHOWN_ID_LENGTH]
+
+
+def record(nodeids, path, *, full_nodeids=False):
     """One line per collected test, in collection order; no line for no test."""
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as out:
         for nodeid in nodeids:
-            digest = hashlib.sha256(
-                nodeid.encode("utf-8", "surrogateescape")
-            ).hexdigest()[:24]
-            out.write(f"{digest} {nodeid[:SHOWN_ID_LENGTH]}\n")
+            digest = node_key(nodeid)[:24]
+            out.write(f"{digest} {receipt_nodeid(nodeid, full_nodeids)}\n")
 
 
 def pytest_addoption(parser):
@@ -44,13 +46,18 @@ def pytest_addoption(parser):
     parser.addoption("--ci-collected-ids", metavar="PATH")
     parser.addoption("--ci-eligible-ids", metavar="PATH")
     parser.addoption("--ci-terminal-ids", metavar="PATH")
+    # The overlay hashes complete IDs from private local receipts. The shared
+    # shard receipts retain their bounded display text and existing format.
+    parser.addoption("--ci-full-nodeids", action="store_true")
 
 
 def pytest_configure(config):
     if path := config.getoption("--ci-eligible-ids"):
         config.pluginmanager.register(EligibleInventory(path, config.option.markexpr))
     if path := config.getoption("--ci-terminal-ids"):
-        config.pluginmanager.register(TerminalRecorder(path))
+        config.pluginmanager.register(
+            TerminalRecorder(path, full_nodeids=config.getoption("--ci-full-nodeids"))
+        )
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -58,7 +65,11 @@ def pytest_collection_modifyitems(config, items):
     # tryfirst: before -m and pytest-split deselect anything.
     path = config.getoption("--ci-collected-ids")
     if path:
-        record((item.nodeid for item in items), path)
+        record(
+            (item.nodeid for item in items),
+            path,
+            full_nodeids=config.getoption("--ci-full-nodeids"),
+        )
 
 
 # An unsharded, marker-filtered collection supplies the expected inventory.
@@ -163,8 +174,9 @@ class EligibleInventory:
 
 
 class TerminalRecorder:
-    def __init__(self, path):
+    def __init__(self, path, *, full_nodeids=False):
         self.path = path
+        self.full_nodeids = full_nodeids
         self.phases = {}
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -208,7 +220,7 @@ class TerminalRecorder:
                     json.dumps(
                         [
                             node_key(report.nodeid),
-                            report.nodeid[:SHOWN_ID_LENGTH],
+                            receipt_nodeid(report.nodeid, self.full_nodeids),
                             phases,
                         ]
                     )

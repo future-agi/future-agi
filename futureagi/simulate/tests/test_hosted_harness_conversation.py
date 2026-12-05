@@ -32,6 +32,7 @@ from simulate.services.hosted_harness_conversation import (
     issue_conversation_capability,
     serialize_conversation,
 )
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
@@ -3064,3 +3065,110 @@ def test_a_history_read_around_a_message_returns_the_page_that_holds_it(
         False,
         True,
     )
+
+
+@pytest.mark.django_db
+def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
+    organization, monkeypatch
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="conversation-handler-isolation",
+    )
+    job.state = HostedHarnessJob.State.FAILED
+    job.current_stage = "failed"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    conversation = job.conversation
+
+    class Files:
+        def upload_file(self, body, path):
+            del body, path
+
+        def download_file(self, path, timeout):
+            del path, timeout
+            return b"chat-command"
+
+    class Process:
+        def exec(self, command, timeout):
+            del command, timeout
+            return SimpleNamespace(exit_code=0, result="")
+
+    # The chat's exports admit no ALK_HANDLER_ISOLATION of the platform's, so a weaker one is
+    # handed to the adapter with each command directly, as a caller asking for it would.
+    sandbox = E2BBackedSandbox(
+        SimpleNamespace(id="sandbox-chat-1", fs=Files(), process=Process()),
+        inject={"ALK_HANDLER_ISOLATION": "process"},
+    )
+
+    class Client:
+        name = "e2b"
+        runtime_name = "alk-hosted-production:build-1"
+        runtime_digest = "build-1"
+        create_timeout_seconds = 300
+        max_egress_domains = None
+
+        def create(self, _params, timeout):
+            del timeout
+            return sandbox
+
+        def get(self, provider_ref, request_timeout):
+            del request_timeout
+            assert provider_ref == sandbox.id
+            return sandbox
+
+        def renew_ttl(self, target, ttl_seconds):
+            del target, ttl_seconds
+
+        def delete(self, target, *_args, **_kwargs):
+            del target
+            return True
+
+    from simulate.services import hosted_harness_gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module, "load_workspace_archive", lambda _conversation: None
+    )
+    monkeypatch.setattr(gateway_module, "_authoring_archive_for", lambda _job: None)
+    monkeypatch.setattr(
+        gateway_module.HostedSourceAcquirer,
+        "acquire",
+        lambda _self, _job: (b"source", None),
+    )
+    monkeypatch.setattr(
+        gateway_module,
+        "_platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    monkeypatch.setattr(
+        gateway_module,
+        "_resolved_egress_domains",
+        lambda *_args: {f"host-{index}.example" for index in range(25)},
+    )
+    gateway = object.__new__(gateway_module.HostedHarnessGateway)
+    gateway.client = Client()
+
+    lease = gateway.ensure_conversation_runtime(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example",
+    )
+
+    assert lease.state == "starting"
+    [handed] = sandbox.handed("python -m fi.alk.harness.hosted_chat_entrypoint ")
+    assert handed["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, chat)] = sandbox.background()
+    assert "python -m fi.alk.harness.hosted_chat_entrypoint " in command
+    assert chat["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
+    assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
+    handed_all = [env for _command, env in sandbox.process.handed]
+    assert handed_all
+    assert all(env["ALK_HANDLER_ISOLATION"] == "process" for env in handed_all)
+    sent = sandbox.all_envs()
+    assert len(sent) == len(handed_all)
+    assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)

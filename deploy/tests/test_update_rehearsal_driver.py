@@ -160,12 +160,30 @@ class RehearsalDriverTests(unittest.TestCase):
                      'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
+    def test_call_snapshot_dispatches_at_registered_scale(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.seed_call_snapshot_reference=mock.Mock()
+        entry=next(r for r in rehearsal.load_high_volume_registry()
+                   if r.get('table')=='simulate_call_execution_snapshot')
+        driver.seed_reference_table(entry,100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+        for key,value in [('database','clickhouse'),('model','CallExecution'),('table','simulate_call_execution')]:
+            with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
+                driver.seed_reference_table(dict(entry,**{key:value}),100000)
+        driver.seed_call_snapshot_reference.assert_called_once_with(100000)
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
         registry=rehearsal.load_high_volume_registry()
-        unavailable=[r for r in registry if r['database']=='clickhouse']
-        self.assertTrue(unavailable)
+        reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
+                  | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
+                  | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
+                  | {('simulate','CallExecutionSnapshot')})
+        unavailable=[r for r in registry if r['database']!='postgres'
+                     or (r.get('app_label'),r.get('model')) not in reviewed]
+        self.assertIn('TestExecution',{r.get('model') for r in unavailable})
+        self.assertIn('CallExecution',{r.get('model') for r in unavailable})
         for entry in unavailable:
             with self.subTest(table=entry['table']),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(entry,100000)
@@ -194,6 +212,8 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_usage_reference.py'],hashlib.sha256(Path(usage_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_investigation_reference as investigation_reference
         self.assertEqual(inventory['scripts/update_rehearsal_investigation_reference.py'],hashlib.sha256(Path(investigation_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_call_snapshot_reference as snapshot_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:

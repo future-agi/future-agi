@@ -15,6 +15,8 @@ WORKFLOWS = SCRIPTS.parent / "workflows"
 
 RATE_LIMIT = "toomanyrequests: You have reached your pull rate limit."
 HTTP_429 = "Error response from daemon: unexpected status code 429 Too Many Requests"
+# ghcr.io as Compose reports it: no 429 and no "too many requests".
+GHCR_RATE_LIMIT = "error from registry: retry-after: 32.961µs, allowed: 44000/minute"
 TIMEOUT = "Get https://registry-1.docker.io/v2/: dial tcp: i/o timeout"
 GATEWAY = "received unexpected HTTP status: 502 Bad Gateway"
 MISSING = "manifest unknown: manifest unknown"
@@ -68,7 +70,7 @@ class RegistryRetry(unittest.TestCase):
             return run, [int(s) for s in slept], calls
 
     def test_a_rate_limit_backs_off_and_then_succeeds(self):
-        for message in (RATE_LIMIT, HTTP_429):
+        for message in (RATE_LIMIT, HTTP_429, GHCR_RATE_LIMIT):
             with self.subTest(message=message):
                 run, slept, calls = self.run_pull([message, message, message])
                 self.assertEqual(run.returncode, 0, run.stdout)
@@ -95,6 +97,9 @@ class RegistryRetry(unittest.TestCase):
         for message in (
             MISSING,
             "unauthorized: authentication required",
+            # The same registry prefix on a permanent reply is not a rate limit.
+            "error from registry: manifest unknown",
+            "error from registry: denied",
             UNKNOWN,
             "",
             apt,

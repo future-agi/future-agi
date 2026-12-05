@@ -1306,7 +1306,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         # Get paginated trace data from CH
         trace_query, trace_params = build_session_detail_traces_query(
-            project_id, session_group_ids, limit=page_size + 1, offset=page_start
+            project_id,
+            session_group_ids,
+            limit=page_size + 1,
+            offset=page_start,
+            total_traces=agg.get("total_traces"),
         )
         trace_result = analytics.execute_ch_query(
             trace_query,

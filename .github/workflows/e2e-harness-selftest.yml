@@ -23,6 +23,7 @@ on:
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
+      - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
   push:
     branches: [dev, main]
@@ -45,6 +46,7 @@ on:
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
+      - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
   workflow_dispatch:
 

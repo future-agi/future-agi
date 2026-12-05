@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -515,14 +516,26 @@ def _trial_outcomes(
 
 
 def build_compare_page(
-    executions: list[TestExecution], query: dict[str, Any]
+    executions: list[TestExecution],
+    query: dict[str, Any],
+    versions: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     """The compare page for ``executions``, the first being the baseline.
 
     Each run's ``execution_summary`` is its whole-run summary, for the caller's
-    execution payload.
+    execution payload. ``versions`` are each run's ``run_compare.run_versions``:
+    a run not comparable with the baseline keeps its calls and numbers, and
+    gives no verdict.
     """
     baseline = executions[0]
+    comparability = {
+        execution.id: run_compare.comparability(
+            versions[str(execution.id)],
+            None if execution.id == baseline.id else versions[str(baseline.id)],
+        )
+        for execution in executions
+    }
+    judged = [one for one in executions[1:] if comparability[one.id]["comparable"]]
     # Runs of one environment share its run test, so its evals are read once.
     live_evals = live_eval_specs(baseline.run_test_id)
     runnable_ids = {
@@ -626,10 +639,7 @@ def build_compare_page(
         }
         movements[row_id] = _movement(
             _counts([outcome for _, outcome in trials[baseline.id]]),
-            [
-                _counts([outcome for _, outcome in trials[one.id]])
-                for one in executions[1:]
-            ],
+            [_counts([outcome for _, outcome in trials[one.id]]) for one in judged],
         )
     for entry in kept:
         outcomes = {
@@ -768,6 +778,7 @@ def build_compare_page(
             {
                 "execution_summary": execution_summary,
                 "is_baseline": execution.id == baseline.id,
+                "comparability": comparability[execution.id],
                 "summary": {
                     **matched_summary,
                     "scoring": scoring_counts(

@@ -69,9 +69,24 @@ class HarnessCompareRunsQuerySerializer(RunCallFiltersSerializer):
         return value
 
 
+class HarnessCompareRunComparabilitySerializer(serializers.Serializer):
+    """Whether a run's results against the baseline's mean better or worse."""
+
+    comparable = serializers.BooleanField(
+        help_text="False when the run or the baseline ran a split and the two differ in environment version, suite "
+        "version or split."
+    )
+    reasons = serializers.ListField(
+        child=serializers.ChoiceField(choices=("different_versions", "different_split"))
+    )
+
+
 class HarnessCompareRunSerializer(serializers.Serializer):
     execution = RunExecutionSerializer()
     is_baseline = serializers.BooleanField()
+    comparability = HarnessCompareRunComparabilitySerializer(
+        help_text="Against the baseline; the baseline's own is always comparable."
+    )
     # The run's calls that match the search and filters.
     summary = RunCallsSummarySerializer()
     status_counts = OutcomeCountsSerializer()
