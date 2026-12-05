@@ -5,11 +5,12 @@ import { POLL } from '../../lib/state-probe';
 
 // Coverage this flow does not claim, and what covers it instead:
 // - Live sandbox execution of reference parity trajectories, mismatch fix
-//   resets, locked release sealing, and the lock refusal while a parity job is
+//   resets, and the lock refusal while a parity job is
 //   running (parity_check_in_progress; on Distributed the job never stays
 //   queued long enough for this flow to see it, and Standalone covers queued):
 //   futureagi/simulate/tests/test_public_benchmarks.py
 //   and frontend/src/sections/simulate/environments/benchmarks/__tests__/ImportBenchmarkFlow.test.jsx.
+// - Sealing a matched release on Distributed: SIM-E2E-069 in public-benchmark-lock.spec.ts.
 // - Locked benchmark workspace chrome, official score card, and upstream update
 //   banner: frontend/src/sections/simulate/environments/benchmarks/__tests__/BenchmarkWorkspaceAndRun.test.jsx.
 //
@@ -18,9 +19,9 @@ import { POLL } from '../../lib/state-probe';
 // - Distributed (default): worker-reading serves the simulation_runner queue
 //   against mock-daytona (e2e/stack/docker-compose.e2e.yml:186-215). The
 //   parity workflow starts on that queue (futureagi/simulate/temporal/client.py:653,
-//   futureagi/simulate/temporal/constants.py:36). mock-daytona serves only sandbox create/get/delete/proxy-url
-//   and toolbox files/bulk-upload, process/execute and files/bulk-download;
-//   every other route is a 404 (e2e/stack/mock-daytona/server.mjs:100-136). The
+//   futureagi/simulate/temporal/constants.py:36). mock-daytona serves process/session only for
+//   bfcl-v3-simple@bfcl-v3.0 with [bfcl-simple-1, bfcl-simple-kf]
+//   (e2e/stack/mock-daytona/server.mjs:82-105, 221-243). For this Retail import, the
 //   launch calls process.create_session (futureagi/simulate/services/
 //   hosted_harness_gateway.py:3802), which 404s, so the job fails with
 //   sandbox_launch_failed / "sandbox failed before the guest entrypoint
@@ -396,9 +397,8 @@ test(
       return;
     }
 
-    // Distributed: worker-reading launches the parity job on mock-daytona, which
-    // has no process/session route (server.mjs:136 answers 404), so the launch
-    // fails as sandbox_launch_failed (hosted_harness_gateway.py:4035-4041).
+    // Distributed: the Retail job does not match the BFCL fixture, so process/session
+    // returns 404 (server.mjs:255) and the launch fails as sandbox_launch_failed.
     const settled = await test.step('api: parity check settles as a sandbox launch failure', async () => {
       const seen: { body?: BenchmarkImportResponse } = {};
       await expect
