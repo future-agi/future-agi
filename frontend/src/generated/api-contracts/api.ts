@@ -63758,6 +63758,117 @@ export const modelHubSkillsContextsDraftCheckpointsCreate = async (
   );
 };
 
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsContextsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsContextsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsContextsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsContextsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/contexts/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsContextsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsContextsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsContextsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsContextsDraftCheckpointsDeleteUrl(
+      resourceId,
+      checkpointId,
+    ),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type modelHubSkillsContextsDraftCheckpointsRestoreCreateResponse200 = {
   data: SkillsCheckpointRestoredResponseApi;
   status: 200;
@@ -69718,6 +69829,114 @@ export const modelHubSkillsDraftCheckpointsCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(skillsContextCheckpointCreateApi),
+    },
+  );
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse400 = {
+  data: SkillsErrorApi;
+  status: 400;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse401 = {
+  data: SkillsErrorApi;
+  status: 401;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse403 = {
+  data: SkillsErrorApi;
+  status: 403;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse404 = {
+  data: SkillsErrorApi;
+  status: 404;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse409 = {
+  data: SkillsConflictErrorApi;
+  status: 409;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse410 = {
+  data: SkillsErrorApi;
+  status: 410;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse413 = {
+  data: SkillsErrorApi;
+  status: 413;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse422 = {
+  data: SkillsChecksErrorApi;
+  status: 422;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse428 = {
+  data: SkillsErrorApi;
+  status: 428;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse503 = {
+  data: SkillsErrorApi;
+  status: 503;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    204 | 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 428 | 503
+  >;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponseSuccess =
+  modelHubSkillsDraftCheckpointsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubSkillsDraftCheckpointsDeleteResponseError = (
+  | modelHubSkillsDraftCheckpointsDeleteResponse400
+  | modelHubSkillsDraftCheckpointsDeleteResponse401
+  | modelHubSkillsDraftCheckpointsDeleteResponse403
+  | modelHubSkillsDraftCheckpointsDeleteResponse404
+  | modelHubSkillsDraftCheckpointsDeleteResponse409
+  | modelHubSkillsDraftCheckpointsDeleteResponse410
+  | modelHubSkillsDraftCheckpointsDeleteResponse413
+  | modelHubSkillsDraftCheckpointsDeleteResponse422
+  | modelHubSkillsDraftCheckpointsDeleteResponse428
+  | modelHubSkillsDraftCheckpointsDeleteResponse503
+  | modelHubSkillsDraftCheckpointsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubSkillsDraftCheckpointsDeleteResponse =
+  | modelHubSkillsDraftCheckpointsDeleteResponseSuccess
+  | modelHubSkillsDraftCheckpointsDeleteResponseError;
+
+export const getModelHubSkillsDraftCheckpointsDeleteUrl = (
+  resourceId: string,
+  checkpointId: string,
+) => {
+  return `/model-hub/skills/${resourceId}/draft/checkpoints/${checkpointId}/`;
+};
+
+export const modelHubSkillsDraftCheckpointsDelete = async (
+  resourceId: string,
+  checkpointId: string,
+  options?: RequestInit,
+): Promise<modelHubSkillsDraftCheckpointsDeleteResponse> => {
+  return apiMutator<modelHubSkillsDraftCheckpointsDeleteResponse>(
+    getModelHubSkillsDraftCheckpointsDeleteUrl(resourceId, checkpointId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
