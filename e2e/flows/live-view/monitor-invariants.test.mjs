@@ -524,3 +524,213 @@ test('auditBrowserT17Capture catches text/plain response leaks and DOM LiveKit J
     /leaked forbidden capability key/,
   );
 });
+
+test('auditBrowserT17Capture allows authorized trial listen.url/livekit_url/livekit_token with no-store but rejects leaks elsewhere', () => {
+  const sentinel = 'wss://monitor.vapi.ai/listen/auth-trial-sentinel';
+  const authorizedTrialPath = '/simulate/v3/test-executions/exec-9/live/trials/trial-1/';
+
+  const cleanResult = auditBrowserT17Capture(
+    {
+      domHtml: '<div>Live trial active</div>',
+      consoleMessages: [],
+      localStorage: [],
+      sessionStorage: [],
+      responses: [
+        {
+          pathname: authorizedTrialPath,
+          contentType: 'application/json',
+          cacheControl: 'private, no-store',
+          bodyText: JSON.stringify({
+            turns: [],
+            subgoals: [],
+            listen: {
+              available: true,
+              mode: 'vapi_ws',
+              provider: 'vapi',
+              url: sentinel,
+              livekit_url: null,
+              livekit_token: null,
+            },
+          }),
+        },
+      ],
+    },
+    {
+      label: 'authorized-trial-ok',
+      executionId: 'exec-9',
+      sentinel,
+      allowAuthorizedTrialPath: true,
+    },
+  );
+  assert.equal(cleanResult.authorizedTrialResponsesChecked, 1);
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Live trial active</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [
+            {
+              pathname: authorizedTrialPath,
+              contentType: 'application/json',
+              cacheControl: 'private, no-store',
+              bodyText: JSON.stringify({
+                turns: [{ text: 'ok', livekit_token: 'leaked-outside-listen' }],
+                listen: {
+                  available: true,
+                  url: sentinel,
+                  livekit_url: null,
+                  livekit_token: null,
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'authorized-trial-leaked-in-turns',
+          executionId: 'exec-9',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /forbidden capability key exposed/,
+  );
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Live trial active</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [
+            {
+              pathname: authorizedTrialPath,
+              contentType: 'application/json',
+              cacheControl: 'private, no-store',
+              bodyText: JSON.stringify({
+                turns: [],
+                listen: {
+                  available: true,
+                  url: sentinel,
+                  livekit_url: null,
+                  livekit_token: null,
+                  livekit_api_secret: 'must-never-appear',
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'authorized-trial-leaked-secret',
+          executionId: 'exec-9',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /forbidden capability key exposed/,
+  );
+});
+
+test('auditBrowserT17Capture allows empty agentDefinitionDetail.livekitApiKey on authenticated run-tests detail only', () => {
+  const sentinel = 'wss://monitor.vapi.ai/listen/run-test-sentinel';
+  const runTestPath = '/simulate/run-tests/b5acbeba-b64b-437a-93ac-2c6568df9e6c/';
+
+  auditBrowserT17Capture(
+    {
+      domHtml: '<div>Run completed</div>',
+      consoleMessages: [],
+      localStorage: [],
+      sessionStorage: [],
+      responses: [
+        {
+          pathname: runTestPath,
+          contentType: 'application/json',
+          cacheControl: '',
+          bodyText: JSON.stringify({
+            id: 'b5acbeba-b64b-437a-93ac-2c6568df9e6c',
+            agentDefinitionDetail: {
+              livekitUrl: '',
+              livekitApiKey: '',
+              livekitAgentName: '',
+            },
+          }),
+        },
+      ],
+    },
+    {
+      label: 'auth-run-test-empty-key',
+      executionId: 'exec-10',
+      sentinel,
+      allowAuthorizedTrialPath: true,
+    },
+  );
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Run completed</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [
+            {
+              pathname: runTestPath,
+              contentType: 'application/json',
+              cacheControl: '',
+              bodyText: JSON.stringify({
+                id: 'b5acbeba-b64b-437a-93ac-2c6568df9e6c',
+                agentDefinitionDetail: {
+                  livekitUrl: '',
+                  livekitApiKey: 'API_NON_EMPTY_SECRET',
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'auth-run-test-populated-key',
+          executionId: 'exec-10',
+          sentinel,
+          allowAuthorizedTrialPath: true,
+        },
+      ),
+    /leaked forbidden capability key/,
+  );
+
+  assert.throws(
+    () =>
+      auditBrowserT17Capture(
+        {
+          domHtml: '<div>Public share</div>',
+          consoleMessages: [],
+          localStorage: [],
+          sessionStorage: [],
+          responses: [
+            {
+              pathname: runTestPath,
+              contentType: 'application/json',
+              cacheControl: '',
+              bodyText: JSON.stringify({
+                agentDefinitionDetail: {
+                  livekitApiKey: '',
+                },
+              }),
+            },
+          ],
+        },
+        {
+          label: 'public-run-test-must-not-exempt',
+          executionId: 'exec-10',
+          sentinel,
+          allowAuthorizedTrialPath: false,
+        },
+      ),
+    /leaked forbidden capability key/,
+  );
+});

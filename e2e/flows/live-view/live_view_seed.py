@@ -315,7 +315,11 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         register_attempt,
     )
     from simulate.services.hosted_harness_gateway import authoring_content_digest
-    from simulate.testing.fake_guest import load_script, replay_fake_guest
+    from simulate.testing.fake_guest import (
+        load_script,
+        replay_fake_guest,
+        set_fake_guest_listen_url_override,
+    )
 
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
@@ -365,6 +369,11 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
     pre_terminal_delay_s = float(options.get("pre_terminal_delay_s") or 0.0)
     post_cancel_delay_s = float(options.get("post_cancel_delay_s") or 0.0)
     listen_url_sentinel = options.get("listen_url_sentinel")
+    cleaned_listen_url_sentinel = (
+        listen_url_sentinel.strip()
+        if isinstance(listen_url_sentinel, str) and listen_url_sentinel.strip()
+        else None
+    )
     dispatch_faults = list(options.get("dispatch_faults") or [])
     trial_active_delay_s = float(options.get("trial_active_delay_s") or 0.0)
     trial_active_delay_ref = options.get("trial_active_delay_ref")
@@ -434,8 +443,6 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         metadata["fake_guest_pre_terminal_delay_s"] = pre_terminal_delay_s
     if post_cancel_delay_s > 0:
         metadata["fake_guest_post_cancel_delay_s"] = post_cancel_delay_s
-    if isinstance(listen_url_sentinel, str) and listen_url_sentinel.strip():
-        metadata["fake_guest_listen_url"] = listen_url_sentinel.strip()
     if dispatch_faults:
         metadata["fake_guest_dispatch_faults"] = [str(item) for item in dispatch_faults]
     if trial_active_delay_s > 0:
@@ -512,6 +519,8 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
         idempotency_key=f"e2e-lv-env-{script_name}-{suffix}",
         workspace=workspace,
     )
+    if cleaned_listen_url_sentinel:
+        set_fake_guest_listen_url_override(environment.id, cleaned_listen_url_sentinel)
     attempt = register_attempt(
         environment.id, endpoint_base_url="https://fake-guest.local"
     ).attempt
@@ -833,6 +842,7 @@ def _seed_script_environment(options: dict[str, Any]) -> dict[str, Any]:
                 speed=0.0,
                 cancel_wait_timeout_s=0.0,
                 resume_launched=True,
+                listen_url_override=cleaned_listen_url_sentinel,
             )
             run_job.refresh_from_db()
 
