@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 from clickhouse_driver import Client
+from structlog.testing import capture_logs
 
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
 from tracer.services.derived_metrics import changes
@@ -125,7 +126,8 @@ def store():
             (
                 "tracer_eval_logger",
                 "_peerdb_version",
-                "_peerdb_version UInt64, _peerdb_synced_at DateTime64(6, 'UTC'), deleted UInt8 DEFAULT 0",
+                "_peerdb_version UInt64, _peerdb_synced_at DateTime64(6, 'UTC'), "
+                "deleted UInt8 DEFAULT 0, _peerdb_is_deleted UInt8 DEFAULT 0",
             ),
         ):
             client.execute(
@@ -231,7 +233,9 @@ def discover(store, **kwargs):
         project_id=store.project,
         committed_attempts=(store.attempt,),
         watermark_ns=ns(NOW - timedelta(minutes=1)),
-        eval_watermark_ns=ns(NOW - timedelta(minutes=1)),
+        eval_watermark_ns=kwargs.pop(
+            "eval_watermark_ns", ns(NOW - timedelta(minutes=1))
+        ),
         remap_cursor_ns=ns(NOW - timedelta(minutes=1)),
         ceiling=kwargs.pop("ceiling", NOW),
         **kwargs,
@@ -340,11 +344,14 @@ def test_eval_rerun_uses_storage_arrival_column_and_only_used_configs(
     seed_span(store, version=ns(NOW - timedelta(days=30)))
     eval_id = str(uuid4())
 
-    def insert(config, arrival, relation_id=eval_id):
+    def insert(config, arrival):
         v2 = table.endswith("_v2")
-        columns = "id, trace_id, observation_span_id, trace_session_id, custom_eval_config_id, created_at, "
+        columns = (
+            "id, trace_id, observation_span_id, trace_session_id, "
+            "custom_eval_config_id, created_at, "
+        )
         columns += "_version" if v2 else "_peerdb_version, _peerdb_synced_at"
-        row = (relation_id, store.trace, store.span, store.a, config, OLD)
+        row = (eval_id, store.trace, store.span, store.a, config, OLD)
         row += (ns(arrival),) if v2 else (ns(arrival), arrival)
         store.client.execute(f"INSERT INTO {table} ({columns}) VALUES", [row])
 
@@ -362,6 +369,107 @@ def test_eval_rerun_uses_storage_arrival_column_and_only_used_configs(
         else "toUnixTimestamp64Micro(_peerdb_synced_at) >="
     ) in queries[-1]
     assert discover(store, eval_config_ids=(str(uuid4()),)).units == ()
+
+
+def insert_legacy_evals(store, rows):
+    store.client.execute(
+        """INSERT INTO tracer_eval_logger
+        (id, custom_eval_config_id, observation_span_id, _peerdb_synced_at,
+         _peerdb_version, deleted, _peerdb_is_deleted) VALUES""",
+        rows,
+    )
+
+
+LEGACY_PROBE = "FROM tracer_eval_logger FINAL"
+UNDATED_EVENTS = {
+    "metric_eval_arrival_rows_skipped",
+    "metric_eval_arrival_probe_unavailable",
+}
+
+
+@pytest.mark.integration
+def test_undated_evals_do_not_hide_dated_siblings(store, settings):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    other = str(uuid4())
+    recent = NOW - timedelta(seconds=1)
+    rows = (
+        (store.config, "undated", changes.EPOCH),
+        (store.config, "dated", recent),
+        (other, "other", recent),
+    )
+    for _, span, _ in rows:
+        seed_span(store, span=span, version=ns(OLD))
+    insert_legacy_evals(
+        store, [(str(uuid4()), cfg, span, at, 1, 0, 0) for cfg, span, at in rows]
+    )
+    cursor = ns(NOW - timedelta(minutes=1))
+    scope = {
+        "org_id": store.org,
+        "project_id": store.project,
+        "committed_attempts": (),
+        "watermark_ns": cursor,
+        "eval_watermark_ns": cursor,
+        "remap_cursor_ns": cursor,
+        "ceiling": NOW,
+        "eval_config_ids": (store.config, other),
+    }
+    with capture_logs() as logs:
+        batch = discover_changes(store.analytics, **scope)
+        window = changes.arrival_window(store.analytics, **scope)
+    assert {key.span_id for key in batch.source_keys} == {"dated", "other"}
+    assert batch.cursor_updates["eval_watermark_ns"] == ns(NOW)
+    assert window == changes.ArrivalWindow(OLD, None)
+    # A dated window leaves undated rows to retained-history repair: it neither
+    # warns nor runs the full-table probe on every incremental pass.
+    assert not any(event["event"] in UNDATED_EVENTS for event in logs)
+    assert not any(LEGACY_PROBE in q for q, _, _ in store.analytics.calls)
+    # Neither reader can claim an exhaustive initial window while skipping rows.
+    scope["eval_watermark_ns"] = 0
+    for reader in (discover_changes, changes.arrival_window):
+        with capture_logs() as logs:
+            with pytest.raises(arrivals.ContinuousCandidateOverflow):
+                reader(store.analytics, **scope)
+        assert [
+            (event["log_level"], event["project_id"], event["reason"])
+            for event in logs
+            if event["event"] == "metric_eval_arrival_rows_skipped"
+            and event["fallback"] == "paged_initial_coverage"
+        ] == [("warning", store.project, "epoch_sync_time")]
+
+
+@pytest.mark.integration
+def test_epoch_warning_uses_only_selected_latest_live_rows(store, settings):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    updated = str(uuid4())
+    epoch = changes.EPOCH
+    insert_legacy_evals(
+        store,
+        [
+            (updated, store.config, "updated", epoch, 1, 0, 0),
+            (updated, store.config, "updated", NOW, 2, 0, 0),
+            (str(uuid4()), store.config, "soft-deleted", epoch, 1, 1, 0),
+            (str(uuid4()), store.config, "tombstone", epoch, 1, 0, 1),
+            (str(uuid4()), str(uuid4()), "unselected", epoch, 1, 0, 0),
+        ],
+    )
+    # Only an exhaustive window probes for undated rows.
+    with capture_logs() as logs:
+        discover(store, eval_config_ids=(store.config,), eval_watermark_ns=0)
+    assert any(LEGACY_PROBE in q for q, _, _ in store.analytics.calls)
+    assert not any(event["event"] in UNDATED_EVENTS for event in logs)
+    # Positive control: one undated live latest row of a selected config.
+    insert_legacy_evals(
+        store, [(str(uuid4()), store.config, "undated-live", epoch, 1, 0, 0)]
+    )
+    with capture_logs() as logs:
+        with pytest.raises(arrivals.ContinuousCandidateOverflow):
+            discover(store, eval_config_ids=(store.config,), eval_watermark_ns=0)
+    assert [
+        (event["log_level"], event["project_id"], event["reason"])
+        for event in logs
+        if event["event"] == "metric_eval_arrival_rows_skipped"
+        and event["fallback"] == "paged_initial_coverage"
+    ] == [("warning", store.project, "epoch_sync_time")]
 
 
 @pytest.mark.integration
@@ -592,6 +700,38 @@ class EmptyAnalytics:
         if len(self.calls) == self.fail_on:
             raise TimeoutError("unavailable fixture")
         return SimpleNamespace(data=self.rows)
+
+
+@pytest.mark.unit
+def test_undated_eval_probe_timeout_requests_paged_repair(settings):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+
+    class ProbeTimeout(EmptyAnalytics):
+        def execute_ch_query(self, query, params, **kwargs):
+            if LEGACY_PROBE in query:
+                self.calls.append((query, params, kwargs))
+                raise TimeoutError
+            return super().execute_ch_query(query, params, **kwargs)
+
+    store = SimpleNamespace(
+        analytics=ProbeTimeout(), org=uuid4(), project=uuid4(), attempt=uuid4()
+    )
+    configs = (str(uuid4()),)
+    # A dated window never issues the probe, so it cannot time out there.
+    with capture_logs() as logs:
+        batch = discover(store, eval_config_ids=configs)
+    assert batch.cursor_updates["eval_watermark_ns"] == ns(NOW)
+    assert not any(LEGACY_PROBE in q for q, _, _ in store.analytics.calls)
+    assert not any(event["event"] in UNDATED_EVENTS for event in logs)
+    with capture_logs() as logs:
+        with pytest.raises(arrivals.ContinuousCandidateOverflow):
+            discover(store, eval_config_ids=configs, eval_watermark_ns=0)
+    assert any(LEGACY_PROBE in q for q, _, _ in store.analytics.calls)
+    assert [
+        (event["log_level"], event["project_id"])
+        for event in logs
+        if event["event"] == "metric_eval_arrival_probe_unavailable"
+    ] == [("warning", str(store.project))]
 
 
 @pytest.mark.unit

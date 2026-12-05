@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import structlog
 from clickhouse_driver.errors import ErrorCodes
 
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
@@ -38,6 +39,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     NIL_UUID,
     bounded_survivor_map_subquery,
 )
+
+logger = structlog.get_logger(__name__)
 
 OVERLAP = timedelta(minutes=5)
 PROPOSED_REPAIR_BOUND = timedelta(hours=24)
@@ -603,10 +606,50 @@ def _relation_refs(
     refs = []
     configs = tuple(str(UUID(str(v))) for v in eval_config_ids)
     if configs:
-        table, _ = eval_logger_source()
+        table, live = eval_logger_source(include_cdc_tombstone_guard=True)
         v2 = table.endswith("_v2")
         arrival_column = "_version" if v2 else "_peerdb_synced_at"
+        config_filter = "custom_eval_config_id IN %(metric_eval_config_ids)s"
         floor = _arrival_floor(eval_watermark_ns)
+        # Only an exhaustive window (floor at the epoch) needs to know about
+        # undated legacy rows: a dated window already leaves them out by its
+        # lower bound, and retained-history repair covers them. Probing only
+        # here keeps the scan off every incremental pass.
+        if not v2 and floor == EPOCH:
+            try:
+                undated = arrivals._execute(
+                    source,
+                    f"""SELECT 1 FROM {table} FINAL
+                    WHERE {config_filter} AND {live}
+                        AND _peerdb_synced_at = toDateTime64(0, 6, 'UTC')
+                    LIMIT 1""",
+                    {"metric_eval_config_ids": configs},
+                    budget,
+                )
+            except arrivals.ContinuousCandidateReadError as exc:
+                # An inconclusive probe cannot consume cursors, but must not
+                # prevent the caller from publishing a paged repair either.
+                logger.warning(
+                    "metric_eval_arrival_probe_unavailable",
+                    project_id=params["project_id"],
+                    fallback="paged_repair",
+                )
+                raise arrivals.ContinuousCandidateOverflow(
+                    "legacy eval arrival probe could not finish"
+                ) from exc
+            if undated:
+                logger.warning(
+                    "metric_eval_arrival_rows_skipped",
+                    project_id=params["project_id"],
+                    reason="epoch_sync_time",
+                    fallback="paged_initial_coverage",
+                )
+                # An exhaustive window must not silently omit undated rows or
+                # page through every one as if it just arrived. Use the paged
+                # history proof; dated siblings still page normally later.
+                raise arrivals.ContinuousCandidateOverflow(
+                    "undated eval rows require paged initial coverage"
+                )
         # A bound datetime loses its microseconds; DateTime64 arrivals compare
         # as integer epoch microseconds, like the pager's keyset.
         order_sql = arrivals._arrival_order_sql(arrival_column)
@@ -626,7 +669,7 @@ def _relation_refs(
                     f"AND {order_sql} < %(metric_ceiling)s"
                 ),
                 bounds=bounds,
-                project_predicate="AND custom_eval_config_id IN %(metric_eval_config_ids)s",
+                project_predicate=f"AND {config_filter}",
                 budget=budget,
             )
         )
@@ -771,9 +814,10 @@ def arrival_window(
     by discovery's own reads and dated by their latest physical and committed
     start. A source sweep visiting every physical span from the returned
     instant onward therefore nominates every key discovery would have, so it
-    can consume the same windows. A None start_floor means nothing arrived. Raises
-    ContinuousCandidateOverflow when the eval/remap keys exceed discovery's cap
-    or a nominated key has no physical span row (only a full sweep visits it).
+    can consume the same windows. A None start_floor means no dated arrivals.
+    ContinuousCandidateOverflow requests a full sweep when the eval/remap keys
+    exceed discovery's cap, a nominated key has no physical span row, or the
+    legacy eval probe cannot support an exhaustive window.
     """
     budget = budget or MetricReadBudget()
     params = _scope(org_id, project_id, committed_attempts)
