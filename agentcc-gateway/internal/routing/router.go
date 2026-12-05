@@ -246,6 +246,46 @@ func (r *Router) everyTargetIn(model string, set map[string]bool) bool {
 	return len(targets) > 0
 }
 
+// ExcludeTargets makes, before a target of model is selected, the admission
+// decision a failover traversal makes for each target it selects: admit runs,
+// outside the router lock, on each target's provider, and one it answers with
+// ExcludeTarget is put in the returned set, which a selection can then skip.
+// Any other error from admit ends the walk and is returned. When every target
+// was excluded, the error the last ExcludeTarget carried is returned with the
+// set. The set is nil when nothing was excluded.
+func (r *Router) ExcludeTargets(model string, admit func(string) error) (map[string]bool, error) {
+	r.mu.RLock()
+	ids := make([]string, 0, len(r.modelTargets[model]))
+	for _, t := range r.modelTargets[model] {
+		ids = append(ids, t.ProviderID)
+	}
+	r.mu.RUnlock()
+	var excluded map[string]bool
+	var exhausted error
+	for _, id := range ids {
+		if excluded[id] {
+			continue
+		}
+		err := admit(id)
+		if err == nil {
+			continue
+		}
+		policy := exclusionOf(err)
+		if policy == nil {
+			return nil, err
+		}
+		if excluded == nil {
+			excluded = make(map[string]bool)
+		}
+		excluded[id] = true
+		exhausted = policy.exhausted
+	}
+	if exhausted != nil && r.everyTargetIn(model, excluded) {
+		return excluded, exhausted
+	}
+	return excluded, nil
+}
+
 // Strategy returns the default strategy name.
 func (r *Router) Strategy() string {
 	return r.defaultStrategy.Name()

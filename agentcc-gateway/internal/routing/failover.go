@@ -40,6 +40,16 @@ func (e *targetExclusion) Error() string { return e.exhausted.Error() }
 // eligible target remains. Errors returned by provider calls are not admissions.
 func ExcludeTarget(exhausted error) error { return &targetExclusion{exhausted: exhausted} }
 
+// exclusionOf returns the ExcludeTarget decision err carries, or nil when err
+// is not one.
+func exclusionOf(err error) *targetExclusion {
+	var policy *targetExclusion
+	if errors.As(err, &policy) {
+		return policy
+	}
+	return nil
+}
+
 // FailoverCallFunc is called for each failover attempt.
 // providerID is the provider to use, modelOverride overrides the model name.
 type FailoverCallFunc func(ctx context.Context, providerID string, modelOverride string) error
@@ -247,8 +257,7 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 				excluded[result.Target.ProviderID] = true
 				continue
 			}
-			var policy *targetExclusion
-			if f.admit != nil && errors.As(admissionErr, &policy) {
+			if policy := exclusionOf(admissionErr); f.admit != nil && policy != nil {
 				if DispatchRejection(policy.exhausted) != nil {
 					rejectionErr = policy.exhausted
 				} else {

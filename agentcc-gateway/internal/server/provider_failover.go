@@ -67,18 +67,19 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError("provider does not match the accepted provider lock"))
 		}
 		// A scheduled job's key, as it is now, must grant the target's provider
-		// and the model every target serves; an ungranted target is skipped
-		// like a refused one, so a later granted target can still serve the
-		// job. A target's model override serves the same logical model, and
-		// dispatch checks the name actually sent. If no target is granted, the
-		// job is refused. A key that is gone, changed or inactive stops the
-		// traversal: nothing more is sent.
-		refusal, stop := scheduledCandidateRefusal(callCtx, rc.Model, rc.Model, id)
-		if stop {
-			return nil, routing.RejectDispatch(refusal)
-		}
-		if refusal != nil {
-			return nil, routing.ExcludeTarget(routing.RejectDispatch(refusal))
+		// and the model every target serves; an ungranted target this traversal
+		// selects is skipped like a refused one, so another granted target can
+		// still serve the job. The provider the request was first resolved to
+		// has already passed the key check in the handler: a routing strategy
+		// pick is made only among granted targets (resolveProviderForOrg), and
+		// a fixed pick the key does not grant (an org provider, a model map
+		// entry, a conditional route) is refused there. A target's model
+		// override serves the same logical model, and dispatch checks the name
+		// actually sent. If no target is granted, the job is refused. A key
+		// that is gone, changed or inactive stops the traversal: nothing more
+		// is sent.
+		if err := scheduledTargetAdmission(callCtx, rc.Model, id); err != nil {
+			return nil, err
 		}
 		base, ok := h.registry.GetProvider(id)
 		if !ok {

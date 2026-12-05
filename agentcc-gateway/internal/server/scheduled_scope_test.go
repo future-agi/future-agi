@@ -267,7 +267,7 @@ func (fx *scheduledFallbackFixture) sentToFallback() []string {
 // refuse a job whose requested model is granted, so a transient primary
 // failure does not use up its attempts. The run goes through the real handler
 // and callModelFallbacks; no flag is set by hand.
-func TestScheduledJobRefusedWhenOnlyFallbackIsNotGranted(t *testing.T) {
+func TestScheduledJobSkipsTheOnlyUngrantedFallbackAndStaysRetryable(t *testing.T) {
 	fx := newScheduledFallbackFixture(t, []string{"other-model"}, []string{"gpt-4o"})
 	_, err := fx.srv.executeScheduled(scheduledCreatorJob(fx.scheduledExecutionFixture))
 	if err == nil {
@@ -359,7 +359,7 @@ func (u *scheduledTargetUpstream) sent() []string {
 // the org's own, with its own credentials, so the org-only key may use it.
 // The submitting key is narrowed to gpt-4o and, when granted is not empty, to
 // those providers.
-func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetConfig, upstreams map[string]*scheduledTargetUpstream, granted []string) *scheduledExecutionFixture {
+func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetConfig, upstreams map[string]*scheduledTargetUpstream, granted []string, configure ...func(*config.Config)) *scheduledExecutionFixture {
 	t.Helper()
 	f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
 		for id, u := range upstreams {
@@ -368,6 +368,9 @@ func newScheduledFailoverFixture(t *testing.T, targets []config.RoutingTargetCon
 		cfg.Routing.DefaultStrategy = "least-latency"
 		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-4o": targets}
 		cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: len(targets)}
+		for _, c := range configure {
+			c(cfg)
+		}
 	})
 	org := &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{}}
 	for id := range upstreams {
@@ -633,6 +636,362 @@ func TestScheduledJobWithAnUngrantedPrimaryIsTerminalWithNoUpstreamCall(t *testi
 			}
 			if p, b := fx.primaryCalls.Load(), fx.fallbackCalls.Load(); p != 0 || b != 0 {
 				t.Fatalf("upstream calls: primary %d, fallback %d; want none", p, b)
+			}
+		})
+	}
+}
+
+// With routing retry on, a retry of the same target goes back through no
+// candidate or admission check: the only check between the first call's
+// answer and the retried call is the one dispatchChat makes, reading the key
+// as it is now. The first target's call starts, after its admission and the
+// first dispatch check have passed with the key as it was, and the key is
+// revoked while that call is in flight; the call then answers 503, the
+// retryer backs off and retries the same target. Revoking during the call
+// rather than during the backoff is the same window for the check, since
+// nothing reads the key in between, and it needs no timing: the backoff's
+// jitter can be zero. The retry is refused at dispatch, so the first target is
+// called once only and the job is refused as not authorized. If dispatchChat
+// did not read the key again (or read the bound snapshot), the retry would
+// call the first target a second time; the second target's admission would
+// then refuse the job, so the error alone would not tell, but the call count
+// does. With the key unchanged the retry is sent: the first target is called
+// twice and the second serves the job.
+func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyIsRevokedBeforeTheRetry(t *testing.T) {
+	for _, revoke := range []bool{false, true} {
+		t.Run(fmt.Sprintf("revoked=%t", revoke), func(t *testing.T) {
+			hold := newScheduledHold()
+			first := newScheduledHeldUpstream(t, hold)
+			second := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledFailoverFixture(t,
+				[]config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}},
+				map[string]*scheduledTargetUpstream{"sched-a": first, "sched-b": second},
+				nil, func(cfg *config.Config) {
+					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+				})
+			var change func(keys *auth.KeyStore, id string)
+			if revoke {
+				change = func(keys *auth.KeyStore, id string) { keys.Revoke(id) }
+			}
+			err := runScheduledHeld(t, f, hold, change)
+			if !revoke {
+				if err != nil || first.calls.Load() != 2 || second.calls.Load() != 1 {
+					t.Fatalf("unchanged key: %v, first target calls %d, second %d; want the retry sent (2 calls) and completion on the second target", err, first.calls.Load(), second.calls.Load())
+				}
+				return
+			}
+			if !errors.Is(err, scheduled.ErrNotAuthorized) {
+				t.Fatalf("key revoked before the retry: %v, want not authorized", err)
+			}
+			if n := first.calls.Load(); n != 1 {
+				t.Fatalf("the first target was called %d times; the retry after the revoke was sent", n)
+			}
+			if n := second.calls.Load(); n != 0 {
+				t.Fatalf("the second target was called %d times after the key was revoked", n)
+			}
+		})
+	}
+}
+
+// The same retry window as the test above, for the other ways the key can stop
+// being the one the job was bound to while an attempt runs. The key carries an
+// expiry an hour ahead from the start. The first target's call starts, after
+// its admission and the first dispatch check have passed with the key as it
+// was, and while that call is in flight the key is disabled, has its expiry
+// moved into the past by a key sync (there is no clock to advance), is rotated
+// to another hash under the same id, is moved to another organization, or is
+// deleted. The call then answers 503 and the retry of the same target is
+// refused at dispatch: the first target is called once only, the second not
+// at all, and the job is refused as not authorized, which the scheduler does
+// not retry. The auth plugin ran once, before the first call, and no plugin
+// in this fixture re-admits the unchanged request, so on this path the key is
+// read only by the check dispatchChat makes, and by the second target's
+// admission, both through CurrentScheduledKey.
+//
+// Disabled: the status is set in place, as there is no setter for it, so the
+// bound object changes too and no comparison with it can tell. Only the
+// active-state check in CurrentScheduledKey refuses it; without that check
+// the retry is sent and the second target serves the job. Unlike the
+// revocation above, it also fails if that check accepted any status other than
+// "revoked". Expired: a sync replaces the key with the same id, hash,
+// organization and grants and an expiry in the past, so only the expiry half
+// of the active-state check refuses it. Rotated, and moved to another
+// organization: the key now under the bound id is active and grants the model
+// and both targets, so only the identity comparison (id, hash, organization)
+// refuses it; the organization is the owner here, as the key's Owner field is
+// not part of its identity. Deleted: without the missing-key check the
+// identity comparison reads a nil key, and the run panics after a provider
+// call instead of being refused as not authorized.
+//
+// Re-syncing the key with its identity unchanged and its expiry still ahead
+// lets the retry through and the second target serve the job, so neither
+// replacing the key object nor the key having an expiry is what refuses the
+// others.
+func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *testing.T) {
+	hash := auth.HashKey(scheduledCreator)
+	resync := func(keys *auth.KeyStore, id, keyHash, org string, expires time.Time) {
+		keys.SyncFromHashes([]auth.SyncedKey{{ID: id, KeyHash: keyHash, Metadata: map[string]string{"org_id": org}, Models: []string{"gpt-4o"}, ExpiresAt: &expires}})
+	}
+	resynced := func(keys *auth.KeyStore, id string) { resync(keys, id, hash, "alpha", time.Now().Add(2*time.Hour)) }
+	disable := func(keys *auth.KeyStore, id string) { keys.Get(id).Status = "disabled" }
+	expire := func(keys *auth.KeyStore, id string) { resync(keys, id, hash, "alpha", time.Now().Add(-time.Second)) }
+	rotate := func(keys *auth.KeyStore, id string) {
+		resync(keys, id, auth.HashKey("synthetic-replacement"), "alpha", time.Now().Add(time.Hour))
+	}
+	move := func(keys *auth.KeyStore, id string) { resync(keys, id, hash, "beta", time.Now().Add(time.Hour)) }
+	remove := func(keys *auth.KeyStore, _ string) {
+		resync(keys, "synthetic-other-id", auth.HashKey("synthetic-other"), "alpha", time.Now().Add(time.Hour))
+	}
+	for _, tc := range []struct {
+		name    string
+		change  func(keys *auth.KeyStore, id string)
+		changed func(k *auth.APIKey) bool
+		refused bool
+	}{
+		{name: "re-synced unchanged", change: resynced, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.IsActive() && k.ExpiresAt != nil && k.ExpiresAt.After(time.Now().Add(time.Hour))
+		}},
+		{name: "disabled", change: disable, refused: true, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.Status == "disabled" && !k.IsExpired() && k.KeyHash == hash
+		}},
+		{name: "expired", change: expire, refused: true, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.Status == "active" && k.IsExpired() && k.KeyHash == hash && k.Metadata["org_id"] == "alpha"
+		}},
+		{name: "rotated", change: rotate, refused: true, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.IsActive() && k.KeyHash != hash && k.Metadata["org_id"] == "alpha" && k.CanAccessModel("gpt-4o")
+		}},
+		{name: "moved to another organization", change: move, refused: true, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.IsActive() && k.KeyHash == hash && k.Metadata["org_id"] == "beta" && k.CanAccessModel("gpt-4o")
+		}},
+		{name: "deleted", change: remove, refused: true, changed: func(k *auth.APIKey) bool { return k == nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hold := newScheduledHold()
+			first := newScheduledHeldUpstream(t, hold)
+			second := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledFailoverFixture(t,
+				[]config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}},
+				map[string]*scheduledTargetUpstream{"sched-a": first, "sched-b": second},
+				nil, func(cfg *config.Config) {
+					cfg.Routing.Retry = config.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: time.Millisecond, Multiplier: 1, OnStatusCodes: []int{http.StatusServiceUnavailable}}
+				})
+			id := f.srv.keyStore.Lookup(scheduledCreator).ID
+			resync(f.srv.keyStore, id, hash, "alpha", time.Now().Add(time.Hour))
+			if k := f.srv.keyStore.Get(id); k == nil || !k.IsActive() || k.ExpiresAt == nil {
+				t.Fatal("the key does not carry an expiry ahead before the run; the test would prove nothing")
+			}
+			err := runScheduledHeld(t, f, hold, tc.change)
+			if !tc.changed(f.srv.keyStore.Get(id)) {
+				t.Fatal("the key is not as the change should have left it; the test would prove nothing")
+			}
+			if !tc.refused {
+				if err != nil || first.calls.Load() != 2 || second.calls.Load() != 1 {
+					t.Fatalf("key re-synced unchanged: %v, first target calls %d, second %d; want the retry sent (2 calls) and completion on the second target", err, first.calls.Load(), second.calls.Load())
+				}
+				return
+			}
+			if !errors.Is(err, scheduled.ErrNotAuthorized) {
+				t.Fatalf("key %s before the retry: %v, want not authorized", tc.name, err)
+			}
+			if n := first.calls.Load(); n != 1 {
+				t.Fatalf("the first target was called %d times; the retry after the key was %s was sent", n, tc.name)
+			}
+			if n := second.calls.Load(); n != 0 {
+				t.Fatalf("the second target was called %d times after the key was %s", n, tc.name)
+			}
+		})
+	}
+}
+
+// scheduledInternalJob is a job submitted by the fixture's internal key,
+// scheduledPeer, for model, with that key's providers narrowed to granted. The
+// key's organization is given no providers of its own, so the job resolves
+// through the gateway's routing, as a live request with that key would.
+func scheduledInternalJob(t *testing.T, f *scheduledExecutionFixture, model string, granted []string) *scheduled.ScheduledJob {
+	t.Helper()
+	f.srv.handlers.tenantStore.Set("alpha", &tenant.OrgConfig{})
+	k := f.srv.keyStore.Lookup(scheduledPeer)
+	if k == nil || k.KeyType != "internal" {
+		t.Fatal("the fixture's peer key is not an internal key; the test would prove nothing")
+	}
+	f.srv.keyStore.Update(k.ID, nil, nil, nil, granted, nil)
+	return &scheduled.ScheduledJob{
+		Principal: storedJobPrincipal(k.ID, k.Metadata["org_id"]),
+		Submitter: k.ScheduledIdentity(),
+		Request:   []byte(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"test"}]}`, model)),
+		ClientIP:  scheduledAddress,
+	}
+}
+
+// newScheduledRoutingFixture routes gpt-4o to targets, picked by strategy,
+// with provider failover off, so the routing pick alone decides which provider
+// a job is sent to.
+func newScheduledRoutingFixture(t *testing.T, strategy string, targets []config.RoutingTargetConfig, upstreams map[string]*scheduledTargetUpstream) *scheduledExecutionFixture {
+	t.Helper()
+	return newScheduledExecutionFixture(t, func(cfg *config.Config) {
+		for id, u := range upstreams {
+			cfg.Providers[id] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-" + id, BaseURL: u.url, Models: []string{"gpt-4o"}}
+		}
+		cfg.Routing.DefaultStrategy = strategy
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"gpt-4o": targets}
+		cfg.Routing.Failover = config.FailoverConfig{}
+	})
+}
+
+// An internal key's scheduled job is routed only among the targets the key
+// grants. The route has one ungranted target, listed first or last (and, under
+// weighted, far heavier), and two granted ones, so the strategy still picks
+// between two targets once the ungranted one is left out. Under round-robin
+// and weighted routing every job goes to a granted target and the ungranted
+// one is never called. Three jobs run on each fixture: round-robin alternates,
+// so if the ungranted target were not left out of the pick, one of three
+// consecutive picks would land on it whichever place it is listed in, and
+// under weighted almost every pick would; that job would be refused as not
+// authorized. Under round-robin both granted targets serve a job, so the pick
+// among them is still the strategy's. A live request with an internal key
+// applies no provider list at all, so this is a rule for scheduled jobs only.
+func TestScheduledInternalKeyRoutingPicksOnlyAGrantedTarget(t *testing.T) {
+	for _, strategy := range []string{"round-robin", "weighted"} {
+		for _, ungrantedFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/ungranted-first=%t", strategy, ungrantedFirst), func(t *testing.T) {
+				ungranted := newScheduledTargetUpstream(t, http.StatusOK)
+				g := newScheduledTargetUpstream(t, http.StatusOK)
+				h := newScheduledTargetUpstream(t, http.StatusOK)
+				u := config.RoutingTargetConfig{Provider: "sched-u", Weight: 1000000}
+				targets := []config.RoutingTargetConfig{u, {Provider: "sched-g", Weight: 1}, {Provider: "sched-h", Weight: 1}}
+				if !ungrantedFirst {
+					targets = []config.RoutingTargetConfig{targets[1], targets[2], u}
+				}
+				f := newScheduledRoutingFixture(t, strategy, targets,
+					map[string]*scheduledTargetUpstream{"sched-u": ungranted, "sched-g": g, "sched-h": h})
+				for i := 0; i < 3; i++ {
+					out, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "gpt-4o", []string{"sched-g", "sched-h"}))
+					if err != nil {
+						t.Fatalf("job %d with granted targets: %v", i+1, err)
+					}
+					if !strings.Contains(string(out), "target answer") {
+						t.Fatalf("job %d: the result is not a granted target's answer", i+1)
+					}
+				}
+				if n := ungranted.calls.Load(); n != 0 {
+					t.Fatalf("the ungranted target was called %d times", n)
+				}
+				if a, b := g.calls.Load(), h.calls.Load(); a+b != 3 || (strategy == "round-robin" && (a == 0 || b == 0)) {
+					t.Fatalf("granted targets were called %d and %d times; want 3 in all, and under round-robin each at least once", a, b)
+				}
+				if n := f.calls.Load(); n != 0 {
+					t.Fatalf("a provider outside the route was called %d times", n)
+				}
+			})
+		}
+	}
+}
+
+// When the key grants none of the model's routing targets (here its only
+// target), the job is refused as not authorized, as it was when the routing
+// pick landed on it, and no provider is called, not even sched-g, which the
+// key grants but which is not a target of the route.
+func TestScheduledInternalKeyWithNoGrantedTargetIsRefused(t *testing.T) {
+	u := newScheduledTargetUpstream(t, http.StatusOK)
+	g := newScheduledTargetUpstream(t, http.StatusOK)
+	f := newScheduledRoutingFixture(t, "round-robin",
+		[]config.RoutingTargetConfig{{Provider: "sched-u"}},
+		map[string]*scheduledTargetUpstream{"sched-u": u, "sched-g": g})
+	_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "gpt-4o", []string{"sched-g"}))
+	if !errors.Is(err, scheduled.ErrNotAuthorized) {
+		t.Fatalf("job with no granted target: %v, want not authorized", err)
+	}
+	if a, b, o := u.calls.Load(), g.calls.Load(), f.calls.Load(); a != 0 || b != 0 || o != 0 {
+		t.Fatalf("upstream calls: %d, %d, %d; want none", a, b, o)
+	}
+}
+
+// The refusal for a route whose targets the key grants none of comes before
+// model fallbacks are tried, even when those targets are unhealthy and a
+// fallback the key grants could serve the job. pool-model's only target,
+// sched-u, is unhealthy; its fallback model-g is served by sched-g, which the
+// key grants. With sched-u not granted the job is refused as not authorized
+// and nothing is sent. With sched-u granted too, nothing is excluded, the
+// unhealthy target leaves the primary unavailable and model-g serves the job,
+// so the refusal is the exclusion's and not the fixture's.
+func TestScheduledInternalKeyWithNoGrantedTargetIsRefusedBeforeModelFallbacks(t *testing.T) {
+	for _, targetGranted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target-granted=%t", targetGranted), func(t *testing.T) {
+			u := newScheduledTargetUpstream(t, http.StatusOK)
+			g := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				cfg.Providers["sched-u"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-u", BaseURL: u.url, Models: []string{"sched-u-model"}}
+				cfg.Providers["sched-g"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-g", BaseURL: g.url, Models: []string{"model-g"}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"pool-model": {{Provider: "sched-u"}}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"model-g"}}
+			})
+			f.srv.handlers.registry.Router().SetHealthy("sched-u", false)
+			granted := []string{"sched-g"}
+			if targetGranted {
+				granted = append(granted, "sched-u")
+			}
+			_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "pool-model", granted))
+			if u.calls.Load() != 0 || f.calls.Load() != 0 {
+				t.Fatalf("upstream calls: unhealthy target %d, other %d; want none", u.calls.Load(), f.calls.Load())
+			}
+			if targetGranted {
+				if got := g.sent(); err != nil || len(got) != 1 || got[0] != "model-g" {
+					t.Fatalf("target granted: %v, fallback provider got %v; want completion with one call for model-g", err, got)
+				}
+				return
+			}
+			if !errors.Is(err, scheduled.ErrNotAuthorized) {
+				t.Fatalf("no target granted: %v, want not authorized", err)
+			}
+			if n := g.calls.Load(); n != 0 {
+				t.Fatalf("the fallback provider was called %d times", n)
+			}
+		})
+	}
+}
+
+// An internal key's job whose primary does not resolve falls back at
+// resolution time (resolveProviderForOrg). The primary, pool-model, is served
+// only by a routing target on sched-p, which is unhealthy; model-a is served
+// only by sched-a, which the key does not grant, and model-b only by sched-b,
+// which it does. With the chain [model-a, model-b] model-a is skipped and the
+// job completes on model-b; with [model-a] alone the job fails with the
+// primary's own unavailability, which stays retryable, and nothing is sent.
+func TestScheduledInternalKeyResolveFallbackSkipsAnUngrantedCandidate(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		chain []string
+	}{
+		{name: "ungranted then granted", chain: []string{"model-a", "model-b"}},
+		{name: "ungranted only", chain: []string{"model-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newScheduledTargetUpstream(t, http.StatusOK)
+			a := newScheduledTargetUpstream(t, http.StatusOK)
+			b := newScheduledTargetUpstream(t, http.StatusOK)
+			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+				cfg.Providers["sched-p"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-p", BaseURL: pool.url, Models: []string{"sched-p-model"}}
+				cfg.Providers["sched-a"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-a", BaseURL: a.url, Models: []string{"model-a"}}
+				cfg.Providers["sched-b"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-b", BaseURL: b.url, Models: []string{"model-b"}}
+				cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{"pool-model": {{Provider: "sched-p"}}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": tc.chain}
+			})
+			f.srv.handlers.registry.Router().SetHealthy("sched-p", false)
+			_, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "pool-model", []string{"sched-p", "sched-b"}))
+			if pool.calls.Load() != 0 || a.calls.Load() != 0 || f.calls.Load() != 0 {
+				t.Fatalf("upstream calls: pool %d, ungranted fallback %d, other %d; want none", pool.calls.Load(), a.calls.Load(), f.calls.Load())
+			}
+			if len(tc.chain) > 1 {
+				if got := b.sent(); err != nil || len(got) != 1 || got[0] != "model-b" {
+					t.Fatalf("chain %v: %v, granted fallback got %v; want completion with one call for model-b", tc.chain, err, got)
+				}
+				return
+			}
+			if err == nil || errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) || errors.Is(err, scheduled.ErrOutcomeUnknown) {
+				t.Fatalf("chain %v: %v, want the primary's retryable error", tc.chain, err)
+			}
+			if n := b.calls.Load(); n != 0 {
+				t.Fatalf("a provider outside the chain was called %d times", n)
 			}
 		})
 	}

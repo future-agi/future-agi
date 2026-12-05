@@ -1569,7 +1569,14 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 	if shouldApplyOrgProviderOverride(rc) {
 		overrides = h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
 	}
-	result, err := h.registry.ResolveForScope(model, nil, overrides.healthException())
+	// A scheduled job's routing pick is made only among the targets its key,
+	// as it is now, grants; it is refused here when the key grants none of
+	// them. Ordinary requests exclude nothing.
+	excluded, err := scheduledExcludedTargets(ctx, h.registry.Router(), model)
+	if err != nil {
+		return nil, "", err
+	}
+	result, err := h.registry.ResolveForScope(model, excluded, overrides.healthException())
 	if err == nil {
 		rc.Provider = result.Provider.ID()
 		p := overrides.apply(rc.Provider, result.Provider)

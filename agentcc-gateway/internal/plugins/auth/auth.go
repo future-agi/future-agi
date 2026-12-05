@@ -59,10 +59,17 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return pipeline.ResultContinue()
 	}
 
-	// Only an in-process scheduled replay has a bound key. The periodic key
-	// sync rebuilds key objects, so compare identity (id, organization, hash),
-	// not the pointer. When identity cannot be proven the answer is retryable:
-	// the next attempt binds anew and decides terminally.
+	// Only an in-process scheduled replay has a bound key. Every update,
+	// revocation and key sync replaces the key object, so the key now stored
+	// under the bound id is compared with the bound one by identity (id,
+	// organization, hash), not by pointer. For a scheduled chat replay the
+	// handler has already read the key as it is now, before the pipeline runs,
+	// and refused a key that is gone, changed or inactive as not authorized,
+	// which is terminal; this check sees such a key only if it changed after
+	// that. A key that is gone or is no longer the bound identity gets a
+	// retryable 503 here: the next attempt binds anew, and binding refuses a
+	// key that is still gone or changed as not authorized. An inactive key gets
+	// a 401, which is terminal.
 	apiKey := authpkg.ScheduledKey(ctx)
 	if apiKey != nil {
 		cur := p.keyStore.Get(apiKey.ID)

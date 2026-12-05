@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 )
 
@@ -114,6 +115,40 @@ func scheduledCandidateRefusal(ctx context.Context, logical, sent, provider stri
 		return nil, false
 	}
 	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error()), false
+}
+
+// scheduledTargetAdmission is scheduledCandidateRefusal for a routing target
+// of model whose provider is id, as an admission decision: nil when the target
+// may be tried; ExcludeTarget of the refusal when the key does not grant it,
+// so the target is skipped and the refusal is the answer only when every
+// target was skipped for it; and the bare refusal, which ends the run, when
+// the key itself is gone, changed or inactive. Provider failover applies it to
+// each target it selects, and resolveProviderForOrg to every target before its
+// routing pick. It is nil for ordinary requests.
+func scheduledTargetAdmission(ctx context.Context, model, id string) error {
+	refusal, stop := scheduledCandidateRefusal(ctx, model, model, id)
+	if stop {
+		return routing.RejectDispatch(refusal)
+	}
+	if refusal != nil {
+		return routing.ExcludeTarget(routing.RejectDispatch(refusal))
+	}
+	return nil
+}
+
+// scheduledExcludedTargets returns, for a scheduled replay, the providers of
+// model's routing targets that scheduledTargetAdmission excludes, so that the
+// routing strategy picks only among targets the key grants. The error is the
+// refusal when the key grants none of them, or when the key itself is gone,
+// changed or inactive. Both are nil for ordinary requests and when router is
+// nil.
+func scheduledExcludedTargets(ctx context.Context, router *routing.Router, model string) (map[string]bool, error) {
+	if router == nil || auth.ScheduledKey(ctx) == nil {
+		return nil, nil
+	}
+	return router.ExcludeTargets(model, func(id string) error {
+		return scheduledTargetAdmission(ctx, model, id)
+	})
 }
 
 // scheduledDispatchKey holds, for one replay, whether a provider call started.
