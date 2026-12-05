@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -45,10 +44,88 @@ var layerExceptions = map[string]layerException{
 	"value-tool-args-01":     {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
 }
 
-func layerCheck(t *testing.T, id string, got, python any) {
+// The reference file was written with sorted object keys. Recover Python's
+// insertion order from the input, pinning the output names for renamed keys
+// independently of the scrubber. Unchanged names need no annotation.
+var layerRenamedKeys = map[string]map[string]string{
+	"value-dict-names-collide-01": {"user1@example.com": "<EMAIL_ADDRESS>", "user2@example.com": "<EMAIL_ADDRESS>_2"},
+	"value-dict-names-collide-02": {"user1@example.com": "<EMAIL_ADDRESS>_2"},
+	"value-dict-names-collide-03": {"a@example.com": "<EMAIL_ADDRESS>_3"},
+	"value-key-media-01": {
+		"data:image/png;base64,x user@example.com": "data:image/png;base64,x <EMAIL_ADDRESS>",
+		`{"e":"user@example.com"}`:                 `{"e":"<EMAIL_ADDRESS>"}`,
+	},
+	"attr-nested-names-01": {"user@example.com": "<EMAIL_ADDRESS>"},
+}
+
+func layerEqual(input, got, want pcommon.Value, renamed map[string]string) bool {
+	if got.Type() != want.Type() {
+		return false
+	}
+	switch want.Type() {
+	case pcommon.ValueTypeMap:
+		if input.Type() != pcommon.ValueTypeMap || input.Map().Len() != want.Map().Len() || got.Map().Len() != want.Map().Len() {
+			return false
+		}
+		var names []string
+		got.Map().Range(func(name string, _ pcommon.Value) bool {
+			names = append(names, name)
+			return true
+		})
+		equal, i := true, 0
+		input.Map().Range(func(name string, child pcommon.Value) bool {
+			w, ok := want.Map().Get(name)
+			if !ok {
+				if name, ok = renamed[name]; ok {
+					w, ok = want.Map().Get(name)
+				}
+			}
+			if !ok || names[i] != name {
+				equal = false
+				return false
+			}
+			g, _ := got.Map().Get(name)
+			equal = layerEqual(child, g, w, renamed)
+			i++
+			return equal
+		})
+		return equal
+	case pcommon.ValueTypeSlice:
+		if input.Type() != pcommon.ValueTypeSlice || input.Slice().Len() != want.Slice().Len() || got.Slice().Len() != want.Slice().Len() {
+			return false
+		}
+		for i := 0; i < want.Slice().Len(); i++ {
+			if !layerEqual(input.Slice().At(i), got.Slice().At(i), want.Slice().At(i), renamed) {
+				return false
+			}
+		}
+		return true
+	case pcommon.ValueTypeBytes:
+		return bytes.Equal(got.Bytes().AsRaw(), want.Bytes().AsRaw())
+	default:
+		return got.AsRaw() == want.AsRaw() // comparable scalar of the same type
+	}
+}
+
+func TestLayerEqualChecksNestedOrder(t *testing.T) {
+	input := layerNative(t, json.RawMessage(`[{"z":1,"a":2},{}]`))
+	ref := layerNative(t, json.RawMessage(`[{"a":2,"z":1},{}]`))
+	if !layerEqual(input, input, ref, nil) {
+		t.Fatal("reference file key sorting should not change the expected order")
+	}
+	if layerEqual(input, ref, ref, nil) {
+		t.Fatal("reordered map inside a list compared equal")
+	}
+	swapped := layerNative(t, json.RawMessage(`[{}, {"z":1,"a":2}]`))
+	if layerEqual(input, swapped, ref, nil) {
+		t.Fatal("reordered list compared equal")
+	}
+}
+
+func layerCheck(t *testing.T, id string, input, got, python pcommon.Value) {
 	t.Helper()
 	e, listed := layerExceptions[id]
-	if reflect.DeepEqual(got, python) {
+	if layerEqual(input, got, python, layerRenamedKeys[id]) {
 		if listed {
 			t.Fatal("output now matches Python; remove the obsolete exception")
 		}
@@ -57,31 +134,29 @@ func layerCheck(t *testing.T, id string, got, python any) {
 	if !listed {
 		t.Fatal("output differs from Python without an enumerated exception")
 	}
+	target := python
 	if e.key != "" {
-		g, okG := got.(map[string]any)
-		p, okP := python.(map[string]any)
-		if !okG || !okP || len(g) != len(p) {
-			t.Fatal("attribute map shape changed")
+		if python.Type() != pcommon.ValueTypeMap {
+			t.Fatal("expected an attribute map")
 		}
-		for key, want := range p {
-			v, ok := g[key]
-			if !ok || (key != e.key && !reflect.DeepEqual(v, want)) {
-				t.Fatal("attribute changed outside the permitted range")
-			}
+		var ok bool
+		if target, ok = python.Map().Get(e.key); !ok {
+			t.Fatal("missing attribute for exception")
 		}
-		got, python = g[e.key], p[e.key]
 	}
-	text, ok := python.(string)
-	if !ok || len(e.extra) == 0 || e.reason == "" {
+	if target.Type() != pcommon.ValueTypeStr || len(e.extra) == 0 || e.reason == "" {
 		t.Fatal("invalid exception for this output")
 	}
+	text := target.Str()
 	for _, m := range e.extra {
 		if strings.Count(text, m.literal) != 1 {
 			t.Fatal("additional replacement range is missing or ambiguous")
 		}
 		text = strings.Replace(text, m.literal, m.token, 1)
 	}
-	if actual, ok := got.(string); !ok || actual != text {
+	defer target.SetStr(target.Str()) // the two input forms share the Python result
+	target.SetStr(text)
+	if !layerEqual(input, got, python, layerRenamedKeys[id]) {
 		t.Fatal("output does not preserve Python's redactions plus the enumerated additional ranges")
 	}
 }
@@ -191,43 +266,44 @@ func TestGoldenValueAndAttributeLayers(t *testing.T) {
 	for _, in := range inputs.Values {
 		checkID(in.ID)
 		t.Run(in.ID, func(t *testing.T) {
-			v := layerNative(t, in.Value)
+			input := layerNative(t, in.Value)
 			want := layerNative(t, expected.Values[in.ID].Scrubbed)
 			text := string(in.Value)
-			if v.Type() == pcommon.ValueTypeStr {
-				text = v.Str()
+			if input.Type() == pcommon.ValueTypeStr {
+				text = input.Str()
 			} else {
-				// Exercise the original native pdata shape as well as its
-				// serialized representation. Object order is not pinned in
-				// Python dict results; string bytes and member types are.
+				// Scrub a copy; the original supplies the reference member order.
+				v := pcommon.NewValueEmpty()
+				input.CopyTo(v)
 				if err := ScrubValue(v, NewCache()); err != nil {
 					t.Fatal("native value scrub failed")
 				}
-				layerCheck(t, in.ID, v.AsRaw(), want.AsRaw())
+				layerCheck(t, in.ID, input, v, want)
 			}
 			str := pcommon.NewValueStr(text)
 			if err := ScrubValue(str, NewCache()); err != nil || str.Type() != pcommon.ValueTypeStr {
 				t.Fatal("string value scrub failed")
 			}
-			if want.Type() == pcommon.ValueTypeStr {
-				layerCheck(t, in.ID, str.Str(), want.Str())
-			} else {
-				layerCheck(t, in.ID, layerNative(t, json.RawMessage(str.Str())).AsRaw(), want.AsRaw())
+			if want.Type() != pcommon.ValueTypeStr {
+				str = layerNative(t, json.RawMessage(str.Str()))
 			}
+			layerCheck(t, in.ID, input, str, want)
 		})
 	}
 	for _, in := range inputs.Attributes {
 		checkID(in.ID)
 		t.Run(in.ID, func(t *testing.T) {
-			attrs := layerNative(t, in.Attributes)
+			input := layerNative(t, in.Attributes)
 			want := layerNative(t, expected.Attributes[in.ID].Scrubbed)
-			if attrs.Type() != pcommon.ValueTypeMap || want.Type() != pcommon.ValueTypeMap {
+			if input.Type() != pcommon.ValueTypeMap || want.Type() != pcommon.ValueTypeMap {
 				t.Fatal("fixture has no attribute map")
 			}
+			attrs := pcommon.NewValueMap()
+			input.CopyTo(attrs)
 			if err := ScrubContentAttributes(attrs.Map(), NewCache()); err != nil {
 				t.Fatal("attribute scrub failed")
 			}
-			layerCheck(t, in.ID, attrs.AsRaw(), want.AsRaw())
+			layerCheck(t, in.ID, input, attrs, want)
 		})
 	}
 	for id := range layerExceptions {

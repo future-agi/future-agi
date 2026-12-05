@@ -97,7 +97,13 @@ func main() {
 	writer.SetLogger(log)
 	defer writer.Close()
 
-	if !cfg.Auth.IsEnabled() {
+	authEnabled := cfg.Auth.IsEnabled()
+	piiOption, err := startupPIIScrubOption(log, authEnabled)
+	if err != nil {
+		log.Error("invalid PII scrub configuration", "err", err)
+		os.Exit(1)
+	}
+	if !authEnabled {
 		log.Error("PostgreSQL auth configuration is required (auth.pg_write, FI_PG_WRITE, or FI_PG_WRITE_{HOST,PORT,DATABASE,USER}) — without it the collector cannot resolve API keys or project IDs")
 		os.Exit(1)
 	}
@@ -157,13 +163,7 @@ func main() {
 		}
 	}
 
-	piiCfg, err := piiScrubConfig(os.Getenv)
-	if err != nil {
-		log.Error("invalid PII scrub configuration", "err", err)
-		os.Exit(1)
-	}
-	logPIIScrub(log, piiCfg)
-	opts := []server.Option{server.WithLogger(log), server.WithPIIScrub(piiCfg)}
+	opts := []server.Option{server.WithLogger(log), piiOption}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
@@ -518,14 +518,23 @@ func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
 	return server.PIIScrubConfig{Mode: mode}, nil
 }
 
-// logPIIScrub logs the PII scrub settings once, at startup.
-func logPIIScrub(log *slog.Logger, cfg server.PIIScrubConfig) {
-	if cfg.Mode == server.PIIScrubOff {
+// startupPIIScrubOption logs the effective mode and wires it into the server.
+func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, error) {
+	cfg, err := piiScrubConfig(os.Getenv)
+	if err != nil {
+		return server.Option{}, err
+	}
+	switch {
+	case !authEnabled:
+		cfg.Mode = server.PIIScrubOff
+		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
+	case cfg.Mode == server.PIIScrubOff:
 		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
 			"pii_scrub", cfg.Mode.String())
-		return
+	default:
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
 	}
-	log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+	return server.WithPIIScrub(cfg), nil
 }
 
 // authWatchers is the part of the authenticator that runs in the background.

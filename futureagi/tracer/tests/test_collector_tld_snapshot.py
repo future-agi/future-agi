@@ -1,15 +1,14 @@
 """Keep the collector's embedded suffix list in sync with the Python package."""
 
+import importlib.metadata
 from importlib.resources import files
-from importlib.util import find_spec
 from pathlib import Path
 
 import pytest
 
 
 def test_collector_tld_snapshot_matches_tldextract():
-    if find_spec("tldextract") is None:
-        pytest.skip("tldextract is not installed; its suffix snapshot is unavailable")
+    assert importlib.metadata.version("tldextract") == "5.3.1"
 
     repo_root = Path(__file__).resolve().parents[3]
     collector = repo_root / (

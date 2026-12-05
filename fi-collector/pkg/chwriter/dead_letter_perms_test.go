@@ -15,10 +15,11 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		name := "new directory"
 		if existing {
-			name = "existing shared directory"
+			name = "existing shared directory and files"
 		}
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "rows")
+			path := filepath.Join(dir, "spans.jsonl")
 			wantDir := os.FileMode(0o700)
 			if existing {
 				wantDir = 0o750
@@ -28,8 +29,16 @@ func TestDeadLetterCreationPermissions(t *testing.T) {
 				if err := os.Chmod(dir, wantDir); err != nil {
 					t.Fatal(err)
 				}
+				for _, file := range []string{path, filepath.Join(dir, "curated_spans.jsonl")} {
+					if err := os.WriteFile(file, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					// Set the starting mode independently of the test process's umask.
+					if err := os.Chmod(file, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
-			path := filepath.Join(dir, "spans.jsonl")
 			w, err := New(Config{URL: "http://localhost", DeadLetterFile: path})
 			if err != nil {
 				t.Fatal(err)

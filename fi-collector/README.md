@@ -211,6 +211,53 @@ these four TLS variables; mount certificate files read-only at their configured
 container paths using a deployment override. Other deployments must explicitly
 pass the variables and mounts to the collector process/container.
 
+## PII redaction in the collector
+
+`FI_PII_SCRUB=off|enforce` controls redaction for incoming OTLP traces over HTTP
+and gRPC. The default, `enforce`, follows each authenticated project's setting
+before writing spans. Set `off` only on an operator's explicit decision: it
+turns redaction off for every project. Without authentication there is no
+project setting to enforce; the collector binary requires authentication to start.
+
+Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
+replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
+measured from the start of the last successful read. Active projects refresh
+every half that interval (15 seconds by default), leaving the other half for
+scheduling jitter and read latency. Callers that need a new setting share one
+primary read per project, with a 2-second timeout. A failed read does not
+restart the age clock.
+
+| Project setting at the time of the decision | What the collector does in `enforce` mode |
+| --- | --- |
+| The last known setting is on. | Redact, regardless of its age or a failed refresh. |
+| The setting is fresh and off. | Store the content as sent. |
+| An off setting went stale during this request, without a read failure. | Store as sent if its age is less than `auth.pii_max_age` plus the 2-second read timeout. |
+| A refresh failed after a known off setting. | Store as sent and count a grace pass while the last successful read is at most `auth.cache_ttl` old (default 5 minutes). |
+| A known off setting is too old for the applicable limit above. | Redact and count a stale-redact decision for the project. Do not return 503 for age alone. |
+| No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
+| The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
+
+Confirmed deletion alone does not trigger a retry. For a live hidden simulation
+project, the fallback read selects redaction if its source settings cannot be checked.
+
+Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
+Prometheus server's `rule_files`.
+`FiCollectorPIIStaleRedacts` alerts on each increase in
+`fi_collector_pii_project_stale_redacts_total`: check the primary and settings
+refreshes for that project. `FiCollectorPIIRefusals` alerts on a nonzero rate
+of redaction-related 503s and gRPC refusals (`rate(fi_collector_pii_refusals_total[5m]) > 0`).
+Use `fi_collector_pii_never_read_refusals_total` to identify the subset due to
+unavailable settings. Both rules also detect a positive first sample.
+
+**Scope.** Redaction scans content attributes on resources and spans, span
+status messages, and event attribute values. It does not cover:
+
+- Non-content resource and span attributes such as `customer.email`, `user.id`,
+  `session.id` and `user.metadata`. As in the Python scrubber, these are stored as sent.
+- Span names and event names. They are not scrubbed.
+- Data already stored before deployment. It is not rewritten.
+- Dead-letter replay. It replays stored rows without running the scrub again.
+
 ## Pricing Configuration
 
 ### FI_PRICING_JSON
@@ -436,13 +483,8 @@ is the authenticated routing ID, not a project name or scanned attribute.
 At most 4,096 buckets per process are tracked, including `other` for overflow.
 The health probe still returns only the process totals.
 
-Load [the redaction alert rules](config/pii-alerts.rules.yaml) in the scraping
-Prometheus server's `rule_files`. `FiCollectorPIIStaleRedacts` identifies a
-project whose last known off setting was too old to use; check connectivity to
-the Postgres primary and settings refreshes. `FiCollectorPIIRefusals` detects
-a nonzero rate of retryable redaction refusals. Compare the never-read subset
-to the total to distinguish settings availability from scrub walk failures.
-Both rules also check for a positive counter on a newly observed series.
+For the settings policy and Prometheus alert rules, see
+[PII redaction in the collector](#pii-redaction-in-the-collector).
 
 The scrub walk's regression test times 100 spans with distinct 1 KiB message
 arrays and a fresh cache per batch. Its floor is 25 KiB of message content per

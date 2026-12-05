@@ -1259,12 +1259,19 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	defer w.dlMu.Unlock()
 
 	if *dl == nil {
-		// Mode is applied on creation. Existing files (including files
-		// created during rotation) retain their operator-configured modes.
 		f, err := os.OpenFile(path,
 			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, err
+		}
+		// OpenFile's mode applies only on creation. Restrict the open file
+		// before appending, including when it was created by an older writer.
+		// A file the collector can append to but does not own keeps its mode:
+		// losing dead-letter rows would be worse than a looser mode, so the
+		// write goes ahead and the operator is told.
+		if err := f.Chmod(0o600); err != nil {
+			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway",
+				"path", path, "error_class", fmt.Sprintf("%T", err))
 		}
 		*dl = f
 	}

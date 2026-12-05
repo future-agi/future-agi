@@ -38,11 +38,13 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"golang.org/x/sync/semaphore"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // Config is what main() passes us. Public fields = YAML wire format.
@@ -674,14 +676,22 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	md, _ := metadata.FromIncomingContext(ctx)
 	prepared, rej := h.s.prepareExport(ctx, decode, auth.ProjectNameMetadataValues(md), held)
 	if rej != nil {
-		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rej)
+		err := h.s.rejectGRPC(rej)
+		if rej == rejectPIIUnresolved || rej == rejectPIIScrub {
+			// RetryInfo is the OTLP/gRPC counterpart to HTTP's Retry-After.
+			hint := &errdetails.RetryInfo{RetryDelay: durationpb.New(piiSettingsRetrySeconds * time.Second)}
+			if st, detailErr := status.Convert(err).WithDetails(hint); detailErr == nil {
+				err = st.Err()
+			}
+		}
+		return ptraceotlp.NewExportResponse(), false, err
 	}
 	ctx, req := prepared.ctx, prepared.req
 	if prepared.ingestionHold != "" {
 		return ingestionHoldResponse(prepared.originalSpans, prepared.ingestionHold), false, nil
 	}
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
-		return partialSuccessResponse(prepared.routed), false, nil
+		return h.s.acceptedExportResponse(&prepared), false, nil
 	}
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
 	if err != nil {
@@ -697,14 +707,10 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectShutdown)
 	}
-	h.s.recordPIIOutcome(prepared.pii)
+	resp := h.s.acceptedExportResponse(&prepared)
 	if deferredUsage == nil {
 		h.s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
 	}
-
-	resp := ptraceotlp.NewExportResponse()
-	setProjectPartialSuccess(resp, prepared.rejectedSpans)
-	addPIIPartialSuccess(resp, prepared.pii.rejectedSpans)
 	return resp, len(res.Rows) > 0, nil
 }
 
@@ -720,11 +726,9 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 // attributes; a resource attribute `project_name` still wins (see
 // auth.ProjectNameHeader).
 //
-// Success is HTTP 200 + an empty (or near-empty) ExportTraceServiceResponse
-// in the response media type that matches the request — the spec requires
-// echoing the content-type so client SDKs can decode the partial-success
-// field. We always return the fully-successful response since our pipeline
-// is at-least-once + dead-letter for failed inserts.
+// Success is HTTP 200 with an ExportTraceServiceResponse in the request's
+// media type. It reports permanent drops in partial_success even when no
+// rows remain to store.
 func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := ingestContext(r.Context())
 	defer cancel()
@@ -820,7 +824,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
-		writeExportResponse(w, ct, partialSuccessResponse(prepared.routed))
+		writeExportResponse(w, ct, s.acceptedExportResponse(&prepared))
 		return
 	}
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
@@ -841,7 +845,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, rejectShutdown)
 		return
 	}
-	s.recordPIIOutcome(prepared.pii)
+	resp := s.acceptedExportResponse(&prepared)
 	enqueued = len(res.Rows) > 0
 
 	if deferredUsage == nil {
@@ -851,9 +855,6 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	// ExportTraceServiceResponse — same wire shape, encoded to match the
 	// request's content-type. The spec requires the response media type to
 	// match the request.
-	resp := ptraceotlp.NewExportResponse()
-	setProjectPartialSuccess(resp, prepared.rejectedSpans)
-	addPIIPartialSuccess(resp, prepared.pii.rejectedSpans)
 	writeExportResponse(w, ct, resp)
 }
 
@@ -876,13 +877,29 @@ func writeExportResponse(w http.ResponseWriter, ct string, resp ptraceotlp.Expor
 	_, _ = w.Write(out)
 }
 
-// Permanent project-value failures may discard part of a batch. Report the
-// actual rejected span count instead of acknowledging it as fully stored.
-func setProjectPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
-	if rejected > 0 {
-		resp.PartialSuccess().SetRejectedSpans(rejected)
-		resp.PartialSuccess().SetErrorMessage("spans rejected: project could not be resolved after a permanent value constraint failure")
+// acceptedExportResponse commits the final attempt's PII counts and reports
+// all permanent drops, whether rows were enqueued or nothing remained.
+func (s *Server) acceptedExportResponse(p *preparedExport) ptraceotlp.ExportResponse {
+	s.recordPIIOutcome(p.pii)
+	resp := ptraceotlp.NewExportResponse()
+	if n := p.routed.DroppedSpans(); n > 0 {
+		addRejectedSpans(resp, int64(n), "simulation routing dropped "+strconv.Itoa(n)+" spans: "+p.routed.Summary())
 	}
+	addRejectedSpans(resp, p.rejectedSpans, "spans rejected: project could not be resolved after a permanent value constraint failure")
+	addRejectedSpans(resp, p.pii.rejectedSpans, piiPartialMessage)
+	return resp
+}
+
+func addRejectedSpans(resp ptraceotlp.ExportResponse, rejected int64, message string) {
+	if rejected <= 0 {
+		return
+	}
+	partial := resp.PartialSuccess()
+	partial.SetRejectedSpans(partial.RejectedSpans() + rejected)
+	if prev := partial.ErrorMessage(); prev != "" {
+		message = prev + "; " + message
+	}
+	partial.SetErrorMessage(message)
 }
 
 // bodyRejection maps an error from reading an OTLP/HTTP body.
@@ -939,18 +956,6 @@ func (s *Server) routeSimulation(ctx context.Context, result *auth.ResolveResult
 		s.log.Warn("simulation routing refused a request as retryable", "err", err)
 	}
 	return outcome, err
-}
-
-// partialSuccessResponse is the empty success response, carrying the count
-// and reasons of the spans routing dropped when there were any.
-func partialSuccessResponse(routed auth.RouteOutcome) ptraceotlp.ExportResponse {
-	resp := ptraceotlp.NewExportResponse()
-	if n := routed.DroppedSpans(); n > 0 {
-		partial := resp.PartialSuccess()
-		partial.SetRejectedSpans(int64(n))
-		partial.SetErrorMessage("simulation routing dropped " + strconv.Itoa(n) + " spans: " + routed.Summary())
-	}
-	return resp
 }
 
 // enqueueRouted parks the rows of a request. Rows of a hidden project, whether

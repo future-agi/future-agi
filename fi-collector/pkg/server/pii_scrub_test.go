@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -190,6 +191,31 @@ func piiDecodeResponse(t *testing.T, ct string, rec *httptest.ResponseRecorder) 
 		t.Fatal("could not decode export response")
 	}
 	return resp
+}
+
+// piiAcceptedExport configures the authenticated receiver before serving and
+// requires the request to succeed at the transport level.
+func piiAcceptedExport(t *testing.T, transport string, td ptrace.Traces, configure func(*Server)) (*Server, ptraceotlp.ExportResponse) {
+	t.Helper()
+	if transport != "grpc" {
+		s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+		configure(s)
+		return s, piiDecodeResponse(t, transport, piiPost(s, transport, piiBody(t, transport, td)))
+	}
+	a := piiTestAuth(t, &piiTestResolver{})
+	s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+		attachRealAuth(s, a)
+		s.usage = NoopUsageEmitter{}
+		s.pii.cfg = piiEnforce
+		configure(s)
+	})
+	ctx, cancel := context.WithTimeout(withKeys(t.Context()), 10*time.Second)
+	defer cancel()
+	resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(td))
+	if err != nil {
+		t.Fatalf("export failed with code %s", status.Code(err))
+	}
+	return s, resp
 }
 
 // piiRows returns the parked rows by project id.
@@ -529,6 +555,36 @@ func TestPIIActionFor(t *testing.T) {
 	}
 }
 
+func TestPIIScrubStaleDuringCall(t *testing.T) {
+	for _, transport := range []string{"application/x-protobuf", "application/json", "grpc"} {
+		t.Run(transport, func(t *testing.T) {
+			w := &piiCountingWalk{}
+			s, resp := piiAcceptedExport(t, transport, piiTraces("pii-on", "pii-off"), func(s *Server) {
+				raceLimit, _ := s.auth.PIIReadLimits()
+				s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
+					return map[string]auth.PIIReading{
+						piiOnProject:  {State: auth.PIIStale, Age: raceLimit - time.Nanosecond, Enabled: true},
+						piiOffProject: {State: auth.PIIStale, Age: raceLimit - time.Nanosecond},
+					}
+				}
+				s.pii.walk = w.walk
+			})
+			rows := piiRows(s)
+			if resp.PartialSuccess().RejectedSpans() != 0 || len(rows[piiOnProject]) != 1 || len(rows[piiOffProject]) != 1 {
+				t.Fatal("expected one accepted span per project")
+			}
+			piiAssertScrubbedRow(t, rows[piiOnProject][0])
+			piiAssertRawRow(t, rows[piiOffProject][0])
+			if !slices.Equal(w.walked(), []string{piiOnProject}) {
+				t.Fatal("only the opted-in project should be walked")
+			}
+			if st := s.PIIScrubStats(); st.ScrubbedSpans != 1 || st.StaleRedacts != 0 || st.GracePasses != 0 {
+				t.Fatal("in-call aging was counted as a failed read or forced redaction")
+			}
+		})
+	}
+}
+
 func TestPIIScrubFailedReadPastGrace(t *testing.T) {
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
@@ -704,8 +760,15 @@ func TestPIINeverReadWithDeletedIsRetryable(t *testing.T) {
 		ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
 		defer cancel()
 		_, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(batch()))
-		if status.Code(err) != codes.Unavailable {
-			t.Fatal("expected a retryable gRPC refusal")
+		st := status.Convert(err)
+		if st.Code() != codes.Unavailable {
+			t.Fatalf("gRPC status = %s, want Unavailable", st.Code())
+		}
+		if !slices.ContainsFunc(st.Details(), func(d any) bool {
+			info, ok := d.(*errdetails.RetryInfo)
+			return ok && info.GetRetryDelay().AsDuration() == 5*time.Second
+		}) {
+			t.Fatal("missing five-second gRPC retry interval")
 		}
 		check(t, s)
 	})
@@ -720,22 +783,69 @@ func TestPIIDeletedProjectIsPermanentPartialSuccess(t *testing.T) {
 	}
 }
 
+func TestPIIRoutingAndDeletedProjectPartialSuccess(t *testing.T) {
+	for _, transport := range []string{"application/x-protobuf", "application/json", "grpc"} {
+		t.Run(transport, func(t *testing.T) {
+			td := piiTraces("pii-off", "pii-deleted", "pii-deleted")
+			s, resp := piiAcceptedExport(t, transport, td, func(s *Server) {
+				s.router = restartRouter(func(_ context.Context, _ string, td ptrace.Traces, _ *auth.ResolveResult) (auth.RouteOutcome, error) {
+					before := td.SpanCount()
+					td.ResourceSpans().RemoveIf(func(rs ptrace.ResourceSpans) bool {
+						name, ok := rs.Resource().Attributes().Get("project_name")
+						return ok && name.Str() == "pii-off"
+					})
+					return auth.RouteOutcome{Dropped: map[string]int{"no_agent": before - td.SpanCount()}}, nil
+				})
+			})
+			partial := resp.PartialSuccess()
+			if partial.RejectedSpans() != 3 || !strings.Contains(partial.ErrorMessage(), "no_agent=1") ||
+				!strings.Contains(partial.ErrorMessage(), piiPartialMessage) || strings.Contains(partial.ErrorMessage(), piiSecret) {
+				t.Fatalf("expected both rejection reasons for three spans, got %d rejections", partial.RejectedSpans())
+			}
+			totals, projects := s.PIIScrubMetrics()
+			if totals.DroppedSpans != 2 || totals.Refusals != 0 || projects[piiDeletedProject].DroppedSpans != 2 || len(piiRows(s)) != 0 {
+				t.Fatal("expected two PII drops for the deleted project, no refusal and no stored rows")
+			}
+		})
+	}
+}
+
 func TestPIIOutOfScopeRestartsAuthentication(t *testing.T) {
-	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
-	reads := 0
-	s.pii.settings = func(context.Context, string, *auth.ResolveResult, []string) map[string]auth.PIIReading {
-		reads++
-		if reads == 1 {
-			return map[string]auth.PIIReading{piiOnProject: {State: auth.PIIOutOfScope}}
+	for _, transport := range []string{"application/x-protobuf", "application/json", "grpc"} {
+		for _, project := range []string{piiOnProject, piiOffProject} {
+			t.Run(transport+"/"+project, func(t *testing.T) {
+				var reads atomic.Int64
+				meter := &restartMeter{}
+				s, resp := piiAcceptedExport(t, transport, piiTraces("pii-on", "pii-off"), func(s *Server) {
+					s.metering = meter
+					s.pii.settings = func(ctx context.Context, ck string, result *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
+						if reads.Add(1) == 1 {
+							readings := map[string]auth.PIIReading{
+								piiOnProject:  {State: auth.PIIFresh, Enabled: true},
+								piiOffProject: {State: auth.PIIFresh},
+							}
+							readings[project] = auth.PIIReading{State: auth.PIIOutOfScope, Enabled: project == piiOnProject}
+							return readings
+						}
+						return s.auth.ProjectPIIRedactions(ctx, ck, result, ids)
+					}
+				})
+				// A settings-only retry wouldn't recheck the authenticated quota.
+				if reads.Load() != 2 || !slices.Equal(meter.scopes(), []string{calOrg, calOrg}) {
+					t.Fatal("scope change did not restart authentication exactly once")
+				}
+				rows := piiRows(s)
+				if resp.PartialSuccess().RejectedSpans() != 0 || len(rows[piiOnProject]) != 1 || len(rows[piiOffProject]) != 1 {
+					t.Fatal("restart did not store exactly one row per project")
+				}
+				piiAssertScrubbedRow(t, rows[piiOnProject][0])
+				piiAssertRawRow(t, rows[piiOffProject][0])
+				if st := s.PIIScrubStats(); st.ScrubbedSpans != 1 || st.Refusals != 0 || st.DroppedSpans != 0 {
+					t.Fatal("only the accepted attempt should contribute to the PII totals")
+				}
+			})
 		}
-		return map[string]auth.PIIReading{piiOnProject: {State: auth.PIIFresh, Enabled: true}}
 	}
-	ct := "application/x-protobuf"
-	piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, piiTraces("pii-on"))))
-	if reads != 2 || s.PIIScrubStats().ScrubbedSpans != 1 || s.PIIScrubStats().Refusals != 0 {
-		t.Fatal("scope change did not restart exactly once")
-	}
-	piiAssertScrubbedRow(t, piiRows(s)[piiOnProject][0])
 }
 
 func TestPIIUnknownActionRedacts(t *testing.T) {
@@ -822,16 +932,14 @@ func TestPIIScrubDeadLetterRowsCarryTokens(t *testing.T) {
 }
 
 func TestAddPIIPartialSuccessKeepsProjectRejections(t *testing.T) {
-	resp := ptraceotlp.NewExportResponse()
-	setProjectPartialSuccess(resp, 2)
-	addPIIPartialSuccess(resp, 3)
+	var s Server
+	resp := s.acceptedExportResponse(&preparedExport{rejectedSpans: 2, pii: piiOutcome{rejectedSpans: 3}})
 	partial := resp.PartialSuccess()
 	if partial.RejectedSpans() != 5 || !strings.Contains(partial.ErrorMessage(), "permanent value constraint") ||
 		!strings.Contains(partial.ErrorMessage(), "PII redaction setting") {
 		t.Fatalf("invalid partial success (rejected %d spans)", partial.RejectedSpans())
 	}
-	resp = ptraceotlp.NewExportResponse()
-	addPIIPartialSuccess(resp, 0)
+	resp = s.acceptedExportResponse(&preparedExport{})
 	if resp.PartialSuccess().RejectedSpans() != 0 || resp.PartialSuccess().ErrorMessage() != "" {
 		t.Fatal("no PII rejection must leave the response empty")
 	}

@@ -96,7 +96,10 @@ func (r *fakePIIReader) ReadProjectPIIRedaction(ctx context.Context, ids []strin
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+		}
+		// Even if both channels are ready, a canceled query cannot succeed.
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 	}
 	return answer(ids)
@@ -593,6 +596,54 @@ func TestPIISharedReadHasOwnTimeout(t *testing.T) {
 	}
 	if reading.State != PIINeverRead || reading.Deleted {
 		t.Fatalf("timed-out first read = %+v", reading)
+	}
+}
+
+func TestPIISharedReadSurvivesCallerCancellation(t *testing.T) {
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	started := make(chan struct{}, 1)
+	reader := &fakePIIReader{answer: piiAnswer(piiOn), started: started, gate: gate}
+	a, result := newPIIAuth(newPIIClock(), reader, defaultPIIMaxAge)
+	read := func(ctx context.Context, ids ...string) <-chan map[string]PIIReading {
+		done := make(chan map[string]PIIReading, 1)
+		go func() { done <- a.ProjectPIIRedactions(ctx, piiKey, result, ids) }()
+		return done
+	}
+	waitForRead := func() {
+		t.Helper()
+		select {
+		case <-started:
+		case <-time.After(piiReadTimeout):
+			t.Fatal("primary read did not start")
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	owner := read(ctx, piiVisibleA)
+	waitForRead()
+	// Starting the read of B proves this caller has claimed its whole set:
+	// it is already sharing the pending read of A when the owner leaves.
+	waiter := read(t.Context(), piiVisibleA, piiVisibleB)
+	waitForRead()
+	cancel()
+	select {
+	case got := <-owner:
+		if got[piiVisibleA].State != PIINeverRead {
+			t.Fatal("canceled caller saw a reading before the primary answered")
+		}
+	case <-time.After(piiReadTimeout):
+		t.Fatal("canceled caller did not stop waiting")
+	}
+	release()
+	got := <-waiter
+	reads, _, _ := reader.counts()
+	for _, id := range []string{piiVisibleA, piiVisibleB} {
+		if r := got[id]; r.State != PIIFresh || !r.Enabled || reads[id] != 1 {
+			t.Errorf("waiter: %s state = %v, enabled = %t, primary reads = %d", id, r.State, r.Enabled, reads[id])
+		}
 	}
 }
 

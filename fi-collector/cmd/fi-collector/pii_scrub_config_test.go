@@ -1,10 +1,50 @@
 package main
 
 import (
+	"bytes"
+	"log/slog"
+	"os"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
+
+func TestStartupPIIScrubOption(t *testing.T) {
+	for _, tc := range []struct {
+		name, env   string
+		authEnabled bool
+		want        server.PIIScrubMode
+		reason      string
+	}{
+		{"unset with auth", "", true, server.PIIScrubEnforce, ""},
+		{"operator selected off", "off", true, server.PIIScrubOff, "FI_PII_SCRUB=off"},
+		{"unset without auth", "", false, server.PIIScrubOff, "authentication disabled"},
+		{"enforce without auth", "enforce", false, server.PIIScrubOff, "authentication disabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FI_PII_SCRUB", tc.env)
+			if tc.env == "" {
+				if err := os.Unsetenv("FI_PII_SCRUB"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var buf bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&buf, nil))
+			opt, err := startupPIIScrubOption(log, tc.authEnabled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(opt, server.WithPIIScrub(server.PIIScrubConfig{Mode: tc.want})) {
+				t.Fatalf("server option did not select %s", tc.want)
+			}
+			if line := buf.String(); !strings.Contains(line, "pii_scrub="+tc.want.String()) || !strings.Contains(line, tc.reason) {
+				t.Errorf("unexpected startup log: %s", line)
+			}
+		})
+	}
+}
 
 func TestPIIScrubConfigFromEnv(t *testing.T) {
 	for _, tc := range []struct {

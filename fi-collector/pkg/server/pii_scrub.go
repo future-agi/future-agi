@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/piiscrub"
 	"go.opentelemetry.io/collector/pdata/ptrace"
-	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 )
 
 // PIIScrubMode is FI_PII_SCRUB.
@@ -59,11 +59,13 @@ const (
 	piiOtherProjects   = "other"
 	piiNoProject       = "none"
 	piiProjectIDAttr   = "fi.project_id"
-	piiPartialMessage  = "spans rejected: the PII redaction setting of their project could not be read; nothing of them was stored"
+	piiPartialMessage  = "spans rejected: the PII redaction setting of their project could not be read, or the project no longer exists; nothing of them was stored"
 )
 
+const piiSettingsRetrySeconds = 5
+
 var (
-	rejectPIIUnresolved = &rejection{reason: "pii_settings", kind: rejectBusy, retryAfter: "5",
+	rejectPIIUnresolved = &rejection{reason: "pii_settings", kind: rejectBusy, retryAfter: strconv.Itoa(piiSettingsRetrySeconds),
 		msg: "project PII redaction settings temporarily unavailable, retry later"}
 	rejectPIIScrub = &rejection{reason: "pii_scrub", kind: rejectBusy, retryAfter: "5",
 		msg: "content redaction temporarily unavailable, retry later"}
@@ -268,20 +270,6 @@ func piiSpanCount(rs ptrace.ResourceSpans) int {
 	return n
 }
 
-// addPIIPartialSuccess preserves rejections reported by earlier stages.
-func addPIIPartialSuccess(resp ptraceotlp.ExportResponse, rejected int64) {
-	if rejected <= 0 {
-		return
-	}
-	partial := resp.PartialSuccess()
-	partial.SetRejectedSpans(partial.RejectedSpans() + rejected)
-	msg := piiPartialMessage
-	if prev := partial.ErrorMessage(); prev != "" {
-		msg = prev + "; " + msg
-	}
-	partial.SetErrorMessage(msg)
-}
-
 // PIIScrubStats is a constant-size snapshot for the health and metrics probes.
 type PIIScrubStats struct {
 	PIIScrubProjectStats
@@ -333,7 +321,8 @@ func (p *piiStats) projectLocked(id string) *PIIScrubProjectStats {
 	return p.projects[id]
 }
 
-// recordPIIOutcome is called only after enqueue accepts the request.
+// recordPIIOutcome publishes a final accepted attempt, including permanent
+// drops when no resources remain to enqueue.
 func (s *Server) recordPIIOutcome(o piiOutcome) {
 	if len(o.projects) == 0 {
 		return
