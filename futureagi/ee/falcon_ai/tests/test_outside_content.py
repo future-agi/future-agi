@@ -586,7 +586,7 @@ def test_only_these_tools_count_as_first_party_output():
     assert MCPToolWrapper.first_party_output is False
 
 
-def _member_named(context, name):
+def _member_named(context, name, prefix="named-member"):
     """A member of ``context``'s organization and workspace who set ``name``."""
     from accounts.tests.test_rbac_regressions import _make_workspace_user
     from tfc.constants.levels import Level
@@ -599,7 +599,7 @@ def _member_named(context, name):
         org_level=Level.MEMBER,
         ws_role=OrganizationRoles.WORKSPACE_MEMBER,
         ws_level=Level.WORKSPACE_MEMBER,
-        prefix="named-member",
+        prefix=prefix,
     )
     member.name = name
     member.save(update_fields=["name"])
@@ -609,9 +609,15 @@ def _member_named(context, name):
 @pytest.mark.django_db
 def test_first_party_content_leaves_out_names_that_members_write(falcon_context):
     from accounts.models.user import OrgApiKey
+    from accounts.models.workspace import WorkspaceMembership
 
     org, workspace = falcon_context.organization, falcon_context.workspace
     member = _member_named(falcon_context, NAME_TEXT)
+    # The member was invited by another member, who also set the name.
+    inviter = _member_named(falcon_context, NAME_TEXT, prefix="named-inviter")
+    WorkspaceMembership.no_workspace_objects.filter(
+        workspace=workspace, user=member
+    ).update(invited_by=inviter)
     for named in (org, workspace):
         named.name = named.display_name = NAME_TEXT
         named.save(update_fields=["name", "display_name"])
@@ -644,6 +650,10 @@ def test_first_party_content_leaves_out_names_that_members_write(falcon_context)
         ("invite_users", {"emails": [f"invited-{uuid.uuid4().hex[:8]}@example.com"]}),
         ("create_api_key", {"name": "assistant key"}),
         ("create_workspace", {"name": f"ws-{uuid.uuid4().hex[:6]}"}),
+        (
+            "update_user_role",
+            {"user_id": str(member.id), "new_role": "Viewer", "level": "org"},
+        ),
     ]
     # Every first-party tool is checked here.
     assert {name for name, _ in calls} == FIRST_PARTY_TOOLS
@@ -657,6 +667,7 @@ def test_first_party_content_leaves_out_names_that_members_write(falcon_context)
 
     for name in ("list_users", "list_org_members", "list_workspace_members"):
         assert member.email in content[name], name
+    assert inviter.email in content["list_workspace_members"]
     assert str(key.id) in content["list_api_keys"]
     assert key.api_key[:8] in content["list_api_keys"]
 
