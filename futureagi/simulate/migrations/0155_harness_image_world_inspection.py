@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
-        ("simulate", "0153_rl_session_delete_tried_at"),
+        ("simulate", "0154_agent_version_skill"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

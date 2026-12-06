@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 import structlog
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
@@ -33,6 +35,29 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     missing = serializers.ListField(child=serializers.CharField(), required=False)
     invalid = serializers.ListField(child=serializers.CharField(), required=False)
     files = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
+    label = serializers.CharField(required=False, read_only=True)  # type: ignore[assignment]
+    version_id = serializers.UUIDField(required=False, read_only=True)
+
+
+class AgentVersionLibrarySkillSerializer(serializers.Serializer):
+    """One resolved library skill attached to an agent version."""
+
+    id = serializers.UUIDField(read_only=True)
+    skill_id = serializers.UUIDField(read_only=True)
+    skill_name = serializers.CharField(read_only=True)
+    skill_description = serializers.CharField(read_only=True, allow_blank=True)
+    selector = AgentVersionSkillSelectorResponseSerializer(read_only=True)
+    selector_kind = serializers.ChoiceField(
+        choices=("label", "version"), read_only=True
+    )
+    label = serializers.CharField(read_only=True, allow_null=True)  # type: ignore[assignment]
+    resolved_version_id = serializers.UUIDField(read_only=True, allow_null=True)
+    resolved_version_number = serializers.IntegerField(read_only=True, allow_null=True)
+    display = serializers.CharField(read_only=True)
+    attached_at = serializers.DateTimeField(read_only=True)
 
 
 class VersionCheckFields(serializers.Serializer):
@@ -109,6 +134,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     agent_kind = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    library_skills = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentVersion
@@ -133,6 +159,7 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "agent_kind",
             "api_key",
             "source",
+            "library_skills",
             "origin",
             "preflight_status",
             "check_step",
@@ -219,6 +246,27 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             **{name: facts[name] for name in SOURCE_FACTS if facts.get(name)},
         }
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
+    )
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
+        by_version = self.context.get("library_skills")
+        if by_version is not None:
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
+        from simulate.services.agent_skills import resolve_version_skills
+
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
+
 
 class AgentVersionListResponseSerializer(
     VersionCheckFields, serializers.ModelSerializer
@@ -234,6 +282,7 @@ class AgentVersionListResponseSerializer(
     is_latest = serializers.ReadOnlyField()
     in_production = serializers.BooleanField(source="is_active", read_only=True)
     source = serializers.SerializerMethodField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    library_skills = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentVersion
@@ -259,6 +308,7 @@ class AgentVersionListResponseSerializer(
             "check_started_at",
             "environments_count",
             "source",
+            "library_skills",
             "created_at",
         ]
         read_only_fields = fields
@@ -282,6 +332,27 @@ class AgentVersionListResponseSerializer(
             if name in SOURCE_FACTS and value
         }
         return {"kind": str(runtime.source_kind), **facts}
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
+    )
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
+        by_version = self.context.get("library_skills")
+        if by_version is not None:
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
+        from simulate.services.agent_skills import resolve_version_skills
+
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
 
 
 class AgentVersionCreateResponseSerializer(serializers.Serializer):
