@@ -51,8 +51,12 @@ class PoolSpec(NamedTuple):
 
 POOLS: dict[str, PoolSpec] = {
     "eval_control": PoolSpec(threads=8, admission_cap=None),
-    "eval_reconcile": PoolSpec(threads=4, admission_cap=None),
-    "eval_run": PoolSpec(threads=8, admission_cap=None),
+    # One reconcile per eval task at a time (a 3 h ClickHouse read at worst);
+    # room for that many tasks reconciling on one worker at once.
+    "eval_reconcile": PoolSpec(threads=8, admission_cap=None),
+    # Twice one task's default ``max_concurrent`` (10), so two tasks draining
+    # at full width on one worker do not wait for each other's threads.
+    "eval_run": PoolSpec(threads=20, admission_cap=None),
     "eval_batch": PoolSpec(threads=2, admission_cap=None),
     "feed_sweeps": PoolSpec(threads=3, admission_cap=6),
     "integrations": PoolSpec(threads=2, admission_cap=4),

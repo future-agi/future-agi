@@ -475,3 +475,19 @@ def test_the_worker_gets_a_standalone_reporter_that_survives_a_failed_report():
     assert alive
     assert has_reporter
     assert "activity_pool_report_failed" in [r["event"] for r in records]
+
+
+def test_eval_pools_fit_the_default_task_width():
+    from tfc.temporal.eval_tasks.types import (
+        ContinuousDrainState,
+        EvalTaskWorkflowInput,
+    )
+
+    widest = max(
+        ContinuousDrainState.max_concurrent, EvalTaskWorkflowInput.max_concurrent
+    )
+    # Two tasks draining at their default width never queue for eval threads.
+    assert ap.POOLS["eval_run"].threads >= 2 * widest
+    assert ap.POOLS["eval_reconcile"].threads == 8
+    assert ap.POOLS["eval_run"].admission_cap is None
+    assert ap.POOLS["eval_reconcile"].admission_cap is None
