@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/rpm"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -23,9 +24,9 @@ type mockLocalLimiter struct {
 	resetSec    int
 }
 
-func (m *mockLocalLimiter) Allow(key string, limit int) (bool, int, int) {
+func (m *mockLocalLimiter) AllowRequests(budgets ...rpm.Budget) rpm.Decision {
 	m.calls++
-	return m.allowed, m.remain, m.resetSec
+	return rpm.Decision{Allowed: m.allowed, Limit: budgets[0].Limit, Remaining: m.remain, ResetSeconds: m.resetSec}
 }
 
 func (m *mockLocalLimiter) AllowTokens(key string, limit int) (bool, int, int) {
@@ -215,6 +216,43 @@ func TestRateLimiter_Redis_IndependentKeys(t *testing.T) {
 	}
 }
 
+func TestRateLimiter_Redis_JointAdmission(t *testing.T) {
+	client := skipIfNoRedis(t)
+	defer client.Close()
+	local := &mockLocalLimiter{}
+	prefix := "test:rl:joint:" + strconv.FormatInt(time.Now().UnixNano(), 10) + ":"
+	rl := NewRateLimiter(client, local, prefix)
+	const now int64 = 100 * windowSeconds
+	key := rpm.Budget{Key: "key:a", Limit: 1}
+	org := rpm.Budget{Key: "org:b", Limit: 2}
+
+	// At the minute boundary the key's previous window blocks for one more
+	// second, but the full current org window blocks for an entire minute + 1.
+	if !rl.allowRequestsAt(now-windowSeconds, key).Allowed {
+		t.Fatal("could not fill the previous key window")
+	}
+	for range org.Limit {
+		if !rl.allowRequestsAt(now, org).Allowed {
+			t.Fatal("could not fill the current org window")
+		}
+	}
+	d := rl.allowRequestsAt(now, key, org)
+	if d.Allowed || d.Limit != org.Limit || d.ResetSeconds != windowSeconds+1 {
+		t.Fatalf("both exhausted: got %+v, want rejection until the org reopens", d)
+	}
+
+	fresh := rpm.Budget{Key: "key:fresh", Limit: 1}
+	if rl.allowRequestsAt(now, fresh, org).Allowed || !rl.allowRequestsAt(now, fresh).Allowed {
+		t.Fatal("org refusal must leave the fresh key's request available")
+	}
+	if !rl.allowRequestsAt(now+int64(d.ResetSeconds), key, org).Allowed {
+		t.Fatal("retry at the reported reset was refused")
+	}
+	if local.calls != 0 {
+		t.Fatalf("local fallback handled %d requests", local.calls)
+	}
+}
+
 // scriptAdmitsAt runs the sliding-window script for key as Allow would at unix
 // second now, which may be in the future: the script takes the time as an
 // argument, so this asks what a caller arriving then would be told.
@@ -226,7 +264,7 @@ func scriptAdmitsAt(t *testing.T, client *Client, prefix, key string, limit int,
 	var result []int64
 	err := client.Do(func(rdb redis.UniversalClient) error {
 		res, err := slidingWindowScript.Run(context.Background(), rdb,
-			[]string{currKey, prevKey}, limit, windowSeconds, now,
+			[]string{currKey, prevKey}, windowSeconds, now, limit,
 		).Int64Slice()
 		result = res
 		return err
@@ -234,7 +272,7 @@ func scriptAdmitsAt(t *testing.T, client *Client, prefix, key string, limit int,
 	if err != nil || len(result) < 1 {
 		t.Fatalf("running the script at %d: %v (%v)", now, err, result)
 	}
-	return result[0] == 1
+	return result[0] > 0
 }
 
 // A refusal's reset is sent to the caller as Retry-After. A caller that waits

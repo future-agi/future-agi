@@ -12,6 +12,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/rpm"
 )
 
 // Plugin is a pipeline plugin that enforces request and token rate limits.
@@ -47,19 +48,19 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 
 	// Determine key ID and RPM limit.
 	keyID := rc.Metadata["auth_key_id"]
-	rpm := 0
+	keyRPM := 0
 
 	if keyID != "" && p.keyStore != nil {
 		// Look up per-key RPM limit.
 		key := p.keyStore.Get(keyID)
 		if key != nil {
-			rpm = key.RateLimitRPM
+			keyRPM = key.RateLimitRPM
 		}
 	}
 
 	// Per-org per-key RPM override (from tenant config via handler metadata).
-	if rpm == 0 {
-		rpm = metadataRPM(rc.Metadata["org_rate_limit_per_key_rpm"])
+	if keyRPM == 0 {
+		keyRPM = metadataRPM(rc.Metadata["org_rate_limit_per_key_rpm"])
 	}
 
 	if keyID == "" {
@@ -71,38 +72,32 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	if orgID != "" {
 		orgRPM = metadataRPM(rc.Metadata["org_rate_limit_rpm"])
 	}
-	if rpm == 0 && orgRPM == 0 {
-		rpm = p.cfg.GlobalRPM
-		if rpm == 0 {
+	if keyRPM == 0 && orgRPM == 0 {
+		keyRPM = p.cfg.GlobalRPM
+		if keyRPM == 0 {
 			return p.checkTokens(rc, keyID)
 		}
 	}
 
-	// Check the key first so a key already over quota cannot spend org RPM.
-	allowed, remaining, resetSeconds := true, 0, 0
-	if rpm != 0 {
-		allowed, remaining, resetSeconds = p.limiter.Allow(keyID, rpm)
+	budgets := make([]rpm.Budget, 0, 2)
+	if keyRPM != 0 {
+		budgets = append(budgets, rpm.Budget{Key: "key:" + keyID, Limit: keyRPM})
 	}
-	if allowed && orgRPM > 0 {
-		orgAllowed, orgRemaining, orgReset := p.limiter.Allow("org:"+orgID, orgRPM)
-		// Report the refusing window, or the one with fewer requests left.
-		if !orgAllowed || rpm == 0 || orgRemaining < remaining {
-			rpm, allowed, remaining, resetSeconds = orgRPM, orgAllowed, orgRemaining, orgReset
-		}
+	if orgRPM > 0 {
+		budgets = append(budgets, rpm.Budget{Key: "org:" + orgID, Limit: orgRPM})
 	}
+	d := p.limiter.AllowRequests(budgets...)
+	rc.Metadata["ratelimit_limit"] = strconv.Itoa(d.Limit)
+	rc.Metadata["ratelimit_remaining"] = strconv.Itoa(d.Remaining)
+	rc.Metadata["ratelimit_reset"] = strconv.Itoa(d.ResetSeconds)
 
-	// Store rate limit info in metadata for response headers.
-	rc.Metadata["ratelimit_limit"] = strconv.Itoa(rpm)
-	rc.Metadata["ratelimit_remaining"] = strconv.Itoa(remaining)
-	rc.Metadata["ratelimit_reset"] = strconv.Itoa(resetSeconds)
-
-	if !allowed {
+	if !d.Allowed {
 		return pipeline.ResultError(&models.APIError{
 			Status:     http.StatusTooManyRequests,
 			Type:       "rate_limit_error",
 			Code:       "rate_limit_exceeded",
-			Message:    fmt.Sprintf("Rate limit exceeded. Please retry after %d seconds.", resetSeconds),
-			RetryAfter: strconv.Itoa(resetSeconds),
+			Message:    fmt.Sprintf("Rate limit exceeded. Please retry after %d seconds.", d.ResetSeconds),
+			RetryAfter: strconv.Itoa(d.ResetSeconds),
 		})
 	}
 

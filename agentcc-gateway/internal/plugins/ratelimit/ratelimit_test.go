@@ -365,6 +365,9 @@ func TestProcessRequest_SharedOrgRPM(t *testing.T) {
 		{"org-b", "key-b", "", pipeline.Continue, "3", "1"},
 		{"org-b", "key-c", "", pipeline.Continue, "3", "0"},
 		{"org-b", "key-b", "", pipeline.ShortCircuit, "3", "0"},
+		// Keys named after the exhausted org or its counter still have their own RPM.
+		{"org-c", "org-b", "1", pipeline.Continue, "1", "0"},
+		{"org-c", "org:org-b", "1", pipeline.Continue, "1", "0"},
 	} {
 		rc := newRCWithKey(step.key)
 		rc.Metadata["org_id"] = step.org
