@@ -559,7 +559,7 @@ def _uncovered(
 
 def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     """The analyzer results *found* on *text* as findings without overlaps,
-    after the reference-ID rule, in three passes.
+    after the reference-ID rule, in four passes.
 
     (a) Every finding except a name on an ID-shaped token
     (``_is_reference_id``) is settled at its own score, as without this rule:
@@ -582,12 +582,21 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     over a key over a place); this pass gives that finding its characters
     back.
 
+    (d) Each analyzer result that is not a name, highest score first, is added,
+    with its own entity, over the runs of its text that a name on an ID-shaped
+    token held in the settle of (c) and that no finding so far holds. A value
+    that loses in both settles (a phone that loses to a dropped name in the
+    settle of (c) and to a place in (a)) keeps what the dropped name redacted
+    of it.
+
     So every finding of (a) is reported as it is, with its own entity and
     span, and the result redacts every character that the settle without this
     rule redacts, except characters that settle gave to a dropped name on an
-    ID-shaped token. A guard-kept name is redacted in full. A finding added in
-    (b) or (c) is reported in parts, around what earlier passes hold (a phone or a
-    key inside a secret), and a part can be as short as one joiner."""
+    ID-shaped token and that no analyzer result other than a name covers. A
+    guard-kept name is redacted in full. A finding added in (b), (c) or (d) is
+    reported in parts, around what earlier passes hold (a phone or a key inside
+    a secret), and a part can be as short as one joiner. Parts of one value
+    touch, so a cut must treat touching findings as one (``cut_clear``)."""
     every = [(r.entity_type, r.start, r.end, r.score) for r in found]
     # (a) Everything but the names on ID-shaped tokens.
     hits = []
@@ -618,13 +627,25 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     for entity, start, end, score in every:
         key = (entity, start, end)
         scores[key] = max(score, scores.get(key, score))
+    held = []
     for f in _without_overlaps(text, every):
         if _is_reference_id(text, f.entity, f.start, f.end):
+            held.append((f.start, f.end))
             continue
         runs = _uncovered(f.start, f.end, taken)
         score = scores[(f.entity, f.start, f.end)]
         parts.extend((f.entity, s, e, score) for s, e in runs)
         taken.extend(runs)
+    # (d) What that settle gave to names on ID-shaped tokens, where a value
+    # that is not a name covers it.
+    for entity, start, end, score in sorted(every, key=lambda h: (-h[3], h[1], h[2])):
+        if entity == _ID_RULE_ENTITY:
+            continue
+        for left, right in held:
+            if start < right and left < end:
+                runs = _uncovered(max(start, left), min(end, right), taken)
+                parts.extend((entity, s, e, score) for s, e in runs)
+                taken.extend(runs)
     # The parts never overlap each other or a settled finding, so all are kept.
     return sorted([*settled, *_without_overlaps(text, parts)], key=lambda f: f.start)
 
@@ -634,11 +655,29 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
 STRADDLE_CHARS = 256
 
 
+def _merged_spans(findings: Sequence[PiiFinding]) -> list[tuple[int, int]]:
+    """The ``(start, end)`` spans of *findings*, in order, with findings that
+    touch (one ends where the next starts) or overlap joined into one span."""
+    spans: list[tuple[int, int]] = []
+    for finding in sorted(findings, key=lambda f: (f.start, f.end)):
+        if spans and finding.start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], finding.end))
+        else:
+            spans.append((finding.start, finding.end))
+    return spans
+
+
 def cut_clear(text: str, limit: int) -> str:
     """``text`` cut to at most ``limit`` characters, moved back before any value
     redaction would replace that the cut would split. Part of an address or a card
     number is too short for redaction to recognise, so no part of one is kept.
-    Only the STRADDLE_CHARS on each side of the cut are scanned."""
+
+    Findings that touch or overlap count as one value: ``find_pii`` can report
+    one value in several touching parts (a name on a secret, split around a phone
+    number in it), so a cut inside such a group, or on a boundary between two of
+    its parts, moves back to the group's start. Findings with at least one
+    character between them are cut apart, each on its own. Only the
+    STRADDLE_CHARS on each side of the cut are scanned."""
     if len(text) <= limit:
         return text
     if limit <= 0:
@@ -648,7 +687,8 @@ def cut_clear(text: str, limit: int) -> str:
     found = find_pii([window])
     hits = (found if found is not None else find_pii_basic([window]))[0]
     cut = limit - start
-    end = min([cut, *(hit.start for hit in hits if hit.start < cut < hit.end)])
+    spans = _merged_spans(hits)
+    end = min([cut, *(left for left, right in spans if left < cut < right)])
     return text[: start + end] if end == cut else text[: start + end].rstrip()
 
 

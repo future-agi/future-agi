@@ -656,6 +656,12 @@ CHAIN_CASES = {
         ("PERSON", 18, 28, 0.95),
         ("LOCATION", 25, 40, 0.6),
     ],
+    # The phone loses to the name without the rule and to the place with it.
+    "name, phone losing to a place": [
+        ("PERSON", 0, 10, 0.95),
+        ("PHONE_NUMBER", 5, 20, 0.75),
+        ("LOCATION", 15, 30, 0.8),
+    ],
 }
 
 
@@ -675,7 +681,8 @@ class TestChainsKeepWhatWasRedacted:
     """A name on an ID-shaped token that used to knock out a value can let
     that value knock out a third finding. The result still redacts every
     character the settle without the rule redacts, except characters that
-    settle gave to a dropped name."""
+    settle gave to a dropped name and that no finding other than a name
+    covers."""
 
     @pytest.mark.parametrize("case", list(CHAIN_CASES))
     @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
@@ -694,7 +701,9 @@ class TestChainsKeepWhatWasRedacted:
 
         before = _settle_as_before(hits)
         dropped = [f for f in before if f[0] == "PERSON" and kind == "dropped"]
-        assert _chars(before) - _chars(dropped) <= _chars(found)
+        values = [h[:3] for h in hits if h[0] != "PERSON"]
+        only_names = _chars(dropped) - _chars(values)
+        assert _chars(before) - only_names <= _chars(found)
         # Every finding reported without the names is reported as it is.
         without_names = [h for h in hits if h[0] != "PERSON"]
         assert set(_settle_as_before(without_names)) <= set(found)
@@ -715,6 +724,137 @@ class TestChainsKeepWhatWasRedacted:
         if kind == "kept":
             expected.insert(0, ("PERSON", at, at + 5))
         assert _find_spans(text, *hits) == expected
+
+    @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
+    def test_a_value_that_loses_both_settles_keeps_what_the_name_held(self, kind):
+        """The phone loses to the name without the rule and to the place in
+        the first settle. Its characters that a dropped name held stay
+        redacted, as a phone number; the characters only the dropped name
+        covers are not reported. A kept name is reported whole."""
+        text, hits = _chain(kind, "name, phone losing to a place")
+        at = text.index(CHAIN_TOKENS[kind])
+        place = ("LOCATION", at + 15, at + 30)
+        found = _find_spans(text, *hits)
+        if kind == "kept":
+            assert found == [("PERSON", at, at + 10), place]
+        else:
+            assert found == [("PHONE_NUMBER", at + 5, at + 10), place]
+            assert not _chars(found) & set(range(at, at + 5))
+
+
+# Groups of touching findings ``find_pii`` reports for one value, offsets from
+# the start of the token: the token, the analyzer's hits on it, and the parts
+# reported. A guard-kept name over a secret is reported around a phone number
+# in it (name prefix, phone, name rest); a phone number that loses to a place
+# in the first settle is reported around two guard-kept names in it.
+SPLIT_SECRET = "sk-" + "proj-" + BODY
+CUT_GROUPS = {
+    "a name split around a value": (
+        SPLIT_SECRET,
+        [("PERSON", 0, len(SPLIT_SECRET), 0.85), ("PHONE_NUMBER", 8, 18, 0.75)],
+        [
+            ("PERSON", 0, 8),
+            ("PHONE_NUMBER", 8, 18),
+            ("PERSON", 18, len(SPLIT_SECRET)),
+        ],
+    ),
+    "a value split by two names": (
+        CHAIN_TOKENS["kept"],
+        [
+            ("PERSON", 0, 10, 0.95),
+            ("LOCATION", 8, 14, 0.8),
+            ("PHONE_NUMBER", 12, 40, 0.75),
+            ("PERSON", 18, 22, 0.5),
+            ("PERSON", 28, 32, 0.5),
+        ],
+        [
+            ("PERSON", 0, 8),
+            ("LOCATION", 8, 14),
+            ("PHONE_NUMBER", 14, 18),
+            ("PERSON", 18, 22),
+            ("PHONE_NUMBER", 22, 28),
+            ("PERSON", 28, 32),
+            ("PHONE_NUMBER", 32, 40),
+        ],
+    ),
+}
+
+
+def _cut_clear_at(text, limits, *hits):
+    """``cut_clear`` on *text* at each of *limits*, with a stand-in analyzer
+    that reports each hit ``(entity, start, end, score)``. The text is shorter
+    than the scanned window, so the hits' offsets are the text's."""
+    from tracer.utils import pii_scrubber
+
+    assert len(text) < pii_scrubber.STRADDLE_CHARS
+    results = [
+        SimpleNamespace(entity_type=entity, start=start, end=end, score=score)
+        for entity, start, end, score in hits
+    ]
+    engine = mock.Mock()
+    engine.analyze_iterator.return_value = [results]
+    presidio = SimpleNamespace(BatchAnalyzerEngine=mock.Mock(return_value=engine))
+    with (
+        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+        mock.patch.dict(sys.modules, {"presidio_analyzer": presidio}),
+    ):
+        return {limit: pii_scrubber.cut_clear(text, limit) for limit in limits}
+
+
+class TestCutsKeepNoPartOfAValue:
+    """``find_pii`` can report one value in several touching parts. A cut
+    inside such a group, or on a boundary between two of its parts, keeps no
+    character of any of them. Findings with a character between them are cut
+    apart, each on its own."""
+
+    @pytest.mark.parametrize("case", list(CUT_GROUPS))
+    def test_a_cut_in_a_group_of_touching_parts_keeps_none_of_it(self, case):
+        token, spans, parts = CUT_GROUPS[case]
+        text = f"Bearer {token} 5550100 sent"
+        at = text.index(token)
+        hits = [(entity, at + s, at + e, score) for entity, s, e, score in spans]
+        found = _find_spans(text, *hits)
+        # The value is reported in touching parts, as listed.
+        assert found == [(entity, at + s, at + e) for entity, s, e in parts]
+        assert all(a[2] == b[1] for a, b in pairwise(found))
+        start, end = found[0][1], found[-1][2]
+        # Every internal boundary and every offset inside the group.
+        limits = range(start + 1, end)
+        assert {f[2] for f in found[:-1]} <= set(limits)
+
+        cuts = _cut_clear_at(text, limits, *hits)
+
+        # No character of any part survives before the cut.
+        assert [limit for limit, cut in cuts.items() if len(cut) > start] == []
+        assert set(cuts.values()) == {text[:start].rstrip()}
+
+    def test_findings_a_character_apart_are_cut_apart(self):
+        """Control: one uncovered character between two findings keeps the
+        cut as it was, each finding on its own."""
+        text = f"Bearer {SPLIT_SECRET} 5550100 sent"
+        at = text.index(SPLIT_SECRET)
+        first = (at + 8, at + 18)
+        second = (at + 19, at + 29)
+        hits = [("PHONE_NUMBER", *first, 0.75), ("PHONE_NUMBER", *second, 0.75)]
+        assert _find_spans(text, *hits) == [
+            ("PHONE_NUMBER", *first),
+            ("PHONE_NUMBER", *second),
+        ]
+
+        cuts = _cut_clear_at(text, range(first[0], second[1] + 1), *hits)
+
+        # A cut at or inside the first finding keeps the clear text before it,
+        # unchanged.
+        for limit in range(first[0], first[1]):
+            assert cuts[limit] == text[: first[0]]
+        # A cut at the first finding's end, or on the character after it,
+        # keeps the first finding whole.
+        assert cuts[first[1]] == text[: first[1]]
+        assert cuts[second[0]] == text[: second[0]]
+        # A cut inside the second finding moves back to its start only.
+        for limit in range(second[0] + 1, second[1]):
+            assert cuts[limit] == text[: second[0]]
+        assert cuts[second[1]] == text[: second[1]]
 
 
 class TestRealNamesAreStillFound:
