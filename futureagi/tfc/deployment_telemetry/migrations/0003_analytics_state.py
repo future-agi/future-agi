@@ -1,4 +1,5 @@
 from django.db import migrations, models
+from django.db.models import CharField
 
 from tfc.deployment_telemetry.fields import FixedCharField
 
@@ -22,21 +23,15 @@ class Migration(migrations.Migration):
                 ("notice_id", FixedCharField(blank=True, max_length=64, null=True)),
                 ("notice_effective_at", models.DateTimeField(blank=True, null=True)),
                 ("on_since", models.DateTimeField(blank=True, null=True)),
-                (
-                    "last_cycle_state",
-                    models.CharField(blank=True, max_length=8, null=True),
-                ),
+                ("last_cycle_state", CharField(blank=True, max_length=8, null=True)),
+                ("last_cycle_at", models.DateTimeField(blank=True, null=True)),
+                ("opt_out_at", models.DateTimeField(blank=True, null=True)),
+                ("opt_out_reason", CharField(blank=True, max_length=24, null=True)),
                 ("credential", FixedCharField(blank=True, max_length=64, null=True)),
                 ("key_version", models.IntegerField(blank=True, null=True)),
                 ("suppressed_at", models.DateTimeField(blank=True, null=True)),
-                (
-                    "suppression_id",
-                    models.CharField(blank=True, max_length=64, null=True),
-                ),
-                (
-                    "suppression_kind",
-                    models.CharField(blank=True, max_length=16, null=True),
-                ),
+                ("suppression_id", CharField(blank=True, max_length=64, null=True)),
+                ("suppression_kind", CharField(blank=True, max_length=16, null=True)),
                 (
                     "unknown_credential_since",
                     models.DateTimeField(blank=True, null=True),
@@ -67,7 +62,7 @@ class Migration(migrations.Migration):
                 ("credential", FixedCharField(blank=True, max_length=64, null=True)),
                 ("key_version", models.IntegerField(blank=True, null=True)),
                 ("retired_at", models.DateTimeField()),
-                ("reason", models.CharField(max_length=32)),
+                ("reason", CharField(max_length=32)),
             ],
             options={
                 "db_table": "deployment_analytics_retired_id",
