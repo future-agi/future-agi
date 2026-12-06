@@ -11,24 +11,24 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 
 logger = structlog.get_logger(__name__)
 
-# Keys the sync owns: the org-wide check set. "rules" is the older spelling of
-# that set and wins over an empty checks map at push, so it goes too. The
-# legacy "enabled" flag goes as well: the gateway contract has no
-# guardrails.enabled.
-_SYNC_OWNED_KEYS = ("checks", "rules", "enabled")
+# Pipeline settings saved from the Settings tab, in every spelling push and
+# the serializer read. Only these survive a sync; everything else in the
+# section is rebuilt from the policies as before, so inline key policies and
+# other keys are not carried past the validation they were saved under.
+_PIPELINE_SETTING_KEYS = (
+    "fail_open",
+    "failOpen",
+    "pipeline_mode",
+    "pipelineMode",
+    "timeout_ms",
+)
 
 
 def _with_synced_checks(saved, checks):
-    """The saved guardrails section with its check set replaced by ``checks``.
-
-    Every other setting saved from the Settings tab (fail_open, pipeline_mode,
-    timeout_ms, inline key policies, ...) is kept as it was stored.
-    """
+    """``checks`` plus the pipeline settings the saved section holds."""
     kept = saved if isinstance(saved, dict) else {}
-    return {
-        **{key: value for key, value in kept.items() if key not in _SYNC_OWNED_KEYS},
-        "checks": checks,
-    }
+    settings = {key: kept[key] for key in _PIPELINE_SETTING_KEYS if key in kept}
+    return {**settings, "checks": checks}
 
 
 def sync_guardrail_policies(org, user=None, *, push=True):

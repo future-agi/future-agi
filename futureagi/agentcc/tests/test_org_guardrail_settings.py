@@ -589,6 +589,16 @@ def test_manual_policy_sync_keeps_pipeline_settings(push, auth_client, user):
             {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
             {**PIPELINE_SETTINGS, "checks": {}},
         ),
+        # Only pipeline settings survive: other saved keys are rebuilt from the
+        # policies, as before, so nothing skips the checks it was saved under.
+        (
+            {
+                **PIPELINE_SETTINGS,
+                "checks": [],
+                "key_policies": [{"id": "inline", "checks": {}}],
+            },
+            {**PIPELINE_SETTINGS, "checks": {}},
+        ),
     ],
 )
 def test_sync_without_global_policies_stores_the_empty_checks_shape(
