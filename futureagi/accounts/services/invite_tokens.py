@@ -14,12 +14,14 @@ def invalidate_pending_invite_links(user, organization) -> bool:
 
     Only an invitee still waiting on the accept is changed: inactive, never
     signed in, never active, with a pending invite in ``organization``. An
-    account that has signed in, or one awaiting its own signup activation,
-    keeps its password. An account whose own organization is another one only
-    ever accepts the invite there, so a change in ``organization`` leaves it
-    alone. An account with no organization of its own (an invitee created
-    from an address alone) is reset for a pending invite in ``organization``.
-    The row is read again under a lock, so a concurrent accept is seen.
+    account that has signed in keeps its password. An account whose own
+    organization is another one only ever accepts the invite there, so a
+    change in ``organization`` leaves it alone. An account with no
+    organization of its own (an invitee created from an address alone, or a
+    signup awaiting its activation) is reset only for a pending invite in
+    ``organization``; its organization is left as it is, so it is never taken
+    for a turned-off account. The row is read again under a lock, so a
+    concurrent accept is seen.
     Returns whether the links were reset.
     """
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite

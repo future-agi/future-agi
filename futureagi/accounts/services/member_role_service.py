@@ -896,7 +896,7 @@ def _lower_workspace_access(
         invite.save(update_fields=["workspace_access"])
 
 
-def pending_workspace_invitees(organization, emails):
+def pending_workspace_invitees(organization, emails, user_ids=None):
     """Lock the org memberships of the pending invitees in a batch of
     normalized addresses.
 
@@ -904,7 +904,11 @@ def pending_workspace_invitees(organization, emails):
     accepted it: their org row is inactive, or their account is inactive and
     has never signed in. A re-sent invite, or one sent again after a
     cancel, can leave such an account's org row active, so the row's
-    ``is_active`` alone does not decide it."""
+    ``is_active`` alone does not decide it.
+
+    With ``user_ids``, only those accounts are looked at: a caller that
+    locked the named accounts first passes the ones it locked, so no org
+    row is locked ahead of its account."""
     invites = OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=OuterRef("user__email"),
@@ -923,6 +927,8 @@ def pending_workspace_invitees(organization, emails):
         )
         .order_by("pk")
     )
+    if user_ids is not None:
+        memberships = memberships.filter(user_id__in=user_ids)
     return {membership.email_lower: membership for membership in memberships}
 
 

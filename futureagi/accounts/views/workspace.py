@@ -68,6 +68,19 @@ def _name_from_email(email):
     return " ".join(word.capitalize() for word in name.split())
 
 
+def _send_email_on_commit(subject, template, context, recipients):
+    """Send an email once the current transaction commits; a rolled-back
+    transaction sends nothing. The arguments are bound now, per call. A
+    failed send is logged and does not stop the callbacks queued after it.
+    A named function, not ``functools.partial``: Django's robust handler
+    logs the callback's ``__qualname__``, which a partial does not have."""
+
+    def send_email_after_commit():
+        email_helper(subject, template, context, recipients)
+
+    transaction.on_commit(send_email_after_commit, robust=True)
+
+
 class WorkspaceManagementView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -229,6 +242,63 @@ class WorkspaceManagementView(APIView):
                 f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})"
             )
 
+        # Lock order: the named accounts first, then their org rows, seats and
+        # invites, as the accept view and the other invite routes take them.
+        # A pending invitee's account row is written when a new seat resets
+        # its accept links.
+        lowered = [email.lower() for email in emails]
+        locked_accounts = (
+            User.objects.select_for_update(no_key=True)
+            .annotate(email_lower=Lower("email"))
+            .filter(email_lower__in=lowered)
+            .order_by("pk")
+        )
+        locked_ids = {account.pk for account in locked_accounts}
+        # Each address is matched to the locked account stored with exactly
+        # that address; failing that, to the one locked account with it in
+        # another case. Two accounts that differ only in case, neither named
+        # exactly, match neither: the address is reported back.
+        locked_by_exact_email: dict[str, User] = {}
+        locked_by_folded_email: dict[str, list[User]] = {}
+        for account in locked_accounts:
+            locked_by_exact_email[account.email] = account
+            locked_by_folded_email.setdefault(account.email.lower(), []).append(
+                account
+            )
+        # An account made for one of the addresses after the lock above is
+        # not locked; it is reported back rather than handled, so no org row
+        # or seat is locked ahead of its account.
+        unlocked = set(
+            User.objects.annotate(email_lower=Lower("email"))
+            .filter(email_lower__in=lowered)
+            .exclude(pk__in=locked_ids)
+            .values_list("email_lower", flat=True)
+        )
+        # Pending invitees are decided from their invites, not from the org
+        # row: a re-sent invite can leave a waiting invitee's org row active,
+        # and a seat in the new workspace is a raise of that invite. A
+        # deactivated account is left to the paths below, as before.
+        pending = {
+            email: row
+            for email, row in pending_workspace_invitees(
+                organization, lowered, user_ids=locked_ids
+            ).items()
+            if row.user_id != user.pk and not row.user.is_deactivated
+        }
+        # A pending invite is extended only by an actor who could change it on
+        # the members role endpoint: one ranked below them. Any other is left
+        # as it is and its address reported back; the workspace and the other
+        # seats are still made.
+        out_of_rank = {
+            email
+            for email, row in pending.items()
+            if not actor_outranks_pending_invites(
+                organization=organization,
+                actor_level=Level.from_string(str(org_role)),
+                target_user=row.user,
+            )
+        }
+
         try:
             # Create new workspace
             workspace = Workspace.objects.create(
@@ -257,10 +327,79 @@ class WorkspaceManagementView(APIView):
             created_users = []
             failed_users = []
             other_org_users = []
+            # Each address is handled once however often, and in whatever
+            # case, it is named.
+            handled: set[str] = set()
+            changed_error = "Account changed during the request; retry."
             for email in emails:
+                email_key = email.lower()
+                if email_key in handled:
+                    continue
+                handled.add(email_key)
+                if email_key in unlocked:
+                    failed_users.append({"email": email, "error": changed_error})
+                    continue
+                waiting_membership = pending.get(email_key)
+                if waiting_membership is not None:
+                    if email_key in out_of_rank:
+                        failed_users.append(
+                            {
+                                "email": email,
+                                "error": get_error_message("ROLE_ASSIGN_FORBIDDEN"),
+                            }
+                        )
+                        continue
+                    invitee = waiting_membership.user
+                    # A savepoint per address: an error below rolls back the
+                    # seat and the link reset together, never one without the
+                    # other.
+                    with transaction.atomic():
+                        grants_before = pending_invite_grants(organization, invitee)
+                        # The seat waits for the accept; the pending invite
+                        # carries it.
+                        assign_pending_workspace_seat(
+                            org_membership=waiting_membership,
+                            workspace=workspace,
+                            seat=None,
+                            level=Level.get_default_ws_level(
+                                Level.from_string(str(role))
+                            ),
+                            actor=user,
+                        )
+                        # The pending invite now holds this actor's choices, so
+                        # it names them as the inviter.
+                        record_invite_editor(
+                            organization=organization,
+                            target_user=invitee,
+                            actor=user,
+                        )
+                        # A raise makes accept links sent before it unusable;
+                        # the invitee is sent a new one.
+                        invalidate_invite_links_after_raise(
+                            organization=organization,
+                            target_user=invitee,
+                            before=grants_before,
+                            resend_from=user,
+                        )
+                    added_users.append(email)
+                    continue
+                # The locked account with exactly this address, else the only
+                # one with it in another case.
+                member = locked_by_exact_email.get(email)
+                if member is None:
+                    folded = locked_by_folded_email.get(email_key, [])
+                    if len(folded) > 1:
+                        failed_users.append(
+                            {
+                                "email": email,
+                                "error": "Address matches more than one account.",
+                            }
+                        )
+                        continue
+                    member = folded[0] if folded else None
                 try:
-                    # Find user by email in the organization
-                    member = User.objects.get(email=email)
+                    if member is None:
+                        raise User.DoesNotExist
                     if not OrganizationMembership.no_workspace_objects.filter(
                         user=member, organization=organization, is_active=True
                     ).exists():
@@ -285,16 +424,10 @@ class WorkspaceManagementView(APIView):
                         added_users.append(email)
 
                 except User.DoesNotExist:
-                    # Check if user exists in another organization
-                    user_in_other_org = (
-                        User.objects.filter(email=email)
-                        .exclude(
-                            id__in=OrganizationMembership.no_workspace_objects.filter(
-                                organization=organization, is_active=True
-                            ).values_list("user_id", flat=True)
-                        )
-                        .first()
-                    )
+                    # Check if user exists in another organization: a locked
+                    # account with this address that is not an active member
+                    # here.
+                    user_in_other_org = member
 
                     if user_in_other_org:
                         other_org_users.append(
@@ -376,82 +509,85 @@ class WorkspaceManagementView(APIView):
                         #     print(f"Failed to invite existing user {email}: {str(e)}")
                         #     continue
                     else:
-                        # Create new user for this organization
-                        try:
-                            # Extract name from email (username part)
-                            username = email.split("@")[0]
-                            # Remove numbers and special characters, capitalize first letter of each word
-                            name = re.sub(r"[0-9._-]+", " ", username)
-                            name = " ".join(word.capitalize() for word in name.split())
-
-                            # Generate password for new user
-                            password = generate_password()
-
-                            # Determine organization role
-                            if role in organization_level_roles:
-                                # Role is organization-level, use it for org role
-                                org_role = role
-                            else:
-                                # Role is workspace-level, don't set organization role
-                                # User will only have workspace-level access
-                                org_role = None
-
-                            # Create new user
-                            new_member = User.objects.create(
-                                email=email,
-                                name=name,
-                                organization=organization,
-                                organization_role=org_role,
-                                is_active=False,  # User needs to activate account
-                                invited_by=user,
-                                config={"defaultWorkspaceId": str(workspace.id)},
+                        # Create new user for this organization. An error here
+                        # is left to the handler below, as on the pending
+                        # invitee path: the whole create is rolled back and
+                        # refused, so the response never names an account
+                        # that was not kept.
+                        if User.objects.filter(email__iexact=email).exists():
+                            # Made after the account lock: not handled
+                            # unlocked.
+                            failed_users.append(
+                                {"email": email, "error": changed_error}
                             )
-
-                            # Set password
-                            new_member.set_password(password)
-                            new_member.save()
-
-                            # Add user to workspace
-                            create_workspace_membership(
-                                workspace=workspace,
-                                user=new_member,
-                                role=role,
-                                invited_by=user,
-                            )
-
-                            uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            token = default_token_generator.make_token(new_member)
-
-                            # Send invitation email with credentials
-                            ssl_context = ssl.create_default_context()
-                            email_helper(
-                                f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                "member_invite.html",
-                                {
-                                    "org_name": organization.display_name
-                                    or organization.name,
-                                    "workspace_name": workspace.name,
-                                    "invited_by": user.name,
-                                    "email": email,
-                                    "password": password,
-                                    "app_url": settings.APP_URL,
-                                    "ssl": ssl_context,
-                                    "uid": str(uidb64),
-                                    "token": token,
-                                },
-                                [email],
-                            )
-
-                            created_users.append(email)
-                            added_users.append(email)
-
-                        except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
-                            )
-                            failed_users.append({"email": email, "error": str(e)})
                             continue
+                        # Extract name from email (username part)
+                        username = email.split("@")[0]
+                        # Remove numbers and special characters, capitalize first letter of each word
+                        name = re.sub(r"[0-9._-]+", " ", username)
+                        name = " ".join(word.capitalize() for word in name.split())
+
+                        # Generate password for new user
+                        password = generate_password()
+
+                        # Determine organization role
+                        if role in organization_level_roles:
+                            # Role is organization-level, use it for org role
+                            org_role = role
+                        else:
+                            # Role is workspace-level, don't set organization role
+                            # User will only have workspace-level access
+                            org_role = None
+
+                        # Create new user
+                        new_member = User.objects.create(
+                            email=email,
+                            name=name,
+                            organization=organization,
+                            organization_role=org_role,
+                            is_active=False,  # User needs to activate account
+                            invited_by=user,
+                            config={"defaultWorkspaceId": str(workspace.id)},
+                        )
+
+                        # Set password
+                        new_member.set_password(password)
+                        new_member.save()
+
+                        # Add user to workspace
+                        create_workspace_membership(
+                            workspace=workspace,
+                            user=new_member,
+                            role=role,
+                            invited_by=user,
+                        )
+
+                        uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
+                        token = default_token_generator.make_token(new_member)
+
+                        # Send invitation email with credentials once the
+                        # create commits; a rolled-back create sends nothing.
+                        ssl_context = ssl.create_default_context()
+                        _send_email_on_commit(
+                            f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                            "member_invite.html",
+                            {
+                                "org_name": organization.display_name
+                                or organization.name,
+                                "workspace_name": workspace.name,
+                                "invited_by": user.name,
+                                "email": email,
+                                "password": password,
+                                "app_url": settings.APP_URL,
+                                "ssl": ssl_context,
+                                "uid": str(uidb64),
+                                "token": token,
+                            },
+                            [email],
+                        )
+
+                        created_users.append(email)
+                        added_users.append(email)
 
             response_data = {
                 "workspace": {
@@ -473,6 +609,10 @@ class WorkspaceManagementView(APIView):
 
         except Exception as e:
             logger.exception(f"Failed to create workspace: {str(e)}")
+            # Nothing of a failed create is kept: not the workspace, not the
+            # seats or invite changes made before the failure, and no email
+            # queued for after the commit.
+            transaction.set_rollback(True)
             return self._gm.bad_request("Failed to create workspace")
 
     @validated_request(

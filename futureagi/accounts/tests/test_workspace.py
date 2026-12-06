@@ -320,6 +320,52 @@ class TestWorkspaceCreateAPI:
         # camelCase: addedUsers
         assert member_user.email in result["added_users"]
 
+    def test_create_workspace_seats_exact_address_of_case_twins(
+        self, auth_client, organization, workspace
+    ):
+        """Of two members whose addresses differ only in case, the one named
+        exactly gets the seat and the other does not."""
+        set_workspace_context(workspace=workspace)
+        twins = []
+        for address in ("Twin@futureagi.com", "twin@futureagi.com"):
+            twin = User.objects.create_user(
+                email=address,
+                password="twinpassword123",
+                name="Twin User",
+                organization=organization,
+                organization_role=OrganizationRoles.MEMBER,
+            )
+            OrganizationMembership.no_workspace_objects.get_or_create(
+                user=twin,
+                organization=organization,
+                defaults={
+                    "role": OrganizationRoles.MEMBER,
+                    "level": Level.MEMBER,
+                    "is_active": True,
+                },
+            )
+            twins.append(twin)
+
+        # Each twin in turn, so the result does not hang on which is older.
+        for index, (named, other) in enumerate((twins, twins[::-1])):
+            response = auth_client.post(
+                "/accounts/workspaces/",
+                {
+                    "name": f"Case Twins {index}",
+                    "emails": [named.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                format="json",
+            )
+            assert response.status_code == status.HTTP_201_CREATED
+            result = response.json()["result"]
+            assert result["added_users"] == [named.email]
+            seats = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id=result["workspace"]["id"]
+            )
+            assert seats.filter(user=named).exists()
+            assert not seats.filter(user=other).exists()
+
     def test_create_workspace_invalid_emails_format(self, auth_client):
         """Emails must be a list."""
         response = auth_client.post(
