@@ -989,8 +989,6 @@ class TestEvalScoreMaterialization:
         seed(main, legacy, 205, None)
         seed(companion, legacy, 206, first)
         seed(companion, legacy, 207, None)
-        # Neither an ambiguous legacy row nor a non-owner enters the metric.
-        seed(main, shared, 208, None)
         seed(main, legacy, 209, second)
 
         metric = {"name": main, "type": "eval_metric", "aggregation": "count"}
@@ -1013,19 +1011,30 @@ class TestEvalScoreMaterialization:
             }
         )
         sql, params = builder.build_metric_query(metric)
-        for join_use_nulls in (0, 1):
-            rows = client.query(
-                _rewrite_eval_dashboard_tables(sql),
-                parameters=params,
-                settings={"join_use_nulls": join_use_nulls},
-            ).result_rows
-            assert sorted((label, count) for _, count, label in rows) == sorted(
-                [
-                    (f"{first} / Passed", 1),
-                    (f"{second} / (not set)", 1),
-                    ("(not set) / (not set)", 1),
-                ]
-            )
+
+        def assert_buckets(legacy_bucket):
+            expected = [
+                (f"{first} / Passed", 1),
+                (f"{second} / (not set)", 1),
+                (legacy_bucket, 1),
+            ]
+            for join_use_nulls in (0, 1):
+                rows = client.query(
+                    _rewrite_eval_dashboard_tables(sql),
+                    parameters=params,
+                    settings={"join_use_nulls": join_use_nulls},
+                ).result_rows
+                assert sorted((label, count) for _, count, label in rows) == sorted(
+                    expected
+                )
+
+        assert_buckets("(not set) / (not set)")
+        seed(main, shared, 208, None)
+        assert_buckets("(not set) / (not set)")
+
+        # The stamped rerun replaces the sole-owner legacy attempt.
+        seed(main, legacy, 210, first)
+        assert_buckets(f"{first} / Failed")
 
     def test_backfill_leaves_the_score_index_agreeing_with_the_rows(
         self, ch_eval_output_rows

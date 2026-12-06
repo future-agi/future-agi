@@ -124,6 +124,32 @@ def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -
     return ",\n                        ".join(expressions)
 
 
+def _visible_trace_keys(candidate_trace_ids: str | None = None) -> str:
+    """Live project/trace keys; a missing stamp matches only a sole owner."""
+    candidates = (
+        f"AND trace_project_scan.id IN ({candidate_trace_ids})"
+        if candidate_trace_ids
+        else ""
+    )
+    return f"""
+        SELECT
+            if(GROUPING(trace_project_scan.project_id) = 1,
+               toUUID('{NIL_UUID}'), trace_project_scan.project_id) AS recorded_project_id,
+            trace_project_scan.id AS trace_id,
+            argMax(trace_project_scan.project_id, trace_project_scan._version) AS owner_project_id,
+            toUInt8(1) AS matched
+        FROM traces AS trace_project_scan
+        PREWHERE trace_project_scan.project_id IN %(project_ids)s {candidates}
+        GROUP BY GROUPING SETS (
+            (trace_project_scan.project_id, trace_project_scan.id),
+            (trace_project_scan.id)
+        )
+        HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0
+           AND (GROUPING(trace_project_scan.project_id) = 0
+                OR uniqExact(trace_project_scan.project_id) = 1)
+    """
+
+
 def _sanitize_attr_key(key: str) -> str:
     """Validate an attribute key is safe for use in ClickHouse map access expressions."""
     if not key or not _SAFE_ATTR_KEY_RE.match(key):
@@ -2023,24 +2049,7 @@ class DashboardQueryBuilder:
         # template/time filters. On large tenants that was the Code 159 hot path.
         # Keeping the deletion predicates outside LIMIT 1 BY is required: an
         # inner live filter would resurrect a superseded row after a tombstone.
-        # Check visibility in one project-bounded trace scan. The trace-only
-        # subtotal preserves previously visible unassigned rows under the nil
-        # project; it never supplies a project for a span or eval join.
-        visible_trace_keys = f"""
-            SELECT
-                if(GROUPING(trace_project_scan.project_id) = 1,
-                   toUUID('{NIL_UUID}'), trace_project_scan.project_id),
-                trace_project_scan.id
-            FROM traces AS trace_project_scan
-            PREWHERE trace_project_scan.project_id IN %(project_ids)s
-            GROUP BY GROUPING SETS (
-                (trace_project_scan.project_id, trace_project_scan.id),
-                (trace_project_scan.id)
-            )
-            HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0
-               AND (GROUPING(trace_project_scan.project_id) = 0
-                    OR uniqExact(trace_project_scan.project_id) = 1)
-        """
+        # Use the visible owner only to collapse reruns. Keep the winner's stamp.
         eval_source = f"""
             (
                 SELECT usage_main_latest.*
@@ -2054,17 +2063,16 @@ class DashboardQueryBuilder:
                     ORDER BY usage_main_scan._peerdb_version DESC
                     LIMIT 1 BY usage_main_scan.id
                 ) AS usage_main_latest
+                LEFT JOIN ({_visible_trace_keys()}) AS visible_trace
+                  ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id
+                 AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)
                 WHERE usage_main_latest._peerdb_is_deleted = 0
                   AND usage_main_latest.deleted = 0
                   AND usage_main_latest.status = 'success'
-                  AND (
-                    usage_main_latest.eval_trace_id = ''
-                    OR (usage_main_latest.eval_project_id,
-                        toUUIDOrZero(usage_main_latest.eval_trace_id)) IN ({visible_trace_keys})
-                  )
+                  AND (usage_main_latest.eval_trace_id = '' OR ifNull(visible_trace.matched, 0) = 1)
                 ORDER BY usage_main_latest.created_at DESC,
                          usage_main_latest.id DESC
-                LIMIT 1 BY usage_main_latest.eval_project_id, if(
+                LIMIT 1 BY visible_trace.owner_project_id, if(
                     usage_main_latest.eval_trace_id = '',
                     concat('row:', toString(usage_main_latest.id)),
                     concat('trace:', usage_main_latest.eval_trace_id)
@@ -2223,6 +2231,7 @@ class DashboardQueryBuilder:
             order_parts.append("breakdown_value")
 
         # --- Resolve filters (from any source) ---
+        filter_on_span = False
         for i, f in enumerate(per_metric_filters + self.global_filters):
             f_type = f.get("metric_type") or f.get("type", "")
             f_name = f.get("metric_name") or f.get("name") or f.get("id", "")
@@ -2235,7 +2244,7 @@ class DashboardQueryBuilder:
             # the same semantics as trace/span listing APIs.
             canonical_filter = f.get("canonical_filter")
             if f_type == "custom_attribute" and isinstance(canonical_filter, dict):
-                need_spans_join = True
+                filter_on_span = True
                 predicate, predicate_params = compile_span_attribute_row_predicate(
                     canonical_filter,
                     index=i,
@@ -2262,8 +2271,7 @@ class DashboardQueryBuilder:
             val_key = f"_evf_{i}_val"
 
             if f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS:
-                # Trace dimension filter → JOIN spans
-                need_spans_join = True
+                filter_on_span = True
                 metric_key = f_name.lower()
                 string_expression = self._string_filter_column_expression(metric_key)
                 span_expr = (
@@ -2343,7 +2351,7 @@ class DashboardQueryBuilder:
                         params[val_key] = _coerce_filter_value(val, op)
 
             elif f_type == "custom_attribute":
-                need_spans_join = True
+                filter_on_span = True
                 key_param = f"_evf_{i}_attr_key"
                 params[key_param] = _validate_attribute_key(f_name)
                 attr_type = f.get("attribute_type", "string")
@@ -2362,7 +2370,9 @@ class DashboardQueryBuilder:
                     else _coerce_filter_value(val, op)
                 )
 
-        if need_spans_join:
+        if filter_on_span:
+            where_parts.append("ifNull(s.span_matched, 0) = 1")
+        if need_spans_join or filter_on_span:
             spans_joined = self._spans_source(
                 None,
                 per_metric_filters,
@@ -2383,7 +2393,7 @@ class DashboardQueryBuilder:
                   AND eval_project_id != toUUID('{NIL_UUID}')
             """
             bounded_spans_join = f"""(
-                SELECT *
+                SELECT *, toUInt8(1) AS span_matched
                 FROM {spans_joined}
                 WHERE s.project_id IN %(project_ids)s
                   AND (s.project_id, s.trace_id) IN ({usage_trace_candidates})
@@ -2597,27 +2607,26 @@ class DashboardQueryBuilder:
                 WHERE annotation_trace_candidate.trace_id IS NOT NULL
             """
 
+        stamp = nullable_score_project_expr("a.tracer_project_id")
         if self._direct_trace_project_scope_available:
-            trace_projects = latest_live_trace_projects_sql(
-                candidate_trace_ids_sql=annotation_trace_candidates
-            )
+            trace_projects = _visible_trace_keys(annotation_trace_candidates)
             trace_project_join = (
-                "LEFT JOIN ("
-                f"{trace_projects}"
-                ") AS annotation_trace_project "
-                "ON annotation_trace_project.trace_id = a.trace_id"
+                f"LEFT JOIN ({trace_projects}) AS annotation_trace_project "
+                "ON annotation_trace_project.trace_id = a.trace_id "
+                "AND annotation_trace_project.recorded_project_id = "
+                f"ifNull(a.tracer_project_id, toUUID('{NIL_UUID}'))"
             )
+            trace_project_fallback = "annotation_trace_project.owner_project_id"
             trace_project_scope = (
-                "(a.trace_id IS NOT NULL "
-                "AND annotation_trace_project.trace_id = a.trace_id "
-                "AND annotation_trace_project.project_id IN %(project_ids)s)"
+                "(a.trace_id IS NOT NULL AND ifNull(annotation_trace_project.matched, 0) = 1)"
             )
         else:
             trace_project_join = ""
+            trace_project_fallback = "dictGet('trace_dict', 'project_id', a.trace_id)"
+            # A stamp supplies the owner, not proof that the trace exists.
             trace_project_scope = (
-                "(a.trace_id IS NOT NULL "
-                "AND dictGet('trace_dict', 'project_id', a.trace_id) "
-                "IN %(project_ids)s)"
+                "(a.trace_id IS NOT NULL AND dictHas('trace_dict', a.trace_id) "
+                f"AND ifNull({stamp}, {trace_project_fallback}) IN %(project_ids)s)"
             )
 
         annotation_span_scope = ""
@@ -2682,18 +2691,10 @@ class DashboardQueryBuilder:
             "if(a.trace_id IS NOT NULL, toString(a.trace_id), "
             "annotation_subject_span.trace_id)"
         )
-        if self._direct_trace_project_scope_available:
-            annotation_subject_project_id = (
-                "if(a.trace_id IS NOT NULL, "
-                "annotation_trace_project.project_id, "
-                "annotation_subject_span.project_id)"
-            )
-        else:
-            annotation_subject_project_id = (
-                "if(a.trace_id IS NOT NULL, "
-                "dictGet('trace_dict', 'project_id', a.trace_id), "
-                "annotation_subject_span.project_id)"
-            )
+        annotation_subject_project_id = (
+            f"ifNull({stamp}, if(a.trace_id IS NOT NULL, "
+            f"{trace_project_fallback}, annotation_subject_span.project_id))"
+        )
         annotation_subject_trace_candidates = f"""
             SELECT DISTINCT annotation_subject_candidate.trace_id AS trace_id
             FROM (
@@ -2715,6 +2716,7 @@ class DashboardQueryBuilder:
                 "(a.observation_span_id IS NOT NULL "
                 "AND a.observation_span_id != '' "
                 "AND annotation_subject_span.id = a.observation_span_id "
+                f"AND ({stamp} IS NULL OR {stamp} = annotation_subject_span.project_id) "
                 "AND annotation_subject_span.project_id IN %(project_ids)s)"
                 ")"
             ),

@@ -6007,6 +6007,37 @@ class TestDashboardQueryBuilder:
             assert "toUInt8(1) AS eval_matched" in sql
             assert "ev_bd0.id IS NULL" not in sql
 
+    @pytest.mark.parametrize(
+        "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    )
+    def test_eval_zero_latency_filter_requires_a_root_span(self, builder_cls):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "aggregation": "count",
+        }
+        config = _single_metric_config(
+            metric, breakdowns=[{"type": "system_metric", "name": "latency"}]
+        )
+        sql, _ = builder_cls(config).build_metric_query(metric)
+        guard = "ifNull(s.span_matched, 0) = 1"
+        assert guard not in sql
+        assert "'(not set)', toString(s.latency_ms)" in sql
+
+        config["filters"] = [
+            {
+                "metric_type": "system_metric",
+                "metric_name": "latency",
+                "operator": "equal_to",
+                "value": 0,
+            }
+        ]
+        sql, params = builder_cls(config).build_metric_query(metric)
+        compact_sql = " ".join(sql.split())
+        assert "LEFT JOIN ( SELECT *, toUInt8(1) AS span_matched" in compact_sql
+        assert f"s.latency_ms = %(_evf_0_val)s AND {guard}" in sql
+        assert params["_evf_0_val"] == 0
+
     def test_eval_metric_compiles_typed_canonical_span_filters(self):
         from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
 
@@ -6739,7 +6770,16 @@ class TestDashboardQueryBuilder:
             assert "LIMIT 1 BY usage_main_scan.id" in sql
             assert "usage_main_latest._peerdb_is_deleted = 0" in sql
             assert "usage_main_latest.deleted = 0" in sql
-            assert "LIMIT 1 BY usage_main_latest.eval_project_id, if(" in sql
+            compact_sql = " ".join(sql.split())
+            assert (
+                "argMax(trace_project_scan.project_id, trace_project_scan._version) "
+                "AS owner_project_id" in sql
+            )
+            assert (
+                "ORDER BY usage_main_latest.created_at DESC, usage_main_latest.id DESC "
+                "LIMIT 1 BY visible_trace.owner_project_id, if(" in compact_sql
+            )
+            assert "SELECT usage_main_latest.* FROM (" in compact_sql
             assert "concat('row:', toString(usage_main_latest.id))" in sql
             assert "concat('trace:', usage_main_latest.eval_trace_id)" in sql
             assert "usage_main_scan.workspace_id = toUUID(%(workspace_id)s)" in sql
@@ -6783,8 +6823,9 @@ class TestDashboardQueryBuilder:
             assert compact_sql.count("FROM usage_apicalllog AS") == 1
             assert f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id" in sql
             assert (
-                "(usage_main_latest.eval_project_id, "
-                "toUUIDOrZero(usage_main_latest.eval_trace_id)) IN (" in compact_sql
+                "ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id "
+                "AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)"
+                in compact_sql
             )
             assert "(trace_project_scan.project_id, trace_project_scan.id)" in sql
             assert "uniqExact(trace_project_scan.project_id) = 1" in sql
@@ -6794,7 +6835,11 @@ class TestDashboardQueryBuilder:
             )
             assert "IN %(project_ids)s" in compact_sql
             assert params["project_ids"] == [project_id]
-            assert "usage_main_latest.eval_trace_id = ''" in sql
+            assert (
+                "usage_main_latest.eval_trace_id = '' OR ifNull(visible_trace.matched, 0) = 1"
+                in sql
+            )
+            assert compact_sql.count("FROM traces AS trace_project_scan") == 1
 
     def test_eval_metric_breakdown_buckets_all_eval_sources(self):
         config = {
@@ -10904,7 +10949,7 @@ class TestDashboardV2RewriteRouting:
 
         assert "trace_dict" not in sql
         assert "FROM traces AS trace_project_scan" in compact_sql
-        assert "INNER JOIN ( SELECT DISTINCT" in compact_sql
+        assert "AND trace_project_scan.id IN ( SELECT DISTINCT" in compact_sql
         assert "FROM model_hub_score AS annotation_trace_candidate" in compact_sql
         assert (
             "annotation_trace_candidate.organization_id = "
@@ -10918,21 +10963,19 @@ class TestDashboardV2RewriteRouting:
         assert (
             "PREWHERE trace_project_scan.project_id IN %(project_ids)s" in compact_sql
         )
-        assert "argMax(" in compact_sql
-        assert "trace_project_scan.is_deleted" in compact_sql
-        assert "GROUP BY trace_project_scan.id" in compact_sql
         assert (
-            "uniqExact(trace_project_scan.project_id) AS project_identity_count"
+            "HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0"
             in compact_sql
         )
-        assert "WHERE project_identity_count = 1" in compact_sql
-        assert "AND tupleElement(latest_state, 2) = 0" in compact_sql
+        assert "GROUP BY GROUPING SETS" in compact_sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
         assert (
-            "LEFT JOIN ( SELECT trace_id, tupleElement(latest_state, 1) AS project_id"
+            "ON annotation_trace_project.trace_id = a.trace_id AND "
+            "annotation_trace_project.recorded_project_id = "
+            "ifNull(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000'))"
             in compact_sql
         )
-        assert "ON annotation_trace_project.trace_id = a.trace_id" in compact_sql
-        assert "annotation_trace_project.project_id IN %(project_ids)s" in compact_sql
+        assert "ifNull(annotation_trace_project.matched, 0) = 1" in compact_sql
         assert "FROM model_hub_score AS annotation_span_candidate" in compact_sql
         assert (
             "annotation_span_candidate.organization_id = "
@@ -11102,7 +11145,16 @@ class TestDashboardV2RewriteRouting:
         assert params["_ann_span_filter_0_value"] == "123"
         assert isinstance(params["_ann_span_filter_0_value"], str)
 
-    def test_annotation_metric_applies_bounded_eval_and_annotation_filters(self):
+    @pytest.mark.parametrize(
+        "builder_cls,trace_project",
+        [
+            (DashboardQueryBuilder, "dictGet('trace_dict', 'project_id', a.trace_id)"),
+            (DashboardQueryBuilderV2, "annotation_trace_project.owner_project_id"),
+        ],
+    )
+    def test_annotation_metric_applies_bounded_eval_and_annotation_filters(
+        self, builder_cls, trace_project
+    ):
         label_id = "44444444-4444-4444-4444-444444444444"
         eval_id = "55555555-5555-4555-8555-555555555555"
         other_label_id = "66666666-6666-4666-8666-666666666666"
@@ -11133,7 +11185,7 @@ class TestDashboardV2RewriteRouting:
             }
         ]
 
-        sql, params, _ = DashboardQueryBuilderV2(config).build_all_queries()[0]
+        sql, params, _ = builder_cls(config).build_all_queries()[0]
         compact_sql = " ".join(sql.split())
 
         subject_expr = (
@@ -11141,8 +11193,8 @@ class TestDashboardV2RewriteRouting:
             "annotation_subject_span.trace_id)"
         )
         project_expr = (
-            "if(a.trace_id IS NOT NULL, annotation_trace_project.project_id, "
-            "annotation_subject_span.project_id)"
+            "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
+            f"if(a.trace_id IS NOT NULL, {trace_project}, annotation_subject_span.project_id))"
         )
         assert f"({project_expr}, {subject_expr}) IN (" in compact_sql
         assert f"{subject_expr} IN (" in compact_sql
@@ -11536,7 +11588,10 @@ class TestDashboardV2RewriteRouting:
 
         sql, params, _ = DashboardQueryBuilder(config).build_all_queries()[0]
 
-        assert "dictGet('trace_dict', 'project_id', a.trace_id)" in sql
+        assert (
+            "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
+            "dictGet('trace_dict', 'project_id', a.trace_id)) IN %(project_ids)s" in sql
+        )
         assert "FROM traces AS trace_project_scan" not in sql
         assert params["annotation_organization_id"] == config["organization_id"]
 
