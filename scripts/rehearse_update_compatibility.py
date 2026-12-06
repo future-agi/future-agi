@@ -470,10 +470,18 @@ def select_reference_registry(registry, pending_migration_tables, *, plan=None):
 # on the host. a['database_schemas'] MUST come from a read-only source DB probe.
 # Tables come from Django's real loader, the historical ProjectState and each
 # real operation object, never from a migration filename, number or app name.
-# Related effects are a conservative SUPERSET: an FK/M2M field adds its related
-# and through tables; PK/unique, rename and delete changes add every inbound
-# relation. RunPython/RunSQL use the gate's reviewed literal UPDATE_SAFETY
-# tables. Unresolvable relations, custom operations and undeclared code refuse.
+# Related effects are a conservative SUPERSET: an added/altered FK/M2M field
+# adds its related and through tables even with db_constraint=False (see
+# deploy/update/DEVELOPER_GUIDE.md, the 0118 relation note); PK/unique, rename
+# and delete changes add every inbound relation. CreateModel is the one
+# deliberate departure: a new table's FK/OneToOne parent is added only when the
+# field creates a constraint, because only that locks the parent (SHARE ROW
+# EXCLUSIVE); db_constraint=False adds no constraint, so it neither locks nor
+# reads the parent, and selecting it would demand reference data for a table
+# the migration never touches. An unmanaged or proxy model creates no table, so
+# it adds no parent. M2M fields always add their target and link tables.
+# RunPython/RunSQL use the gate's reviewed literal UPDATE_SAFETY tables.
+# Unresolvable relations, custom operations and undeclared code refuse.
 PENDING_TABLE_SCOPE = r'''
 from django.db import migrations, models
 from django.db.backends.utils import strip_quotes, truncate_name
@@ -588,7 +596,13 @@ def touched(operation, migration, state):
         return set()
     after=state.clone(); operation.state_forwards(app,after)
     if kind=='CreateModel':
-        return {model_table(after,app,operation.name)}
+        created=after.models[(app,operation.name.lower())]
+        tables={model_table(after,app,operation.name)}
+        if created.options.get('managed',True) and not created.options.get('proxy',False):
+            for name,field in created.fields.items():
+                if getattr(field,'many_to_many',False) or getattr(field,'db_constraint',True):
+                    tables|=relation_tables(after,app,operation.name,field,name)
+        return tables
     if kind=='DeleteModel':
         return {model_table(state,app,operation.name)}|inbound(state,app,operation.name)
     if kind=='RenameModel':

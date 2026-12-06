@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+from functools import lru_cache
 import time
 
 TEST_EXECUTION_REFERENCE_MODELS = {
@@ -56,6 +58,112 @@ def test_execution_reference_plan(rows):
     for ordinal in range(tail):
         plan[execution_status(ordinal)] += 1
     return plan
+
+
+# Calls hang off this fixture's own executions and write only their own table,
+# so a call fixture can never change an already measured registry table.
+CALL_EXECUTION_REFERENCE_MODELS = {
+    ("simulate", "CallExecution"): "simulate_call_execution"
+}
+CALLS_PER_EXECUTION = 4
+# Reviewed source inventory: BaseModel fields plus every CallExecution field,
+# including the deprecated vapi_cost_cents that Django still maps.
+CALL_EXECUTION_FIELDS = [
+    "id",
+    "created_at",
+    "updated_at",
+    "deleted",
+    "deleted_at",
+    "test_execution",
+    "simulation_call_type",
+    "scenario",
+    "phone_number",
+    "service_provider_call_id",
+    "status",
+    "started_at",
+    "completed_at",
+    "duration_seconds",
+    "recording_url",
+    "cost_cents",
+    "call_metadata",
+    "error_message",
+    "provider_call_data",
+    "monitor_call_data",
+    "logs_ingested_at",
+    "logs_summary",
+    "customer_logs_summary",
+    "stereo_recording_url",
+    "customer_log_url",
+    "call_summary",
+    "ended_reason",
+    "stt_cost_cents",
+    "llm_cost_cents",
+    "tts_cost_cents",
+    "storage_cost_cents",
+    "vapi_cost_cents",
+    "overall_score",
+    "response_time_ms",
+    "assistant_id",
+    "customer_number",
+    "call_type",
+    "ended_at",
+    "analysis_data",
+    "evaluation_data",
+    "message_count",
+    "transcript_available",
+    "recording_available",
+    "row_id",
+    "eval_outputs",
+    "tool_outputs",
+    "agent_version",
+    "customer_call_id",
+    "customer_cost_cents",
+    "customer_cost_breakdown",
+    "customer_latency_metrics",
+    "avg_agent_latency_ms",
+    "user_interruption_count",
+    "user_interruption_rate",
+    "user_wpm",
+    "bot_wpm",
+    "talk_ratio",
+    "ai_interruption_count",
+    "ai_interruption_rate",
+    "avg_stop_time_after_interruption_ms",
+    "conversation_metrics_data",
+]
+CALL_COHORTS = tuple(
+    f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
+)
+
+
+def call_cohort(ordinal):
+    # Mirrors call_shape() in CALL_ROWS; the unit tests compare the two.
+    execution, slot = divmod(ordinal, CALLS_PER_EXECUTION)
+    spread = (execution % BLOCK_ROWS) * 61803 % BLOCK_ROWS
+    run = spread * spread * RUNS_PER_BLOCK // (BLOCK_ROWS * BLOCK_ROWS)
+    status = execution_status(execution)
+    if status == "cancelled":
+        status = "completed" if slot < 2 else "cancelled"
+    elif status == "completed" and slot == 3 and (execution // 20) % 2 == 1:
+        status = "failed"
+    return ("text" if run % 3 == 0 else "voice") + ":" + status
+
+
+@lru_cache(maxsize=None)
+def _call_cohort_counts(stop):
+    return Counter(call_cohort(ordinal) for ordinal in range(stop))
+
+
+def call_execution_reference_plan(rows):
+    # Cohorts repeat every BLOCK_ROWS executions (a multiple of the 40-execution
+    # status cycle), so one counted block scales to any accepted size.
+    period = BLOCK_ROWS * CALLS_PER_EXECUTION
+    blocks, tail = divmod(rows, period)
+    counts = Counter(_call_cohort_counts(tail))
+    if blocks:
+        for name, count in _call_cohort_counts(period).items():
+            counts[name] += blocks * count
+    return {name: counts[name] for name in CALL_COHORTS}
 
 
 ROWS = (
@@ -285,6 +393,193 @@ print(json.dumps(result))
 """
 )
 
+# The call programs extend ROWS rather than editing it, so the test execution
+# programs above stay byte-identical for runs that already replayed them.
+CALL_ROWS = (
+    ROWS
+    + f"\nCALLS_PER_EXECUTION = {CALLS_PER_EXECUTION}\n"
+    + """
+def execution_created(ordinal):
+    # The same created time payloads() gives this execution.
+    offset=(ordinal%BLOCK_ROWS)*7919%BLOCK_ROWS*SPAN_SECONDS//BLOCK_ROWS
+    return EPOCH+timedelta(seconds=offset+ordinal//BLOCK_ROWS)
+def call_shape(ordinal):
+    execution,slot=divmod(ordinal,CALLS_PER_EXECUTION)
+    status=execution_status(execution)
+    if status=='cancelled':
+        status='completed' if slot<2 else 'cancelled'
+    elif status=='completed' and slot==3 and (execution//20)%2==1:
+        status='failed'
+    return 'text' if run_index(execution)[1]%3==0 else 'voice',status
+def call_payloads(start,stop):
+    # Only Call rows: the parents are the test execution fixture's own rows.
+    rows=dict(Call=[])
+    for ordinal in range(start,stop):
+        execution,slot=divmod(ordinal,CALLS_PER_EXECUTION)
+        kind,status=call_shape(ordinal)
+        selected=run_scenarios(run_index(execution)[1])
+        call=identity('call',ordinal)
+        voice,completed,cancelled=kind=='voice',status=='completed',status=='cancelled'
+        created=execution_created(execution)+timedelta(seconds=11+slot)
+        # Cancelled calls never started; the others carry a real duration.
+        started=None if cancelled else created+timedelta(seconds=5+60*slot+ordinal%7)
+        duration=None if cancelled else 24+ordinal%112 if completed else 3
+        ended=created+timedelta(minutes=5) if cancelled else started+timedelta(seconds=duration)
+        latency=270+ordinal%700
+        score=(75+ordinal%25)/100 if completed else None
+        turns=2+ordinal%6 if completed else 0
+        rows['Call'].append(dict(history(created),id=call,test_execution_id=identity('test',execution),
+            scenario_id=selected[slot%len(selected)],simulation_call_type=kind,status=status,
+            phone_number=f'+1555{ordinal%10000000:07d}' if voice else None,
+            service_provider_call_id='qual-'+call.hex if voice and not cancelled else None,
+            started_at=started,completed_at=ended,ended_at=None if cancelled else ended,duration_seconds=duration,
+            recording_url='https://recordings.example.invalid/'+call.hex+'.wav' if voice and completed else None,
+            recording_available=voice and completed,transcript_available=completed,
+            message_count=None if cancelled else turns,cost_cents=1+duration//8 if voice and not cancelled else None,
+            call_type='outbound' if voice and not cancelled else None,
+            # eval_completed keeps the open-call scoring filter away from these rows.
+            call_metadata={'qualification_reference':'call_execution','fixture_ordinal':ordinal,'eval_completed':True},
+            error_message=None if status!='failed' else 'Simulator connection timed out' if voice
+                else 'Agent did not reply before the chat timed out',
+            ended_reason='assistant_ended' if completed else None if cancelled else 'connect_timeout' if voice else 'agent_timeout',
+            call_summary='Confirmed the order status and recapped the next step.' if completed else None,
+            overall_score=score,response_time_ms=latency if completed else None,
+            avg_agent_latency_ms=latency if completed else None,
+            eval_outputs={str(identity('eval',0)):{'score':score,'passed':score>=0.8}} if completed else None,
+            provider_call_data={'livekit':{'duration_seconds':duration}} if voice and not cancelled else None,
+            talk_ratio=(40+ordinal%21)/100 if voice and completed else None,
+            user_interruption_count=ordinal%3 if voice and completed else None,
+            conversation_metrics_data={'turns':turns,'avg_agent_latency_ms':latency} if voice and completed else None,
+            updated_at=ended+timedelta(minutes=1)))
+    return rows
+"""
+)
+
+CALL_COMMON = (
+    CALL_ROWS
+    + """
+from django.apps import apps
+from django.db import connection, transaction
+from django.db.models import Count
+models={kind:apps.get_model('simulate',name) for kind,name in dict(Scenario='Scenarios',Test='TestExecution',
+    Call='CallExecution').items()}
+def queryset(kind):
+    return models[kind].all_objects.order_by()
+def value_fields(kind):
+    return [field for field in models[kind]._meta.concrete_fields if not field.primary_key]
+
+def matching(kind,objects,expected):
+    fields=value_fields(kind)
+    stored=queryset(kind).filter(pk__in=[o.pk for o in objects]).values_list('pk',*(f.attname for f in fields))
+    actual={row[0]:exact_values(fields,row[1:]) for row in stored}
+    assert actual==expected, 'call_execution_reference: incompatible existing '+kind
+
+def instances(rows):
+    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+
+def values(kind,objects):
+    fields=value_fields(kind)
+    return {o.pk:exact_values(fields,(getattr(o,f.attname) for f in fields)) for o in objects}
+
+def write_chunk(rows):
+    children=instances(rows)
+    with transaction.atomic():
+        counts=[queryset(kind).filter(pk__in=[o.pk for o in objects]).count() for kind,objects in children.items()]
+        fresh=not any(counts)
+        assert fresh or counts==[len(objects) for objects in children.values()], 'call_execution_reference: partial atomic chunk'
+        for kind,objects in children.items():
+            expected=values(kind,objects)
+            if fresh:
+                queryset(kind).bulk_create(objects,batch_size=250)
+                fixes=[models[kind](pk=row['id'],created_at=row['created_at'],updated_at=row['updated_at'])
+                    for row in rows[kind]]
+                queryset(kind).bulk_update(fixes,['created_at','updated_at'],batch_size=250)
+            matching(kind,objects,expected)
+    return not fresh
+
+def read_only():
+    with connection.cursor() as cursor:
+        cursor.execute('SET TRANSACTION READ ONLY')
+
+def bounds():
+    start,stop=a['start'],a['stop']
+    assert type(start) is int and type(stop) is int and 0<=start<stop<=a['rows'], 'call_execution_reference: invalid bounds'
+    assert start%CHUNK_ROWS==0 and stop==min(start+CHUNK_ROWS,a['rows']), 'call_execution_reference: invalid chunk'
+    return start,stop
+"""
+)
+
+CALL_PREPARE = (
+    CALL_COMMON
+    + "\nCALL_EXECUTION_FIELDS = "
+    + repr(CALL_EXECUTION_FIELDS)
+    + """
+# Refuse a mismatched model, schema or missing parent fixture. Unlike the test
+# execution PREPARE, this program writes nothing.
+assert connection.vendor=='postgresql', 'call_execution_reference: PostgreSQL required'
+tables=dict(Scenario='simulate_scenarios',Test='simulate_test_execution',Call='simulate_call_execution')
+constraints={}
+with connection.cursor() as cursor:
+    for kind,model in models.items():
+        table=tables[kind]
+        fields=model._meta.concrete_fields
+        assert model._meta.managed and model._meta.db_table==table, 'call_execution_reference: table drift '+kind
+        assert model._meta.pk.name=='id' and model._meta.pk.get_internal_type()=='UUIDField', 'call_execution_reference: pk drift '+kind
+        columns={c.name for c in connection.introspection.get_table_description(cursor,table)}
+        mapped={f.column for f in fields}
+        assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
+        if kind=='Call':
+            assert {f.name for f in fields}==set(CALL_EXECUTION_FIELDS) and mapped==columns, 'call_execution_reference: call source inventory drift'
+        constraints[kind]=connection.introspection.get_constraints(cursor,table)
+        assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind
+for name,target in [('test_execution','Test'),('scenario','Scenario')]:
+    field=models['Call']._meta.get_field(name)
+    assert field.many_to_one and field.db_constraint and not field.null and field.remote_field.model==models[target], 'call_execution_reference: relation drift '+name
+    assert any(c.get('foreign_key')==(tables[target],field.target_field.column) and c['columns']==[field.column]
+        for c in constraints['Call'].values()), 'call_execution_reference: physical FK drift '+name
+assert set(COHORTS) <= {value for value,label in models['Call']._meta.get_field('status').flatchoices}, 'call_execution_reference: status choice drift'
+assert {'voice','text'} <= {value for value,label in models['Call']._meta.get_field('simulation_call_type').flatchoices}, 'call_execution_reference: call type choice drift'
+for name,columns in [('idx_callexecution_status',['status']),('idx_callexec_testexec_status',['test_execution_id','status'])]:
+    index=constraints['Call'].get(name,{})
+    assert index.get('index') and index['columns']==columns, 'call_execution_reference: missing call index '+name
+Workspace=apps.get_model('accounts','Workspace')
+assert Workspace.all_objects.filter(pk=a['workspace_id'],organization_id=a['organization_id'],deleted=False,is_active=True).exists(), 'call_execution_reference: source workspace mismatch'
+# The first and last parent executions and every scenario must already exist.
+parents=[identity('test',0),identity('test',(a['rows']-1)//CALLS_PER_EXECUTION)]
+assert queryset('Test').filter(pk__in=parents).count()==len(set(parents)), 'call_execution_reference: parent executions missing'
+assert queryset('Scenario').filter(pk__in=scenarios).count()==SCENARIOS, 'call_execution_reference: parent scenarios missing'
+instances(call_payloads(0,2*CALLS_PER_EXECUTION))
+print(json.dumps(dict(ready=True)))
+"""
+)
+
+CALL_CHUNK = (
+    CALL_COMMON
+    + """
+print(json.dumps(dict(skipped=write_chunk(call_payloads(*bounds())))))
+"""
+)
+
+CALL_VERIFY = (
+    CALL_COMMON
+    + """
+start,stop=bounds()
+with transaction.atomic():
+    read_only()
+    children=instances(call_payloads(start,stop))
+    for kind,objects in children.items():
+        matching(kind,objects,values(kind,objects))
+    # Chunks hold whole executions, so no other call may hang off them.
+    executions=[identity('test',execution) for execution in
+        range(start//CALLS_PER_EXECUTION,(stop-1)//CALLS_PER_EXECUTION+1)]
+    calls=queryset('Call').filter(test_execution_id__in=executions)
+    assert calls.count()==stop-start, 'call_execution_reference: call count drift'
+    counts={f'{kind}:{status}':n
+        for kind,status,n in calls.values_list('simulation_call_type','status').annotate(total=Count('pk'))}
+print(json.dumps(dict(cohorts=counts)))
+"""
+)
+
 
 def _requirement(producer):
     def require(ok):
@@ -377,3 +672,77 @@ def seed_test_execution_reference(driver, rows, *, prefix, producer):
             }
         )
     driver._test_execution_reference = arguments
+
+
+def _verify_calls(driver, arguments, *, prefix, require):
+    totals = dict.fromkeys(CALL_COHORTS, 0)
+    for start in range(0, arguments["rows"], CHUNK_ROWS):
+        result = driver.app_python(
+            prefix + CALL_VERIFY,
+            dict(
+                arguments, start=start, stop=min(start + CHUNK_ROWS, arguments["rows"])
+            ),
+        )
+        require(isinstance(result, dict) and isinstance(result.get("cohorts"), dict))
+        for name, count in result["cohorts"].items():
+            require(name in totals and type(count) is int and 0 < count <= CHUNK_ROWS)
+            totals[name] += count
+    require(totals == call_execution_reference_plan(arguments["rows"]))
+    return totals
+
+
+def verify_call_execution_reference(driver, *, prefix, producer):
+    require = _requirement(producer)
+    arguments = getattr(driver, "_call_execution_reference", None)
+    require(arguments is not None)
+    return _verify_calls(driver, arguments, prefix=prefix, require=require)
+
+
+def seed_call_execution_reference(driver, rows, *, prefix, producer):
+    require = _requirement(producer)
+    require(type(rows) is int and 100000 <= rows <= 100000000)
+    namespaces = getattr(getattr(driver, "witnesses", None), "namespaces", None)
+    require(isinstance(namespaces, dict))
+    source = namespaces.get("source")
+    require(isinstance(source, dict) and isinstance(source.get("headers"), dict))
+    # Never forward credentials or the full headers to the product operation.
+    arguments = {
+        "namespace": source.get("namespace"),
+        "organization_id": source["headers"].get("X-Organization-Id"),
+        "workspace_id": source["headers"].get("X-Workspace-Id"),
+    }
+    require(all(isinstance(value, str) and bool(value) for value in arguments.values()))
+    arguments["rows"] = rows
+    # Calls reference this run's test execution fixture by identity, so it must
+    # be complete, in the same namespace and at the same scale, before any call.
+    require(getattr(driver, "_test_execution_reference", None) == arguments)
+    complete = getattr(driver, "_call_execution_reference", None)
+    if complete is not None:
+        require(complete == arguments)
+        verify_call_execution_reference(driver, prefix=prefix, producer=producer)
+        return
+    require(driver.app_python(prefix + CALL_PREPARE, arguments) == {"ready": True})
+    chunk_seconds = []
+    for start in range(0, rows, CHUNK_ROWS):
+        began = time.monotonic()
+        result = driver.app_python(
+            prefix + CALL_CHUNK,
+            dict(arguments, start=start, stop=min(start + CHUNK_ROWS, rows)),
+        )
+        chunk_seconds.append(time.monotonic() - began)
+        require(isinstance(result, dict) and type(result.get("skipped")) is bool)
+    cohorts = _verify_calls(driver, arguments, prefix=prefix, require=require)
+    if getattr(driver, "corpus", None) is not None:
+        driver.corpus.setdefault("reference_seed_operations", []).append(
+            {
+                "table": CALL_EXECUTION_REFERENCE_MODELS[("simulate", "CallExecution")],
+                "operation": "call_execution_reference_fixture",
+                "version": 1,
+                "requested_rows": rows,
+                "chunks": len(chunk_seconds),
+                "chunk_seconds": chunk_seconds,
+                "counts": {"simulate_call_execution": rows},
+                "cohorts": cohorts,
+            }
+        )
+    driver._call_execution_reference = arguments
