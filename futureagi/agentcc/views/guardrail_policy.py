@@ -302,22 +302,26 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
             with transaction.atomic():
-                running = (
-                    AgentccOrgConfig.no_workspace_objects.select_for_update()
-                    .filter(organization=org, is_active=True, deleted=False)
-                    .first()
+                candidates = AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
                 )
-                if running is not None:
-                    # Validate as policy saves do: the sync replaces what the
-                    # active config runs with the org-wide winners. No policy
-                    # is written here, so pass one that runs nothing.
-                    nothing = AgentccGuardrailPolicy(
-                        organization_id=org.pk, is_active=False
-                    )
-                    prepare_global_policy_eval_ids(org.pk, nothing, running.guardrails)
+                running = candidates.select_for_update().first()
+                # At READ COMMITTED a lock wait can skip a replaced active
+                # version without seeing its replacement until the next read.
+                while running is None and candidates.exists():
+                    running = candidates.select_for_update().first()
+                if running is None:
+                    return False  # No active config: there is nothing to sync.
+                # Validate as policy saves do: the sync replaces what the active
+                # config runs with the org-wide winners. No policy is written
+                # here, so pass one that runs nothing.
+                nothing = AgentccGuardrailPolicy(
+                    organization_id=org.pk, is_active=False
+                )
+                prepare_global_policy_eval_ids(org.pk, nothing, running.guardrails)
                 config = sync_guardrail_policies(org, user=user, push=False)
                 if config is False:
-                    return False  # No active config: the sync skipped.
+                    return False
                 validate_org_config(config)
             # Never push from inside the transaction.
             synced = push_org_config(str(org.id), config)

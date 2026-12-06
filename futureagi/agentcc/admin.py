@@ -6,7 +6,9 @@ from typing import Any
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.models import LogEntry
+from django.contrib.admin.actions import delete_selected
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest
 
@@ -61,6 +63,19 @@ class AgentccRequestLogAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+def _lock_active_config(org_id: uuid.UUID) -> AgentccOrgConfig | None:
+    """Lock the org's active config, as org-config and policy saves do."""
+    candidates = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    )
+    config = candidates.select_for_update().first()
+    # At READ COMMITTED a lock wait can skip a replaced active version without
+    # seeing its replacement until the next read.
+    while config is None and candidates.exists():
+        config = candidates.select_for_update().first()
+    return config
+
+
 def _missing_eval_id(
     written: AgentccGuardrailPolicy,
     before: AgentccGuardrailPolicy | None,
@@ -79,10 +94,10 @@ def _missing_eval_id(
     try:
         prepare_key_policy_eval_ids(written, before)
         for org_id in orgs:
-            # The next sync replaces what the active config runs now.
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization_id=org_id, is_active=True, deleted=False
-            ).first()
+            # The next sync replaces what the active config runs now. Holding
+            # its lock until the save or delete commits serializes this check
+            # with every other policy and config write.
+            config = _lock_active_config(org_id)
             running = config.guardrails if config else {}
             prepare_global_policy_eval_ids(
                 org_id, written, running, before=before, leaving=leaving
@@ -108,6 +123,11 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
         # ``self.instance`` still holds the row as saved; preview the edit on
         # a copy.
         before = None if self.instance._state.adding else self.instance
+        if before is not None:
+            # Lock the row before the config, the order policy saves use.
+            AgentccGuardrailPolicy.no_workspace_objects.select_for_update().filter(
+                pk=before.pk
+            ).exists()
         after = copy.copy(self.instance)
         after.organization_id = data["organization"].pk
         for field in (
@@ -135,6 +155,14 @@ _DELETE_VERDICT = "_agentcc_guardrail_delete_verdict"
 
 def _delete_refusal(policies: Iterable[AgentccGuardrailPolicy]) -> str | None:
     """Why deleting ``policies`` together would expose a template-less check."""
+    policies = list(policies)
+    # Lock the rows before the configs, the order policy saves use.
+    list(
+        AgentccGuardrailPolicy.no_workspace_objects.select_for_update()
+        .filter(pk__in=[policy.pk for policy in policies])
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
     leaving: dict[uuid.UUID, list[AgentccGuardrailPolicy]] = {}
     for policy in policies:
         # Deleting a key or project policy only stops its checks.
@@ -156,6 +184,15 @@ def _delete_refusal(policies: Iterable[AgentccGuardrailPolicy]) -> str | None:
                 f"policy's Future AGI check without a Protect Template. {message}"
             )
     return None
+
+
+def _atomic_delete_selected(
+    modeladmin: admin.ModelAdmin,
+    request: HttpRequest,
+    queryset: QuerySet[AgentccGuardrailPolicy],
+) -> Any:
+    with transaction.atomic():
+        return delete_selected(modeladmin, request, queryset)
 
 
 @admin.register(AgentccGuardrailPolicy)
@@ -184,6 +221,15 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
         message = _delete_refusal(policies)
         setattr(request, _DELETE_VERDICT, (batch, message))
         return message
+
+    def get_actions(self, request: HttpRequest) -> dict[str, Any]:
+        actions = super().get_actions(request)
+        if "delete_selected" in actions:
+            _, name, description = actions["delete_selected"]
+            # The stock action logs, then deletes, outside a transaction. Run
+            # it in one so the locks taken while deciding hold until it ends.
+            actions["delete_selected"] = (_atomic_delete_selected, name, description)
+        return actions
 
     def _refused(self, request: HttpRequest, message: str) -> None:
         setattr(request, _DELETE_REFUSED, True)

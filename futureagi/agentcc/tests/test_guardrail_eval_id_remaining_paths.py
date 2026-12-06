@@ -16,7 +16,10 @@ from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.forms.models import model_to_dict
+from django.db import connection
+from django.db.models.query import QuerySet
 from django.test import Client, RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -363,6 +366,7 @@ def _shadowed(organization: Organization, shadow: dict) -> AgentccGuardrailPolic
         ("patch", {"priority": 50}),
         ("patch", {"name": "aardvark", "priority": 100}),
         ("patch", {"is_active": False}),
+        ("patch", {"checks": []}),
         ("delete", None),
     ],
 )
@@ -960,6 +964,22 @@ def test_refused_admin_delete_is_not_logged(
 
 
 @pytest.mark.parametrize("bulk", [False, True])
+def test_admin_delete_decides_under_the_config_lock(
+    organization: Organization, bulk: bool
+) -> None:
+    winner = _shadowed(organization, ON)
+    with CaptureQueriesContext(connection) as queries:
+        _assert_refused(_admin_site_delete(organization, [winner], bulk=bulk), "beta")
+    locked = [
+        query["sql"]
+        for query in queries.captured_queries
+        if "FOR UPDATE" in query["sql"]
+    ]
+    assert any('"agentcc_guardrail_policy"' in sql for sql in locked)
+    assert any('"agentcc_org_config"' in sql for sql in locked)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
 def test_allowed_admin_delete_is_logged(organization: Organization, bulk: bool) -> None:
     winner = _shadowed(organization, {**ON, "config": {"eval_ids": ["8"]}})
     reported = _admin_site_delete(organization, [winner], bulk=bulk)
@@ -1001,6 +1021,34 @@ def test_sync_refuses_republishing_a_template_less_check(
         SYNC,
         error_at="guardrail_policies.protect.checks[0].config.eval_ids",
     )
+
+
+def test_sync_rereads_the_active_version_after_a_lock_wait(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _policy(organization, "protect", [ON])
+    _synced(organization)
+    _activate_without_checks(auth_client, organization)
+    real_first = QuerySet.first
+    skipped: list[bool] = []
+
+    def first(queryset: QuerySet) -> Any:
+        locking = queryset.query.select_for_update
+        if queryset.model is AgentccOrgConfig and locking and not skipped:
+            # As if the lock wait skipped a version replaced meanwhile.
+            skipped.append(True)
+            return None
+        return real_first(queryset)
+
+    with patch.object(QuerySet, "first", first):
+        _write(
+            auth_client,
+            organization,
+            "post",
+            SYNC,
+            error_at="guardrail_policies.protect.checks[0].config.eval_ids",
+        )
+    assert skipped
 
 
 @pytest.mark.parametrize(
