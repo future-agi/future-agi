@@ -343,14 +343,14 @@ class WhyBehaviourRequestSerializer(serializers.Serializer):
 
 
 class WhyBehaviourSideSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class WhyBehaviourRowSerializer(serializers.Serializer):
     key = serializers.CharField()
     # A tool row's label is its span name; an empty one is labelled
     # "Unnamed tool".
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     # Side a ran another version or model; side b ran the candidate.
     a = serializers.FloatField(allow_null=True)
     b = serializers.FloatField(allow_null=True)
