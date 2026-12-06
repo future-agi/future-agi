@@ -10,15 +10,18 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
+from tfc.constants.levels import Level
 from tfc.ee_loader import is_cloud_env
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
+from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
+from tfc.permissions.utils import get_effective_workspace_level, get_org_membership
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -362,6 +365,27 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return None
         return self._project_scope_queryset().filter(id=project_id).first()
 
+    def _require_project_delete_access(self, projects):
+        """Allow only an organization Admin or Owner, or a Workspace Admin of the
+        workspace of every project, to delete projects. Anyone else, including
+        an organization Member, is refused with a 403 before anything changes.
+        This is the rule of ``IsOrganizationAdminOrWorkspaceAdmin``.
+        """
+        organization = self._request_organization()
+        membership = get_org_membership(self.request.user, organization=organization)
+        if membership is not None and membership.level_or_legacy >= Level.ADMIN:
+            return
+        for workspace_id in set(projects.values_list("workspace_id", flat=True)):
+            level = (
+                get_effective_workspace_level(
+                    self.request.user, workspace_id, organization=organization
+                )
+                if workspace_id
+                else None
+            )
+            if level is None or level < Level.WORKSPACE_ADMIN:
+                raise PermissionDenied(IsOrganizationAdminOrWorkspaceAdmin.message)
+
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
@@ -581,6 +605,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(get_error_message("PROJECT_ID_REQUIRED"))
             projects = self._project_scope_queryset().filter(id__in=project_ids)
             if projects.exists():
+                self._require_project_delete_access(projects)
                 self._soft_delete_projects(projects, project_type)
 
                 return self._gm.success_response(
@@ -590,6 +615,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             else:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
+        except PermissionDenied:
+            raise
         except Exception as e:
             logger.exception(f"Error in deleting the project: {str(e)}")
 
@@ -604,10 +631,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     )
     def destroy(self, request, *args, **kwargs):
         project = self.get_object()
-        self._soft_delete_projects(
-            self._project_scope_queryset().filter(id=project.id),
-            project.trace_type,
-        )
+        scoped = self._project_scope_queryset().filter(id=project.id)
+        self._require_project_delete_access(scoped)
+        self._soft_delete_projects(scoped, project.trace_type)
         return self._gm.success_response("Successfully deleted the project")
 
     @action(detail=False, methods=["post"])

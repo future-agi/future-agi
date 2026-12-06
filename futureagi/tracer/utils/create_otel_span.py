@@ -273,6 +273,11 @@ def create_single_otel_span(
                 "original_template__name": prompt_template_name,
                 "original_template__organization": organization_id,
                 "labels__name": prompt_template_label,
+                # Same filter() call as the name, so one live label row must match both.
+                "labels__deleted": False,
+                # A soft-deleted version or template never resolves.
+                "deleted": False,
+                "original_template__deleted": False,
             }
 
             if prompt_template_version:
@@ -287,7 +292,9 @@ def create_single_otel_span(
                 req_label = None
                 if prompt_labels_ids:
                     req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids, name=prompt_template_label
+                        id__in=prompt_labels_ids,
+                        name=prompt_template_label,
+                        deleted=False,
                     ).first()
 
                 if req_label:
