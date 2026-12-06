@@ -37,6 +37,7 @@ from accounts.authentication import (
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    PASSWORD_RESET_ORIGIN,
     PASSWORD_RESET_PURPOSE,
     AuthToken,
     AuthTokenType,
@@ -64,7 +65,10 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.token_service import issue_tokens
-from accounts.services.two_factor_challenge import clear_account_limits
+from accounts.services.two_factor_challenge import (
+    clear_account_limits,
+    invalidate_challenges,
+)
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
@@ -826,6 +830,7 @@ def initiate_password_reset(request):
                     auth_type=AuthTokenType.ACCESS.value,
                     is_active=True,
                     last_used_at=timezone.now(),
+                    auth_origin=PASSWORD_RESET_ORIGIN,
                 )
                 token = generate_encrypted_message(
                     {
@@ -1028,6 +1033,9 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
+        # A sign-in that passed the old password and still waits for its
+        # second factor cannot finish now.
+        invalidate_challenges(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}

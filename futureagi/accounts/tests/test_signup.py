@@ -1270,6 +1270,31 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         user.refresh_from_db()
         assert check_password(self.NEW_PASSWORD, user.password)
 
+    def test_a_link_spent_while_the_password_is_checked_sets_nothing(
+        self, api_client, user
+    ):
+        from django.contrib.auth.hashers import check_password
+
+        from accounts.models.auth_token import AuthToken
+
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        def spent_meanwhile(*args, **kwargs):
+            # Another use of the same link got past its checks first and
+            # spent it, after this request's own checks of the row.
+            AuthToken.objects.filter(id=reset_row.id).update(is_active=False)
+
+        with patch(
+            "accounts.views.signup.validate_password", side_effect=spent_meanwhile
+        ) as checked:
+            response = self._confirm(api_client, user, token)
+
+        checked.assert_called_once()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
     def test_a_reset_link_never_signs_a_request_in(self, api_client, user):
         reset_row = self._reset_row(user)
         token: str = _reset_token(str(user.id), str(reset_row.id))
@@ -1310,6 +1335,138 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
                 format="json",
             )
         assert refreshed.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestResetRowsNeverSignIn:
+    """The row behind a reset link is marked as such and never signs in, by
+    whatever payload names it, and its expiry never moves."""
+
+    @staticmethod
+    def _marked_reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import (
+            PASSWORD_RESET_ORIGIN,
+            AuthToken,
+            AuthTokenType,
+        )
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+            auth_origin=PASSWORD_RESET_ORIGIN,
+        )
+
+    @staticmethod
+    def _purpose_less(user, row) -> str:
+        from accounts.authentication import generate_encrypted_message
+
+        payload: dict[str, str] = {"user_id": str(user.id), "id": str(row.id)}
+        return generate_encrypted_message(payload)
+
+    @staticmethod
+    def _assert_not_signed_in(api_client, token: str) -> None:
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        ), response.content
+
+    def test_an_issued_reset_row_carries_the_reset_origin(self, api_client, user):
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        row = AuthToken.objects.get(id=decrypt_message(token)["id"])
+        assert row.auth_origin == PASSWORD_RESET_ORIGIN
+        self._assert_not_signed_in(api_client, token)
+
+    def test_a_reset_row_is_refused_by_a_payload_without_purpose(
+        self, api_client, user
+    ):
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+
+        self._assert_not_signed_in(api_client, self._purpose_less(user, reset_row))
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_cached_reset_row_is_refused_and_keeps_its_expiry(self, api_client, user):
+        from django.core.cache import cache
+
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+        token: str = self._purpose_less(user, reset_row)
+        cache.set(
+            f"access_token_{reset_row.id}",
+            {"token": token, "user": user, "non_saml_v1": True},
+            timeout=60,
+        )
+
+        self._assert_not_signed_in(api_client, token)
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_reset_link_still_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        reset_row = self._marked_reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = "Marked-Synthetic-Pass-5190!"
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+        response = api_client.post(url, body, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user.refresh_from_db()
+        assert check_password(chosen, user.password)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
+
+    def test_a_password_sign_in_is_unaffected(self, api_client, user):
+        from accounts.models.auth_token import AuthToken
+
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            login = api_client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": "testpassword123"},
+                format="json",
+            )
+        assert login.status_code == status.HTTP_200_OK, login.content
+        bearer: str = f"Bearer {login.json()['access']}"
+
+        response = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        marked = AuthToken.objects.filter(user=user, auth_origin__isnull=False)
+        assert not marked.exists()
 
 
 @pytest.mark.integration
