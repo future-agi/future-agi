@@ -3,7 +3,7 @@
 # ============================================================================
 # Real-stack rehearsal of a user's Standalone update with bin/update.
 #
-# Not part of CI. A maintainer runs it by hand, on a machine with Docker, to
+# The optional Standalone CI job or a maintainer with Docker runs this to
 # rehearse exactly what a self-hosted user does, with the real published
 # futureagi/standalone images, the real ./bin/install and real data:
 #
@@ -98,7 +98,7 @@
 #                        `docker compose ...` and the real docker for anything
 #                        else, so bin/install, bin/update, the backup hook and
 #                        this script all use it, whichever way they probe
-#   COSIGN_IMAGE CRANE_IMAGE                      (pinned cosign; crane:latest)
+#   COSIGN_IMAGE CRANE_IMAGE                      (digest-pinned defaults)
 #
 # Output: $REHEARSAL_BASE/runs/<UTC stamp>-<pid>/ holds one log per command,
 # results.tsv (PASS/FAIL per check) and summary.txt (with the Compose version
@@ -132,7 +132,7 @@ ADMIN_EMAIL="${REHEARSAL_ADMIN_EMAIL:-admin@example.com}"
 ADMIN_NAME="Rehearsal Admin"
 COMPOSE_BINARY="${REHEARSAL_COMPOSE:-}"
 COSIGN_IMAGE="${COSIGN_IMAGE:-ghcr.io/sigstore/cosign/cosign:v3.1.3@sha256:9e5c2f2edc34351160407ca3416c61855bdf9403c3c5936e0f0be7fc261611b8}"
-CRANE_IMAGE="${CRANE_IMAGE:-gcr.io/go-containerregistry/crane:latest}"
+CRANE_IMAGE="${CRANE_IMAGE:-gcr.io/go-containerregistry/crane@sha256:9f0aac085eddac0efccf4e75ad52602aa625b61def1117b727c58c2875633d1b}"
 HELM_CHART="oci://ghcr.io/future-agi/charts/futureagi"
 
 # VAR=value pairs bin/install's port preflight checks for the Standalone stack.
@@ -494,7 +494,7 @@ kept_containers() { # step, before list, after list: postgres and clickhouse are
       test "$(grep "^$service " "$RUN_DIR/$2" | cut -d' ' -f2)" = "$(grep "^$service " "$RUN_DIR/$3" | cut -d' ' -f2)"
   done
 }
-env_mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+env_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 # What a refused command must leave as it was: .env, bin/update's state
 # (receipts, journal; not update.lock, which records the last holder's pid),
 # the backups, the checkout's files and the project's containers.
@@ -679,6 +679,7 @@ while IFS= read -r entry; do
   DRIFT_WORDS+="${DRIFT_WORDS:+ }$(py_quote "$entry")"
 done < <(deployment_entries)
 ((${#DEPLOYMENT_ENTRIES[@]} > 0)) || die "$CHECKOUT/deploy/update/deployment-files.txt lists no files"
+[[ -n "$DRIFT_WORDS" ]] || die "steps 4 and 7 need releases with different deployment files"
 check 1 "$FROM_VERSION and $TO_VERSION differ in deployment files" "${DRIFT_LISTED:-none}" test -n "$DRIFT_LISTED"
 # Commands printed for a shell outside the checkout start with this.
 CD_CHECKOUT="cd $(py_quote "$(cd "$CHECKOUT" && pwd -P)") && "
@@ -749,29 +750,7 @@ python3 "$UPDATER_SRC/scripts/generate_update_manifest.py" "${args[@]}" 2>"$RUN_
 check 3 "generate_update_manifest.py writes a valid manifest" "$RELEASE_DIR/future-agi-update-manifest.json" \
   test -s "$RELEASE_DIR/future-agi-update-manifest.json"
 
-cat >"$HOOK" <<HOOK
-#!/usr/bin/env bash
-# Rehearsal backup hook (bin/update FUTURE_AGI_UPDATE_BACKUP_COMMAND): a
-# pg_dump of the install's Postgres into a timestamped file; fails if empty.
-set -euo pipefail
-cd "\${FUTURE_AGI_UPDATE_ROOT:?run me from bin/update}"
-if docker compose version >/dev/null 2>&1; then dc=(docker compose); else dc=(docker-compose); fi
-# The user and database Compose gives Postgres (.env, else the compose defaults).
-read -r pg_user pg_db < <("\${dc[@]}" config --format json | python3 -c 'import json, sys
-e = json.load(sys.stdin)["services"]["postgres"]["environment"]
-print(e["POSTGRES_USER"], e["POSTGRES_DB"])')
-umask 077
-out="$BACKUPS/pg-\${FUTURE_AGI_UPDATE_PROJECT}-\${FUTURE_AGI_UPDATE_FROM_VERSION}-to-\${FUTURE_AGI_UPDATE_TO_VERSION}-\$(date -u +%Y%m%dT%H%M%SZ).sql"
-"\${dc[@]}" exec -T postgres pg_dump -U "\$pg_user" "\$pg_db" >"\$out.partial"
-if [[ ! -s "\$out.partial" ]]; then
-  rm -f "\$out.partial"
-  echo "backup hook: pg_dump wrote nothing" >&2
-  exit 1
-fi
-mv "\$out.partial" "\$out"
-echo "backup hook: \$out (\$(wc -c <"\$out" | tr -d ' ') bytes)"
-HOOK
-chmod 0755 "$HOOK"
+install -m 0755 "$SCRIPT_DIR/standalone_pg_dump.sh" "$HOOK" || die "cannot install backup hook"
 cat >"$CHECKOUT/update.conf" <<CONF
 # Written by deploy/tests/update_e2e/rehearse_real_standalone.sh
 FUTURE_AGI_UPDATE_MANIFEST_URL=$RELEASE_DIR/future-agi-update-manifest.json
@@ -997,8 +976,18 @@ if ((ROLLBACK_RC == 0)); then
   # The checkout still has FROM_VERSION's files: an update is blocked on them until the printed command runs.
   run 77-check-before-restore.log ./bin/update check
   check 7 "check with $FROM_VERSION's files is blocked (exit 3)" "exit $RC" test "$RC" = 3
-  check 7 "check names the git checkout that gives back $TO_VERSION's files" "77-check-before-restore.log" \
-    contains 77-check-before-restore.log "git checkout $TO_VERSION -- $DRIFT_WORDS"
+  # At the target tag, check can name individual changed files inside a
+  # deployment directory rather than the whole directory rollback restored.
+  changed_words=""
+  while IFS= read -r -d '' path; do
+    changed_words+="${changed_words:+ }$(py_quote "$path")"
+  done < <(git -C "$CHECKOUT" diff --no-renames --name-only -z "$TO_VERSION" -- "${DEPLOYMENT_ENTRIES[@]}")
+  if [[ -n "$changed_words" ]] && contains 77-check-before-restore.log "\`git checkout $TO_VERSION -- $changed_words\`"; then
+    record PASS 7 "check names the git checkout that gives back $TO_VERSION's files" "$changed_words"
+  else
+    check 7 "check names the git checkout that gives back $TO_VERSION's deployment entries" "77-check-before-restore.log" \
+      contains 77-check-before-restore.log "\`git checkout $TO_VERSION -- $DRIFT_WORDS\`"
+  fi
   paste_command 78-paste-before-updating.log "$BASE" "$again_command"
   check 7 "the pasted 'before updating again' command exits 0" "exit $RC (78-paste-before-updating.log)" test "$RC" = 0
   check 7 "the checkout has $TO_VERSION's deployment files again" "git status -- <deployment files>: clean" \
@@ -1044,6 +1033,16 @@ if ((ROLLBACK_RC == 0)); then
   staged=$(newest_receipt 82-marker)
   [[ -n "$staged" ]] && cp "$staged" "$RUN_DIR/82-receipt.json"
   check 8 "a receipt with status staged" "${staged:-none}" receipt_is "${staged:-/nonexistent}" 'r["status"] == "staged"'
+  # The proof is private to this receipt's run, never embedded in the public receipt.
+  check 8 "the staged backup has verified completion evidence for this run" "82-receipt.json" \
+    python3 -I - "${staged:-/nonexistent}" <<'PY'
+import datetime, json, pathlib, sys
+receipt = pathlib.Path(sys.argv[1])
+run = json.loads(receipt.read_bytes())
+binding = json.loads(receipt.with_name('stage-' + run['run_id'] + '.json').read_bytes())
+datetime.datetime.strptime(binding['backup_completed_at'], '%Y-%m-%dT%H:%M:%SZ')
+sys.exit(not (run['backup']['ran'] is True and binding['backup_proof_state'] == 'verified'))
+PY
   check 8 "the staged receipt records the signed digest and the verified image" "$SIGNED_DIGEST" \
     receipt_is "${staged:-/nonexistent}" \
     "[c['target_digest'] for c in r['components']] == ['$SIGNED_DIGEST'] and r['target_image_ids'].get('app') == '${pulled%%|*}'"

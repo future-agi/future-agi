@@ -1273,7 +1273,8 @@ class StandaloneRoundTwoE2E(StandaloneE2EHelpers, unittest.TestCase):
                     path.write_bytes(saved + extra)
                     refused_before = co.snapshot()
                     result = co.bin_update("apply", *self.manifest_args(r52), "--acknowledge-stale-stage")
-                    self.assertExit(result, 3, "bin/update: immutable_release_changed")
+                    self.assertExit(result, 3, "bin/update: configuration changed since "
+                                    "this update was staged", "`./bin/install --no-up -y`", f"`{finish}`")
                     self.assertUnchanged(co, refused_before)
                     self.assertEqual(path.read_bytes(), saved + extra)
                     self.assertEqual(len(parse_hook_log(hook["log"])), 1)
@@ -1306,6 +1307,21 @@ class StandaloneRoundTwoE2E(StandaloneE2EHelpers, unittest.TestCase):
         self.assertEqual(co.env_text(), original)
         self.assertRuns(co, V51, image=H.image_ref(V51, registry=registry.host))
         self.assertEqual(co.receipts()[-1]["rolls_back"], finished["_path"])
+
+        # Re-upgrade after rollback. A plain apply resumes the new stage,
+        # not a fresh update; acknowledgement must not bypass config drift.
+        self.assertExit(co.bin_update('apply', '--stage', *self.manifest_args(r52)), 0)
+        with co.env_path.open('a') as stream:
+            stream.write('\nAFTER_ROLLBACK_SETTING=local-only\n')
+        env_before = co.env_path.read_bytes()
+        before = co.snapshot()
+        for extra in ((), ('--acknowledge-stale-stage',)):
+            result = co.bin_update('apply', *self.manifest_args(r52), *extra)
+            self.assertExit(result, 3, 'configuration changed since this update was staged',
+                            '`./bin/update rollback --yes`', '`./bin/install --no-up -y`', f'`{finish}`')
+            self.assertUnchanged(co, before)
+            self.assertEqual(co.env_path.read_bytes(), env_before)
+            self.assertEqual(len(parse_hook_log(hook['log'])), 2)
 
     @e2e.slow
     def test_26_a_staged_update_blocks_a_newer_release_and_rolls_back_without_a_restart(self):
