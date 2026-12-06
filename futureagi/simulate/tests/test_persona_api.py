@@ -364,9 +364,7 @@ class TestPersonaCRUD:
         data = response.json()
         assert data["status"] is False
         assert data["details"][field] == [message]
-        assert not Persona.no_workspace_objects.filter(
-            name="Empty Behaviour"
-        ).exists()
+        assert not Persona.no_workspace_objects.filter(name="Empty Behaviour").exists()
 
     def test_create_reports_each_missing_behavioural_setting(self, auth_client):
         response = auth_client.post(
