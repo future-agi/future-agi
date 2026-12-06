@@ -1846,9 +1846,9 @@ def custom_roles_mode(request, monkeypatch):
 class TestMemberRoleWorkspaceLevelCeiling:
     """Below org Admin, every workspace level the org member role route writes
     (the ws_level pair and each workspace_access entry, on the membership or
-    a pending invite) must be below Workspace Admin and not above the actor's
-    own level in that workspace, whether the custom roles entitlement is on
-    or off. Org Admin and above are not capped."""
+    a pending invite) must be below Workspace Admin, in a workspace the actor
+    administers, whether the custom roles entitlement is on or off. Org Admin
+    and above are not capped."""
 
     @pytest.fixture
     def second_workspace(self, organization, user):
@@ -2003,6 +2003,70 @@ class TestMemberRoleWorkspaceLevelCeiling:
         assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
         assert refused.value.status_code == status.HTTP_403_FORBIDDEN
         assert self._ws_rows(target, organization) == before
+
+    def test_ws_member_actor_cannot_grant_their_own_level(
+        self, organization, workspace, custom_roles_mode
+    ):
+        # A Workspace Member seat is not enough: the actor must administer
+        # the workspace, even to grant a level equal to their own.
+        actor = _make_user(
+            organization,
+            f"wsceil-wsmember-actor-{custom_roles_mode}@x.com",
+            "Member",
+            Level.MEMBER,
+        )
+        _add_ws_membership(actor, workspace, organization, Level.WORKSPACE_MEMBER)
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-wsmember-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_ws_level(
+                organization, actor, target, workspace, Level.WORKSPACE_MEMBER
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert refused.value.status_code == status.HTTP_403_FORBIDDEN
+        assert self._ws_rows(target, organization) == before
+
+    def test_access_entry_for_workspace_held_below_admin_is_refused(
+        self, organization, workspace, second_workspace, custom_roles_mode
+    ):
+        # The actor administers ``workspace`` but only holds a Workspace
+        # Member seat in ``second_workspace``; an entry for the latter is
+        # refused even at Workspace Viewer, and nothing is written.
+        actor = self._ws_admin_org_member(
+            organization, workspace, f"wsceil-held-actor-{custom_roles_mode}@x.com"
+        )
+        _add_ws_membership(
+            actor, second_workspace, organization, Level.WORKSPACE_MEMBER
+        )
+        target = self._org_viewer_ws_viewer(
+            organization, workspace, f"wsceil-held-target-{custom_roles_mode}@x.com"
+        )
+        before = self._ws_rows(target, organization)
+
+        with pytest.raises(member_role_service.MemberRoleUpdateError) as refused:
+            self._set_workspace_access(
+                organization,
+                actor,
+                target,
+                [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                    {
+                        "workspace_id": str(second_workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    },
+                ],
+            )
+
+        assert refused.value.code == "ROLE_ASSIGN_FORBIDDEN"
+        assert self._ws_rows(target, organization) == before
+        assert self._org_level(target, organization) == Level.VIEWER
 
     def test_ws_admin_member_can_grant_below_ws_admin_over_http(
         self, organization, workspace

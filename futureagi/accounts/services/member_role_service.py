@@ -209,8 +209,8 @@ def _enforce_ws_level_ceiling(
 ) -> None:
     """Cap the workspace levels an actor below org Admin may grant.
 
-    Below org Admin each level must be below Workspace Admin and not above the
-    actor's own level in that workspace (the actor must have one there),
+    Below org Admin the actor must administer each workspace named (be
+    Workspace Admin there) and each level must be below Workspace Admin,
     whatever the custom roles entitlement says; otherwise
     ROLE_ASSIGN_FORBIDDEN (403) before any write. Org Admin and above are not
     capped here.
@@ -227,8 +227,8 @@ def _enforce_ws_level_ceiling(
         )
         if (
             actor_ws_level is None
+            or actor_ws_level < Level.WORKSPACE_ADMIN
             or grant_level >= Level.WORKSPACE_ADMIN
-            or grant_level > actor_ws_level
         ):
             raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
 
