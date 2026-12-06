@@ -9,7 +9,7 @@ permissions: {allow_edit: false, allow_copy: true}
 output_type_normalized: percentage
 pass_threshold: 0.5
 config:
-  required_keys: [output, expected]
+  required_keys: [output, expected, response, reference_answer]
   optional_keys: [response, reference_answer]
   output: score
   eval_type_id: CustomCodeEval

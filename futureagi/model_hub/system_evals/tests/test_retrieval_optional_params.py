@@ -279,8 +279,17 @@ def test_catalog_declares_the_optional_params():
     assert {"hypothesis", "reference", "k"} <= set(map_config["config_params_desc"])
 
     ctx_config = _config("non_llm_context_precision")
-    assert ctx_config["required_keys"] == ["output", "expected"]
+    # Optional keys are listed in required_keys too, as the agent evals do: the
+    # mapping form builds its schema from required_keys and makes the optional
+    # ones nullable, so a key only in optional_keys would be dropped on submit.
+    assert ctx_config["required_keys"] == [
+        "output",
+        "expected",
+        "response",
+        "reference_answer",
+    ]
     assert ctx_config["optional_keys"] == ["response", "reference_answer"]
+    assert set(ctx_config["optional_keys"]) <= set(ctx_config["required_keys"])
     assert ctx_config["function_params_schema"] == {
         "noise_score": {"type": "boolean", "default": None, "nullable": True}
     }
