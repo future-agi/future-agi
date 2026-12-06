@@ -821,6 +821,29 @@ def _check_events(otel_span: dict) -> None:
 
 DECODER = AttributeDecoder()
 
+# The attribute ``store_details`` stores a span's links under, and the keys of
+# each link that name the linked trace and span.
+_LINKS_ATTRIBUTE = "fi.otel.links"
+_LINK_ID_KEYS = ("trace_id", "span_id")
+
+
+def _parse_attributes(attributes: dict[str, Any]) -> Any:
+    """*attributes* with JSON text parsed (``parse_nested_json``), except the ids
+    of the links ``store_details`` stored, which are kept as sent: a link names
+    its trace and span by their ids as text, and an id of decimal digits only
+    would parse as a number."""
+    parsed = AttributeDecoder.parse_nested_json(attributes)
+    links = attributes.get(_LINKS_ATTRIBUTE)
+    parsed_links = parsed.get(_LINKS_ATTRIBUTE) if isinstance(parsed, dict) else None
+    if not isinstance(links, list) or not isinstance(parsed_links, list):
+        return parsed
+    for link, parsed_link in zip(links, parsed_links, strict=True):
+        if isinstance(link, dict) and isinstance(parsed_link, dict):
+            for key in _LINK_ID_KEYS:
+                if key in link:
+                    parsed_link[key] = link[key]
+    return parsed
+
 
 def convert_otel_span_to_observation_span(
     otel_span, organization_id=None, user_id=None, workspace_id=None
@@ -995,7 +1018,7 @@ def convert_otel_span_to_observation_span(
         resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
         # Parse attributes once for both fields (backward compatibility)
-        parsed_attributes = decoder.parse_nested_json(attributes)
+        parsed_attributes = _parse_attributes(attributes)
 
         observation_span = {
             "id": span_id,
@@ -1690,7 +1713,7 @@ def _convert_single_span(otel_span, projects, project_versions, organization_id)
     resource_attributes = otel_span.get("resource", {}).get("attributes", {})
 
     # Parse attributes once for both fields (backward compatibility)
-    parsed_attributes = DECODER.parse_nested_json(attributes)
+    parsed_attributes = _parse_attributes(attributes)
 
     observation_span_dict = {
         "id": otel_span.get("span_id"),

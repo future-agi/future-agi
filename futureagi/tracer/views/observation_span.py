@@ -1897,7 +1897,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(
                 "Error creating bulk observation spans: a span could not be stored."
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             # The class only: the message and the traceback's frames can hold
             # values from the request.
             logger.error("bulk_span_create_failed", error_type=type(e).__name__)
@@ -2013,7 +2013,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
             # The class only: the message and the traceback's frames can hold
             # values from the request.
             logger.error("otel_span_create_failed", error_type=type(e).__name__)

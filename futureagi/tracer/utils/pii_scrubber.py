@@ -284,7 +284,10 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
     if not text or not _ensure_engines():
         return text
     try:
-        results = _analyzer.analyze(
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
             text=text,
             language="en",
             entities=list(_ENTITY_OPERATORS.keys()),
@@ -336,13 +339,16 @@ def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
             "Rebuild the backend image with EXTRAS=pii."
         )
     try:
-        results = _analyzer.analyze(
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
             text=text,
             language="en",
             entities=list(_ENTITY_OPERATORS.keys()),
         )
         hits = [(r.entity_type, r.start, r.end, r.score) for r in results]
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - analyzer boundary, the value is refused
         reason = _unscannable_reason(exc)
         if reason is None:
             # `from None`: the original exception's text can quote the value.

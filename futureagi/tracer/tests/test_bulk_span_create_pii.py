@@ -942,9 +942,7 @@ def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(
     assert EMAIL not in json.dumps(logs, default=str)
 
 
-def test_an_id_already_stored_is_refused_without_its_value(
-    auth_client, project, trace
-):
+def test_an_id_already_stored_is_refused_without_its_value(auth_client, project, trace):
     _redaction(project, True)
     taken = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
     ObservationSpan.objects.create(
@@ -1254,9 +1252,7 @@ def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
     assert EMAIL not in json.dumps(logs, default=str)
 
 
-def test_an_unexpected_failure_is_logged_by_its_class_only(
-    auth_client, project, trace
-):
+def test_an_unexpected_failure_is_logged_by_its_class_only(auth_client, project, trace):
     """A latency that is not a number fails when the row is stored, with an
     error that quotes it; neither its text nor a traceback is logged."""
     _redaction(project, True)

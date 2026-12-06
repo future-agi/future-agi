@@ -6,6 +6,7 @@ traces into the FutureAGI database.
 """
 
 from datetime import datetime
+from typing import cast
 
 import structlog
 from django.db import models, transaction
@@ -110,7 +111,9 @@ def _cut_to_columns(field: str, value: object, scrubbed: object) -> object:
         return scrubbed
     limits: list[int] = []
     for model, name in _FIELD_COLUMNS.get(field, ()):
-        limit: int | None = model._meta.get_field(name).max_length
+        # Each column named there is a concrete text field.
+        column = cast(models.Field, model._meta.get_field(name))
+        limit: int | None = column.max_length
         if limit is not None:
             limits.append(limit)
     return scrubbed[: min(limits)] if limits else scrubbed

@@ -9,12 +9,12 @@ CH-write path by design; CHSpanReader cannot be applied here.
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
 from django.core.exceptions import FieldDoesNotExist
-from django.db import transaction
+from django.db import models, transaction
 from django.utils.crypto import salted_hmac
 
 from model_hub.models.prompt_label import PromptLabel
@@ -482,7 +482,8 @@ def _check_choice_fields(row: dict) -> None:
     empty where the field allows it, or one of the field's choices."""
     for field in _SPAN_ROW_CHOICE_FIELDS:
         value = row.get(field)
-        model_field = ObservationSpan._meta.get_field(field)
+        # Each choice field is a concrete column.
+        model_field = cast(models.Field, ObservationSpan._meta.get_field(field))
         if value is None or (value == "" and model_field.blank):
             continue
         accepted = {choice for choice, _label in model_field.flatchoices}
@@ -493,7 +494,8 @@ def _check_choice_fields(row: dict) -> None:
 def _column_length(field: str) -> int | None:
     """The length limit of *field*'s column, or None when it has none."""
     try:
-        return ObservationSpan._meta.get_field(field).max_length
+        model_field = cast(models.Field, ObservationSpan._meta.get_field(field))
+        return model_field.max_length
     except FieldDoesNotExist:
         return None
 
@@ -589,7 +591,7 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     other values (name, time, any other key) are scrubbed here, and every key is
     kept. An entry that is not an event is scrubbed whole.
     """
-    if not _is_event(entry):
+    if not isinstance(entry, dict) or not _is_event(entry):
         return scrub_pii_in_value(entry, strict=True, cache=cache)
     return {
         key: (
@@ -816,7 +818,9 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         # it, so each project keeps its own results.
         views = []
         for row in targets:
-            view = {key: row.get(name) for name, key, _ in _SPAN_ROW_BATCH_FIELDS}
+            view: dict[str, Any] = {
+                key: row.get(name) for name, key, _ in _SPAN_ROW_BATCH_FIELDS
+            }
             view["project_name"] = str(row["project"].pk)
             views.append(view)
         # Raises when the engines are unavailable, before any value below is
