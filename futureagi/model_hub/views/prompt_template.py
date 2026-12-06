@@ -1839,10 +1839,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 run_status, detail = outcome
                 output_indices = []
                 if run_status == "completed":
-                    if (
-                        not isinstance(detail, dict)
-                        or detail["revision"] != prompt_output_revision(execution)
-                    ):
+                    if not isinstance(detail, dict) or detail[
+                        "revision"
+                    ] != prompt_output_revision(execution):
                         run_status, detail = "failed", RUN_UNAVAILABLE
                     elif attempt_id:
                         output_indices = detail["output_indices"]
