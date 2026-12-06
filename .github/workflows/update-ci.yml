@@ -848,16 +848,61 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the current published stable release (no older fallback)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check out the merge ref for the shared resolver
+        # This workflow file comes from the merge ref, so the resolver it calls
+        # runs from the same commit: a pull request whose head predates the
+        # resolver still resolves. The upgrade legs run acceptance.py from the
+        # merge ref too. Tags are needed for the one-release fallback.
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: merge-ref
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the upgrade source the upgrade legs use
+        # The same resolver as the upgrade legs (latest_source in acceptance.py):
+        # the latest stable release when all its images are on Docker Hub, else,
+        # while it is under a day old, the release before it, with a warning and
+        # upgrade-source.json. Never a source build of the stable release.
         id: stable
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Only api.github.com release metadata; acceptance strips it from children.
+          FAGI_UPDATE_RELEASE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=$(gh api repos/future-agi/future-agi/releases/latest \
-            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          umask 077
+          docker context create colima-fagi-update --docker host=unix:///var/run/docker.sock
+          out="$HOME/fagi-upd-e2e-real-distributed-source-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cd merge-ref
+          python -I deploy/tests/update_e2e/acceptance.py --mode upgrade --resolve-source --out "$out"
+          cd ..
+          rm -rf merge-ref
+          tag=$(cat "$out/source-tag")
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # A fallback is never quiet: the run summary names both releases.
+          if [[ -f $out/upgrade-source.json ]]; then
+            latest=$(jq -r .latest "$out/upgrade-source.json")
+            [[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            printf '### Upgrade source: %s, not %s\n\n%s has no complete image set on Docker Hub yet, so these trials start from %s.\n' \
+              "$tag" "$latest" "$latest" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          fi
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Retain the upgrade source record
+        # upgrade-source.json exists only when the source fell back; the other
+        # two are the bounded public summaries of a refusal.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-trials-upgrade-source
+          path: |
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/upgrade-source.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
+            ~/fagi-upd-e2e-real-distributed-source-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Reclaim runner disk for stable and PR images
         run: scripts/reclaim-runner-disk.sh
       - name: Install current stable, upgrade retained data and reapply the CDC bootstrap

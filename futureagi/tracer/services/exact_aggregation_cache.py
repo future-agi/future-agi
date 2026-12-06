@@ -1900,10 +1900,13 @@ def read_or_schedule_exact_snapshot(
             return None
         return snapshot
 
+    # State before snapshot, for the same reason as the re-read below: a
+    # publish between the reads is then seen as running or as the new snapshot,
+    # never as an older snapshot with no refresh in progress.
+    state = exact_refresh_state(namespace, normalized_identity)
     previous = read_servable(normalized_identity)
     if previous is None and stale_identity is not None:
         previous = read_servable(stale_identity)
-    state = exact_refresh_state(namespace, normalized_identity)
     if (
         revalidate_open_window
         and previous is not None
@@ -1991,8 +1994,12 @@ def read_or_schedule_exact_snapshot(
     # Eager test execution (or an exceptionally fast worker) may have already
     # published before enqueue returned. Re-read once; production requests do
     # not wait or poll here.
-    current = read_servable(normalized_identity)
+    # Read the refresh state before the snapshot. A worker publishes the
+    # snapshot and clears the state in one fenced step; reading the snapshot
+    # first could miss a publish that lands between the two reads and then
+    # find no state, which reads as a refresh that was never queued.
     current_state = exact_refresh_state(namespace, normalized_identity)
+    current = read_servable(normalized_identity)
     if current is not None:
         return _decorate_refresh_state(current, current_state)
     if previous is not None:
