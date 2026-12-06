@@ -50286,6 +50286,12 @@ export const ModelHubSkillsDraftDeleteParams = zod.object({
   skill_id: zod.string().uuid(),
 });
 
+export const modelHubSkillsDraftDeleteQueryRevisionMin = 0;
+
+export const ModelHubSkillsDraftDeleteQueryParams = zod.object({
+  revision: zod.number().min(modelHubSkillsDraftDeleteQueryRevisionMin),
+});
+
 export const ModelHubSkillsDraftDeleteBody = zod.object({}).passthrough();
 
 export const ModelHubSkillsDraftPublishCreateParams = zod.object({
