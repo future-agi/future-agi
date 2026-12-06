@@ -95,9 +95,9 @@ def _issued_access(issuer: str, api_client, user) -> str:
 
         return issue_tokens(user)["access"]
     if issuer == "support_session":
-        from accounts.services.token_service import issue_sos_tokens
+        from accounts.services.sos_service import start_sos_session
 
-        return issue_sos_tokens(user)["access"]
+        return start_sos_session(user, source="test")["access"]
     if issuer == "aws_marketplace":
         from accounts.aws_marketplace_utils import (
             _create_access_token,
