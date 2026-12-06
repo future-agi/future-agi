@@ -3,9 +3,12 @@ import { API_NODE_TYPES, NODE_TYPES } from "../utils/constants";
 
 const getNodeExecution = (node) => node?.nodeExecution || node?.node_execution;
 const getSubGraph = (node) => node?.subGraph || node?.sub_graph;
+// A step has run once its record is past pending; a skipped step never ran.
+const ran = (node) =>
+  !/^(pending|skipped)$/i.test(getNodeExecution(node)?.status ?? "pending");
 
 // Walk a `parentId__innerId__...` id from the run to its node and owning run.
-export const findByPath = (root, path) => {
+const findByPath = (root, path) => {
   let node = { subGraph: root };
   let graph;
   for (const id of (path ?? "").split("__")) {
@@ -15,8 +18,9 @@ export const findByPath = (root, path) => {
   return { node, graphId: graph?.id };
 };
 
+const getStart = (exec) => exec?.started_at ?? exec?.startedAt;
 const getDurationMs = (exec) => {
-  const start = exec?.started_at ?? exec?.startedAt;
+  const start = getStart(exec);
   const end = exec?.completed_at ?? exec?.completedAt;
   const ms = Date.parse(end) - Date.parse(start);
   return Number.isFinite(ms) ? ms : undefined;
@@ -30,13 +34,21 @@ const toListRow = (node, id) => ({
       ? NODE_TYPES.AGENT
       : NODE_TYPES.LLM_PROMPT,
   duration: getDurationMs(getNodeExecution(node)),
+  startedAt: Date.parse(getStart(getNodeExecution(node))) || 0,
 });
 
 const buildNodeOutputRows = (graph, prefix = "") =>
-  (graph?.nodes ?? []).filter(getNodeExecution).map((node) => ({
+  (graph?.nodes ?? []).filter(ran).map((node) => ({
     ...toListRow(node, prefix + node.id),
     children: buildNodeOutputRows(getSubGraph(node), `${prefix}${node.id}__`),
   }));
+
+const flat = (rows) => rows.flatMap((r) => [r, ...flat(r.children ?? [])]);
+// Id of the latest started step at any depth (a tie goes to the later row).
+export const latestStepId = (rows) => {
+  const byStart = flat(rows).sort((a, b) => a.startedAt - b.startedAt);
+  return byStart.at(-1)?.id ?? null;
+};
 
 /**
  * Resolve a React Flow node ID to the correct executionId and nodeExecutionId

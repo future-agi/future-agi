@@ -74,9 +74,16 @@ describe("NodeOutputListView keyboard", () => {
     expect(onNodeSelect).toHaveBeenLastCalledWith("n-plan");
     expect(onNodeSelect).toHaveBeenCalledTimes(2);
 
-    // Enter on the expand button inside a row does not select the row.
-    const toggle = row("Research agent").querySelector("button");
+    // The expand toggle is a named button beside the step, not inside it.
+    const toggle = screen.getByRole("button", { name: "Collapse steps" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(row("Research agent")).not.toContainElement(toggle);
+    expect(toggle.parentElement).toBe(row("Research agent").parentElement);
     fireEvent.keyDown(toggle, { key: "Enter" });
+    fireEvent.click(toggle);
     expect(onNodeSelect).toHaveBeenCalledTimes(2);
+    const expand = screen.getByRole("button", { name: "Expand steps" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Summariser")).not.toBeInTheDocument();
   });
 });

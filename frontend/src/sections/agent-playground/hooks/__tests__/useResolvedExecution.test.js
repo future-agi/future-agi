@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { renderHook } from "@testing-library/react";
-import useResolvedExecution from "../useResolvedExecution";
+import useResolvedExecution, { latestStepId } from "../useResolvedExecution";
 
 const EXEC_ID = "exec-root";
 
@@ -173,14 +173,22 @@ describe("useResolvedExecution", () => {
       ],
     };
     const { listNodes } = run(null, data);
+    const startedAt = Date.parse(at("10:00:00"));
     expect(listNodes).toEqual([
       {
         id: "p",
         name: "Sub agent",
         type: "agent",
         duration: 0,
+        startedAt,
         children: [
-          { id: "p__i", name: "Inner", type: "llm_prompt", children: [] },
+          {
+            id: "p__i",
+            name: "Inner",
+            type: "llm_prompt",
+            startedAt,
+            children: [],
+          },
         ],
       },
     ]);
@@ -198,7 +206,7 @@ describe("useResolvedExecution", () => {
           id: "p",
           type: "subgraph",
           name: "Outer agent",
-          node_execution: { id: "ne-p" },
+          node_execution: { id: "ne-p", status: "success" },
           sub_graph: {
             id: "sg",
             nodes: [
@@ -206,7 +214,7 @@ describe("useResolvedExecution", () => {
                 id: "i",
                 type: "subgraph",
                 name: "Inner agent",
-                node_execution: { id: "ne-inner" },
+                node_execution: { id: "ne-inner", status: "success" },
                 sub_graph: {
                   id: "sg-deep",
                   nodes: [
@@ -214,7 +222,7 @@ describe("useResolvedExecution", () => {
                       id: "g",
                       type: "atomic",
                       name: "Grandchild",
-                      node_execution: { id: "ne-g" },
+                      node_execution: { id: "ne-g", status: "running" },
                     },
                     { id: "pending", type: "atomic", node_execution: null },
                   ],
@@ -229,7 +237,13 @@ describe("useResolvedExecution", () => {
     const inner = listNodes[0].children[0];
     expect(inner.id).toBe("p__i");
     expect(inner.children).toEqual([
-      { id: "p__i__g", name: "Grandchild", type: "llm_prompt", children: [] },
+      {
+        id: "p__i__g",
+        name: "Grandchild",
+        type: "llm_prompt",
+        startedAt: 0, // no start reported
+        children: [],
+      },
     ]);
     expect(run("p__i__g", data)).toMatchObject({
       nodeExecutionId: "ne-g",
@@ -239,6 +253,40 @@ describe("useResolvedExecution", () => {
       nodeExecutionId: "ne-inner",
       resolvedExecutionId: "sg",
     });
+  });
+
+  it("does not list pending or skipped records as steps", () => {
+    const step = (id, status) => ({
+      id,
+      type: "atomic",
+      name: id,
+      node_execution: { id: `ne-${id}`, status },
+    });
+    const data = {
+      nodes: [
+        step("done", "success"),
+        step("waiting", "PENDING"),
+        step("skipped", "skipped"),
+        step("failed", "failed"),
+      ],
+    };
+    const ids = run(null, data).listNodes.map((row) => row.id);
+    expect(ids).toEqual(["done", "failed"]);
+  });
+
+  it("picks the latest started step at any depth; a tie goes to the later row", () => {
+    const rows = [
+      {
+        id: "a",
+        startedAt: 1,
+        children: [{ id: "a__b", startedAt: 5, children: [] }],
+      },
+      { id: "c", startedAt: 5, children: [] },
+      { id: "d", startedAt: 0, children: [] },
+    ];
+    expect(latestStepId(rows)).toBe("c");
+    expect(latestStepId(rows.slice(0, 1))).toBe("a__b");
+    expect(latestStepId([])).toBeNull();
   });
 
   // -----------------------------------------------------------------------

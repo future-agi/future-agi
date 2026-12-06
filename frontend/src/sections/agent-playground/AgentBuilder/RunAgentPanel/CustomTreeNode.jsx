@@ -8,27 +8,6 @@ import { getNodeConfig } from "./common";
 import { formatMs } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 
-const NodeMetric = ({ icon, value }) => {
-  if (value == null) return null; // not reported; a real 0 still shows
-  return (
-    <Box
-      component="span"
-      sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
-    >
-      <SvgColor
-        sx={{ height: 12, width: 12, bgcolor: "text.disabled" }}
-        src={icon}
-      />
-      <Typography color="text.disabled" typography={"s3"}>{value}</Typography>
-    </Box>
-  );
-};
-
-NodeMetric.propTypes = {
-  icon: PropTypes.string.isRequired,
-  value: PropTypes.string,
-};
-
 /**
  * Custom TreeNode component that matches the existing MUI-based UI
  * @param {{
@@ -50,7 +29,7 @@ export const CustomTreeNode = ({
   onSelect,
   onToggle,
 }) => {
-  const { type, name, duration, cost, tokens } = node || {};
+  const { type, name, duration } = node || {};
   const config = getNodeConfig(type) || {};
 
   return (
@@ -77,16 +56,6 @@ export const CustomTreeNode = ({
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
-      }}
-      role="button"
-      tabIndex={0}
-      aria-current={isSelected ? "true" : undefined}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return; // e.g. the expand button
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onSelect();
-        }
       }}
     >
       {/* Node Icon */}
@@ -116,7 +85,19 @@ export const CustomTreeNode = ({
       </Box>
 
       {/* Node Name and Metadata */}
-      <Stack gap={0} sx={{ flex: 1, minWidth: 0 }}>
+      <Stack
+        gap={0}
+        sx={{ flex: 1, minWidth: 0 }}
+        role="button"
+        tabIndex={0}
+        aria-current={isSelected ? "true" : undefined}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+      >
         <Box
           sx={{
             display: "flex",
@@ -163,17 +144,6 @@ export const CustomTreeNode = ({
                 {formatMs(duration)}
               </Typography>
             </Box>
-            {/* Tokens */}
-            <NodeMetric
-              icon="/assets/icons/ic_tokens.svg"
-              value={tokens?.toLocaleString()}
-            />
-
-            {/* Cost */}
-            <NodeMetric
-              icon="/assets/icons/components/ic_cost.svg"
-              value={cost == null ? null : Number(cost).toFixed(4)}
-            />
           </Box>
         </Box>
       </Stack>
@@ -182,6 +152,8 @@ export const CustomTreeNode = ({
       {hasChildren && (
         <IconButton
           size="small"
+          aria-label={isExpanded ? "Collapse steps" : "Expand steps"}
+          aria-expanded={isExpanded}
           onClick={(e) => {
             e.stopPropagation();
             onToggle(e);

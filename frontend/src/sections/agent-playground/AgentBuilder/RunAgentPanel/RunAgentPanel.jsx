@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { AgentGraph } from "src/components/AgentGraph";
 import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
+import { latestStepId } from "../../hooks/useResolvedExecution";
 import { useWorkflowRunStoreShallow } from "../../store";
 import NodeOutputDetail from "./NodeOutputDetail";
 import NodeOutputListView from "./NodeOutputListView";
@@ -23,6 +24,11 @@ export default function RunAgentPanel({
   const [isResizing, setIsResizing] = useState(false);
   const isRunning = useWorkflowRunStoreShallow((s) => s.isRunning);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    listNodes,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   // Reset selected node when a new execution starts
   useEffect(() => {
@@ -33,39 +39,9 @@ export default function RunAgentPanel({
 
   // Auto-select: first executed node during run, last executed node on completion
   useEffect(() => {
-    if (!executionData?.nodes?.length || selectedNodeId) return;
-
-    const executedNodes = executionData.nodes.filter(
-      (n) => n.nodeExecution || n.node_execution,
-    );
-    if (executedNodes.length === 0) return;
-
-    if (isRunning) {
-      // During running, select the first executed node (once)
-      setSelectedNodeId(executedNodes[0].id);
-    } else {
-      // On completion, select the last executed node
-      const lastNode = executedNodes[executedNodes.length - 1];
-      const sg = lastNode.subGraph || lastNode.sub_graph;
-      if (sg?.nodes?.length) {
-        const executedInner = sg.nodes.filter(
-          (n) => n.nodeExecution || n.node_execution,
-        );
-        if (executedInner.length > 0) {
-          const lastInner = executedInner[executedInner.length - 1];
-          setSelectedNodeId(`${lastNode.id}__${lastInner.id}`);
-          return;
-        }
-      }
-      setSelectedNodeId(lastNode.id);
-    }
-  }, [executionData, selectedNodeId, isRunning]);
-
-  const {
-    nodeExecutionId: selectedNodeExecutionId,
-    resolvedExecutionId,
-    listNodes,
-  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
+    if (!listNodes.length || selectedNodeId) return;
+    setSelectedNodeId(isRunning ? listNodes[0].id : latestStepId(listNodes));
+  }, [listNodes, selectedNodeId, isRunning]);
 
   // Handle resize
   const handleMouseMove = useCallback(

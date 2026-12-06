@@ -10,7 +10,7 @@ import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
-import { findByPath } from "../hooks/useResolvedExecution";
+import { latestStepId } from "../hooks/useResolvedExecution";
 import { EXECUTION_STATUS } from "../utils/workflowExecution";
 
 export default function ExecutionDetailView({ graphId, executionId }) {
@@ -23,6 +23,11 @@ export default function ExecutionDetailView({ graphId, executionId }) {
 
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const pickedRef = useRef(false); // the user picked the selected step
+  const {
+    nodeExecutionId: selectedNodeExecutionId,
+    resolvedExecutionId,
+    listNodes,
+  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
   // Invalidate executions list and node details when polling reaches terminal status
   const prevStatusRef = useRef(null);
@@ -81,40 +86,11 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     nodeStatusesRef.current = newNodeStatuses;
   }, [executionData, executionId, queryClient]);
 
-  // Auto-select the last executed node unless the user picked one in this run
+  // Auto-select the latest started step unless a picked step has a record
   useEffect(() => {
-    pickedRef.current &&= !!findByPath(executionData, selectedNodeId).node;
-    if (pickedRef.current) return;
-    if (!executionData?.nodes?.length) {
-      setSelectedNodeId(null);
-      return;
-    }
-    // Find last node that has a node_execution (skip pending nodes)
-    const executedNodes = executionData.nodes.filter((n) => n.node_execution);
-    if (executedNodes.length === 0) {
-      setSelectedNodeId(null);
-      return;
-    }
-    const lastNode = executedNodes[executedNodes.length - 1];
-    const lastNodeSubGraph = lastNode.sub_graph;
-    if (lastNodeSubGraph?.nodes?.length) {
-      const executedInner = lastNodeSubGraph.nodes.filter(
-        (n) => n.node_execution,
-      );
-      if (executedInner.length > 0) {
-        const lastInner = executedInner[executedInner.length - 1];
-        setSelectedNodeId(`${lastNode.id}__${lastInner.id}`);
-        return;
-      }
-    }
-    setSelectedNodeId(lastNode.id);
-  }, [executionId, executionData, selectedNodeId]);
-
-  const {
-    nodeExecutionId: selectedNodeExecutionId,
-    resolvedExecutionId,
-    listNodes,
-  } = useResolvedExecution({ selectedNodeId, executionData, executionId });
+    pickedRef.current &&= !!selectedNodeExecutionId;
+    if (!pickedRef.current) setSelectedNodeId(latestStepId(listNodes));
+  }, [listNodes, selectedNodeId, selectedNodeExecutionId]);
 
   const handleGraphNodeClick = useCallback((_event, node) => {
     if (node.id === START_ID || node.id === END_ID) return;

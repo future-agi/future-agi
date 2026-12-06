@@ -11,9 +11,6 @@ vi.mock("src/components/iconify", () => ({
   default: () => <span />,
 }));
 
-const TOKENS_ICON = "/assets/icons/ic_tokens.svg";
-const COST_ICON = "/assets/icons/components/ic_cost.svg";
-
 const renderRow = (node) =>
   render(
     <CustomTreeNode
@@ -27,29 +24,18 @@ const renderRow = (node) =>
     />,
   );
 
-const icons = () =>
-  screen.getAllByTestId("svg-color").map((el) => el.dataset.src);
-
-describe("CustomTreeNode metrics", () => {
-  it("keeps real zeros and hides tokens, cost and duration that were not reported", () => {
+describe("CustomTreeNode duration", () => {
+  it("keeps a real zero duration and shows a dash when none was reported", () => {
     const { unmount } = renderRow({
       id: "measured",
       type: "agent",
       name: "Measured",
       duration: 0,
-      tokens: 0,
-      cost: 0,
     });
-    expect(icons()).toEqual(expect.arrayContaining([TOKENS_ICON, COST_ICON]));
     expect(screen.getByText("0ms")).toBeInTheDocument();
-    expect(screen.getByText("0")).toBeInTheDocument();
-    expect(screen.getByText("0.0000")).toBeInTheDocument();
     unmount();
 
     renderRow({ id: "unreported", type: "agent", name: "Unreported" });
-    expect(icons()).not.toContain(TOKENS_ICON);
-    expect(icons()).not.toContain(COST_ICON);
-    expect(screen.queryByText("0.0000")).not.toBeInTheDocument();
     expect(screen.queryByText("0ms")).not.toBeInTheDocument();
     expect(screen.getByText("-")).toBeInTheDocument();
   });
