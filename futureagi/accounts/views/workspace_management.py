@@ -478,12 +478,67 @@ class WorkspaceInviteAPIView(APIView):
                         email=email, organization=organization
                     )
 
-                    # Reactivate org membership if it was deactivated
-                    # (e.g. user was deactivated then re-invited).
-                    # Without this, login returns requires_org_setup=True.
-                    org_mem = OrganizationMembership.all_objects.filter(
+                    # A membership that was removed or deactivated in this
+                    # organization comes back only through Reactivate (or a
+                    # new organization invite), which check who may restore
+                    # it and at what level. Only a membership still waiting
+                    # on a pending invite is handled here.
+                    org_memberships = OrganizationMembership.all_objects.filter(
                         user=target_user, organization=organization
-                    ).first()
+                    )
+                    live_membership = org_memberships.filter(deleted=False).first()
+                    awaiting_invite = False
+                    invite_expired = False
+                    if live_membership is not None and not live_membership.is_active:
+                        # Only an account that has never been active is still
+                        # waiting to join; any other inactive row was removed
+                        # or deactivated, whatever invite was left open. The
+                        # invite must also be one that can still be accepted.
+                        never_activated = (
+                            not target_user.is_active and not target_user.ever_activated
+                        )
+                        if never_activated:
+                            pending_invites = list(
+                                OrganizationInvite.objects.filter(
+                                    organization=organization,
+                                    target_email__iexact=email,
+                                    status=InviteStatus.PENDING,
+                                )
+                            )
+                            awaiting_invite = any(
+                                not invite.is_expired for invite in pending_invites
+                            )
+                            has_pending = bool(pending_invites)
+                            invite_expired = has_pending and not awaiting_invite
+                    is_current_member = (
+                        live_membership is not None and live_membership.is_active
+                    )
+                    if (
+                        org_memberships.exists()
+                        and not is_current_member
+                        and not awaiting_invite
+                    ):
+                        logger.info(
+                            "workspace_invite_refused_removed_membership",
+                            user_id=str(target_user.id),
+                            invite_expired=invite_expired,
+                        )
+                        refusal_code = (
+                            "INVITE_PENDING_EXPIRED"
+                            if invite_expired
+                            else "INVITE_MEMBERSHIP_REMOVED"
+                        )
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": get_error_message(refusal_code),
+                            }
+                        )
+                        continue
+
+                    # Activate the org membership of a pending invitee.
+                    # Without this, login returns requires_org_setup=True.
+                    org_mem = live_membership
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
                         org_mem.deleted = False
