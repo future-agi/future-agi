@@ -76,14 +76,20 @@ class E2BFilesystem:
     def download_file_stream(
         self, path: str, timeout: int | None = None
     ) -> Iterator[bytes]:
-        with _call(
-            self._sandbox.files.read,
-            path,
-            format="stream",
-            request_timeout=timeout,
-            user=self._os_user,
-        ) as reader:
-            yield from reader
+        # Translated as download_file does, whether the read fails as it opens or
+        # part way, so a missing file reads as missing here too.
+        try:
+            with self._sandbox.files.read(
+                path, format="stream", request_timeout=timeout, user=self._os_user
+            ) as reader:
+                yield from reader
+        except Exception as exc:
+            if _is_file_not_found(exc):
+                raise SandboxFileNotFoundError(str(exc)) from exc
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            raise translated from exc
 
 
 class E2BProcess:

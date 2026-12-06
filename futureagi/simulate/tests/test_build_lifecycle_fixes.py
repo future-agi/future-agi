@@ -1,7 +1,12 @@
+import base64
 import copy
 import json
+import os
+import shlex
+import subprocess
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -12,8 +17,15 @@ from accounts.models import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.constants.hosted_harness import USER_CANCELED
-from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+from simulate.models import (
+    HarnessAgentVersionRuntime,
+    HostedHarnessAttempt,
+    HostedHarnessConversation,
+    HostedHarnessConversationMessage,
+    HostedHarnessJob,
+)
 from simulate.services.agent_contracts import contract_bytes
+from simulate.services.agent_reading_sandbox import reading_job_document
 from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_design_review import (
     APPROVED,
@@ -38,17 +50,40 @@ from simulate.services.harness_design_review import (
 )
 from simulate.services.harness_design_review_sources import source_items
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
+from simulate.services.hosted_harness_conversation import enqueue_message
 from simulate.services.hosted_harness_gateway import (
+    _ENTRYPOINT_COMMAND_ID_FILE,
+    _SEED_UNKNOWN_GRACE_SECONDS,
     HostedHarnessGateway,
+    _ask_harness_to_build,
+    _await_seed_accepted,
+    _build_start,
+    _hold_chat,
+    _mark_running_once_submitted,
+    _sandbox_has_file,
     _seed_contract_for,
+    _seed_receipt_read,
+    _send_owed_build,
+    _take_seed_dispatch,
+    chat_held,
+    prepare_dispatch_payload,
+    seed_decision_pending,
 )
+from simulate.services.hosted_sandbox import (
+    SandboxFileNotFoundError,
+    SandboxNotFoundError,
+    SandboxProviderError,
+)
+from simulate.services.hosted_sandbox.e2b import E2BProcess
 from simulate.tasks.harness_agent_versions import (
     DESIGN_READING_DEADLINE_SECONDS,
     read_agent_for_design_review,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.test_harness_agent_creation import VALUES as _CREATE_VALUES
 from simulate.tests.test_harness_agent_creation import _body as _create_body
 from simulate.tests.test_harness_agent_creation import _job as _created
+from simulate.tests.test_harness_agent_creation import _livekit as _livekit_body
 from simulate.tests.test_harness_agent_creation import _post as _create
 from simulate.tests.test_harness_agent_creation import gates  # noqa: F401
 from simulate.tests.test_harness_design_review import (  # noqa: F401
@@ -68,9 +103,15 @@ from simulate.tests.test_harness_design_review_reading import (  # noqa: F401
     review_on,
 )
 from simulate.tests.test_harness_provider import _v1_payload
-from simulate.tests.test_hosted_harness_gateway import _Daytona, _Stopped
+from simulate.tests.test_hosted_harness_gateway import (
+    _Daytona,
+    _Filesystem,
+    _Process,
+    _Stopped,
+)
 
 GATEWAY = "simulate.services.hosted_harness_gateway"
+CONVERSATION = "simulate.services.hosted_harness_conversation"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 READ = "simulate.services.agent_reading_sandbox.read_version_contract"
@@ -468,23 +509,9 @@ def test_review_sources_name_only_knowledge_bases_of_the_environments_workspace(
     assert items == [{"key": f"kb:{kb.id}", "kind": "knowledge_base", "name": named}]
 
 
-@pytest.mark.django_db
-def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
+def _recorded_cleanup(gateway, monkeypatch):
     from simulate.services.hosted_harness import record_cleanup
 
-    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
-    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "harness-virtual-key")
-    payload = hosted_job_payload()
-    payload["source"] = {
-        "kind": "remote",
-        "endpoint": "https://agent.example.com",
-        "visibility": "public",
-    }
-    job, _ = create_hosted_job(organization, payload, idempotency_key="design-ignored")
-    gateway = object.__new__(HostedHarnessGateway)
-    gateway.client = _Daytona()
-    gateway.snapshot = "alk-hosted-v1"
-    gateway.snapshot_digest = ""
     monkeypatch.setattr(
         gateway,
         "_delete_and_record",
@@ -496,11 +523,32 @@ def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkey
             details={"provider": "test"},
         ),
     )
+
+
+def _launched_unseeded(organization, monkeypatch, key):
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "harness-virtual-key")
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    _recorded_cleanup(gateway, monkeypatch)
     with patch(
         f"{GATEWAY}.HostedSourceAcquirer.acquire", return_value=(b"archive", "")
     ):
         attempt = gateway.launch(job, endpoint_base_url=BASE_URL)
-    job.refresh_from_db()
+    return gateway, attempt
+
+
+def _approved_and_seeded(organization, attempt):
+    job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
     job.payload = {
         **job.payload,
         "metadata": {
@@ -515,14 +563,151 @@ def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkey
         },
     }
     job.save(update_fields=["payload"])
-    authored = json.dumps({"agent": {"name": "the live agent"}}).encode()
+    return job
+
+
+# A contract the builder read again, with nothing of the approved reading in it.
+REREAD = {"agent": {"name": "the live agent"}}
+SEED_RESULT = "/work/authoring/generic-harness/seed-result.json"
+# A whole receipt that used the reading, padded with spaces up to the cap, and past it:
+# cut at the cap and one byte, the longer one still parses as JSON.
+USED_RECEIPT = b'{"seed": "used", "differs": []}'
+USED_AT_THE_CAP = USED_RECEIPT.ljust(4096)
+USED_PAST_THE_CAP = USED_RECEIPT.ljust(5000)
+# A whole receipt that used the reading, with a line separator and a paragraph
+# separator inside a string: JSON allows both there unescaped.
+USED_WITH_SEPARATORS = json.dumps(
+    {"seed": "used", "differs": [], "note": "one two three"},
+    ensure_ascii=False,
+).encode()
+
+
+def _counted(cut):
+    """What the capped read prints for the bytes ``cut``: its byte count on the first
+    line, then the cut in base64, in lines as base64 wraps them."""
+    return f"{len(cut)}\n{base64.encodebytes(cut).decode()}"
+
+
+def _head_read(command, download):
+    """Answers the capped read (``test -f <path> || ...; head -c <n> <path>``) from
+    ``download``, as the sandbox's shell would: the byte count of the file's first
+    bytes, then those bytes in base64, or exit 1 with the probe's absence line for a
+    missing file. Any other failure raises."""
+    words = shlex.split(command)
+    path, limit = words[2], int(words[words.index("head") + 2])
+    try:
+        body = download(path)
+    except (FileNotFoundError, SandboxNotFoundError):
+        return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
+    return SimpleNamespace(exit_code=0, result=_counted(bytes(body)[:limit]))
+
+
+def _rereading_sandbox(files):
+    served = {"/work/authoring/contract.json": json.dumps(REREAD).encode(), **files}
 
     def download(path, _timeout):
-        if path == "/work/authoring/contract.json":
-            return authored
+        if path in served:
+            return served[path]
         raise FileNotFoundError(path)
 
-    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file=download))
+    def exec_(command, **_kwargs):
+        if " head -c " not in command:
+            raise AssertionError(f"unexpected command: {command}")
+        return _head_read(command, lambda path: download(path, None))
+
+    return SimpleNamespace(
+        fs=SimpleNamespace(download_file=download),
+        process=SimpleNamespace(exec=exec_),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("files", "outcome", "differs"),
+    [
+        (
+            {
+                SEED_RESULT: json.dumps(
+                    {
+                        "seed": "mismatch",
+                        "differs": [
+                            "version",
+                            "evals_sha256",
+                            "the live agent",
+                            {"agent": "the live agent"},
+                        ],
+                        "contract": REREAD,
+                    }
+                ).encode()
+            },
+            "mismatch",
+            ["version", "evals_sha256"],
+        ),
+        (
+            {SEED_RESULT: b'{"seed": "not_accepted", "differs": []}'},
+            "not_accepted",
+            [],
+        ),
+        ({}, "receipt_missing", []),
+        ({SEED_RESULT: b'{"seed": "the live agent"}'}, "receipt_unreadable", []),
+        ({SEED_RESULT: b"not json"}, "receipt_unreadable", []),
+        ({SEED_RESULT: b'["used"]'}, "receipt_unreadable", []),
+        # Its first bytes parse as used, but the receipt runs past the cap.
+        ({SEED_RESULT: USED_PAST_THE_CAP}, "receipt_unreadable", []),
+    ],
+)
+def test_a_design_not_used_says_what_the_builder_did_with_it(
+    organization, monkeypatch, files, outcome, differs
+):
+    _gateway, attempt = _launched_unseeded(organization, monkeypatch, uuid.uuid4().hex)
+    _approved_and_seeded(organization, attempt)
+
+    HostedHarnessGateway._sync_authoring_progress(attempt, _rereading_sandbox(files))
+
+    attempt.refresh_from_db()
+    failure = attempt.terminal_failure
+    assert failure["code"] == "approved_design_not_used"
+    assert failure["details"] == {
+        "seed_outcome": outcome,
+        "seed_differs": differs,
+        "set_by": "platform",
+    }
+    assert "the live agent" not in json.dumps(failure)
+
+
+@pytest.mark.django_db
+def test_a_design_not_used_found_later_carries_the_build_start(
+    organization, monkeypatch
+):
+    _gateway, attempt = _launched_unseeded(organization, monkeypatch, uuid.uuid4().hex)
+    _approved_and_seeded(organization, attempt)
+    snapshot = _snapshot("accepted", contract=True)
+    attempt.sandbox_runtime = {
+        **(attempt.sandbox_runtime or {}),
+        "build_start": snapshot,
+    }
+    attempt.save(update_fields=["sandbox_runtime"])
+
+    HostedHarnessGateway._sync_authoring_progress(
+        attempt,
+        _rereading_sandbox({SEED_RESULT: b'{"seed": "not_accepted", "differs": []}'}),
+    )
+
+    attempt.refresh_from_db()
+    assert attempt.terminal_failure["code"] == "approved_design_not_used"
+    assert attempt.terminal_failure["details"] == {
+        "seed_outcome": "not_accepted",
+        "seed_differs": [],
+        "build_start": snapshot,
+        "set_by": "platform",
+    }
+
+
+@pytest.mark.django_db
+def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
+    gateway, attempt = _launched_unseeded(organization, monkeypatch, "design-ignored")
+    _approved_and_seeded(organization, attempt)
+    sandbox = _rereading_sandbox({})
 
     def inspect(current):
         HostedHarnessGateway._sync_authoring_progress(current, sandbox)
@@ -539,6 +724,209 @@ def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkey
         "approved_design_not_used",
         True,
     )
+
+
+def _offered(organization, workspace, modality):
+    """Two evals for a voice agent and one for a text agent, as the catalogue lists them,
+    described per organization and workspace: a side asking for another pair gets
+    another list, and so another eval hash."""
+    kinds = {"task_completion": ("voice", "text"), "tone": ("voice",)}
+    asked_for = (
+        f"{getattr(organization, 'pk', organization)}/"
+        f"{getattr(workspace, 'pk', workspace)}"
+    )
+    return [
+        {
+            "name": name,
+            "description": f"{name} check for {asked_for}",
+            "required_keys": [],
+            "modality": modality,
+            "source": "platform",
+            "tags": [],
+            "credits_per_run": 1,
+            "charges_judge_tokens": False,
+        }
+        for name, offered_for in kinds.items()
+        if modality in offered_for
+    ]
+
+
+def _uploaded():
+    return _create_body(
+        values=_CREATE_VALUES,
+        source={"kind": "archive", "archive_artifact_id": str(uuid.uuid4())},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body", [_uploaded, _livekit_body], ids=["archive", "livekit"]
+)
+def test_a_reading_and_the_build_it_seeds_are_made_from_the_same_inputs(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    settings,
+    body,
+):
+    """The sandbox installs an approved reading only when the record it was read with
+    equals the one the build's own job gives; any field apart reads the agent again.
+
+    Skips where agent-learning-kit (fi.alk) is not installed, as in the platform's own
+    test environment. The build side is the stored job's dispatch document: what launch
+    changes in the payload after that (a GitHub commit, rerun scoping, its marks) is not
+    covered here."""
+    absent = "agent-learning-kit is not installed in this test environment"
+    seed_contract = pytest.importorskip("fi.alk.harness.seed_contract", reason=absent)
+    authoring = pytest.importorskip(
+        "fi.alk.harness.authoring_entrypoint", reason=absent
+    )
+    harness_job_model = pytest.importorskip("fi.alk.harness.job", reason=absent)
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_PROVIDER = "hosted"
+    settings.HARNESS_DESIGN_REVIEW_ENABLED = False
+    job = _created(_create(client, workspace, body()))
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version_id=job.agent_version_id
+    )
+    seeded = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "seeded_contract": True},
+    }
+
+    with patch(
+        "simulate.services.harness_evals.offered_evals", side_effect=_offered
+    ) as offered:
+        reading = reading_job_document(runtime.agent_definition, runtime)
+        read_for = {call.args[:2] for call in offered.call_args_list}
+        offered.reset_mock()
+        built = prepare_dispatch_payload(seeded, {}, job=job)
+        built_for = {call.args[:2] for call in offered.call_args_list}
+
+    # Both sides list the evals of the same organization and workspace.
+    assert len(read_for) == 1
+    assert built_for == read_for
+    records = []
+    for document in (reading, built):
+        harness_job = harness_job_model.HarnessJob.model_validate(document)
+        profile = authoring._load_provider_import_profile(harness_job, None)
+        records.append(seed_contract.record_for(harness_job, profile))
+    assert records[0] is not None
+    assert records[0]["evals_sha256"] is not None
+    assert records[1] == records[0]
+
+
+GOLDEN_RECORD_INPUTS = Path(__file__).parent / "golden" / "seed_record_inputs"
+GOLDEN_ARCHIVE_ID = "4f6d2b1e-8a3c-4e5f-9b7a-1c2d3e4f5a6b"
+# What agent-learning-kit's seed_contract.record_for reads from a job document, with
+# what its provider profile (provider_profile_source, _load_provider_import_profile)
+# reads from the agent's own config. A field the document lacks is left out.
+RECORD_INPUT_FIELDS = (
+    ("agent", "mode"),
+    ("agent", "connector"),
+    ("agent", "config", "agent_name"),
+    ("agent", "config", "target_system_prompt"),
+    ("agent", "config", "phone_number"),
+    ("source", "kind"),
+    ("source", "repository"),
+    ("source", "commit_sha"),
+    ("source", "archive_artifact_id"),
+    ("source", "subfolder"),
+    ("metadata", "available_evals"),
+    ("metadata", "generic_harness_v1"),
+)
+
+
+def _record_inputs(document):
+    reduced = {}
+    for path in RECORD_INPUT_FIELDS:
+        value = document
+        for name in path:
+            if not isinstance(value, dict) or name not in value:
+                break
+            value = value[name]
+        else:
+            target = reduced
+            for name in path[:-1]:
+                target = target.setdefault(name, {})
+            target[path[-1]] = value
+    return reduced
+
+
+def _golden_evals(_organization, _workspace, modality):
+    """The catalogue with nothing of the organization or workspace in it, so the
+    documents are the same on every run."""
+    kinds = {"task_completion": ("voice", "text"), "tone": ("voice",)}
+    return [
+        {
+            "name": name,
+            "description": f"{name} check",
+            "required_keys": [],
+            "modality": modality,
+            "source": "platform",
+            "tags": [],
+            "credits_per_run": 1,
+            "charges_judge_tokens": False,
+        }
+        for name, offered_for in kinds.items()
+        if modality in offered_for
+    ]
+
+
+def _golden_archive():
+    return _create_body(
+        values=_CREATE_VALUES,
+        source={"kind": "archive", "archive_artifact_id": GOLDEN_ARCHIVE_ID},
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("agent", "body"),
+    [("archive", _golden_archive), ("livekit", _livekit_body)],
+    ids=["archive", "livekit"],
+)
+def test_the_reading_and_the_build_it_seeds_send_the_golden_record_inputs(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    settings,
+    agent,
+    body,
+):
+    """The documents a reading and the build it seeds are dispatched with, cut to what
+    record_for reads, equal the golden files agent-learning-kit checks record_for on
+    (see golden/seed_record_inputs/README.md). Needs no agent-learning-kit here."""
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_PROVIDER = "hosted"
+    settings.HARNESS_DESIGN_REVIEW_ENABLED = False
+    job = _created(_create(client, workspace, body()))
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version_id=job.agent_version_id
+    )
+    seeded = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "seeded_contract": True},
+    }
+
+    with patch(
+        "simulate.services.harness_evals.offered_evals", side_effect=_golden_evals
+    ):
+        documents = {
+            "reading": reading_job_document(runtime.agent_definition, runtime),
+            "build": prepare_dispatch_payload(seeded, {}, job=job),
+        }
+
+    for side, document in documents.items():
+        rebuilt = _record_inputs(document)
+        golden = json.loads(
+            (GOLDEN_RECORD_INPUTS / f"{agent}_{side}.json").read_text(encoding="utf-8")
+        )
+        assert rebuilt == golden, (
+            f"{agent}_{side}.json differs; rebuilt:\n"
+            + json.dumps(rebuilt, indent=2, sort_keys=True)
+        )
 
 
 @pytest.mark.django_db
@@ -934,6 +1322,2110 @@ class TestTargetSecretsRecipient:
         assert json.loads(sandbox.fs.uploads[TARGET_SECRETS_PATH]) == {
             "VAPI_API_KEY": "vapi-key"
         }
+
+
+SEED_ACCEPTED = "/work/authoring/.futureagi-seed-accepted"
+SEED_RESULT = "/work/authoring/generic-harness/seed-result.json"
+FAILURE_FILE = "/work/authoring/failure.json"
+WORKSPACE_CONTRACT = "/work/authoring/contract.json"
+WORKSPACE_WORLD = "/work/authoring/manifest.json"
+WORKSPACE_COMPOSITION = "/work/authoring/composition.json"
+WORKSPACE_FILES = (WORKSPACE_CONTRACT, WORKSPACE_WORLD, WORKSPACE_COMPOSITION)
+# What a file in the workspace holds; none of it may reach what the platform records.
+WORKSPACE_BODY = json.dumps({"agent": {"name": "the live agent"}}).encode()
+APPROVED_SEED_KEY = "environment-contracts/org/job/approved.json"
+
+
+def _snapshot(
+    wait_outcome,
+    *,
+    contract=False,
+    world=False,
+    failure=False,
+    composition=False,
+    design=False,
+    adaptation=False,
+):
+    """What a seeded build records when its wait ends: booleans and the outcome only."""
+    return {
+        "job_kinds": {
+            "design": design,
+            "adaptation": adaptation,
+            "composition": composition,
+        },
+        "workspace_had": {"contract": contract, "world": world, "failure": failure},
+        "seed_mark_seen": wait_outcome == "accepted",
+        "wait_outcome": wait_outcome,
+    }
+
+
+class _SeedFilesystem(_Filesystem):
+    """A sandbox whose build command marks the handed reading accepted on the given
+    poll, or refuses it, and whose builder may already have decided on it. Of the
+    workspace's files, only those in ``present`` are there. With ``not_found``, its
+    download_file reports a missing file as Daytona does; the capped read answers it as
+    absent either way (see _head_read). Whether a file is there is asked
+    with the existence probe (see _SeedProcess): each probe of the mark is a poll, and
+    the next ``probe_errors`` of them fail without an answer. The next
+    ``receipt_errors`` reads of the receipt fail for a reason other than its absence.
+    A check in ``on_poll`` that fails is raised past the probe's own handling, so it
+    fails the test instead of reading as a probe not known yet."""
+
+    def __init__(
+        self,
+        events,
+        *,
+        accepted_on,
+        refused,
+        receipt=None,
+        not_found=False,
+        present=(),
+    ):
+        super().__init__()
+        self.events = events
+        self.accepted_on = accepted_on
+        self.refused = refused
+        self.receipt = receipt
+        self.not_found = not_found
+        self.present = set(present)
+        self.polls = 0
+        self.on_poll = None
+        self.probe_errors = 0
+        self.receipt_errors = 0
+
+    def _missing(self, path):
+        if self.not_found:
+            return SandboxNotFoundError(f"{path} not found", status_code=404)
+        return FileNotFoundError(path)
+
+    def exists(self, path):
+        if path == SEED_ACCEPTED:
+            if self.probe_errors:
+                self.probe_errors -= 1
+                raise SandboxProviderError("toolbox unavailable", status_code=502)
+            self.polls += 1
+            self.events.append(("poll", self.polls))
+            if self.on_poll is not None:
+                try:
+                    self.on_poll(self.polls)
+                except Exception as exc:
+                    raise _CallbackFailed(f"poll {self.polls}: {exc!r}") from exc
+            return self.accepted_on is not None and self.polls >= self.accepted_on
+        if path == SEED_RESULT:
+            return self.receipt is not None
+        if path == FAILURE_FILE:
+            return self.refused
+        return path in WORKSPACE_FILES and path in self.present
+
+    def download_file(self, path, timeout=None):
+        if path == SEED_ACCEPTED:
+            raise AssertionError("the mark is probed, never read")
+        if path == SEED_RESULT:
+            if self.receipt_errors:
+                self.receipt_errors -= 1
+                raise SandboxProviderError("toolbox unavailable", status_code=502)
+            if isinstance(self.receipt, bytes):
+                return self.receipt
+            if self.receipt is not None:
+                return json.dumps(self.receipt).encode()
+            raise self._missing(path)
+        if path == FAILURE_FILE:
+            if self.refused:
+                return b'{"code": "seed_contract_invalid"}'
+            raise self._missing(path)
+        if path in WORKSPACE_FILES:
+            if path in self.present:
+                return WORKSPACE_BODY
+            raise self._missing(path)
+        return super().download_file(path, timeout)
+
+
+class _SeedProcess(_Process):
+    """Answers the existence probe (``test -f <path> || ...``) from the seed filesystem,
+    as the sandbox's shell would: exit 0 when the file is there, else exit 1 with the
+    probe's absence line. The capped read is answered from its download_file (see
+    _head_read). Every other command is the stock fake's."""
+
+    def __init__(self, fs):
+        super().__init__()
+        self.fs = fs
+
+    def exec(self, command, **kwargs):
+        if " head -c " in command:
+            return _head_read(command, self.fs.download_file)
+        if not command.startswith("test -f "):
+            return super().exec(command, **kwargs)
+        if self.fs.exists(shlex.split(command)[2]):
+            return SimpleNamespace(exit_code=0, result="")
+        return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
+
+
+class _WorkerStopped(BaseException):
+    """A worker stopping part way through a launch: nothing in the launch handles it."""
+
+
+class _CallbackFailed(BaseException):
+    """A test's own check that failed inside a probe, raised past the probe's handling
+    of provider errors."""
+
+
+@pytest.mark.django_db
+class TestBuildWaitsForTheSeedToBeAccepted:
+    """The builder decides on a handed reading once, at its first opening, so it is
+    asked to build only after the build command has accepted the reading."""
+
+    @pytest.fixture
+    def launch(self, organization, monkeypatch, settings):
+        from simulate.services import harness_releases as releases
+
+        settings.ALK_HOSTED_BUILDER_SESSION = True
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = True
+        monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+        monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "harness-virtual-key")
+        monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_POLL_SECONDS", 0)
+
+        def run(
+            *,
+            seed=b"{}",
+            accepted_on=1,
+            refused=False,
+            exited=False,
+            wait=60,
+            receipt=None,
+            not_found=False,
+            lost=False,
+            disappeared=False,
+            before=None,
+            on_poll=None,
+            present=(),
+            approved=True,
+            ticking=False,
+            probe_errors=0,
+        ):
+            monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_WAIT_SECONDS", wait)
+            # Only a build from an approved design waits for the mark.
+            monkeypatch.setattr(
+                "simulate.services.harness_design_review.approved_seed_key",
+                lambda _job: APPROVED_SEED_KEY if approved else "",
+            )
+            payload = hosted_job_payload()
+            payload["source"] = {
+                "kind": "remote",
+                "endpoint": "https://agent.example.com",
+                "visibility": "public",
+            }
+            job, _ = create_hosted_job(
+                organization, payload, idempotency_key=uuid.uuid4().hex
+            )
+            events = []
+            handed = {
+                f"{GATEWAY}._authoring_archive_for": None,
+                f"{GATEWAY}._seed_profile_for": None,
+                f"{GATEWAY}._seed_contract_for": seed,
+                f"{GATEWAY}._extend_command_for": None,
+                f"{GATEWAY}._platform_simulator_material": {},
+                f"{GATEWAY}._provider_import_authoring_material": ({}, ""),
+                f"{GATEWAY}.HostedSourceAcquirer.acquire": (b"source", ""),
+                f"{GATEWAY}.PlatformSecretResolver.resolve": {},
+                "simulate.services.harness_agent_versions.stamp_built_commit": None,
+            }
+            for name, value in handed.items():
+                monkeypatch.setattr(name, lambda *_a, _value=value, **_k: _value)
+            monkeypatch.setattr(
+                f"{GATEWAY}._ask_harness_to_build",
+                lambda *_a, **_k: events.append("build"),
+            )
+            for kind in ("release", "adaptation"):
+                monkeypatch.setattr(releases, f"{kind}_launch_for", lambda _job: None)
+            monkeypatch.setattr(
+                f"{GATEWAY}.resolve_authored_connector",
+                lambda payload, _archive: payload,
+            )
+            gateway = object.__new__(HostedHarnessGateway)
+            gateway.client = _Daytona()
+            gateway.client.sandbox.fs = _SeedFilesystem(
+                events,
+                accepted_on=accepted_on,
+                refused=refused,
+                receipt=receipt,
+                not_found=not_found,
+                present=present,
+            )
+            gateway.client.sandbox.process = _SeedProcess(gateway.client.sandbox.fs)
+            gateway.client.sandbox.fs.probe_errors = probe_errors
+            if on_poll is not None:
+                gateway.client.sandbox.fs.on_poll = lambda polls: on_poll(
+                    gateway, job, polls
+                )
+            if exited:
+                gateway.client.sandbox.process.command_exit_code = 78
+            if lost or disappeared:
+
+                def gone(*_args, **_kwargs):
+                    if lost:
+                        raise SandboxNotFoundError("sandbox not found", status_code=404)
+                    raise SandboxProviderError(
+                        "E2B command 'command-1' disappeared without an exit marker"
+                    )
+
+                gateway.client.sandbox.process.get_session_command = gone
+            gateway.snapshot = "alk-hosted-v1"
+            gateway.snapshot_digest = ""
+            if before is not None:
+                before(job)
+            with monkeypatch.context() as during_launch:
+                if ticking:
+                    # For the launch only: at wait=10 the bound runs out after one
+                    # full pass over the sandbox and part of the next.
+                    during_launch.setattr(f"{GATEWAY}.time", _ticking_time())
+                attempt = gateway.launch(job, endpoint_base_url=BASE_URL)
+            return gateway, attempt, events
+
+        return run
+
+    def test_the_build_is_asked_for_only_once_the_mark_is_there(self, launch):
+        _gateway, attempt, events = launch(accepted_on=4)
+
+        assert events == [("poll", 1), ("poll", 2), ("poll", 3), ("poll", 4), "build"]
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert attempt.terminal_failure is None
+
+    def test_a_mark_that_never_comes_fails_the_attempt_without_a_build(self, launch):
+        _gateway, attempt, events = launch(accepted_on=None, wait=10, ticking=True)
+
+        # One full pass found every file absent; the bound ends part way through the
+        # next, which found nothing either.
+        assert events == [("poll", 1), ("poll", 2)]
+        attempt.refresh_from_db()
+        assert not chat_held(attempt)
+        assert attempt.terminal_failure == {
+            "domain": "infrastructure",
+            "stage": "understanding_agent",
+            "code": "seed_not_accepted_in_time",
+            "message": (
+                "The build did not start from the approved design in time; "
+                "try the build again"
+            ),
+            "retryable": True,
+            "details": {
+                "build_start": _snapshot("timed_out"),
+                "set_by": "platform",
+            },
+        }
+
+    @pytest.mark.parametrize(
+        ("bound", "polls"),
+        [({"wait": 0}, []), ({"wait": 10, "probe_errors": 1}, [("poll", 1)])],
+        ids=["no-full-pass", "probe-not-known"],
+    )
+    def test_a_bound_that_ends_without_knowing_leaves_the_build_to_the_poll(
+        self, launch, bound, polls
+    ):
+        _gateway, attempt, events = launch(accepted_on=None, ticking=True, **bound)
+
+        # A spent bound asks the sandbox nothing more. Without a full pass that found
+        # every file absent, with no probe since that could not tell, the launch
+        # records nothing and the dispatch keeps waiting, with chat out.
+        assert events == polls
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert "build_start" not in attempt.sandbox_runtime
+        assert seed_decision_pending(attempt)
+
+    def test_a_mark_that_never_comes_is_recorded_before_chat_is_let_in(
+        self, launch, monkeypatch
+    ):
+        started = _chat_starts(monkeypatch)
+        seen_at_release = []
+
+        def take(attempt, **kwargs):
+            taken = _take_seed_dispatch(attempt, **kwargs)
+            current = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id)
+            seen_at_release.append(
+                (
+                    (current.terminal_failure or {}).get("code"),
+                    chat_held(current) or seed_decision_pending(current),
+                )
+            )
+            return taken
+
+        monkeypatch.setattr(f"{GATEWAY}._take_seed_dispatch", take)
+        gateway, attempt, _events = launch(accepted_on=None, wait=10, ticking=True)
+
+        # The failure and the release land in one transaction, never one alone.
+        assert seen_at_release == [("seed_not_accepted_in_time", False)]
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert not chat_held(attempt)
+        # Failed and ended by its next poll: no message is delivered into it.
+        assert _ensure_chat(gateway, attempt.job) is None
+        assert started == []
+
+    def test_a_mark_that_never_comes_ends_the_build(self, launch, monkeypatch):
+        gateway, attempt, _events = launch(accepted_on=None, wait=10, ticking=True)
+        _recorded_cleanup(gateway, monkeypatch)
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _current: {"exit_code": None, "logs": ""}
+        )
+
+        job = gateway.reconcile_completed(attempt)
+
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert (job.failure["code"], job.failure["retryable"]) == (
+            "seed_not_accepted_in_time",
+            True,
+        )
+
+    @pytest.mark.parametrize(
+        ("ending", "snapshot"),
+        [
+            ({"refused": True}, _snapshot("refused", failure=True)),
+            ({"exited": True}, _snapshot("ended")),
+        ],
+        ids=["refused", "exited"],
+    )
+    def test_a_command_that_refuses_or_ends_first_is_not_asked_to_build(
+        self, launch, ending, snapshot
+    ):
+        _gateway, attempt, events = launch(accepted_on=None, **ending)
+
+        assert events == [("poll", 1)]
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert attempt.terminal_failure is None
+        assert attempt.sandbox_runtime["build_start"] == snapshot
+        # The hold is kept, not let go, and runs out on its own end time.
+        assert chat_held(attempt)
+        assert not chat_held(attempt, now=timezone.now() + timedelta(seconds=91))
+        assert not seed_decision_pending(attempt)
+
+    def test_a_build_with_no_seed_is_asked_at_once(self, launch):
+        _gateway, attempt, events = launch(seed=None)
+
+        assert events == ["build"]
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+
+    def test_a_seeded_build_without_an_approved_design_is_asked_at_once(self, launch):
+        # The version's stored reading is still handed over; only a build from an
+        # approved design waits for the mark.
+        gateway, attempt, events = launch(approved=False, accepted_on=None)
+
+        assert events == ["build"]
+        submitted = gateway.client.sandbox.process.session_request.command
+        assert "--seed-contract" in submitted
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert attempt.terminal_failure is None
+        assert "build_start" not in (attempt.sandbox_runtime or {})
+        assert not chat_held(attempt)
+        assert not seed_decision_pending(attempt)
+
+    @pytest.mark.parametrize("accepted_on", [1, 2], ids=["with-the-mark", "before-it"])
+    def test_a_cancel_during_the_wait_asks_nothing(self, launch, accepted_on):
+        def cancel(_gateway, job, _polls):
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                cancel_requested_at=timezone.now()
+            )
+
+        _gateway, attempt, events = launch(accepted_on=accepted_on, on_poll=cancel)
+
+        # Seen on the next pass, or after the mark, before the build is asked for.
+        assert events == [("poll", 1)]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert not seed_decision_pending(attempt)
+        # The cancel ends the attempt; the hold runs out on its own end.
+        assert chat_held(attempt)
+
+    def test_a_slow_submission_still_gets_the_whole_bound(self, launch, monkeypatch):
+        clock = SimpleNamespace(now=1000.0)
+        monkeypatch.setattr(
+            f"{GATEWAY}.time",
+            SimpleNamespace(monotonic=lambda: clock.now, sleep=lambda _seconds: None),
+        )
+        upload = _SeedFilesystem.upload_file
+
+        def slow_upload(fs, content, path):
+            if path == _ENTRYPOINT_COMMAND_ID_FILE:
+                # Longer than the whole bound.
+                clock.now += 120
+            upload(fs, content, path)
+
+        monkeypatch.setattr(_SeedFilesystem, "upload_file", slow_upload)
+
+        _gateway, attempt, events = launch(accepted_on=3)
+
+        assert events == [("poll", 1), ("poll", 2), ("poll", 3), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize(
+        "receipt",
+        [b'{"seed": "us', USED_PAST_THE_CAP],
+        ids=["truncated", "used-past-the-cap"],
+    )
+    def test_a_receipt_never_read_whole_is_named_when_the_wait_times_out(
+        self, launch, monkeypatch, receipt
+    ):
+        gateway, attempt, events = launch(
+            accepted_on=None, wait=10, ticking=True, receipt=receipt
+        )
+
+        # A receipt that is there but cannot be read decides nothing, and is known:
+        # the wait times out at the launch's own bound, naming it.
+        assert "build" not in events
+        attempt.refresh_from_db()
+        assert not seed_decision_pending(attempt)
+        assert attempt.terminal_failure["code"] == "seed_not_accepted_in_time"
+        assert attempt.terminal_failure["details"] == {
+            "build_start": _snapshot("timed_out"),
+            "last_receipt": "receipt_unreadable",
+            "set_by": "platform",
+        }
+        self._polled_while_running(gateway, monkeypatch)
+        ended = gateway.reconcile_completed(attempt)
+
+        assert ended.state == HostedHarnessJob.State.FAILED
+
+    @pytest.mark.parametrize(
+        "receipt",
+        [b'{"seed": "us', USED_PAST_THE_CAP],
+        ids=["truncated", "used-past-the-cap"],
+    )
+    def test_a_poll_that_reads_a_receipt_it_cannot_parse_times_out_at_the_hold_end(
+        self, launch, monkeypatch, receipt
+    ):
+        gateway, _job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        files = gateway.client.sandbox.fs
+        files.receipt = receipt
+        self._polled_while_running(gateway, monkeypatch)
+
+        # Inside the hold, nothing decides it yet.
+        assert gateway.reconcile_completed(attempt) is None
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert seed_decision_pending(attempt)
+
+        # Past the hold's own end, with no grace after it, the wait times out.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+        ended = gateway.reconcile_completed(attempt)
+
+        assert "build" not in files.events
+        assert ended.state == HostedHarnessJob.State.FAILED
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "seed_not_accepted_in_time"
+        assert attempt.terminal_failure["details"] == {
+            "build_start": _snapshot("timed_out"),
+            "last_receipt": "receipt_unreadable",
+            "set_by": "platform",
+        }
+
+    def _stopped_in_the_wait(self, launch, **kwargs):
+        """A launch whose worker stops during the wait, after the first poll."""
+        stopped = {}
+
+        def stop(gateway, job, polls):
+            stopped.update(gateway=gateway, job=job)
+            if polls == 1:
+                raise _WorkerStopped
+
+        with pytest.raises(_WorkerStopped):
+            launch(on_poll=stop, **kwargs)
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(job=stopped["job"])
+        return stopped["gateway"], stopped["job"], attempt
+
+    def test_a_launch_that_stops_in_the_wait_leaves_the_build_to_the_next_poll(
+        self, launch, monkeypatch
+    ):
+        started = _chat_starts(monkeypatch)
+        gateway, job, attempt = self._stopped_in_the_wait(launch, accepted_on=2)
+        events = gateway.client.sandbox.fs.events
+
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert seed_decision_pending(attempt)
+        # Past the hold's own end, chat still waits for the decision.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+        assert _ensure_chat(gateway, job) is None
+        assert started == []
+        _recorded_cleanup(gateway, monkeypatch)
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _current: {"exit_code": None, "logs": ""}
+        )
+
+        assert gateway.reconcile_completed(attempt) is None
+        assert gateway.reconcile_completed(attempt) is None
+
+        # Asked for once, by the first poll; the second has nothing left to decide.
+        assert events == [("poll", 1), ("poll", 2), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert attempt.sandbox_runtime["build_start"] == _snapshot("accepted")
+        assert not seed_decision_pending(attempt)
+        assert _ensure_chat(gateway, job) == "started"
+        assert started == [attempt.id]
+
+    def test_a_launch_that_stops_in_the_wait_times_out_on_a_poll_after_the_hold(
+        self, launch, monkeypatch
+    ):
+        gateway, job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        events = gateway.client.sandbox.fs.events
+        _recorded_cleanup(gateway, monkeypatch)
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _current: {"exit_code": None, "logs": ""}
+        )
+
+        # Inside the bound and its margin, nothing decides it yet.
+        assert gateway.reconcile_completed(attempt) is None
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert seed_decision_pending(attempt)
+        assert _ensure_chat(gateway, job) is None
+
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+        ended = gateway.reconcile_completed(attempt)
+
+        assert "build" not in events
+        assert ended.state == HostedHarnessJob.State.FAILED
+        assert (ended.failure["code"], ended.failure["retryable"]) == (
+            "seed_not_accepted_in_time",
+            True,
+        )
+
+    def test_a_build_request_still_owed_is_sent_by_the_next_poll(
+        self, launch, monkeypatch
+    ):
+        started = _chat_starts(monkeypatch)
+        self._sent_for_real(monkeypatch)
+        asked = []
+
+        def build(job, attempt, endpoint_base_url, **kwargs):
+            asked.append(endpoint_base_url)
+            if len(asked) == 1:
+                raise _WorkerStopped
+            _ask_harness_to_build(job, attempt, endpoint_base_url, **kwargs)
+
+        gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        # Owed, no longer waiting: the hold has gone, and the owed request keeps chat
+        # out until it is sent.
+        assert not self._build_requests(attempt).exists()
+        assert not chat_held(attempt)
+        assert seed_decision_pending(attempt)
+        assert _ensure_chat(gateway, job) is None
+        assert started == []
+        self._polled_while_running(gateway, monkeypatch)
+
+        assert gateway.reconcile_completed(attempt) is None
+        assert self._build_requests(attempt).count() == 1
+        assert gateway.reconcile_completed(attempt) is None
+
+        # Stored once, by the first poll; the second has nothing left to send.
+        assert self._build_requests(attempt).count() == 1
+        attempt.refresh_from_db()
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+        assert not seed_decision_pending(attempt)
+        assert _ensure_chat(gateway, job) == "started"
+        assert started == [attempt.id]
+
+    def test_a_launch_that_stops_after_the_decision_keeps_chat_out_until_the_send(
+        self, launch, monkeypatch
+    ):
+        started = _chat_starts(monkeypatch)
+        self._sent_for_real(monkeypatch)
+        stopped = {}
+
+        def take_then_stop(attempt, **kwargs):
+            taken = _take_seed_dispatch(attempt, **kwargs)
+            if kwargs.get("ask"):
+                # The decision is written; the worker stops before the request is sent.
+                raise _WorkerStopped
+            return taken
+
+        def keep(gateway, job, _polls):
+            stopped.update(gateway=gateway, job=job)
+
+        def before(_job):
+            # The real request, set after the fixture's own stand-in, which it replaces.
+            monkeypatch.setattr(
+                f"{GATEWAY}._ask_harness_to_build", _ask_harness_to_build
+            )
+            monkeypatch.setattr(f"{GATEWAY}._take_seed_dispatch", take_then_stop)
+
+        with pytest.raises(_WorkerStopped):
+            launch(accepted_on=1, on_poll=keep, before=before)
+        gateway, job = stopped["gateway"], stopped["job"]
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
+        assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "ask_owed"
+        assert not self._build_requests(attempt).exists()
+        # The hold went with the decision; the request still owed keeps chat out.
+        assert not chat_held(attempt)
+        assert _ensure_chat(gateway, job) is None
+        assert started == []
+        self._polled_while_running(gateway, monkeypatch)
+
+        assert gateway.reconcile_completed(attempt) is None
+        assert self._build_requests(attempt).count() == 1
+        assert gateway.reconcile_completed(attempt) is None
+
+        assert self._build_requests(attempt).count() == 1
+        attempt.refresh_from_db()
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+        assert _ensure_chat(gateway, job) == "started"
+        assert started == [attempt.id]
+
+    def _owed_after_a_stop(self, launch, monkeypatch, build):
+        """A launch whose worker stops as it sends the build request it decided on,
+        leaving the request owed; ``build`` stands in for the request."""
+        stopped = {}
+
+        def keep(gateway, job, _polls):
+            stopped.update(gateway=gateway, job=job)
+
+        with pytest.raises(_WorkerStopped):
+            launch(
+                accepted_on=1,
+                on_poll=keep,
+                # Set after the fixture's own stand-in, which it replaces.
+                before=lambda _job: monkeypatch.setattr(
+                    f"{GATEWAY}._ask_harness_to_build", build
+                ),
+            )
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(job=stopped["job"])
+        assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "ask_owed"
+        return stopped["gateway"], stopped["job"], attempt
+
+    @staticmethod
+    def _polled_while_running(gateway, monkeypatch):
+        _recorded_cleanup(gateway, monkeypatch)
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _current: {"exit_code": None, "logs": ""}
+        )
+
+    def test_a_poll_that_cannot_tell_whether_the_mark_is_there_records_nothing(
+        self, launch, monkeypatch
+    ):
+        gateway, _job, attempt = self._stopped_in_the_wait(launch, accepted_on=2)
+        files = gateway.client.sandbox.fs
+        self._polled_while_running(gateway, monkeypatch)
+        # Past the hold's end, where a pass that found no mark would time out.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+        files.probe_errors = 1
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        attempt.refresh_from_db()
+        assert files.events == [("poll", 1)]
+        assert attempt.terminal_failure is None
+        assert "build_start" not in attempt.sandbox_runtime
+        assert seed_decision_pending(attempt)
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        # The next poll finds the mark and asks for the build.
+        assert files.events == [("poll", 1), ("poll", 2), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert attempt.sandbox_runtime["build_start"] == _snapshot("accepted")
+        assert not seed_decision_pending(attempt)
+
+    def test_a_receipt_read_that_fails_after_the_mark_is_used_records_nothing(
+        self, launch, monkeypatch
+    ):
+        gateway, _job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        files = gateway.client.sandbox.fs
+        self._polled_while_running(gateway, monkeypatch)
+        # The opening used the reading, which used up the mark, and its receipt
+        # cannot be read once; the hold's end has passed.
+        files.receipt = {"seed": "used", "differs": []}
+        files.receipt_errors = 1
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        attempt.refresh_from_db()
+        assert files.events == [("poll", 1), ("poll", 2)]
+        assert attempt.terminal_failure is None
+        assert "build_start" not in attempt.sandbox_runtime
+        assert seed_decision_pending(attempt)
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        # The next poll reads the receipt and asks for the build.
+        assert files.events == [("poll", 1), ("poll", 2), ("poll", 3), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert attempt.sandbox_runtime["build_start"] == _snapshot("decided_used")
+        assert not seed_decision_pending(attempt)
+
+    def test_a_poll_that_still_cannot_tell_after_the_grace_times_out(
+        self, launch, monkeypatch
+    ):
+        gateway, _job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        files = gateway.client.sandbox.fs
+        self._polled_while_running(gateway, monkeypatch)
+        grace = _SEED_UNKNOWN_GRACE_SECONDS
+        # Inside the grace past the hold's end, a probe that cannot tell decides
+        # nothing.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=grace - 60))
+        files.probe_errors = 1
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert seed_decision_pending(attempt)
+
+        # Past it, the poll times the wait out and names the probe as unknown.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=grace + 1))
+        files.probe_errors = 1
+        ended = gateway.reconcile_completed(attempt)
+
+        assert files.events == [("poll", 1)]
+        assert ended.state == HostedHarnessJob.State.FAILED
+        assert (ended.failure["code"], ended.failure["retryable"]) == (
+            "seed_not_accepted_in_time",
+            True,
+        )
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["details"] == {
+            "build_start": _snapshot("timed_out"),
+            "probe": "unknown",
+            "set_by": "platform",
+        }
+
+    @pytest.mark.parametrize("owed", [True, False], ids=["owed", "on-the-mark"])
+    def test_a_build_request_the_poll_cannot_send_ends_the_attempt(
+        self, launch, monkeypatch, owed
+    ):
+        asked = []
+
+        def build(_job, _attempt, endpoint_base_url, **_kwargs):
+            asked.append(endpoint_base_url)
+            if owed and len(asked) == 1:
+                raise _WorkerStopped
+            raise HostedHarnessError(
+                "conversation_closed", "This conversation is closed."
+            )
+
+        if owed:
+            gateway, _job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        else:
+            gateway, _job, attempt = self._stopped_in_the_wait(
+                launch,
+                accepted_on=2,
+                before=lambda _job: monkeypatch.setattr(
+                    f"{GATEWAY}._ask_harness_to_build", build
+                ),
+            )
+        self._polled_while_running(gateway, monkeypatch)
+
+        ended = gateway.reconcile_completed(attempt)
+
+        assert ended.state == HostedHarnessJob.State.FAILED
+        assert ended.failure["code"] == "build_request_not_sent"
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["details"]["cause"] == "conversation_closed"
+        assert attempt.terminal_failure["details"]["set_by"] == "platform"
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        sent = list(asked)
+        # A later poll has nothing left to send.
+        gateway.reconcile_completed(attempt)
+        assert asked == sent
+
+    @pytest.mark.parametrize(
+        "seen_before_the_lock", [True, False], ids=["seen-early", "seen-under-lock"]
+    )
+    def test_a_poll_after_a_cancel_asks_nothing(
+        self, launch, monkeypatch, seen_before_the_lock
+    ):
+        gateway, job, attempt = self._stopped_in_the_wait(launch, accepted_on=2)
+        events = gateway.client.sandbox.fs.events
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            cancel_requested_at=timezone.now()
+        )
+        if not seen_before_the_lock:
+            # The cancel lands after the checks made before the decision's write.
+            monkeypatch.setattr(f"{GATEWAY}._cancel_requested", lambda _job_id: False)
+        self._polled_while_running(gateway, monkeypatch)
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        assert "build" not in events
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        # Chat stays out a little longer, until the cancel ends the attempt.
+        assert chat_held(attempt)
+
+    def test_a_build_request_still_owed_after_a_cancel_is_dropped(
+        self, launch, monkeypatch
+    ):
+        asked = []
+
+        def build(_job, _attempt, endpoint_base_url, **_kwargs):
+            asked.append(endpoint_base_url)
+            raise _WorkerStopped
+
+        gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            cancel_requested_at=timezone.now()
+        )
+        self._polled_while_running(gateway, monkeypatch)
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        assert asked == [BASE_URL]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert chat_held(attempt)
+
+    @staticmethod
+    def _sent_for_real(monkeypatch):
+        """Build requests go into the job's conversation as they would; nothing is
+        woken. Returns the conversations each wake was asked for, in order."""
+        woken = []
+        monkeypatch.setattr(
+            f"{CONVERSATION}.environment_authoring_revision", lambda _job: ""
+        )
+        monkeypatch.setattr(
+            "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+            lambda conversation_id, *_args, **_kwargs: woken.append(conversation_id),
+        )
+        return woken
+
+    @staticmethod
+    def _build_requests(attempt):
+        return HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job_id=attempt.job_id,
+            client_request_id=f"build-{attempt.id}",
+        )
+
+    def test_a_request_whose_write_does_not_commit_is_sent_once_by_the_next_poll(
+        self, launch, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        woken = self._sent_for_real(monkeypatch)
+        asked = []
+
+        def build(job, attempt, endpoint_base_url, **kwargs):
+            _ask_harness_to_build(job, attempt, endpoint_base_url, **kwargs)
+            asked.append(endpoint_base_url)
+            if len(asked) == 1:
+                # The request is in; the write that clears it never commits.
+                raise _WorkerStopped
+
+        with django_capture_on_commit_callbacks(execute=True):
+            gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        # The request and its clearing are one write: neither stands, and nothing is
+        # woken for it.
+        assert not self._build_requests(attempt).exists()
+        assert woken == []
+        self._polled_while_running(gateway, monkeypatch)
+
+        for _poll in range(2):
+            with django_capture_on_commit_callbacks(execute=True):
+                assert gateway.reconcile_completed(attempt) is None
+
+        assert asked == [BASE_URL, BASE_URL]
+        assert self._build_requests(attempt).count() == 1
+        # Woken once, after the write that committed.
+        conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+        assert woken == [str(conversation.id)]
+        attempt.refresh_from_db()
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+
+    def test_a_request_already_in_the_conversation_is_cleared_without_a_failure(
+        self, launch, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        woken = self._sent_for_real(monkeypatch)
+        asked = []
+
+        def build(job, attempt, endpoint_base_url, **kwargs):
+            asked.append(endpoint_base_url)
+            if len(asked) == 1:
+                raise _WorkerStopped
+            _ask_harness_to_build(job, attempt, endpoint_base_url, **kwargs)
+
+        gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        # In the conversation already, as asked from the job as it was then; the job
+        # has changed since, so a request made now would read differently.
+        enqueue_message(
+            job,
+            content="Build the test environment for this agent, with 1 scenarios.",
+            client_request_id=f"build-{attempt.id}",
+            payload={"from_platform": True},
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            scenario_count=job.scenario_count + 2
+        )
+        self._polled_while_running(gateway, monkeypatch)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert gateway.reconcile_completed(attempt) is None
+
+        # Taken as sent: not asked again, and nothing recorded over its content.
+        assert asked == [BASE_URL]
+        assert self._build_requests(attempt).count() == 1
+        # Chat was kept out while it was owed: the harness is woken once the write
+        # that clears it commits.
+        conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+        assert woken == [str(conversation.id)]
+        attempt.refresh_from_db()
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+
+    @staticmethod
+    def _stops_at_the_first_send():
+        """A build request whose first send stops the worker; later ones go in as
+        they would. Returns the base URLs each send was asked for, and the request."""
+        asked = []
+
+        def build(job, attempt, endpoint_base_url, **kwargs):
+            asked.append(endpoint_base_url)
+            if len(asked) == 1:
+                raise _WorkerStopped
+            _ask_harness_to_build(job, attempt, endpoint_base_url, **kwargs)
+
+        return asked, build
+
+    def test_a_client_message_under_the_request_id_is_not_taken_as_sent(
+        self, launch, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        woken = self._sent_for_real(monkeypatch)
+        _asked, build = self._stops_at_the_first_send()
+        gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        # Under the attempt's request id, but not sent by the platform.
+        enqueue_message(
+            job, content="Build it", client_request_id=f"build-{attempt.id}"
+        )
+
+        # From the launch: not taken as sent, so the request stays owed and chat out.
+        with (
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError),
+        ):
+            _send_owed_build(job, attempt, BASE_URL)
+
+        attempt.refresh_from_db()
+        assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "ask_owed"
+        assert seed_decision_pending(attempt)
+        assert woken == []
+        self._polled_while_running(gateway, monkeypatch)
+
+        # From a poll: the platform's request cannot go in under that id, so the
+        # attempt fails once, with the request dropped.
+        ended = gateway.reconcile_completed(attempt)
+
+        assert ended.state == HostedHarnessJob.State.FAILED
+        assert ended.failure["code"] == "build_request_not_sent"
+        attempt.refresh_from_db()
+        assert (
+            attempt.terminal_failure["details"]["cause"]
+            == "conversation_idempotency_conflict"
+        )
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        [message] = self._build_requests(attempt)
+        assert "from_platform" not in message.payload
+
+    def test_a_client_cannot_send_under_the_build_request_id(
+        self, launch, monkeypatch, django_capture_on_commit_callbacks
+    ):
+        from simulate.serializers.hosted_harness_conversation import (
+            HarnessConversationMessageCreateSerializer,
+        )
+
+        woken = self._sent_for_real(monkeypatch)
+        _asked, build = self._stops_at_the_first_send()
+        gateway, job, attempt = self._owed_after_a_stop(launch, monkeypatch, build)
+        serializer = HarnessConversationMessageCreateSerializer(
+            data={"content": "Build it", "client_request_id": f"build-{attempt.id}"}
+        )
+
+        assert not serializer.is_valid()
+        assert set(serializer.errors) == {"client_request_id"}
+        self._polled_while_running(gateway, monkeypatch)
+        with django_capture_on_commit_callbacks(execute=True):
+            assert gateway.reconcile_completed(attempt) is None
+
+        # The platform's own request goes in, once, and the harness is woken for it.
+        [message] = self._build_requests(attempt)
+        assert message.payload["from_platform"] is True
+        conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+        assert woken == [str(conversation.id)]
+        attempt.refresh_from_db()
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+
+    def _stopped_before_running(self, launch, monkeypatch, **kwargs):
+        """A launch whose worker stops in the write that marks the attempt running,
+        once the build command is submitted and its id kept: that write does not
+        commit, so the attempt is left provisioning with its dispatch waiting."""
+        stopped = {}
+        launch_as_written = HostedHarnessGateway.launch
+
+        def keep(gateway, job, **launch_kwargs):
+            stopped.update(gateway=gateway, job=job)
+            return launch_as_written(gateway, job, **launch_kwargs)
+
+        def hold_then_stop(attempt, until, *, dispatch_to=None):
+            if dispatch_to is None:
+                # The hold renewed with RUNNING, after the command id is kept.
+                raise _WorkerStopped
+            _hold_chat(attempt, until, dispatch_to=dispatch_to)
+
+        def before(_job):
+            monkeypatch.setattr(HostedHarnessGateway, "launch", keep)
+            monkeypatch.setattr(f"{GATEWAY}._hold_chat", hold_then_stop)
+
+        with pytest.raises(_WorkerStopped):
+            launch(before=before, **kwargs)
+        monkeypatch.setattr(f"{GATEWAY}._hold_chat", _hold_chat)
+        gateway, job = stopped["gateway"], stopped["job"]
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
+        assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
+        assert _ENTRYPOINT_COMMAND_ID_FILE in gateway.client.sandbox.fs.uploads
+        assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "waiting"
+        return gateway, job, attempt
+
+    @pytest.mark.parametrize(
+        "accepted_on", [1, None], ids=["accepted", "never-accepted"]
+    )
+    def test_a_launch_that_stops_before_running_is_finished_by_the_poll(
+        self, launch, monkeypatch, accepted_on
+    ):
+        started = _chat_starts(monkeypatch)
+        gateway, job, attempt = self._stopped_before_running(
+            launch, monkeypatch, accepted_on=accepted_on
+        )
+        events = gateway.client.sandbox.fs.events
+        assert events == []
+        assert _ensure_chat(gateway, job) is None
+        self._polled_while_running(gateway, monkeypatch)
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        # Marked running by the poll before it decides the dispatch.
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        if accepted_on is None:
+            # The hold was renewed with it: the wait times out only after its end,
+            # with one failure and no request.
+            assert events == [("poll", 1)]
+            assert chat_held(attempt)
+            assert seed_decision_pending(attempt)
+            _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+            ended = gateway.reconcile_completed(attempt)
+
+            assert "build" not in events
+            assert ended.state == HostedHarnessJob.State.FAILED
+            assert ended.failure["code"] == "seed_not_accepted_in_time"
+            assert started == []
+            return
+        assert events == [("poll", 1), "build"]
+        assert gateway.reconcile_completed(attempt) is None
+
+        # Asked for once; the next poll has nothing left to decide.
+        assert events == [("poll", 1), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert not seed_decision_pending(attempt)
+        assert _ensure_chat(gateway, job) == "started"
+        assert started == [attempt.id]
+
+    def test_a_request_owed_on_an_attempt_not_running_is_not_sent(
+        self, launch, monkeypatch
+    ):
+        gateway, job, attempt = self._stopped_before_running(launch, monkeypatch)
+        events = gateway.client.sandbox.fs.events
+        # Owed while the attempt is still provisioning.
+        assert _take_seed_dispatch(attempt, ask=True)
+
+        assert not _send_owed_build(job, attempt, BASE_URL, fail_unsent=True)
+
+        # Nothing asked, nothing failed, and the request is still owed.
+        assert "build" not in events
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
+        assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "ask_owed"
+        assert attempt.terminal_failure is None
+        self._polled_while_running(gateway, monkeypatch)
+
+        # The poll marks the attempt running, then sends the request, once.
+        assert gateway.reconcile_completed(attempt) is None
+        assert gateway.reconcile_completed(attempt) is None
+
+        assert events == ["build"]
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize("ended_by", ["cancel", "platform"])
+    def test_a_stopped_or_failed_attempt_is_never_marked_running(
+        self, launch, monkeypatch, ended_by
+    ):
+        _gateway, job, attempt = self._stopped_before_running(launch, monkeypatch)
+        if ended_by == "cancel":
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+                cancel_requested_at=timezone.now()
+            )
+        else:
+            HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+                terminal_failure={
+                    "code": "sandbox_launch_failed",
+                    "details": {"set_by": "platform"},
+                }
+            )
+        attempt.refresh_from_db()
+
+        assert not _mark_running_once_submitted(attempt, hold=True)
+
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
+
+    def test_a_cancel_after_the_decision_stops_the_request_and_its_failure(
+        self, launch, monkeypatch
+    ):
+        asked = []
+
+        def build(_job, _attempt, endpoint_base_url, **_kwargs):
+            asked.append(endpoint_base_url)
+            # Asked for, it would fail the attempt.
+            raise HostedHarnessError(
+                "conversation_closed", "This conversation is closed."
+            )
+
+        def take_then_cancel(attempt, **kwargs):
+            taken = _take_seed_dispatch(attempt, **kwargs)
+            # The cancel commits once the request is owed, before it is sent.
+            HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
+                cancel_requested_at=timezone.now()
+            )
+            return taken
+
+        gateway, _job, attempt = self._stopped_in_the_wait(
+            launch,
+            accepted_on=2,
+            before=lambda _job: monkeypatch.setattr(
+                f"{GATEWAY}._ask_harness_to_build", build
+            ),
+        )
+        monkeypatch.setattr(f"{GATEWAY}._take_seed_dispatch", take_then_cancel)
+        self._polled_while_running(gateway, monkeypatch)
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        assert asked == []
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert "seed_dispatch" not in attempt.sandbox_runtime
+        # Chat stays out a little longer, until the cancel ends the attempt.
+        assert chat_held(attempt)
+
+    def test_running_is_written_with_the_hold_renewed_after_the_submission(
+        self, launch, monkeypatch
+    ):
+        holds = []
+        seen = {}
+
+        def hold(attempt, until, **kwargs):
+            holds.append(kwargs)
+            if len(holds) == 2:
+                # The worker stops as the hold is renewed after the submission.
+                raise _WorkerStopped
+            _hold_chat(attempt, until, **kwargs)
+
+        monkeypatch.setattr(f"{GATEWAY}._hold_chat", hold)
+
+        with pytest.raises(_WorkerStopped):
+            launch(before=lambda job: seen.update(job=job))
+
+        attempt = HostedHarnessAttempt.no_workspace_objects.get(job=seen["job"])
+        # Neither stands alone: no poll finds the attempt running with the hold set
+        # before the submission.
+        assert attempt.state != HostedHarnessAttempt.State.RUNNING
+        assert seed_decision_pending(attempt)
+
+    def test_a_sandbox_that_cannot_be_looked_up_times_out_after_the_grace(
+        self, launch, monkeypatch
+    ):
+        gateway, _job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        files = gateway.client.sandbox.fs
+        self._polled_while_running(gateway, monkeypatch)
+
+        def unreachable(*_args, **_kwargs):
+            raise SandboxProviderError("rate limited", status_code=429)
+
+        monkeypatch.setattr(gateway.client, "get", unreachable)
+        grace = _SEED_UNKNOWN_GRACE_SECONDS
+        # Inside the grace past the hold's end, a poll that cannot reach the sandbox
+        # decides nothing.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=grace - 60))
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert seed_decision_pending(attempt)
+
+        # Past it, the poll times the wait out without the sandbox.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=grace + 1))
+        ended = gateway.reconcile_completed(attempt)
+
+        assert files.events == [("poll", 1)]
+        assert ended.state == HostedHarnessJob.State.FAILED
+        assert (ended.failure["code"], ended.failure["retryable"]) == (
+            "seed_not_accepted_in_time",
+            True,
+        )
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["details"] == {
+            "build_start": _snapshot("timed_out"),
+            "probe": "unknown",
+            "set_by": "platform",
+        }
+        assert not seed_decision_pending(attempt)
+
+    @pytest.mark.parametrize("ending", ["refused", "exited"])
+    def test_a_poll_that_sees_the_command_end_keeps_chat_out_until_it_is_ended(
+        self, launch, monkeypatch, ending
+    ):
+        started = _chat_starts(monkeypatch)
+        gateway, job, attempt = self._stopped_in_the_wait(launch, accepted_on=None)
+        if ending == "refused":
+            gateway.client.sandbox.fs.refused = True
+        else:
+            gateway.client.sandbox.process.command_exit_code = 78
+        self._polled_while_running(gateway, monkeypatch)
+        # A poll after the hold's own end.
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+
+        assert gateway.reconcile_completed(attempt) is None
+
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert not seed_decision_pending(attempt)
+        # Held again for the margin from now, for the next poll to end it.
+        assert chat_held(attempt)
+        assert not chat_held(attempt, now=timezone.now() + timedelta(seconds=31))
+        assert _ensure_chat(gateway, job) is None
+        assert started == []
+
+    def test_chat_stays_out_of_the_sandbox_until_the_mark(self, launch, monkeypatch):
+        started = _chat_starts(monkeypatch)
+        during = []
+
+        def queue_before(job):
+            enqueue_message(
+                job,
+                content="Make it friendlier",
+                client_request_id="person-before",
+                expected_revision="",
+            )
+
+        def on_poll(gateway, job, polls):
+            if polls == 1:
+                enqueue_message(
+                    job,
+                    content="And shorter",
+                    client_request_id="person-during",
+                    expected_revision="",
+                )
+            current = HostedHarnessAttempt.no_workspace_objects.get(job=job)
+            # The hold's own end is the bound and its margin; past it, the dispatch
+            # still waiting for its decision keeps chat out.
+            assert not chat_held(current, now=timezone.now() + timedelta(seconds=91))
+            assert seed_decision_pending(current)
+            during.append((polls, chat_held(current), _ensure_chat(gateway, job)))
+
+        gateway, attempt, events = launch(
+            accepted_on=3, before=queue_before, on_poll=on_poll
+        )
+
+        # Every chat start asked for during the wait, the mark's own poll included,
+        # left the messages queued and started nothing in the sandbox.
+        assert during == [(1, True, None), (2, True, None), (3, True, None)]
+        assert started == []
+        assert events == [("poll", 1), ("poll", 2), ("poll", 3), "build"]
+        queued = HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation__job=attempt.job,
+            client_request_id__in=["person-before", "person-during"],
+        )
+        assert sorted(message.state for message in queued) == [
+            HostedHarnessConversationMessage.State.QUEUED,
+            HostedHarnessConversationMessage.State.QUEUED,
+        ]
+        attempt.refresh_from_db()
+        assert not chat_held(attempt)
+        assert _ensure_chat(gateway, attempt.job) == "started"
+        assert started == [attempt.id]
+
+    def test_a_hold_with_its_dispatch_decided_runs_out(self, launch, monkeypatch):
+        started = _chat_starts(monkeypatch)
+        gateway, attempt, _events = launch()
+
+        assert not seed_decision_pending(attempt)
+        _hold_chat(attempt, timezone.now() + timedelta(seconds=60))
+        assert _ensure_chat(gateway, attempt.job) is None
+        _hold_chat(attempt, timezone.now() - timedelta(seconds=1))
+        assert _ensure_chat(gateway, attempt.job) == "started"
+        assert started == [attempt.id]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            b'{"seed": "us',
+            b"",
+            b'{"seed": "the live agent"}',
+            b"x" * 5000,
+            USED_PAST_THE_CAP,
+        ],
+        ids=[
+            "truncated",
+            "empty",
+            "unknown-outcome",
+            "over-the-cap",
+            "used-past-the-cap",
+        ],
+    )
+    def test_a_receipt_that_cannot_be_read_yet_decides_nothing(self, launch, body):
+        # Read while it is being written, it is asked again; the mark then decides.
+        # A receipt past the cap is never taken as used, whatever its first bytes say.
+        _gateway, attempt, events = launch(accepted_on=3, receipt=body)
+
+        assert events == [("poll", 1), ("poll", 2), ("poll", 3), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize(
+        "receipt",
+        [{"seed": "used", "differs": []}, USED_AT_THE_CAP],
+        ids=["used", "used-at-the-cap"],
+    )
+    def test_a_builder_that_already_used_the_reading_is_asked_to_build(
+        self, launch, receipt
+    ):
+        _gateway, attempt, events = launch(accepted_on=None, receipt=receipt)
+
+        assert events == [("poll", 1), "build"]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize(
+        ("seed", "differs"), [("not_accepted", []), ("mismatch", ["version"])]
+    )
+    def test_a_builder_that_decided_against_the_reading_is_not_asked_to_build(
+        self, launch, monkeypatch, seed, differs
+    ):
+        started = _chat_starts(monkeypatch)
+        gateway, attempt, events = launch(
+            accepted_on=None, receipt={"seed": seed, "differs": differs}
+        )
+
+        # The outcome is recorded at once, with the builder's receipt.
+        assert events == [("poll", 1)]
+        attempt.refresh_from_db()
+        assert attempt.state == HostedHarnessAttempt.State.RUNNING
+        assert attempt.terminal_failure["code"] == "approved_design_not_used"
+        assert attempt.terminal_failure["retryable"] is True
+        assert attempt.terminal_failure["details"] == {
+            "seed_outcome": seed,
+            "seed_differs": differs,
+            "build_start": _snapshot("decided_other"),
+            "set_by": "platform",
+        }
+        assert not chat_held(attempt)
+        assert _ensure_chat(gateway, attempt.job) is None
+        assert started == []
+
+    def test_a_builder_that_decided_against_the_reading_ends_the_build(
+        self, launch, monkeypatch
+    ):
+        gateway, attempt, _events = launch(
+            accepted_on=None, receipt={"seed": "not_accepted", "differs": []}
+        )
+        _recorded_cleanup(gateway, monkeypatch)
+        monkeypatch.setattr(
+            gateway, "inspect", lambda _current: {"exit_code": None, "logs": ""}
+        )
+
+        job = gateway.reconcile_completed(attempt)
+
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert (job.failure["code"], job.failure["retryable"]) == (
+            "approved_design_not_used",
+            True,
+        )
+
+    @pytest.mark.parametrize(
+        "loss", [{"lost": True}, {"disappeared": True}], ids=["sandbox", "command"]
+    )
+    def test_a_lost_sandbox_or_command_ends_the_wait_without_a_build(
+        self, launch, loss
+    ):
+        _gateway, attempt, events = launch(accepted_on=None, **loss)
+
+        # The poll records the loss; the wait neither asks to build nor times out.
+        assert events == [("poll", 1)]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        # The hold is kept, not let go, and runs out on its own end time.
+        assert chat_held(attempt)
+        assert not chat_held(attempt, now=timezone.now() + timedelta(seconds=91))
+        assert attempt.sandbox_runtime["build_start"]["wait_outcome"] == "ended"
+
+    @pytest.mark.parametrize(
+        ("present", "snapshot"),
+        [
+            ((), _snapshot("accepted")),
+            (
+                (WORKSPACE_CONTRACT, WORKSPACE_WORLD),
+                _snapshot("accepted", contract=True, world=True),
+            ),
+            ((WORKSPACE_COMPOSITION,), _snapshot("accepted", composition=True)),
+        ],
+        ids=["empty", "contract-and-world", "composition"],
+    )
+    def test_the_build_start_is_recorded_before_the_build_is_asked_for(
+        self, launch, monkeypatch, present, snapshot
+    ):
+        recorded = []
+
+        def build(_job, attempt, _url, **_kwargs):
+            current = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id)
+            recorded.append(current.sandbox_runtime.get("build_start"))
+
+        _gateway, attempt, events = launch(
+            accepted_on=2,
+            present=present,
+            # Set after the fixture's own stand-in, which it replaces.
+            before=lambda _job: monkeypatch.setattr(
+                f"{GATEWAY}._ask_harness_to_build", build
+            ),
+        )
+
+        # Taken without reading the mark again.
+        assert events == [("poll", 1), ("poll", 2)]
+        assert recorded == [snapshot]
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure is None
+        assert attempt.sandbox_runtime["build_start"] == snapshot
+
+    @pytest.mark.parametrize(
+        ("ending", "code", "snapshot"),
+        [
+            (
+                {"wait": 10, "ticking": True},
+                "seed_not_accepted_in_time",
+                _snapshot("timed_out", contract=True, world=True, composition=True),
+            ),
+            (
+                {"receipt": {"seed": "mismatch", "differs": ["version"]}},
+                "approved_design_not_used",
+                _snapshot("decided_other", contract=True, world=True, composition=True),
+            ),
+        ],
+        ids=["timed-out", "decided-other"],
+    )
+    def test_both_failures_carry_the_build_start_and_nothing_of_the_files(
+        self, launch, ending, code, snapshot
+    ):
+        _gateway, attempt, _events = launch(
+            accepted_on=None, present=WORKSPACE_FILES, **ending
+        )
+
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == code
+        assert attempt.terminal_failure["details"]["build_start"] == snapshot
+        assert attempt.sandbox_runtime["build_start"] == snapshot
+        recorded = json.dumps([attempt.terminal_failure, attempt.sandbox_runtime])
+        assert "the live agent" not in recorded
+
+        def leaves(value):
+            if isinstance(value, dict):
+                return [leaf for item in value.values() for leaf in leaves(item)]
+            return [value]
+
+        # Booleans and the wait's outcome, nothing else.
+        assert all(
+            isinstance(leaf, bool) or leaf == snapshot["wait_outcome"]
+            for leaf in leaves(attempt.sandbox_runtime["build_start"])
+        )
+
+    def test_a_missing_file_reported_as_not_found_is_waited_on(self, launch):
+        _gateway, _attempt, events = launch(accepted_on=3, not_found=True)
+
+        assert events == [("poll", 1), ("poll", 2), ("poll", 3), "build"]
+
+
+def _ticking_time():
+    """A clock that moves on a second at each reading, and a sleep that takes none."""
+    clock = SimpleNamespace(now=1000.0)
+
+    def monotonic():
+        clock.now += 1
+        return clock.now
+
+    return SimpleNamespace(monotonic=monotonic, sleep=lambda _seconds: None)
+
+
+def _chat_starts(monkeypatch):
+    started = []
+
+    def start(_gateway, **kwargs):
+        started.append(kwargs["attempt"].id)
+        return "started"
+
+    monkeypatch.setattr(HostedHarnessGateway, "_start_chat_in_sandbox", start)
+    return started
+
+
+def _ensure_chat(gateway, job):
+    current = HostedHarnessJob.no_workspace_objects.get(id=job.id)
+    return gateway.ensure_conversation_runtime(
+        current,
+        conversation=HostedHarnessConversation.no_workspace_objects.get(job=current),
+        endpoint_base_url=BASE_URL,
+    )
+
+
+class _SlowSandbox:
+    """Every provider call takes all the time it is given and learns nothing. A command
+    poll makes two calls, as E2B's does, so it takes twice what it is given."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.calls = []
+        self.fs = self
+        self.process = self
+
+    def _spend(self, what, timeout):
+        self.calls.append((what, timeout, self.clock.now))
+        self.clock.now += timeout
+        raise TimeoutError(what)
+
+    def download_file(self, path, timeout=None):
+        self._spend(path, timeout)
+
+    def exec(self, command, timeout=None, **_kwargs):
+        self._spend(command, timeout)
+
+    def get_session_command(self, _session_id, command_id, request_timeout=None):
+        self._spend(command_id, 2 * request_timeout)
+
+
+class _PartialReceiptSandbox:
+    """No mark, no refusal and a command still running, while the builder's receipt
+    is only ever read part-written; each call takes one second."""
+
+    def __init__(self, clock, receipt):
+        self.clock = clock
+        self.receipt = receipt
+        self.receipt_reads = 0
+        self.fs = self
+        self.process = self
+
+    def _download(self, path):
+        if path == SEED_RESULT:
+            self.receipt_reads += 1
+            return self.receipt
+        raise FileNotFoundError(path)
+
+    def exec(self, command, timeout=None, **_kwargs):
+        self.clock.now += 1
+        if " head -c " in command:
+            # The receipt, read capped with head.
+            return _head_read(command, self._download)
+        # The existence probe: neither the mark nor the refusal is there.
+        return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
+
+    def get_session_command(self, _session_id, _command_id, request_timeout=None):
+        self.clock.now += 1
+        return SimpleNamespace(exit_code=None)
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [b'{"seed": "not_acc', b"{}"],
+    ids=["partial", "unreadable"],
+)
+def test_a_receipt_never_read_whole_waits_for_the_bound(monkeypatch, receipt):
+    """A receipt read only part-written is not a decision: the wait asks again until
+    its bound, never 'decided other'. A receipt that is there but cannot be read is
+    known, so the wait times out at its bound, keeping the receipt it could not read."""
+    clock = SimpleNamespace(now=1000.0)
+
+    def sleep(seconds):
+        clock.now += seconds
+
+    monkeypatch.setattr(
+        f"{GATEWAY}.time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep)
+    )
+    monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_WAIT_SECONDS", 20)
+    monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_POLL_SECONDS", 0.5)
+    sandbox = _PartialReceiptSandbox(clock, receipt)
+
+    assert _await_seed_accepted(sandbox, "command-1") == (
+        "timed_out",
+        {"seed_outcome": "receipt_unreadable", "seed_differs": []},
+    )
+    assert sandbox.receipt_reads >= 2
+    assert clock.now <= 1000.0 + 20
+
+
+@pytest.mark.parametrize("bound", [60, 25])
+def test_the_wait_for_the_mark_never_runs_past_its_bound(monkeypatch, bound):
+    """At 25 seconds the command poll comes with 10 left: given all 10 for each of its
+    two calls, it would end 10 seconds past the bound. No probe ever answers, so the
+    wait ends as unknown, never as timed out."""
+    clock = SimpleNamespace(now=1000.0)
+
+    def sleep(seconds):
+        clock.now += seconds
+
+    monkeypatch.setattr(
+        f"{GATEWAY}.time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep)
+    )
+    monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_WAIT_SECONDS", bound)
+    monkeypatch.setattr(f"{GATEWAY}._SEED_ACCEPT_POLL_SECONDS", 0.5)
+    sandbox = _SlowSandbox(clock)
+
+    assert _await_seed_accepted(sandbox, "command-1") == ("unknown", None)
+
+    end = 1000.0 + bound
+    assert clock.now <= end
+    assert len(sandbox.calls) >= 4
+    assert any(what == "command-1" for what, _timeout, _at in sandbox.calls)
+    for _what, timeout, at in sandbox.calls:
+        assert timeout >= 1
+        assert at + timeout <= end
+
+
+class _ProbeOnly:
+    """A sandbox whose files are never read: only the existence probe answers."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.commands = []
+        self.fs = self
+        self.process = self
+
+    def download_file(self, path, timeout=None):
+        raise AssertionError("an existence probe never reads the file")
+
+    download_file_stream = download_file
+
+    def exec(self, command, timeout=None, **_kwargs):
+        self.commands.append((command, timeout))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (SimpleNamespace(exit_code=0, result=""), True),
+        (SimpleNamespace(exit_code=1, result="futureagi-path-absent\n"), False),
+        # E2B reports exit 1 for a command whose exit code it could not read.
+        (SimpleNamespace(exit_code=1, result=""), None),
+        (SimpleNamespace(exit_code=124, result=""), None),
+        # Something other than a regular file is at the path.
+        (SimpleNamespace(exit_code=2, result=""), None),
+        (SandboxProviderError("toolbox unavailable", status_code=502), None),
+    ],
+    ids=[
+        "present",
+        "absent",
+        "exit-1-alone",
+        "other-exit",
+        "not-a-file",
+        "probe-failed",
+    ],
+)
+def test_an_existence_probe_reads_no_file_and_never_takes_unknown_for_absent(
+    answer, expected
+):
+    path = "/work/authoring/it's here.json"
+    sandbox = _ProbeOnly(answer)
+
+    assert _sandbox_has_file(sandbox, path, 5) is expected
+    [(command, timeout)] = sandbox.commands
+    assert shlex.split(command)[:3] == ["test", "-f", path]
+    assert timeout == 5
+
+
+class _HeadOnly:
+    """A sandbox whose receipt is read with head and never downloaded, whole or as a
+    stream; ``answer`` is what the read command returns, or the error it raises."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.commands = []
+        self.fs = SimpleNamespace(
+            download_file=self.download_file,
+            download_file_stream=self.download_file,
+        )
+        self.process = self
+
+    def download_file(self, path, timeout=None):
+        # Not an Exception, so the read's own error handling cannot hide it.
+        raise _CallbackFailed("a receipt is never downloaded")
+
+    def exec(self, command, timeout=None, **_kwargs):
+        self.commands.append((command, timeout))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (
+            SimpleNamespace(exit_code=0, result=_counted(USED_RECEIPT)),
+            (True, {"seed_outcome": "used", "seed_differs": []}),
+        ),
+        (
+            SimpleNamespace(exit_code=1, result="futureagi-path-absent\n"),
+            (False, None),
+        ),
+        # Exit 1 without the absence line is not taken for a missing file.
+        (SimpleNamespace(exit_code=1, result=""), (None, None)),
+        (SimpleNamespace(exit_code=124, result=""), (None, None)),
+        (SandboxProviderError("toolbox unavailable", status_code=502), (None, None)),
+        # A provider that reports standard output apart: only that is taken, never
+        # what its result adds from standard error.
+        (
+            SimpleNamespace(
+                exit_code=0,
+                result=_counted(USED_RECEIPT) + "\nhead: a warning",
+                stdout=_counted(USED_RECEIPT),
+            ),
+            (True, {"seed_outcome": "used", "seed_differs": []}),
+        ),
+        (
+            SimpleNamespace(
+                exit_code=1,
+                result="futureagi-path-absent\nsh: a warning",
+                stdout="futureagi-path-absent\n",
+            ),
+            (False, None),
+        ),
+        # Empty standard output is what was read, and the result is not used for it:
+        # with no byte count, what was read is not known.
+        (
+            SimpleNamespace(exit_code=0, result=_counted(USED_RECEIPT), stdout=""),
+            (None, None),
+        ),
+        # The sandbox counted more than the cap: the receipt cannot be read, however
+        # short the text that came back.
+        (
+            SimpleNamespace(exit_code=0, result=f"4097\n{USED_RECEIPT.decode()}"),
+            (True, {"seed_outcome": "receipt_unreadable", "seed_differs": []}),
+        ),
+        # A first line that is not a byte count, or none at all: not known.
+        (
+            SimpleNamespace(exit_code=0, result=f"31x\n{USED_RECEIPT.decode()}"),
+            (None, None),
+        ),
+        (SimpleNamespace(exit_code=0, result=USED_RECEIPT.decode()), (None, None)),
+        # The cut printed as it is, not in base64: not known.
+        (
+            SimpleNamespace(exit_code=0, result=f"31\n{USED_RECEIPT.decode()}"),
+            (None, None),
+        ),
+        # Text that decodes to fewer bytes than the sandbox counted, as when a
+        # provider drops the last lines of the output: not known.
+        (
+            SimpleNamespace(
+                exit_code=0, result="4096\n" + base64.b64encode(USED_RECEIPT).decode()
+            ),
+            (None, None),
+        ),
+        # A sandbox without base64: the read exits 2 after the count, not known.
+        (SimpleNamespace(exit_code=2, result="31\n"), (None, None)),
+    ],
+    ids=[
+        "read",
+        "missing",
+        "exit-1-alone",
+        "other-exit",
+        "read-failed",
+        "stdout-apart",
+        "missing-stdout-apart",
+        "empty-stdout",
+        "counted-past-the-cap",
+        "count-not-a-number",
+        "no-count",
+        "not-encoded",
+        "shorter-than-counted",
+        "no-encoder",
+    ],
+)
+def test_a_receipt_is_read_capped_with_head_on_every_provider(answer, expected):
+    sandbox = _HeadOnly(answer)
+
+    assert _seed_receipt_read(sandbox, 5) == expected
+    [(command, timeout)] = sandbox.commands
+    words = shlex.split(command)
+    assert words[:3] == ["test", "-f", SEED_RESULT]
+    assert words[words.index("head") :][:4] == ["head", "-c", "4097", SEED_RESULT]
+    # The same cut is counted in the sandbox, and the count printed first, then the
+    # cut in base64.
+    assert f'head -c 4097 {SEED_RESULT} >"$t" 2>/dev/null; s=$?;' in command
+    assert 'wc -c <"$t"; base64 <"$t"; b=$?;' in command
+    assert timeout == 5
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (SandboxNotFoundError("not found", status_code=404), (False, None)),
+        (SandboxFileNotFoundError("not found"), (False, None)),
+        (FileNotFoundError(SEED_RESULT), (False, None)),
+        (SandboxProviderError("toolbox unavailable", status_code=502), (None, None)),
+        (TimeoutError(SEED_RESULT), (None, None)),
+    ],
+    ids=["daytona-missing", "e2b-missing", "missing", "provider-error", "timeout"],
+)
+def test_a_receipt_read_counts_as_absent_only_when_not_found(error, expected):
+    assert _seed_receipt_read(_HeadOnly(error), 5) == expected
+
+
+class _Shell:
+    """A sandbox whose commands run in a local POSIX shell, as the sandbox's own
+    shell would run them, and whose files are never downloaded; keeps what each
+    command printed."""
+
+    def __init__(self):
+        self.printed = []
+        self.fs = SimpleNamespace(
+            download_file=self.download_file,
+            download_file_stream=self.download_file,
+        )
+        self.process = self
+
+    def download_file(self, path, timeout=None):
+        # Not an Exception, so the read's own error handling cannot hide it.
+        raise _CallbackFailed("a file is probed or read with head, never downloaded")
+
+    def exec(self, command, timeout=None, **_kwargs):
+        done = subprocess.run(
+            ["sh", "-c", command], capture_output=True, timeout=timeout, check=False
+        )
+        self.printed.append(done.stdout)
+        return SimpleNamespace(exit_code=done.returncode, result=done.stdout.decode())
+
+
+def _laid_out(root, layout):
+    """The path the probe asks about under ``root``, with ``layout`` at it."""
+    parent = root / "generic-harness"
+    path = parent / "it's here.json"
+    if layout == "file-parent":
+        # A regular file where a folder on the path would be: no user can tell what
+        # is at the path from it.
+        parent.write_bytes(b"{}")
+    elif layout != "missing-parent":
+        parent.mkdir()
+    if layout == "file":
+        path.write_bytes(b"{}")
+    elif layout == "directory":
+        path.mkdir()
+    elif layout == "dangling-link":
+        path.symlink_to(root / "gone")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        ("file", True),
+        ("missing", False),
+        # The builder's own folder is made with the first file it writes there.
+        ("missing-parent", False),
+        ("directory", None),
+        ("dangling-link", None),
+        # Not known for any user, root included.
+        ("file-parent", None),
+    ],
+)
+def test_the_existence_probe_tells_a_file_from_absence_and_from_anything_else(
+    tmp_path, layout, expected
+):
+    path = _laid_out(tmp_path, layout)
+
+    assert _sandbox_has_file(_Shell(), str(path), 5) is expected
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any directory")
+def test_a_directory_that_cannot_be_searched_is_not_taken_for_absence(tmp_path):
+    parent = tmp_path / "authoring"
+    parent.mkdir()
+    parent.chmod(0o600)
+    try:
+        assert _sandbox_has_file(_Shell(), str(parent / "mark"), 5) is None
+    finally:
+        parent.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        ("file", (True, {"seed_outcome": "receipt_unreadable", "seed_differs": []})),
+        ("missing", (False, None)),
+        ("missing-parent", (False, None)),
+        ("directory", (None, None)),
+        ("dangling-link", (None, None)),
+        ("file-parent", (None, None)),
+    ],
+)
+def test_a_receipt_read_with_head_tells_absence_from_anything_else(
+    tmp_path, monkeypatch, layout, expected
+):
+    path = _laid_out(tmp_path, layout)
+    monkeypatch.setattr(f"{GATEWAY}._SEED_RESULT_PATH", str(path))
+
+    assert _seed_receipt_read(_Shell(), 5) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "receipt"),
+    [
+        (
+            b"x" * (1024 * 1024),
+            {"seed_outcome": "receipt_unreadable", "seed_differs": []},
+        ),
+        (
+            b'{"seed": "used", "differs": ["version"]}',
+            {"seed_outcome": "used", "seed_differs": ["version"]},
+        ),
+        # A whole receipt that used the reading, padded past the cap: its first
+        # bytes still parse, and it is not taken as used.
+        (
+            USED_PAST_THE_CAP,
+            {"seed_outcome": "receipt_unreadable", "seed_differs": []},
+        ),
+        (USED_AT_THE_CAP, {"seed_outcome": "used", "seed_differs": []}),
+    ],
+    ids=["over-the-cap", "under-it", "used-past-the-cap", "used-at-the-cap"],
+)
+def test_a_receipt_read_never_takes_more_than_the_cap_and_one_byte(
+    tmp_path, monkeypatch, body, receipt
+):
+    path = tmp_path / "seed-result.json"
+    path.write_bytes(body)
+    monkeypatch.setattr(f"{GATEWAY}._SEED_RESULT_PATH", str(path))
+    sandbox = _Shell()
+
+    assert _seed_receipt_read(sandbox, 5) == (True, receipt)
+    # Cut in the sandbox: no more than the cap and one byte comes back from it, in
+    # base64 after the line with its byte count.
+    [output] = sandbox.printed
+    count, _newline, encoded = output.partition(b"\n")
+    cut = base64.b64decode(b"".join(encoded.split()), validate=True)
+    assert int(count) == len(cut) == min(len(body), 4097)
+    assert cut == body[:4097]
+
+
+class _E2BShell:
+    """An E2B sandbox whose commands run in a local POSIX shell, through the real
+    E2BProcess.exec: standard output comes back as text, as the E2B SDK hands it over.
+    Keeps the standard output of each read as E2BProcess.exec gave it back."""
+
+    def __init__(self):
+        self.commands = self
+        self.returned = []
+        process = E2BProcess(self, "svc-control")
+
+        def exec_(command, **kwargs):
+            read = process.exec(command, **kwargs)
+            self.returned.append(read.stdout)
+            return read
+
+        self.process = SimpleNamespace(exec=exec_)
+
+    def run(self, command, timeout=None, **_kwargs):
+        done = subprocess.run(
+            ["sh", "-c", command], capture_output=True, timeout=timeout, check=False
+        )
+        return SimpleNamespace(
+            exit_code=done.returncode,
+            stdout=done.stdout.decode(),
+            stderr=done.stderr.decode(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("body", "receipt"),
+    [
+        # The cut's last byte, one past the cap, is a carriage return.
+        (
+            USED_AT_THE_CAP + b"\r",
+            {"seed_outcome": "receipt_unreadable", "seed_differs": []},
+        ),
+        # Padded past the cap with CRLF pairs.
+        (
+            USED_RECEIPT + b"\r\n" * 3000,
+            {"seed_outcome": "receipt_unreadable", "seed_differs": []},
+        ),
+        (USED_AT_THE_CAP, {"seed_outcome": "used", "seed_differs": []}),
+        # E2B splits its output into lines, and takes these separators for line
+        # breaks: inside the receipt's JSON string, a line feed would not parse.
+        (USED_WITH_SEPARATORS, {"seed_outcome": "used", "seed_differs": []}),
+    ],
+    ids=[
+        "carriage-return-at-the-cut",
+        "crlf-padded",
+        "used-at-the-cap",
+        "used-with-separators-in-a-string",
+    ],
+)
+def test_a_receipt_past_the_cap_is_told_by_the_sandbox_count_on_e2b(
+    tmp_path, monkeypatch, body, receipt
+):
+    path = tmp_path / "seed-result.json"
+    path.write_bytes(body)
+    monkeypatch.setattr(f"{GATEWAY}._SEED_RESULT_PATH", str(path))
+    sandbox = _E2BShell()
+
+    assert _seed_receipt_read(sandbox, 5) == (True, receipt)
+    [returned] = sandbox.returned
+    count, _newline, encoded = returned.partition("\n")
+    assert int(count) == min(len(body), 4097)
+    # What came back through E2B's line handling decodes to the sandbox's cut, byte
+    # for byte.
+    assert base64.b64decode("".join(encoded.split()), validate=True) == body[:4097]
+
+
+@pytest.mark.parametrize(
+    ("metadata", "design", "adaptation"),
+    [
+        ({"design": {"title": "Support line"}}, True, False),
+        ({"adaptation": {"mode": "review"}}, False, True),
+        (
+            {"design": {"title": "Support line"}, "adaptation": {"mode": "run"}},
+            True,
+            True,
+        ),
+        ({"design": "Support line", "adaptation": None}, False, False),
+    ],
+    ids=["design", "adaptation", "both", "not-dicts"],
+)
+def test_the_build_start_names_the_job_kinds_the_dispatch_carries(
+    metadata, design, adaptation
+):
+    """A design and an adaptation are read from the dispatch metadata, not the sandbox:
+    only a dict counts."""
+    files = _SeedFilesystem([], accepted_on=None, refused=False, present=())
+    sandbox = SimpleNamespace(fs=files, process=_SeedProcess(files))
+
+    snapshot = _build_start(sandbox, {"metadata": metadata}, "accepted")
+
+    assert snapshot == _snapshot("accepted", design=design, adaptation=adaptation)
 
 
 def _canceled(user, workspace, *, reason=USER_CANCELED, review=None):

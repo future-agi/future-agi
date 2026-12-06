@@ -627,8 +627,11 @@ def send_to_harness(
     client_request_id: str,
     endpoint_base_url: str,
     kind: str = "user_message",
+    wake_on_commit: bool = False,
 ) -> None:
-    """Put a platform message into the environment's conversation and wake its harness."""
+    """Put a platform message into the environment's conversation and wake its harness.
+    With ``wake_on_commit``, the harness is woken once the caller's transaction commits,
+    and a wake that fails leaves the queued message to the conversation recovery."""
     from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
 
     conversation, _message, _created = enqueue_message(
@@ -638,7 +641,20 @@ def send_to_harness(
         kind=kind,
         payload={"from_platform": True},
     )
-    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+    conversation_id = str(conversation.id)
+    if not wake_on_commit:
+        schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        return
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued message waits for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
 
 
 def _refuse_while_design_review_pending(job: HostedHarnessJob) -> None:

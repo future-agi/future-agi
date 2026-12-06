@@ -633,6 +633,38 @@ def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):
     assert files.download_file("/work/builder-cost.json") == b"{}"
 
 
+class _E2BReaderGonePartWay:
+    """A stream whose file is reported missing after its first chunk."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def __iter__(self):
+        from e2b import FileNotFoundException
+
+        yield b"{"
+        raise FileNotFoundException("/work/seed-result.json")
+
+
+@pytest.mark.parametrize("when", ["on-open", "part-way"])
+def test_e2b_reports_a_missing_file_from_a_stream_as_missing(monkeypatch, when):
+    """A stream reports a missing file as download_file does, not as a lost sandbox.
+    'on-open' is existing behaviour, kept so it stays covered; 'part-way' is the case
+    a stream read that fails after its first chunk needs."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    if when == "part-way":
+        raw.files.read = lambda *_args, **_kwargs: _E2BReaderGonePartWay()
+    files = E2BFilesystem(raw, "svc-control")
+
+    with pytest.raises(SandboxFileNotFoundError) as missing:
+        list(files.download_file_stream("/work/seed-result.json"))
+    assert not isinstance(missing.value, SandboxNotFoundError)
+
+
 def test_e2b_template_capacity_fails_closed(settings):
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
     settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4

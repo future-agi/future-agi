@@ -3147,6 +3147,7 @@ def _fail_attempt_from_platform(
     code: str,
     message: str,
     retryable: bool = False,
+    details: dict[str, Any] | None = None,
 ) -> None:
     attempt.terminal_stage = "failed"
     attempt.terminal_failure = {
@@ -3155,7 +3156,7 @@ def _fail_attempt_from_platform(
         "code": code,
         "message": message,
         "retryable": retryable,
-        "details": {"set_by": "platform"},
+        "details": {**(details or {}), "set_by": "platform"},
     }
     attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
 
@@ -3164,20 +3165,70 @@ APPROVED_DESIGN_NOT_USED = "approved_design_not_used"
 APPROVED_DESIGN_NOT_USED_MESSAGE = (
     "The build did not use the approved design; try the build again"
 )
+SEED_NOT_ACCEPTED_IN_TIME = "seed_not_accepted_in_time"
+SEED_NOT_ACCEPTED_IN_TIME_MESSAGE = (
+    "The build did not start from the approved design in time; try the build again"
+)
 
 
-def fail_ignored_design(attempt: HostedHarnessAttempt) -> None:
+def fail_ignored_design(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
     _fail_attempt_from_platform(
         attempt,
         stage="understanding_agent",
         code=APPROVED_DESIGN_NOT_USED,
         message=APPROVED_DESIGN_NOT_USED_MESSAGE,
         retryable=True,
+        details=details,
+    )
+
+
+def fail_seed_not_accepted(
+    attempt: HostedHarnessAttempt, details: dict[str, Any] | None = None
+) -> None:
+    """The build command never marked the handed design accepted, so the builder was
+    never asked to build: it would have read the agent itself."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=SEED_NOT_ACCEPTED_IN_TIME,
+        message=SEED_NOT_ACCEPTED_IN_TIME_MESSAGE,
+        retryable=True,
+        details=details,
+    )
+
+
+BUILD_REQUEST_NOT_SENT = "build_request_not_sent"
+BUILD_REQUEST_NOT_SENT_MESSAGE = (
+    "The build could not be asked to start from the approved design"
+)
+
+
+def fail_build_request_not_sent(
+    attempt: HostedHarnessAttempt, error: HostedHarnessError
+) -> None:
+    """The build request a seeded build owed could not be put into its conversation,
+    so the builder was never asked to build. The error's own code is kept, as a
+    launch keeps it."""
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=BUILD_REQUEST_NOT_SENT,
+        message=BUILD_REQUEST_NOT_SENT_MESSAGE,
+        retryable=error.retryable,
+        details={"cause": error.code, "exception_type": type(error).__name__},
     )
 
 
 def design_ignored(attempt: HostedHarnessAttempt) -> bool:
-    return (platform_set_failure(attempt) or {}).get("code") == APPROVED_DESIGN_NOT_USED
+    """A build the platform ended because it did not start from its approved design:
+    the design was not used, or the build was never asked for."""
+    return (platform_set_failure(attempt) or {}).get("code") in {
+        APPROVED_DESIGN_NOT_USED,
+        SEED_NOT_ACCEPTED_IN_TIME,
+        BUILD_REQUEST_NOT_SENT,
+    }
 
 
 def _check_subfolder_echo(
