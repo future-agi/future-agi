@@ -1408,11 +1408,11 @@ def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
         url="https://8080-e2b-sandbox.e2b.app",
         headers={"E2B-Traffic-Access-Token": "must-stay-server-side"},
     )
-    upstream = SimpleNamespace(
+    upstream = MagicMock(
         status_code=201,
-        content=b'{"accepted":true}',
         headers={"Content-Type": "application/json"},
     )
+    upstream.iter_content.return_value = iter([b'{"accepted":true}'])
     client = APIClient()
     headers = _headers(capability)
 
@@ -1451,6 +1451,8 @@ def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
     )
     assert relay.call_args.kwargs["headers"]["Content-Type"] == "application/json"
     assert relay.call_args.kwargs["allow_redirects"] is False
+    assert relay.call_args.kwargs["stream"] is True
+    upstream.close.assert_called_once()
     assert provider.get.call_args.args == ("e2b-sandbox-id",)
 
     capability.attempt.refresh_from_db()

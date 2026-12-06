@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from time import time
+from time import monotonic, time
 from urllib.parse import quote
 
 import requests
@@ -37,6 +37,9 @@ logger = logging.getLogger("simulate.hosted_harness_ingress")
 _TOKEN_SALT = "futureagi.hosted-harness-ingress.v1"
 _TOKEN_MAX_AGE_SECONDS = 86400
 _RELAY_TIMEOUT = (10.0, 30.0)
+# Budget for the whole reply, checked between chunks; each read keeps its own timeout.
+_RELAY_DEADLINE_SECONDS = 60.0
+_READ_CHUNK_BYTES = 64 * 1024
 _CLOSED_STATES = frozenset(
     {
         HostedHarnessAttempt.State.CLEANING_UP,
@@ -178,6 +181,33 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
     return headers
 
 
+def _declared_length(upstream: requests.Response) -> int:
+    try:
+        return int(upstream.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _read_capped(
+    upstream: requests.Response, *, method: str, deadline: float
+) -> bytes | HttpResponse:
+    """The streamed reply body, or the error to send once it passes the size cap
+    or the deadline. Reading stops there; the caller closes the upstream."""
+    # A HEAD reply declares a length but carries no body.
+    if method != "HEAD" and _declared_length(upstream) > MAX_RESPONSE_BYTES:
+        return HttpResponse("upstream response is too large", status=502)
+    chunks: list[bytes] = []
+    received = 0
+    for chunk in upstream.iter_content(chunk_size=_READ_CHUNK_BYTES):
+        received += len(chunk)
+        if received > MAX_RESPONSE_BYTES:
+            return HttpResponse("upstream response is too large", status=502)
+        if monotonic() > deadline:
+            return HttpResponse("upstream response timed out", status=504)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
     grant = _grant_from_token(token)
     attempt = _active_attempt(grant)
@@ -186,12 +216,15 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
     if len(body) > MAX_REQUEST_BYTES:
         return HttpResponse("request body is too large", status=413)
 
+    upstream: requests.Response | None = None
     try:
         preview = sandbox_preview(
             str(attempt.provider_ref),
             grant.port,
             expires_in_seconds=max(60, int(grant.expires_at - time())),
         )
+        deadline = monotonic() + _RELAY_DEADLINE_SECONDS
+        # Streamed, so the size cap applies while reading, not after buffering.
         upstream = requests.request(
             request.method,
             target_url(
@@ -203,7 +236,13 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             data=body,
             timeout=_RELAY_TIMEOUT,
             allow_redirects=False,
+            stream=True,
         )
+        content = _read_capped(upstream, method=request.method, deadline=deadline)
+        if isinstance(content, HttpResponse):
+            return content
+        status_code = upstream.status_code
+        upstream_headers = upstream.headers
     except HostedHarnessError:
         raise
     except requests.RequestException as exc:
@@ -233,11 +272,12 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             status_code=502,
             retryable=True,
         ) from exc
+    finally:
+        if upstream is not None:
+            upstream.close()
 
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        return HttpResponse("upstream response is too large", status=502)
-    response = HttpResponse(upstream.content, status=upstream.status_code)
-    for name, value in upstream.headers.items():
+    response = HttpResponse(content, status=status_code)
+    for name, value in upstream_headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value
     return response
