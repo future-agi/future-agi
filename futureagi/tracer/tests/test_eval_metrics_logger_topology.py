@@ -22,6 +22,7 @@ from tracer.services.clickhouse.query_builders.eval_metrics import (
     EvalMetricsQueryBuilder,
     normalize_eval_output_type,
 )
+from tracer.services.clickhouse.v2.query_builders import _rewrite
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
 )
@@ -253,6 +254,76 @@ def test_filtered_raw_graph_freezes_membership_window_across_partitions(settings
     }
     assert partition_params["snapshot_start_date"] == START
     assert partition_params["snapshot_end_date"] == END
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("output_type", [SCORE, PASS_FAIL])
+def test_v2_eval_builder_does_not_inherit_hourly_queries(output_type):
+    assert not issubclass(EvalMetricsQueryBuilderV2, EvalMetricsQueryBuilder)
+    assert not hasattr(EvalMetricsQueryBuilderV2, "AGG_TABLE")
+    assert not any(
+        name.startswith("_build_") and name.endswith("_agg")
+        for name in dir(EvalMetricsQueryBuilderV2)
+    )
+    # The legacy ninth positional argument must not enable hourly reads in V2.
+    builder = EvalMetricsQueryBuilderV2(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", output_type, "", None, True
+    )
+    with mock.patch.object(
+        _rewrite, "rewrite_v1_sql_to_v2", wraps=_rewrite.rewrite_v1_sql_to_v2
+    ) as rewrite:
+        query, _ = builder.build()
+
+    rewrite.assert_called_once()
+    assert "AS raw_eval_logger FINAL" in query
+    assert query.count("\nSETTINGS ") == 1
+
+    builder.use_preaggregated = True
+    mutated_query, _ = builder.build()
+    assert mutated_query == query
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("output_type", "value_sql"),
+    [
+        (
+            SCORE,
+            "(sum(float_sum) / greatest(sum(float_count), 1)) * 100\n"
+            "                AS value",
+        ),
+        (
+            PASS_FAIL,
+            "(sum(bool_pass) * 100.0)\n"
+            "                / greatest(sum(bool_pass) + sum(bool_fail), 1) AS value",
+        ),
+    ],
+)
+def test_v1_default_hourly_sql_and_binds(output_type, value_sql):
+    builder = EvalMetricsQueryBuilder(
+        EVAL_CONFIG_ID, PROJECT_ID, START, END, "day", output_type
+    )
+
+    query, params = builder.build()
+
+    assert query == f"""
+        SELECT
+            toStartOfDay(hour) AS time_bucket,
+            {value_sql}
+        FROM eval_metrics_hourly
+        WHERE project_id = %(project_id)s
+          AND custom_eval_config_id = toUUID(%(eval_config_id)s)
+          AND hour >= %(start_date)s
+          AND hour < %(end_date)s
+        GROUP BY time_bucket
+        ORDER BY time_bucket
+        """
+    assert params == {
+        "project_id": PROJECT_ID,
+        "eval_config_id": EVAL_CONFIG_ID,
+        "start_date": START,
+        "end_date": END,
+    }
 
 
 @pytest.mark.unit
