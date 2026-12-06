@@ -1739,7 +1739,7 @@ _LAST_BULK_UNBUILT_TTL = 60 * 60
 def remember_last_bulk_unbuilt(org_ids) -> bool:
     """Record omitted org ids and return whether the cache write completed."""
     try:
-        written = cache.set(
+        written = cache.set(  # type: ignore[func-returns-value]
             _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
         )
     except Exception:  # noqa: BLE001 - cache backend errors vary by backend

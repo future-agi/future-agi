@@ -82,7 +82,7 @@ def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
     skipped = sorted(row.org_id for row in unbuilt)
     try:
         claims = _claim_warnings(unbuilt) if unbuilt else []
-    except Exception:  # Cache failures must not hide an unbuilt org.
+    except Exception:  # noqa: BLE001 - a cache failure must not hide an unbuilt org
         claims = None
 
     # Claim first so marker writes cannot evict this sync's last-unbuilt record.
