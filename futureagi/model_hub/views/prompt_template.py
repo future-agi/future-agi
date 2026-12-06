@@ -1,9 +1,11 @@
 import base64
 import json  # Add this import at the top of the file
 import re
+import shlex
 import time
 import traceback
 import uuid
+from pprint import pformat
 from typing import Any
 from urllib.parse import unquote, urlparse
 from uuid import UUID
@@ -125,6 +127,15 @@ from model_hub.services.prompt_service import (
 from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
+)
+from model_hub.utils.prompt_run_lease import (
+    PROMPT_RUN_IN_PROGRESS,
+    PROMPT_RUN_IN_PROGRESS_MESSAGE,
+    RUN_UNAVAILABLE,
+    PromptRunLease,
+    prompt_output_revision,
+    prompt_run_lease,
+    prompt_run_outcome,
 )
 from model_hub.utils.utils import (
     get_model_mode,
@@ -1033,11 +1044,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error getting next version: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_NEXT_VERSION"))
 
+    def _run_in_progress(self):
+        return self._gm.custom_error_response(
+            409, PROMPT_RUN_IN_PROGRESS_MESSAGE, code=PROMPT_RUN_IN_PROGRESS
+        )
+
     @action(detail=True, methods=["post"], url_path="compare-versions")
     def compare_versions(self, request, pk=None):
         """
         Compare different versions of the PromptTemplate.
         """
+        pending = {}
         try:
             parent_template = self.get_object()
             serializer = CompareVersionsSerializer(data=request.data)
@@ -1051,6 +1068,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.bad_request(
                     "At least two versions are required for comparison."
                 )
+
+            # Reserve the whole batch before loading mutable inputs or dispatching.
+            if is_run:
+                for version in sorted(set(versions)):
+                    lease = prompt_run_lease(parent_template.id, version).acquire()
+                    if lease is None:
+                        return self._run_in_progress()
+                    pending[version] = lease
 
             # Get all execution objects in one query
             execution_objs = list(
@@ -1068,43 +1093,28 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if len(execution_map) != len(versions):
                 return self._gm.bad_request(get_error_message("VERSION_NOT_EXIST"))
 
-            # Process each version
             response = []
             for version in versions:
                 obj = execution_map[version]
-
-                # Run if requested
+                entry = PromptHistoryExecutionSerializer(obj).data
                 if is_run:
-                    template = obj.original_template
-                    # _, created = PromptVersion.objects.get_or_create(
-                    #     original_template=template.root_template or template,
-                    #     template_version=version if version else template.version,
-                    #     defaults={
-                    #         'prompt_config_snapshot': template.prompt_config[0],
-                    #         'template_name': template.name,
-                    #         'variable_names': template.variable_names,
-                    #         'evaluation_configs': template.evaluation_configs,
-                    #         'output': None,
-                    #         'is_draft': False
-                    #     }
-                    # )
-                    # if created:
-                    #     template.is_draft = False
-                    #     template.save(update_fields=['is_draft'])
-                    _PROMPT_TEMPLATE_EXECUTOR.submit(
+                    if is_run == "prompt":
+                        pending[version].begin_attempt(queued=True)
+                        entry["attempt_id"] = pending[version].attempt_id
+                    future = _PROMPT_TEMPLATE_EXECUTOR.submit(
                         _safe_background_task(
-                            self.run,  # Your existing sync function
-                            template,
+                            self.run,
+                            parent_template,
                             obj,
                             _request_organization_id(self.request),
                             version,
                             is_run,
                             workspace=request.workspace,
+                            lease=pending[version],
                         )
                     )
-
-                # Serialize response
-                response.append(PromptHistoryExecutionSerializer(obj).data)
+                    pending.pop(version).release_when_done(future)
+                response.append(entry)
 
             return self._gm.success_response(
                 {"data": response, "next_version": f"v{len(execution_objs) + 1}"}
@@ -1115,6 +1125,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.bad_request(
                 f"Failed to compare versions: {get_error_message('VERSION_COMPARISON_FAILED')}"
             )
+        finally:
+            for lease in pending.values():
+                lease.release()
 
     @action(detail=True, methods=["post"], url_path="add-new-draft")
     def add_new_draft(self, request, pk=None):
@@ -1472,7 +1485,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             request: HTTP request containing:
                 - prompt_config: The prompt configuration
                 - name: Template name (optional)
-                - version: Version to run (optional)
+                - version: Required for runs; optional for save-only requests
+                - client_run_id: Optional UUID shared with the socket attempt
                 - variable_names: Variable values (optional)
                 - source: Source of the request (optional, default: "prompt")
                 - evaluation_configs: Evaluation configurations (optional)
@@ -1482,6 +1496,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     If provided, only runs the specified index of variable_names.
                     If None, runs all indices.
         """
+        lease = None
         try:
             parent_template = self.get_object()
             prompt_updates = request.data.get("prompt_config")
@@ -1505,6 +1520,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 .exists()
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_ALREADY_EXIST"))
+
+            if version_to_run and is_run:
+                candidate = prompt_run_lease(
+                    parent_template.id,
+                    version_to_run,
+                    client_run_id=request.validated_data.get("client_run_id"),
+                    user_id=request.user.id,
+                )
+                lease = candidate.acquire()
+                if lease is None:
+                    if candidate.handoff_id:
+                        return self._gm.success_response(
+                            {"status": "running", "attempt_id": candidate.handoff_id},
+                            status=202,
+                        )
+                    return self._run_in_progress()
 
             executions = list(
                 PromptVersion.objects.filter(
@@ -1552,11 +1583,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             execution.evaluation_configs = evaluation_configs
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
+                        assert lease is not None
+                        lease.renew()
                         parent_template.save()
                         execution.save()
 
-                        # Use the retry helper function
-                        submit_with_retry(
+                        # Use the retry helper function. The lease callback
+                        # releases only this run's token when the worker ends.
+                        attempt_id = lease.attempt_id
+                        lease.begin_attempt(queued=True)
+                        future = submit_with_retry(
                             _PROMPT_TEMPLATE_EXECUTOR,
                             self.run,
                             parent_template,
@@ -1567,10 +1603,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             None,
                             run_index,
                             request.workspace,
+                            lease=lease,
                         )
+                        lease.release_when_done(future)
+                        lease = None  # The future now owns cleanup.
 
                         return self._gm.success_response(
                             {
+                                "attempt_id": attempt_id,
                                 "prompt_config": [execution.prompt_config_snapshot],
                                 "variable_names": execution.variable_names,
                                 "evaluation_configs": evaluation_configs,
@@ -1737,6 +1777,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         except Exception as e:
             logger.exception(f"Error in running template: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_RUN_TEMPLATE"))
+        finally:
+            if lease is not None:
+                lease.release()
 
     @validated_request(
         query_serializer=PromptRunStatusQuerySerializer,
@@ -1757,10 +1800,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             )
 
-            template_version_qp = request.query_params.get("template_version")
-            version = template_version_qp
-
+            version = request.validated_query_data.get("template_version")
+            attempt_id = request.validated_query_data.get("attempt_id")
             parent_template = getattr(template, "root_template", None) or template
+
+            # Read the receipt first, then the version snapshot it identifies.
+            outcome = None
+            if version:
+                outcome = prompt_run_outcome(
+                    parent_template.id, version, str(attempt_id) if attempt_id else None
+                )
 
             # Get associated executions
             executions = list(
@@ -1783,10 +1832,49 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if execution is None:
                 return self._gm.not_found("Prompt version not found")
             data = PromptHistoryExecutionSerializer(execution).data
-            # error_message = template.error_message if hasattr(template, 'error_message') else None,
-            variable_names = template.variable_names or {}
+            if not version:
+                outcome = prompt_run_outcome(
+                    parent_template.id, execution.template_version, None
+                )
+            if outcome is not None:
+                run_status, detail = outcome
+                output_indices = []
+                if run_status == "completed":
+                    if not isinstance(detail, dict) or detail[
+                        "revision"
+                    ] != prompt_output_revision(execution):
+                        run_status, detail = "failed", RUN_UNAVAILABLE
+                    elif attempt_id:
+                        output_indices = detail["output_indices"]
+                        data["output"] = [data["output"][i] for i in output_indices]
+                        metadata = data["metadata"]
+                        data["metadata"] = [
+                            metadata[i]
+                            if isinstance(metadata, list) and i < len(metadata)
+                            else None
+                            for i in output_indices
+                        ]
+                if run_status != "completed":
+                    data.update(output=[], metadata=[])
+                result = {
+                    "status": run_status,
+                    "error_message": detail if run_status == "failed" else None,
+                    "executions_result": data,
+                }
+                if attempt_id:
+                    result["attempt_id"] = str(attempt_id)
+                    result["output_indices"] = output_indices
+                    if run_status == "completed":
+                        # Compact answers omit failed rows, including trailing ones.
+                        assert execution.output is not None
+                        result["output_row_count"] = len(execution.output)
+                return self._gm.success_response(result)
 
-            # variable_names can be either a dict (normal case) or a list (older templates).
+            # Legacy version lookup with no attempt or recent admission.
+            # Workers iterate the selected version, not the parent's merged inputs.
+            variable_names = execution.variable_names or {}
+
+            # Older versions can store a list rather than a dictionary.
             if isinstance(variable_names, dict):
                 max_len = max(
                     (len(values) for values in variable_names.values()), default=1
@@ -1862,6 +1950,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         run_index=None,
         workspace=None,
         ws_manager=None,
+        lease: PromptRunLease | None = None,
     ):
         try:
             close_old_connections()
@@ -1871,6 +1960,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         except Organization.DoesNotExist:
             organization = None
 
+        if lease is not None:
+            lease.start_worker_heartbeat()
         if not ws_manager:
             ws_manager = get_websocket_manager(organization_id)
 
@@ -1932,26 +2023,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
                     )
 
-            # Initialize responses and value_infos with existing data if run_index is specified
-            if run_index is not None and execution.output:
-                responses = (
-                    list(execution.output)
-                    if isinstance(execution.output, list)
-                    else [execution.output]
-                )
-                value_infos = (
-                    list(execution.metadata)
-                    if isinstance(execution.metadata, list)
-                    else [execution.metadata]
-                )
-                # Ensure lists are long enough
-                while len(responses) < max_len:
-                    responses.append(None)
-                while len(value_infos) < max_len:
-                    value_infos.append(None)
-            else:
-                responses = []
-                value_infos = []
+                responses, value_infos = execution.indexed_output_buffers(max_len)
+
+            output_indices = []
             for i in indices_to_process:
                 # Map the current index to the variable values
                 variable_combination = {
@@ -2079,6 +2153,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             # Append for all indices
                             responses.append(response)
                             value_infos.append(value_info.get("metadata"))
+                        if response is not None:
+                            output_indices.append(i)
                         execution.metadata = value_infos
                         execution.output = responses
                         execution.is_draft = False
@@ -2096,9 +2172,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     if run_index is not None:
                         # Update specific index with error
                         responses[i] = str(e)
+                        value_infos[i] = None
                     else:
-                        # Append error for all indices
+                        # Keep row positions aligned for subsequent successes.
                         responses.append(str(e))
+                        value_infos.append(None)
+                    execution.metadata = value_infos
                     execution.output = responses
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
@@ -2121,6 +2200,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         version=execution.template_version,
                         max_index=max_len,
                     )
+
+            if lease is not None and is_run == "prompt":
+                lease.output_saved(execution, output_indices)
 
             # Send all completed message using WebSocket manager
             if not is_sdk:
@@ -3747,10 +3829,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         request, "organization", None
                     )
                     or request.user.organization,
+                    deleted=False,
                 )
                 .order_by("-is_default", "-created_at")
                 .first()
             )
+            if latest_version is None:
+                return self._gm.not_found("Prompt version not found")
 
             # Get the template configuration
             prompt_config_snapshot = latest_version.prompt_config_snapshot or {}
@@ -3759,10 +3844,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if isinstance(prompt_config_snapshot, list)
                 else [prompt_config_snapshot]
             )
-            variable_names = template.variable_names or {}
-            evaluation_configs = latest_version.evaluation_configs or {}
-            is_run = True
-            name = template.name
+            payload = {
+                "name": template.name,
+                "version": latest_version.template_version,
+                "is_run": "prompt",
+                "prompt_config": prompt_config,
+                "variable_names": latest_version.variable_names or {},
+                "evaluation_configs": latest_version.evaluation_configs or [],
+            }
+            python_payload = pformat(payload, sort_dicts=False)
+            json_payload = json.dumps(payload, indent=2)
             first_prompt_config = (
                 prompt_config[0]
                 if prompt_config and isinstance(prompt_config[0], dict)
@@ -3777,53 +3868,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             # Define available language options and their corresponding code templates
             code_templates = {
                 "python": PROMPT_PYTHON_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    api_url=api_url, payload=python_payload
                 ),
                 "typescript": PROMPT_TYPESCRIPT_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    api_url=api_url, payload=json_payload
                 ),
                 "curl": PROMPT_CURL_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    api_url=api_url, payload=shlex.quote(json_payload)
                 ),
                 "langchain": PROMPT_LANGCHAIN_CODE.format(
-                    model=model,
-                    temperature=temperature,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    model=model, temperature=temperature, payload=python_payload
                 ),
                 "nodejs": PROMPT_NODEJS_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    api_url=api_url, payload=json_payload
                 ),
                 "go": PROMPT_GO_CODE.format(
-                    api_url=api_url,
-                    name=name,
-                    prompt_config=prompt_config,
-                    variable_names=variable_names,
-                    evaluation_configs=evaluation_configs,
-                    is_run=is_run,
+                    api_url=api_url, payload=json.dumps(json_payload)
                 ),
             }
 

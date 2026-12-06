@@ -4,6 +4,7 @@ from urllib.parse import parse_qs
 from uuid import uuid4
 
 import structlog
+from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
@@ -12,6 +13,12 @@ from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.utils.async_generate_prompt_runner import generate_prompt_async
 from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
+from model_hub.utils.prompt_run_lease import (
+    PROMPT_RUN_IN_PROGRESS,
+    PROMPT_RUN_IN_PROGRESS_MESSAGE,
+    prompt_run_lease,
+    socket_prompt_run_lease,
+)
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
 from sockets.saml_guard import SamlSocketGuard
@@ -158,12 +165,14 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         """
         return await self._access_gate().resolve_org_for_stop()
 
-    async def _send_ws_error(self, message, *, correlation=None):
+    async def _send_ws_error(self, message, *, correlation=None, code=None):
         payload = {
             "type": "error",
             "message": message,
             "session_uuid": self.session_uuid,
         }
+        if code:
+            payload["code"] = code
         if correlation:
             payload.update(correlation)
         await self.send_json(payload)
@@ -287,17 +296,11 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             await self._send_ws_error("version is required")
             return
 
-        await self.send_json(
-            {
-                "type": "execution_started",
-                "template_id": template_id,
-                "session_uuid": self.session_uuid,
-            }
-        )
         self._create_task(self.execute_template_async(content, template_id))
 
     async def execute_template_async(self, content, template_id):
-        correlation = {"template_id": template_id}
+        version_to_run = content.get("version")
+        correlation = {"template_id": template_id, "version": version_to_run}
 
         async def run(workspace, org_id):
             template = await self._fetch_template_for_run(
@@ -306,26 +309,61 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             if template is None:
                 return
 
-            version_to_run = content.get("version")
-            execution = await database_sync_to_async(PromptVersion.objects.get)(
-                original_template=template, template_version=version_to_run
+            client_run_id = content.get("client_run_id")
+            if client_run_id is not None:
+                try:
+                    client_run_id = uuid.UUID(str(client_run_id))
+                except ValueError:
+                    await self._send_ws_error(
+                        "client_run_id must be a UUID", correlation=correlation
+                    )
+                    return
+            candidate = prompt_run_lease(
+                template.id,
+                version_to_run,
+                client_run_id=client_run_id,
+                user_id=self.user.id if client_run_id else None,
             )
-            # Persist variable_names from WS message (mirrors REST path at prompt_template.py:1503-1504)
-            variable_names = content.get("variable_names")
-            if variable_names and len(variable_names) > 0:
-                execution.variable_names = variable_names
-                await database_sync_to_async(execution.save)()
+            async with socket_prompt_run_lease(candidate) as lease:
+                if lease is None:
+                    await self._send_ws_error(
+                        PROMPT_RUN_IN_PROGRESS_MESSAGE,
+                        correlation=correlation,
+                        code=PROMPT_RUN_IN_PROGRESS,
+                    )
+                    return
 
-            await run_template_async(
-                template=template,
-                execution=execution,
-                organization_id=org_id,
-                version_to_run=version_to_run,
-                is_run=content.get("is_run"),
-                run_index=content.get("run_index"),
-                workspace=workspace,
-                ws_manager=self._make_ws_manager(org_id),
-            )
+                execution = await database_sync_to_async(PromptVersion.objects.get)(
+                    original_template=template, template_version=version_to_run
+                )
+                # Do not persist inputs or acknowledge a run before admission.
+                await sync_to_async(lease.renew)()
+                variable_names = content.get("variable_names")
+                if variable_names and len(variable_names) > 0:
+                    execution.variable_names = variable_names
+                    await database_sync_to_async(execution.save)()
+
+                await sync_to_async(lease.begin_attempt)()
+                await self.send_json(
+                    {
+                        "type": "execution_started",
+                        "attempt_id": lease.attempt_id,
+                        "template_id": template_id,
+                        "version": version_to_run,
+                        "session_uuid": self.session_uuid,
+                    }
+                )
+                await run_template_async(
+                    template=template,
+                    execution=execution,
+                    organization_id=org_id,
+                    version_to_run=version_to_run,
+                    is_run=content.get("is_run"),
+                    run_index=content.get("run_index"),
+                    lease=lease,
+                    workspace=workspace,
+                    ws_manager=self._make_ws_manager(org_id),
+                )
 
         await self._execute_with_org(
             correlation=correlation,

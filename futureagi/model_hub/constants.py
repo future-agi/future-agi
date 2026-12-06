@@ -297,13 +297,7 @@ headers = {{
     "Content-Type": "application/json"
 }}
 
-data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}
+data = {payload}
 
 response = requests.post(url, headers=headers, json=data)
 print(response.json())
@@ -318,13 +312,7 @@ const headers = {{
     "Content-Type": "application/json"
 }};
 
-const data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}};
+const data = {payload};
 
 fetch(url, {{
     method: 'POST',
@@ -342,13 +330,7 @@ curl --location '{api_url}' \\
 --header 'X-Api-Key: YOUR_API_KEY' \\
 --header 'X-Secret-Key: YOUR_SECRET_KEY' \\
 --header 'Content-Type: application/json' \\
---data '{{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}'
+--data {payload}
 """
 
 # Add new constants for additional languages
@@ -363,13 +345,7 @@ chat = ChatOpenAI(
 )
 
 # Prepare the data
-data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}
+data = {payload}
 
 # Create messages from prompt config
 messages = []
@@ -389,13 +365,7 @@ const axios = require('axios');
 
 async function runPrompt() {{
     const url = "{api_url}";
-    const data = {{
-        name: "{name}",
-        prompt_config: {prompt_config},
-        variable_names: {variable_names},
-        evaluation_configs: {evaluation_configs},
-        is_run: {is_run}
-    }};
+    const data = {payload};
 
     try {{
         const response = await axios.post(url, data, {{
@@ -418,35 +388,20 @@ PROMPT_GO_CODE = """
 package main
 
 import (
-    "bytes"
-    "encoding/json"
     "fmt"
     "io/ioutil"
     "net/http"
+    "strings"
 )
 
-func main() {{{{
+func main() {{
     url := "{api_url}"
-
-    data := map[string]interface{{}}{{{{
-        "name": "{name}",
-        "prompt_config": {prompt_config},
-        "variable_names": {variable_names},
-        "evaluation_configs": {evaluation_configs},
-        "is_run": {is_run},
-    }}}}
-
-    jsonData, err := json.Marshal(data)
-    if err != nil {{{{
-        fmt.Printf("Error marshaling JSON: %v\\n", err)
-        return
-    }}}}
-
-    req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-    if err != nil {{{{
+    data := {payload}
+    req, err := http.NewRequest("POST", url, strings.NewReader(data))
+    if err != nil {{
         fmt.Printf("Error creating request: %v\\n", err)
         return
-    }}}}
+    }}
 
     req.Header.Set("X-Api-Key", "YOUR_API_KEY")
     req.Header.Set("X-Secret-Key", "YOUR_SECRET_KEY")
@@ -454,20 +409,20 @@ func main() {{{{
 
     client := &http.Client{{}}
     resp, err := client.Do(req)
-    if err != nil {{{{
+    if err != nil {{
         fmt.Printf("Error making request: %v\\n", err)
         return
-    }}}}
+    }}
     defer resp.Body.Close()
 
     body, err := ioutil.ReadAll(resp.Body)
-    if err != nil {{{{
+    if err != nil {{
         fmt.Printf("Error reading response: %v\\n", err)
         return
-    }}}}
+    }}
 
     fmt.Println(string(body))
-}}}}
+}}
 """
 
 CREATE_KB_SDK_CODE = """

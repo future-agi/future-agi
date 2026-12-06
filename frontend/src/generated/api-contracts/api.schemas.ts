@@ -15391,6 +15391,14 @@ export interface PromptTemplatePatchApi {
 }
 
 export interface PromptRunStatusResultApi {
+  attempt_id?: string;
+  /** Zero-based input rows for this attempt's output and metadata. */
+  output_indices?: number[];
+  /**
+   * Number of saved rows before filtering to this attempt's answers.
+   * @minimum 0
+   */
+  output_row_count?: number;
   /** @minLength 1 */
   status: string;
   error_message: string;
@@ -15483,6 +15491,7 @@ export interface PromptRunRequestApi {
   name?: string;
   /** @minLength 1 */
   version?: string;
+  client_run_id?: string;
   prompt_config?: PromptRunConfigurationApi[];
   variable_names?: PromptRunRequestApiVariableNames;
   /** Any valid JSON value. */
@@ -63101,6 +63110,7 @@ export type ModelHubPromptTemplatesGetTemplateByName200 = {
 
 export type ModelHubPromptTemplatesGetRunStatusParams = {
   template_version?: string;
+  attempt_id?: string;
 };
 
 export type ModelHubPromptTemplatesVersionsParams = {

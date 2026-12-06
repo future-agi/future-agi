@@ -21,7 +21,12 @@ import {
 } from "../common";
 import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import axios, { endpoints } from "src/utils/axios";
-import { isAuthFailCloseCode } from "../../common";
+import {
+  isAuthFailCloseCode,
+  isPromptRunBusy,
+  PROMPT_RUN_BUSY_MESSAGE,
+  runPromptOverSocket,
+} from "../../common";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import "src/components/VariableDrawer/grid.css";
@@ -31,7 +36,6 @@ import logger from "src/utils/logger";
 import EvaluationSkeleton from "../EvaluationSkeleton";
 import { enqueueSnackbar } from "notistack";
 import AddRowStatusPanel from "src/components/VariableDrawer/AddRowStatusPanel";
-import { runPromptOverSocket } from "../../common";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
 import DeleteRowCellRenderer from "./DeleteRowCellRenderer";
@@ -193,6 +197,15 @@ const EvaluationData = () => {
           url: promptStreamUrl,
           payload: wirePayload,
           onMessage: (data) => {
+            if (isPromptRunBusy(data)) {
+              if (activeSocketsRef.current[_runRowId] === socket) {
+                delete activeSocketsRef.current[_runRowId];
+              }
+              socket.close();
+              enqueueSnackbar(PROMPT_RUN_BUSY_MESSAGE, { variant: "error" });
+              reject(new Error(PROMPT_RUN_BUSY_MESSAGE));
+              return;
+            }
             setWsData(data);
             if (data?.streaming_status === "all_completed") {
               resolve(data);

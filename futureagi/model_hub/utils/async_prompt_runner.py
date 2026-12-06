@@ -1,3 +1,5 @@
+from typing import Any
+
 import structlog
 from channels.db import database_sync_to_async
 from django.db import close_old_connections
@@ -29,6 +31,7 @@ async def run_template_async(
     run_index,
     workspace,
     ws_manager,
+    lease=None,
 ):
     from model_hub.views.prompt_template import (
         remove_empty_text_from_messages,
@@ -72,11 +75,15 @@ async def run_template_async(
 
         indices_to_process = [run_index] if run_index is not None else range(max_len)
 
-        responses = list(execution.output) if execution.output else [None] * max_len
-        value_infos = (
-            list(execution.metadata) if execution.metadata else [None] * max_len
-        )
+        if run_index is not None and not 0 <= run_index < max_len:
+            raise ValueError(f"run_index {run_index} is out of bounds")
+        if run_index is None and is_run == "prompt":
+            responses: list[Any] = [None] * max_len
+            value_infos: list[Any] = [None] * max_len
+        else:
+            responses, value_infos = execution.indexed_output_buffers(max_len)
 
+        output_indices = []
         for i in indices_to_process:
             variable_combination = {
                 key: values[i] if i < len(values) else None
@@ -180,6 +187,8 @@ async def run_template_async(
 
                     responses[i] = response
                     value_infos[i] = value_info.get("metadata")
+                    if response is not None:
+                        output_indices.append(i)
 
             except Exception as e:
                 logger.exception(f"Error for index {i}: {e}")
@@ -192,6 +201,7 @@ async def run_template_async(
                     output_format=output_format,
                 )
                 responses[i] = str(e)
+                value_infos[i] = None
 
         execution.output = responses
         execution.metadata = value_infos
@@ -200,6 +210,9 @@ async def run_template_async(
         await database_sync_to_async(execution.save)(
             update_fields=["output", "is_draft", "updated_at", "metadata"]
         )
+
+        if lease is not None and is_run == "prompt":
+            lease.output_saved(execution, output_indices)
 
         # Extract derived variables from JSON outputs
         response_format = config.get("configuration", {}).get("response_format")

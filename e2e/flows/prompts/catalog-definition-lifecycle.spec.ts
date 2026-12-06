@@ -12,6 +12,7 @@ const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000;
 // WorkbenchProvider: 10s socket fallback, then native 120s status poll.
 const PROMPT_RUN = 130_000;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 declare global {
   interface Window { promptSocketConstructions: { url: string; at: number }[] }
@@ -139,6 +140,12 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     if (new URL(ws.url()).pathname !== '/ws/prompt-stream/') return;
     // Do not attach the socket URL: its query includes the auth token.
     ws.on('framesent', frame => socketFrames.push(JSON.parse(String(frame.payload))));
+    ws.on('framereceived', frame => {
+      const ack = JSON.parse(String(frame.payload));
+      if (ack.type === 'execution_started' && ack.template_id === ids.promptId && ack.version === 'v1') {
+        ids.attemptId = ack.attempt_id;
+      }
+    });
   });
   // Hold persistence, not a fabricated response, so slow browsers still exercise the race.
   await page.route('**/run_template/', async route => {
@@ -254,26 +261,41 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
     await test.step('UI: immediate Run Prompt produces real stored output and enables normal Evaluation tab', async () => {
       // replace_variables preserves content blocks; mock server JSON-stringifies them.
       const output = `echo: ${JSON.stringify([{ type: 'text', text: serializedInput }])}`;
-      await expect.poll(async () => {
-        const v = await readVersion();
-        return { output: v.output, is_draft: v.is_draft };
-      }, { timeout: PROMPT_RUN, intervals: [1000, 2500] }).toEqual({ output: [output], is_draft: false });
-      const version = await readVersion();
+      await expect.poll(() => ids.attemptId ?? '', { timeout: UI_READY }).toMatch(UUID_V4);
+      const attemptId = ids.attemptId;
       socketConstructions = await page.evaluate(() => window.promptSocketConstructions
         .filter(s => new URL(s.url).pathname === '/ws/prompt-stream/'));
       expect(socketConstructions).toHaveLength(1);
       expect(socketConstructions[0].at).toBeGreaterThanOrEqual(savedAt);
-      expect(socketFrames).toEqual([{ type: 'run_template', template_id: ids.promptId, version: 'v1', is_run: 'prompt' }]);
+      expect(socketFrames).toEqual([{
+        type: 'run_template', template_id: ids.promptId, version: 'v1', is_run: 'prompt',
+        client_run_id: expect.stringMatching(UUID_V4),
+      }]);
+      const pollAttempt = () => actor.api.get<{
+        result: {
+          attempt_id: string;
+          status: string;
+          error_message: string | null;
+          executions_result: { output: string[] };
+        };
+      }>(`${PROMPTS}${ids.promptId}/get-run-status/`, { template_version: 'v1', attempt_id: attemptId });
+      let status!: Awaited<ReturnType<typeof pollAttempt>>;
+      await expect.poll(async () => {
+        status = await pollAttempt();
+        expect(status.result.attempt_id).toBe(attemptId);
+        return status.result.status;
+      }, { timeout: PROMPT_RUN, intervals: [1000, 2500] }).toMatch(/^(completed|failed)$/);
+      expect(status.result.status, status.result.error_message ?? undefined).toBe('completed');
+      expect(status.result.executions_result.output).toEqual([output]);
+      const version = await readVersion();
+      expect(version.output).toEqual([output]);
+      expect(version.is_draft).toBe(false);
       expect(version.prompt_config_snapshot.configuration.model).toBe(MODEL);
       expect(version.prompt_config_snapshot.messages.filter(m => m.role === 'user'))
         .toEqual([{ role: 'user', content: [{ type: 'text', text: serializedInput }] }]);
       ids.versionId = version.id;
       expect(version.metadata).toHaveLength(1);
       expect(Object.keys(version.metadata[0] as object).length).toBeGreaterThan(0);
-      const status = await actor.api.get<{ result: { status: string; executions_result: { output: string[] } } }>(
-        `${PROMPTS}${ids.promptId}/get-run-status/`, { template_version: 'v1' });
-      expect(status.result.status).toBe('completed');
-      expect(status.result.executions_result.output).toEqual([output]);
       await expect(page.getByText(output, { exact: true }).first()).toBeVisible({ timeout: UI_READY });
       await testInfo.attach('real-prompt-output', { contentType: 'application/json', body: JSON.stringify({ ids, version, status }) });
       await page.getByRole('tab', { name: 'Evaluation', exact: true }).click();

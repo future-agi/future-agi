@@ -168,11 +168,252 @@ describe("Unit: Workbench save-before-run", () => {
         await run;
       });
       expect(sentVersions()).toEqual(["v1"]);
+      expect(context.admissionPending[0]).toBe(true);
+      editModel("edit-before-ack");
+      expect(context.modelConfig[0].model).toBe("selected");
+      await act(async () => {
+        sockets[0].onmessage({
+          data: JSON.stringify({ type: "execution_started", version: "v1" }),
+        });
+      });
+      expect(context.admissionPending[0]).toBeFalsy();
       expect(context.selectedVersions[0].isDraft).toBe(false);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
       expect(axios.post).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("unlocks compare columns independently on refusal and admission", async () => {
+    await mount();
+    act(() => context.applyCompare([savedVersion("v2", true)]));
+    await startRun();
+    expect(context.admissionPending).toEqual([true, true]);
+    await act(async () => {
+      sockets[0].onmessage({
+        data: JSON.stringify({ type: "error", code: "PROMPT_RUN_IN_PROGRESS" }),
+      });
+    });
+    editModel("changed", 0);
+    editModel("blocked", 1);
+    expect(context.modelConfig.map((config) => config.model)).toEqual([
+      "changed",
+      "original",
+    ]);
+    act(() => context.setVariableData({ name: ["blocked"] }));
+    expect(context.variableData).toEqual({});
+    await act(async () => {
+      sockets[1].onmessage({
+        data: JSON.stringify({ type: "execution_started", version: "v2" }),
+      });
+    });
+    expect(context.admissionPending[1]).toBeFalsy();
+    expect(context.selectedVersions.map((v) => v.isDraft)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it.each(["http", "socket"])(
+    "shows one busy-version toast and does not poll after a %s refusal",
+    async (transport) => {
+      const refusal = { code: "PROMPT_RUN_IN_PROGRESS", message: "Conflict" };
+      if (transport === "http") mocks.streamUrl = null;
+      await mount();
+      const previousOutput = context.results[0].output;
+      axios.get.mockClear();
+      if (transport === "http") {
+        axios.post.mockRejectedValueOnce({ ...refusal, statusCode: 409 });
+      }
+      await startRun(0);
+      if (transport === "socket") {
+        await act(async () => {
+          sockets[0].onmessage({
+            data: JSON.stringify({ type: "error", ...refusal }),
+          });
+        });
+        expect(sockets[0].close).toHaveBeenCalledTimes(1);
+      }
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10001);
+      });
+      expect(mocks.notify).toHaveBeenCalledTimes(1);
+      expect(mocks.notify).toHaveBeenCalledWith(
+        "A run is already in progress for this version.",
+        { variant: "error" },
+      );
+      expect(context.promptGeneratingStatus).toEqual([false]);
+      expect(context.admissionPending[0]).toBeFalsy();
+      expect(context.results[0].output).toEqual(previousOutput);
+      expect(context.results[0].output[0].text).toBe("previous output");
+      expect(context.selectedVersions[0].isDraft).toBe(true);
+      expect(axios.get).not.toHaveBeenCalled();
+      expect(axios.post).toHaveBeenCalledTimes(transport === "http" ? 1 : 0);
+    },
+  );
+
+  it("polls its admitted socket run when the acknowledgement is lost", async () => {
+    await mount(false);
+    axios.get.mockClear();
+    axios.post.mockResolvedValueOnce({
+      status: 202,
+      data: { result: { status: "running", attempt_id: "socket-attempt" } },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        result: {
+          status: "completed",
+          attempt_id: "socket-attempt",
+          executions_result: { output: ["answer"] },
+        },
+      },
+    });
+    await startRun(0);
+    sockets[0].onopen();
+    const { client_run_id: clientRunId } = JSON.parse(
+      sockets[0].send.mock.calls[0][0],
+    );
+    expect(clientRunId).toEqual(expect.any(String));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10001);
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    expect(axios.post.mock.calls[0][1].client_run_id).toBe(clientRunId);
+    expect(axios.get).toHaveBeenCalledWith(
+      "/prompts/prompt-1/get-run-status/",
+      { params: { template_version: "v1", attempt_id: "socket-attempt" } },
+    );
+    expect(context.results[0].output[0].text).toBe("answer");
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it("keeps the input positions and metadata of a mixed HTTP result", async () => {
+    mocks.streamUrl = null;
+    await mount(false);
+    axios.post.mockResolvedValueOnce({ data: { attempt_id: "mixed" } });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        result: {
+          attempt_id: "mixed",
+          status: "completed",
+          output_indices: [1],
+          output_row_count: 3,
+          executions_result: {
+            output: [false],
+            metadata: [{ usage: { total_tokens: 7 } }],
+          },
+        },
+      },
+    });
+    await startRun(0);
+    const rows = context.results[0].output;
+    expect(rows).toMatchObject([
+      { text: "", status: "error" },
+      { text: "false", metadata: { tokens: 7 } },
+      { text: "", status: "error" },
+    ]);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(3);
+    expect(context.promptGeneratingStatus).toEqual([false]);
+  });
+
+  it("polls the acknowledged socket attempt without a second POST", async () => {
+    await mount(false);
+    await startRun(0);
+    await act(async () => {
+      sockets[0].onmessage({
+        data: JSON.stringify({ type: "execution_started", attempt_id: "ack" }),
+      });
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        result: {
+          attempt_id: "ack",
+          status: "completed",
+          executions_result: { output: ["saved answer"] },
+        },
+      },
+    });
+    await act(async () => sockets[0].onclose({ code: 1006 }));
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(axios.get).toHaveBeenCalledWith("/prompts/prompt-1/get-run-status/", {
+      params: { template_version: "v1", attempt_id: "ack" },
+    });
+    expect(context.results[0].output[0].text).toBe("saved answer");
+  });
+
+  it.each([
+    ["failed", "current", "Prompt run lease expired. Please run it again."],
+    ["completed", "older", "Status did not match this prompt run."],
+  ])(
+    "does not apply output from a %s poll for %s",
+    async (status, id, error) => {
+      mocks.streamUrl = null;
+      await mount(false);
+      axios.post.mockResolvedValueOnce({
+        data: { result: { attempt_id: "current" } },
+      });
+      axios.get.mockResolvedValueOnce({
+        data: {
+          result: {
+            attempt_id: id,
+            status,
+            error_message: status === "failed" ? error : null,
+            executions_result: { output: ["stale answer"] },
+          },
+        },
+      });
+      await startRun(0);
+      expect(mocks.notify).toHaveBeenCalledWith(error, { variant: "error" });
+      expect(context.results[0].output).toEqual([]);
+      expect(context.promptGeneratingStatus).toEqual([false]);
+    },
+  );
+
+  it.each(["version", "prompt", "attempt"])(
+    "ignores an outstanding status response after replacing its %s",
+    async (replacement) => {
+      mocks.streamUrl = null;
+      await mount(false);
+      const poll = deferred();
+      axios.post.mockResolvedValueOnce({
+        status: 202,
+        data: { result: { attempt_id: "first-attempt" } },
+      });
+      axios.get.mockReturnValueOnce(poll.promise);
+      await startRun(0);
+      expect(axios.get).toHaveBeenCalledWith(
+        "/prompts/prompt-1/get-run-status/",
+        { params: { template_version: "v1", attempt_id: "first-attempt" } },
+      );
+      if (replacement === "version") {
+        act(() => context.onRestoreVersion(savedVersion("v2", false)));
+      } else if (replacement === "prompt") {
+        await act(async () => {
+          navigate("/dashboard/workbench/create/prompt-2");
+        });
+        // Commit navigation before flushing the new prompt's query notification.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(context.results[0].output[0]?.text).toBe("previous output");
+      } else {
+        axios.post.mockReturnValueOnce(deferred().promise);
+        await startRun(0);
+      }
+      const output = context.results[0].output;
+      act(() => context.setLoadingStatusByIndex(0, true));
+      await act(async () => {
+        poll.resolve({
+          data: {
+            status: "completed",
+            attempt_id: "first-attempt",
+            executions_result: { output: ["obsolete answer"] },
+          },
+        });
+      });
+      expect(context.results[0].output).toEqual(output);
+      expect(context.promptGeneratingStatus[0]).toBe(true);
     },
   );
 

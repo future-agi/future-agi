@@ -66,6 +66,11 @@ const MultiResult = ({
         autoHeight: true,
         cellRenderer: (params) => {
           const rawText = params?.data?.text || "";
+          if (!rawText && params?.data?.status === "error") {
+            return (
+              <Typography typography="m3">No answer for this input.</Typography>
+            );
+          }
           const {
             thinking,
             content: displayText,
