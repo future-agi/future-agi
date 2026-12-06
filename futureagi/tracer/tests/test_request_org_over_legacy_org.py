@@ -1,10 +1,11 @@
-"""Tracer ingest and the Linear connection follow the organization
-authentication resolved for the request, never the one the legacy
-``User.organization`` FK names.
+"""Tracer ingest, trace reads and the Linear connection follow the
+organization authentication resolved for the request, never the one the
+legacy ``User.organization`` FK names.
 
 U's FK names A; U works in B. Before this change OTLP spans and the
-ingestion rate limit were attributed to A, and the Linear teams and issues
-used A's connection.
+ingestion rate limit were attributed to A, trace navigation joined A's
+annotations, the users list was read with A's id, and the Linear teams and
+issues used A's connection.
 """
 
 from unittest.mock import patch
@@ -24,11 +25,18 @@ from integrations.models.integration_connection import (
     IntegrationConnection,
     IntegrationPlatform,
 )
+from model_hub.models.ai_model import AIModel
 from tfc.middleware.workspace_context import clear_workspace_context
+from tracer.models.project import Project
+from tracer.models.project_version import ProjectVersion
+from tracer.models.trace import Trace
 from tracer.tests.test_otlp import create_test_otlp_request
 from tracer.views.otlp import OTLPTraceView
+from tracer.views.trace import TraceView
 
 LINEAR_TEAMS_URL = "/tracer/feed/integrations/linear/teams/"
+TRACE_INDEX_URL = "/tracer/trace/get_trace_id_by_index/"
+USERS_URL = "/tracer/users/"
 
 
 @pytest.fixture
@@ -79,10 +87,12 @@ class TestOtlpIngestFollowsTheRequestOrganization:
         assert user_id == str(u.id)
         assert workspace_id == str(ws_b.id)
 
-    def test_a_user_removed_from_the_fk_organization_cannot_ingest_there(self, orgs):
+    def test_a_user_removed_from_the_fk_organization_ingests_in_the_working_one(
+        self, orgs
+    ):
         org_a, ws_a, org_b, ws_b = orgs
         u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
-        key_in_a = user_key(u, org_a, ws_a)
+        key = user_key(u, org_b, ws_b)
 
         with (
             patch("tracer.views.otlp.payload_storage.store", return_value="key-1"),
@@ -90,10 +100,14 @@ class TestOtlpIngestFollowsTheRequestOrganization:
                 "tracer.views.otlp.bulk_create_observation_span_task.apply_async"
             ) as queued,
         ):
-            response = _post_spans(key_in_a)
+            response = _post_spans(key)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        queued.assert_not_called()
+        assert response.status_code == status.HTTP_200_OK, response.content
+        queued.assert_called_once()
+        _, organization_id, _, workspace_id, _ = queued.call_args.kwargs["args"]
+        # The FK still names A, which they were removed from.
+        assert organization_id == str(org_b.id)
+        assert workspace_id == str(ws_b.id)
 
 
 def _linear_connection(organization, workspace, credentials):
@@ -161,3 +175,64 @@ class TestLinearConnectionFollowsTheRequestOrganization:
         assert response.status_code == status.HTTP_200_OK, response.content
         assert response.json()["result"]["connected"] is False
         assert decrypted == []
+
+
+def _experiment_trace(organization, workspace):
+    project = Project.no_workspace_objects.create(
+        name="experiment",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="experiment",
+    )
+    version = ProjectVersion.objects.create(
+        project=project, name="Run", version="v1", metadata={}
+    )
+    trace = Trace.objects.create(
+        project=project, project_version=version, name="Experiment trace"
+    )
+    return version, trace
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestTraceReadsFollowTheRequestOrganization:
+    def test_trace_navigation_joins_the_working_organizations_annotations(
+        self, orgs, monkeypatch
+    ):
+        org_a, ws_a, org_b, ws_b = orgs
+        version, trace = _experiment_trace(org_b, ws_b)
+        joined_for = []
+
+        def annotations(base_query, annotation_labels, organization):
+            joined_for.append(organization)
+            return base_query
+
+        monkeypatch.setattr(
+            TraceView, "_build_annotation_subqueries", staticmethod(annotations)
+        )
+        u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b)
+
+        response = signed_in(u, org_b, ws_b).get(
+            TRACE_INDEX_URL,
+            {"project_version_id": str(version.id), "trace_id": str(trace.id)},
+        )
+        clear_workspace_context()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert joined_for == [org_b]
+
+    def test_the_users_list_is_read_in_the_working_organization(self, orgs):
+        org_a, ws_a, org_b, ws_b = orgs
+        u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b)
+        client = signed_in(u, org_b, ws_b)
+        payload = {"table": [], "total_count": 0, "total_pages": 0}
+
+        with patch("tracer.views.trace.UsersListManager") as manager_cls:
+            manager_cls.return_value.list_payload.return_value = payload
+            response = client.get(USERS_URL)
+        clear_workspace_context()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        manager_cls.assert_called_once()
+        assert manager_cls.call_args.kwargs["organization_id"] == str(org_b.id)

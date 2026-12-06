@@ -3,7 +3,8 @@ resolved for the request, never the one the legacy ``User.organization`` FK
 names.
 
 U's FK names A; U works in B. Before this change the LiveKit listener-token
-and validate-credentials endpoints checked A's plan for B's work.
+and validate-credentials endpoints checked A's plan for B's work, and a
+request with no organization had A's plan checked.
 """
 
 from unittest.mock import patch
@@ -11,16 +12,16 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.test import APIClient
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.tests.legacy_org_helpers import (
-    PASSWORD,
     member_of_b_with_fk_a,
     org_with_workspace,
     signed_in,
 )
 from accounts.tests.test_rbac_regressions import _make_workspace_user
+from simulate.views.livekit_api import LiveCallListenerTokenView
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -84,7 +85,7 @@ class TestVoicePlanFollowsTheRequestOrganization:
         assert checked == [org_b.id, org_b.id]
         assert org_a.id not in checked
 
-    def test_without_an_organization_the_call_is_refused(self, orgs):
+    def test_without_a_request_organization_no_plan_is_checked(self, orgs):
         org_a, ws_a, _, _ = orgs
         # Removed from A, and a member of nothing else.
         u = _make_workspace_user(
@@ -97,21 +98,22 @@ class TestVoicePlanFollowsTheRequestOrganization:
             prefix="sole-a-member",
         )
         OrganizationMembership._base_manager.filter(user=u).update(is_active=False)
-        client = APIClient()
-        login = client.post(
-            "/accounts/token/",
-            {"email": u.email, "password": PASSWORD},
-            format="json",
-        )
-        assert login.status_code == status.HTTP_200_OK, login.content
+        # Forced authentication resolves no organization, so the view is
+        # left with only the FK, which names A.
+        request = APIRequestFactory().get(LISTENER_URL)
+        force_authenticate(request, user=u)
+        checked = []
 
-        with patch("tfc.ee_gates.voice_sim_gate_response") as gate:
-            response = client.get(
-                LISTENER_URL,
-                HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}",
-                HTTP_X_ORGANIZATION_ID=str(org_a.id),
-            )
+        def gate(organization):
+            checked.append(organization.id)
+            return Response({"message": "Voice simulation is unavailable"}, status=402)
+
         clear_workspace_context()
+        try:
+            with patch("tfc.ee_gates.voice_sim_gate_response", side_effect=gate):
+                response = LiveCallListenerTokenView.as_view()(request, call_id=CALL_ID)
+        finally:
+            clear_workspace_context()
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-        gate.assert_not_called()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        assert checked == []
