@@ -392,7 +392,7 @@ class TwoFactorVerifyPasskeyView(APIView):
                 webauthn_challenge_data["challenge"]
             )
             verify_authentication(credential_response, expected_challenge, user=user)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
             logger.warning(
                 "passkey_2fa_verification_failed",
                 user_id=str(user.id),

@@ -121,7 +121,7 @@ def gcp_marketplace_verify_token(request):
 
         return HttpResponseRedirect(redirect_url)
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - request boundary; fixed reply
         # No traceback: Procurement errors can carry the response body.
         logger.error(
             "gcp_marketplace_verify_token_failed",
@@ -169,6 +169,6 @@ def gcp_marketplace_signup(request):
             return _gm.bad_request(signup_error)
         logger.warning("gcp_marketplace_signup_failed", error_type=type(e).__name__)
         return _gm.bad_request(_SIGNUP_FAILED)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - request boundary; fixed reply
         logger.error("gcp_marketplace_signup_failed", error_type=type(e).__name__)
         return _gm.bad_request(_SIGNUP_FAILED)
