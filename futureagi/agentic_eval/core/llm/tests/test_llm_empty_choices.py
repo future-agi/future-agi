@@ -3,6 +3,7 @@
 import asyncio
 import sys
 import types
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -10,12 +11,12 @@ import pytest
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 
 
-def _make_llm(provider="openai"):
+def _make_llm(provider="openai", *, is_judge=True):
     with patch("agentic_eval.core.llm.llm.LLM._init_client"):
         from agentic_eval.core.llm.llm import LLM
 
         llm = LLM.__new__(LLM)
-        llm.is_judge = True
+        llm.is_judge = is_judge
         llm.provider = provider
         llm.model_name = "gpt-4o"
         llm.temperature = 0.7
@@ -38,12 +39,12 @@ def _make_llm(provider="openai"):
 
 
 def _empty_response():
-    response = MagicMock()
-    response.choices = []
-    response.usage.total_tokens = 10
-    response.usage.prompt_tokens = 5
-    response.usage.completion_tokens = 5
-    return response
+    return types.SimpleNamespace(
+        choices=[],
+        usage=types.SimpleNamespace(
+            total_tokens=10, prompt_tokens=5, completion_tokens=5
+        ),
+    )
 
 
 def _mock_gateway(response):
@@ -264,14 +265,29 @@ def test_protect_reads_text_from_the_selected_choice():
     post.assert_called_once()
 
 
+@pytest.fixture(params=[False, True], ids=["generation", "judge"])
+def is_judge(request):
+    return request.param
+
+
+@contextmanager
+def _raises_empty_response(is_judge, message="Empty response from model"):
+    expected = EmptyCompletionError if is_judge else ValueError
+    with pytest.raises(expected) as exc:
+        yield
+    # EmptyCompletionError subclasses ValueError; generation must not raise it.
+    assert exc.type is expected
+    assert str(exc.value) == message
+
+
 class TestGetCompletionContentEmptyChoices:
     """Keep the existing public error message on managed and direct clients."""
 
     @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_empty_choices_raises_value_error(self, mock_ch):
+    def test_gateway_empty_choices_raises_value_error(self, mock_ch, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
-        llm = _make_llm()
+        llm = _make_llm(is_judge=is_judge)
 
         with (
             patch.object(
@@ -279,29 +295,29 @@ class TestGetCompletionContentEmptyChoices:
             ),
             patch.object(LLM, "_requires_managed_transport", return_value=True),
         ):
-            with pytest.raises(ValueError, match="Empty response from model"):
+            with _raises_empty_response(is_judge):
                 llm._get_completion_content(
                     messages=[{"role": "user", "content": "hello"}]
                 )
 
     @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_xai_empty_choices_raises_value_error(self, mock_ch):
+    def test_xai_empty_choices_raises_value_error(self, mock_ch, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
-        llm = _make_llm(provider="xai")
+        llm = _make_llm(provider="xai", is_judge=is_judge)
         llm.llm_client = MagicMock()
         llm.llm_client.chat.completions.create.return_value = _empty_response()
 
         with patch.object(LLM, "_requires_managed_transport", return_value=True):
-            with pytest.raises(ValueError, match="Empty response from model"):
+            with _raises_empty_response(is_judge):
                 llm._get_completion_content(
                     messages=[{"role": "user", "content": "hello"}]
                 )
 
 
 class TestGetCompletionContentAsyncEmptyChoices:
-    def test_xai_empty_choices_raises_value_error(self):
-        llm = _make_llm(provider="xai")
+    def test_xai_empty_choices_raises_value_error(self, is_judge):
+        llm = _make_llm(provider="xai", is_judge=is_judge)
         create = AsyncMock(return_value=_empty_response())
         llm.llm_client_async = MagicMock()
         llm.llm_client_async.chat.completions.create = create
@@ -309,7 +325,7 @@ class TestGetCompletionContentAsyncEmptyChoices:
 
         with (
             patch.object(llm, "_requires_managed_transport", return_value=True),
-            pytest.raises(ValueError, match="^Empty response from model$"),
+            _raises_empty_response(is_judge),
         ):
             asyncio.run(llm._get_completion_content_async(messages=messages))
 
@@ -321,10 +337,10 @@ class TestGetCompletionContentAsyncEmptyChoices:
         )
 
     @patch("agentic_eval.core.llm.llm.log_to_clickhouse")
-    def test_gateway_empty_choices_raises_value_error(self, mock_ch):
+    def test_gateway_empty_choices_raises_value_error(self, mock_ch, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
-        llm = _make_llm()
+        llm = _make_llm(is_judge=is_judge)
 
         with (
             patch.object(
@@ -334,7 +350,7 @@ class TestGetCompletionContentAsyncEmptyChoices:
             ),
             patch.object(LLM, "_requires_managed_transport", return_value=True),
         ):
-            with pytest.raises(ValueError, match="Empty response from model"):
+            with _raises_empty_response(is_judge):
                 asyncio.run(
                     llm._get_completion_content_async(
                         messages=[{"role": "user", "content": "hello"}]
@@ -343,26 +359,30 @@ class TestGetCompletionContentAsyncEmptyChoices:
 
 
 class TestCallLlmEmptyChoices:
-    def test_litellm_empty_choices_reports_empty_response(self):
-        llm = _make_llm()
+    def test_litellm_empty_choices_reports_empty_response(self, is_judge):
+        llm = _make_llm(is_judge=is_judge)
         llm.api_key = "test-key"
+        message = "Empty response from model"
+        if not is_judge:
+            message = f"LLM call failed ({llm.model_name}): {message}"
 
-        with patch("agentic_eval.core.llm.llm.litellm") as mock_litellm:
-            mock_litellm.completion.return_value = _empty_response()
-            with pytest.raises(ValueError) as excinfo:
-                llm.call_llm(
-                    prompt=[{"role": "user", "content": "hello"}],
-                    provider="openai",
-                )
-
-        assert "Empty response from model" in str(excinfo.value)
-        assert "list index out of range" not in str(excinfo.value)
+        with (
+            patch.object(llm, "_requires_managed_transport", return_value=False),
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion",
+                return_value=_empty_response(),
+            ),
+            _raises_empty_response(is_judge, message),
+        ):
+            llm.call_llm(
+                prompt=[{"role": "user", "content": "hello"}], provider="openai"
+            )
 
     @pytest.mark.parametrize("managed", [False, True])
-    def test_gateway_empty_choices_never_calls_litellm(self, monkeypatch, managed):
+    def test_gateway_empty_choices_fallback_policy(self, monkeypatch, managed, is_judge):
         from agentic_eval.core.llm.llm import LLM
 
-        llm = _make_llm()
+        llm = _make_llm(is_judge=is_judge)
 
         gateway_module = types.ModuleType("ee.usage.services.gateway_llm_client")
         gateway = _mock_gateway(_empty_response())
@@ -377,15 +397,21 @@ class TestCallLlmEmptyChoices:
             gateway_module,
         )
 
+        prompt = [{"role": "user", "content": "hello"}]
         with (
             patch.object(LLM, "_requires_managed_transport", return_value=managed),
-            patch("agentic_eval.core.llm.llm.litellm.completion") as direct,
-            pytest.raises(EmptyCompletionError, match="Empty response from model"),
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion",
+                return_value=_response_with_contents(["generated"]),
+            ) as direct,
         ):
-            llm.call_llm(
-                prompt=[{"role": "user", "content": "hello"}], provider="openai"
-            )
+            if is_judge or managed:
+                with _raises_empty_response(is_judge):
+                    llm.call_llm(prompt, provider="openai")
+                direct.assert_not_called()
+            else:
+                assert llm.call_llm(prompt, provider="openai") == "generated"
+                direct.assert_called_once()
         create = gateway.chat.completions.create
         create.assert_called_once()
         assert create.call_args.kwargs["model"] == llm.model_name
-        direct.assert_not_called()

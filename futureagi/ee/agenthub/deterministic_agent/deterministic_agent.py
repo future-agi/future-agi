@@ -13,6 +13,7 @@ from ee.agenthub.deterministic_agent.prompts import (
     VALIDATION_PROMPT,
 )
 from ee.turing.client import TuringClient
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -288,6 +289,9 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
+        except EmptyCompletionError:
+            # Let the stage retry with the same judge.
+            return ""
         except Exception as e:
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
@@ -848,7 +852,7 @@ Return ONLY the fixed JSON, nothing else.""",
             )
 
         if not response or not response.strip():
-            self._raise_user_facing_error(
+            logger.error(
                 "deterministic_agent_empty_validation_response_after_retry",
                 stage="validation",
                 model=str(primary_llm.model_name if primary_llm else self.model_name),
@@ -856,6 +860,7 @@ Return ONLY the fixed JSON, nothing else.""",
                 response_preview=self._preview_text(response),
                 **eval_context,
             )
+            raise EmptyCompletionError()
 
         try:
             # Parse and validate the model output contract.
