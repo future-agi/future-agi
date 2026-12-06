@@ -157,3 +157,59 @@ def test_run_eval_func_still_honours_text_stored_by_the_caller(
 
     assert fake_evaluator.seen[-1]["rule_prompt"] == "draft"
     assert caller == before
+
+
+def test_run_eval_func_does_not_record_trace_or_project_from_caller_config(
+    template, organization, workspace, fake_evaluator, monkeypatch
+):
+    """The usage log's top-level ``trace_id`` and ``project_id`` join it to a
+    span. A run through ``run_eval_func`` does not take them from the caller's
+    runtime config; its other keys are still recorded."""
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    logged_configs = []
+    rows = []
+
+    def _recording_log_and_deduct(organization, api_call_type, config=None, **_kw):
+        logged_configs.append(copy.deepcopy(config))
+        row = SimpleNamespace(
+            log_id="log-002",
+            config=json.dumps(config or {}),
+            status=APICallStatusChoices.PROCESSING.value,
+            input_token_count=0,
+            save=MagicMock(),
+        )
+        rows.append(row)
+        return row
+
+    monkeypatch.setattr(
+        evals_module,
+        "log_and_deduct_cost_for_api_request",
+        _recording_log_and_deduct,
+    )
+    caller = {
+        "config": {},
+        "run_config": {"temperature": 0},
+        "trace_id": "11111111-1111-4111-8111-111111111111",
+        "project_id": "22222222-2222-4222-8222-222222222222",
+    }
+    before = copy.deepcopy(caller)
+
+    evals_module.run_eval_func(
+        caller, {"input": "x"}, template, organization, workspace=workspace
+    )
+
+    assert len(logged_configs) == 1
+    assert "trace_id" not in logged_configs[0]
+    assert "project_id" not in logged_configs[0]
+    assert logged_configs[0]["run_config"] == {"temperature": 0}
+
+    [row] = rows
+    assert row.status == APICallStatusChoices.SUCCESS.value
+    saved = json.loads(row.config)
+    assert "trace_id" not in saved
+    assert "project_id" not in saved
+    assert saved["run_config"] == {"temperature": 0}
+    assert saved["reference_id"] == str(template.id)
+
+    assert caller == before

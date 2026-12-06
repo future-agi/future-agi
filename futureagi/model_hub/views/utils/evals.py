@@ -50,6 +50,13 @@ try:
 except ImportError:
     log_and_deduct_cost_for_api_request = None
 
+# Top-level usage-log keys that name the trace and project an eval ran on.
+# Readers join a log to a span by them (the ``eval_trace_id`` column and the
+# eval usage project expression). Trace-attached runs write them server-side
+# and do not go through ``run_eval_func``, so the caller's runtime config does
+# not supply them here.
+_RUN_LOCATION_CONFIG_KEYS = frozenset({"trace_id", "project_id"})
+
 
 def _canonical_playground_output(value, response, template, api_call_log_row):
     from model_hub.types import PlaygroundEvalResponse
@@ -280,7 +287,15 @@ def run_eval_func(
         if model:
             source_config.update({"model": str(model)})
         if config is not None:
-            source_config.update(config)
+            # Copies every key except _RUN_LOCATION_CONFIG_KEYS; the caller's
+            # dict is not modified.
+            source_config.update(
+                {
+                    key: value
+                    for key, value in config.items()
+                    if key not in _RUN_LOCATION_CONFIG_KEYS
+                }
+            )
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
 
