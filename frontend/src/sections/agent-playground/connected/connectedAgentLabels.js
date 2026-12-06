@@ -37,7 +37,7 @@ export const CONNECTED_AGENT_FILTER_FIELDS = [
     with: "In an environment",
     without: "No environment yet",
   }),
-  enumField("observe", "Observe project", {
+  enumField("observe", "Tracing project", {
     linked: "Linked",
     not_linked: "Not linked",
   }),
@@ -87,6 +87,19 @@ export const modalityIcon = ({ modality, direction }) => {
 
 export const sourceLabel = (source) =>
   source ? SOURCE_LABELS[source] || humanize(source) : EMPTY;
+
+export const isProviderSource = (source) =>
+  source === "vapi" || source === "retell";
+
+export const isPlatformSource = (source) =>
+  isProviderSource(source) || source === "phone" || source === "livekit";
+
+export const tracingProjectLabel = ({ observeProject, source }) => {
+  if (source === "phone") return { text: EMPTY, id: null, empty: true };
+  return observeProject?.id && observeProject?.name
+    ? { text: observeProject.name, id: observeProject.id, empty: false }
+    : { text: "Not linked", id: null, empty: true };
+};
 
 // `environments` holds at most five; `environmentCount` is the true total.
 export const usedInLabel = ({ environments, environmentCount }) => {

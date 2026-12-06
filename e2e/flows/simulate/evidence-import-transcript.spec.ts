@@ -2,6 +2,7 @@ import type { Page, Request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
@@ -11,7 +12,9 @@ import { seedEnvironment } from '../../lib/environment-seed';
 //   pieces: test_evidence_transcripts.py.
 // - The builder's draft and the add to the suite: as in SIM-E2E-003, this stack starts no
 //   sandbox, so the draft POST is stubbed in the browser (FAKE below); test_evidence_drafts.py
-//   drafts a transcript import. The review's own layout: the review flows.
+//   drafts a transcript import. With nothing drafted the drawer's Review stays disabled, so the
+//   review is reached as a person reaches it then: close the drafting view, Resume the import.
+//   The review's own layout: the review flows.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. paste the fixed transcript the first time: the import is answered 201, not 400.
@@ -78,7 +81,8 @@ test(
         "open the environment's Scenarios tab, choose Add scenarios, then the Upload transcript or file tile",
         'paste a transcript whose second line has an unknown speaker, continue to Draft settings, create, and read the refusal there',
         'go back with Change selection, fix the line, name the transcript, continue and create (drafting stubbed: no sandbox)',
-        "land on the Scenarios tab with the import's review open",
+        'see the drafting view stay in the drawer with nothing to review yet, and close it',
+        "resume the import from Draft imports: its review opens on the Scenarios tab",
       ],
       backendChecks: [
         'the first create is answered 400 transcript_unreadable naming transcript 1 and line 2, Draft settings shows that message, and no simulate_evidence_import row is made',
@@ -91,9 +95,10 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // Seeding + six UI_READY browser steps (tab, drawer, refusal, back, create, review).
-    test.setTimeout(240_000);
-    const suffix = `${testInfo.workerIndex}-${[...String(Date.now())].join('_')}`;
+    // Seeding + eight UI_READY browser steps (tab, drawer, refusal, back, create, drafting,
+    // strip, review).
+    test.setTimeout(300_000);
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const ask = `e2e-ask-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
     const name = `e2e-sim4-${suffix}`;
@@ -155,7 +160,12 @@ test(
       const response = await created;
       expect(response.status()).toBe(201);
       bundle = await response.json() as Bundle;
-      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${bundle.id}$`), { timeout: UI_READY });
+      // The drafting view stays in the drawer; Review waits for a first draft, which this
+      // stack never makes.
+      const drafting = page.getByTestId('drafting-progress');
+      await expect(drafting).toBeVisible({ timeout: UI_READY });
+      await expect(drafting.getByRole('button', { name: 'Review 0 drafts' })).toBeDisabled();
+      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios$`));
     });
     await testInfo.attach('import', { contentType: 'application/json', body: JSON.stringify({ importId: bundle.id }) });
 
@@ -204,9 +214,17 @@ test(
     expect(again.redaction.findings).toEqual([]);
     expect(again.production).toBe(false);
 
-    await test.step('the review opens on the environment', async () => {
+    await test.step('close the drafting view and resume the import', async () => {
+      // The drafting view's own Close, not SideDrawer's X beside it.
+      await page.getByTestId('drafting-progress').getByRole('button', { name: 'Close' }).click();
+      await expect(drawer).toBeHidden({ timeout: UI_READY });
+      await onEnvironment();
+      // Status copy pinned from EVIDENCE_COPY.importStatus in evidence.constants.js.
+      const row = page.getByTestId(`draft-import-${bundle.id}`);
+      await expect(row).toContainText('waiting to be drafted', { timeout: UI_READY });
+      await row.getByRole('button', { name: 'Resume' }).click();
+      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${bundle.id}$`), { timeout: UI_READY });
       await expect(page.getByTestId('evidence-review')).toBeVisible({ timeout: UI_READY });
-      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${bundle.id}$`));
     });
   },
 );

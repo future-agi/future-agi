@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -23,20 +23,23 @@ import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   createHarnessAdaptation,
   createHarnessCustomization,
-  useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { harnessJobQuery } from "src/api/simulate-environments/environment";
-import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import { useAgentDetail } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import AgentTracingProjectNote from "src/sections/agent-playground/connected/detail/AgentTracingProjectNote";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { BTN_SX, INPUT_SX, T12, T13 } from "../drawerStyles";
 import { modalityOfWorld } from "../worlds";
-import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import ReadyAgentConnectSidebar, {
+  READY_CONNECT_PARAM,
+} from "./ReadyAgentConnectSidebar";
 import AgentPicker, { useWorldAgents } from "./AgentPicker";
 import { StartCard } from "./startBits";
 import WorldFitReport from "./WorldFitReport";
+import { useAdaptedVersion, useFit } from "./useAgentFit";
 import { fitVerdict, pairedRows, pairingOf } from "./worldFit";
 
 const footSx = {
@@ -228,56 +231,6 @@ WorldTab.propTypes = {
   onUse: PropTypes.func.isRequired,
 };
 
-/* The version adapted: the agent's active (production) version, else its latest. Versions come a
-   page at a time, newest first, so pages are read until the active one is found. */
-function useAdaptedVersion(agentId) {
-  const {
-    data,
-    isLoading,
-    isFetching,
-    error,
-    refetch,
-    hasNextPage,
-    fetchNextPage,
-  } = useAgentDefinitionVersions({ selectedAgentId: agentId });
-  const rows = useMemo(
-    () => (data?.pages || []).flatMap((p) => p?.results || []),
-    [data],
-  );
-  const active = rows.find((v) => v.is_active || v.status === "active");
-  const more = Boolean(agentId && !active && hasNextPage);
-  useEffect(() => {
-    if (more && !isFetching && !error) fetchNextPage();
-    // A page that lands within one render changes only `rows`.
-  }, [more, rows, isFetching, error, fetchNextPage]);
-  return {
-    version: active || (more ? null : rows[0]) || null,
-    isLoading: Boolean(agentId) && (isLoading || (more && !error)),
-    error,
-    refetch,
-  };
-}
-
-/* How the agent fits the suite, and the last fit read for this suite and version: a pairing
-   that can't be counted keeps its table. */
-function useFit(choice) {
-  const query = useHarnessReleaseFit(choice);
-  const key = `${choice.suiteId}:${choice.agentVersionId}`;
-  const [last, setLast] = useState({ key: null, fit: null });
-  useEffect(() => {
-    if (query.data) setLast({ key, fit: query.data });
-  }, [key, query.data]);
-  const kept = last.key === key ? last.fit : null;
-  return {
-    fit: choice.agentVersionId ? query.data || kept : null,
-    // False while the fit shown counts another pairing than the one asked for.
-    counted: Boolean(query.data && !query.isPlaceholderData),
-    isFetching: Boolean(query.isFetching),
-    error: query.isError ? query.error : null,
-    retry: query.refetch,
-  };
-}
-
 const suiteLabel = (suite) =>
   suite.name.endsWith("_base") ? "Base suite" : suite.name;
 
@@ -438,11 +391,47 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
   const queryClient = useQueryClient();
   const { canEdit, canRun } = useSimulationAccess();
   const modality = modalityOfWorld(world);
-  const { agents, isLoading } = useWorldAgents(modality, {
+  const [, setConnectParams] = useSearchParams();
+  const [connectedId, setConnectedId] = useState(null);
+  const { data: connected, error: connectedError } =
+    useAgentDetail(connectedId);
+  const { agents: listedAgents, isLoading } = useWorldAgents(modality, {
     persistedOnly: true,
   });
+  // A previously connected agent can be outside the first page of the list.
+  const agents =
+    connected?.agentType === modality &&
+    !listedAgents.some((a) => a.id === connected.id)
+      ? [{ ...connected, modality: connected.agentType }, ...listedAgents]
+      : listedAgents;
   const [agentId, setAgentId] = useState(null);
+  const [linkedByAgent, setLinkedByAgent] = useState({});
   const agent = agents.find((a) => a.id === agentId) || null;
+  const agentDetailQuery = useAgentDetail(agentId, {
+    enabled: Boolean(agentId && agent?.observeProject === undefined),
+  });
+  const resolvedAgent = agent
+    ? agentDetailQuery.data
+      ? { ...agent, ...agentDetailQuery.data }
+      : agent
+    : null;
+  const effectiveProject =
+    resolvedAgent?.observeProject ??
+    (agentId ? linkedByAgent[agentId] ?? null : null);
+  const effectiveAgent = resolvedAgent
+    ? effectiveProject
+      ? { ...resolvedAgent, observeProject: effectiveProject }
+      : resolvedAgent
+    : null;
+  const waitingForProject = Boolean(
+    agent && agent.observeProject === undefined && agentDetailQuery.isLoading,
+  );
+  const projectStateKnown = Boolean(
+    agent &&
+      (agent.observeProject !== undefined ||
+        Boolean(agentDetailQuery.data) ||
+        Boolean(agentId && linkedByAgent[agentId])),
+  );
   const {
     version,
     isLoading: versionLoading,
@@ -577,7 +566,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     Boolean(blocked) ||
     submitting;
   const runTip = none
-    ? "Nothing can be measured yet — pair a world tool, or choose another world"
+    ? "Nothing can be measured yet. Pair a world tool, or choose another world."
     : "";
 
   return (
@@ -590,9 +579,54 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           onChange={choose}
           modality={modality}
           disabled={submitting}
-          connectHref={CONNECTED_AGENTS_PATH}
-          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent. If you connect one in Agents, return to this tab to select it.`}
+          onConnect={() =>
+            setConnectParams(
+              (previous) => {
+                const next = new URLSearchParams(previous);
+                next.set(READY_CONNECT_PARAM, "new");
+                return next;
+              },
+              { replace: true },
+            )
+          }
+          subtitle={`Choose a ${modality === "voice" ? "voice" : "chat"} agent, or connect one here.`}
         />
+        <ReadyAgentConnectSidebar
+          worldId={world.id}
+          modality={modality}
+          onConnected={(id) => {
+            setConnectedId(id);
+            choose(id);
+          }}
+        />
+        {connectedId === agentId &&
+          connected &&
+          connected.agentType !== modality && (
+            <Alert severity="info">
+              Your agent was connected, but this world requires a{" "}
+              {modality === "voice" ? "voice" : "chat"} agent. Choose a
+              compatible agent.
+            </Alert>
+          )}
+        {connectedError && !agent && (
+          <Alert severity="error">
+            Your agent was connected, but we couldn&apos;t reload it. Refresh to
+            select it.
+          </Alert>
+        )}
+        {effectiveAgent && projectStateKnown && !waitingForProject && (
+          <AgentTracingProjectNote
+            agent={effectiveAgent}
+            canEdit={canEdit}
+            showObservabilitySwitch={false}
+            onLinked={(proj) =>
+              setLinkedByAgent((prev) => ({
+                ...prev,
+                [effectiveAgent.id]: proj,
+              }))
+            }
+          />
+        )}
         {fit && (
           <WorldFitReport
             agentName={agent.name}
@@ -654,7 +688,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
           />
           <Line
             label="Visibility"
-            value="Private to this workspace — the release stays unchanged"
+            value="Private to this workspace. The release stays unchanged."
           />
         </Stack>
         {error && (
@@ -915,7 +949,10 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
-  const [tab, setTab] = useState(item.initialTab || "world");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(
+    params.has(READY_CONNECT_PARAM) ? "start" : item.initialTab || "world",
+  );
   const [busy, setBusy] = useState(false);
   const busyChanged = useCallback(
     (next) => {

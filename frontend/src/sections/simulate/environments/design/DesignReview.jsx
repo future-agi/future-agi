@@ -7,6 +7,7 @@ import {
   Collapse,
   Fade,
   Stack,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
@@ -16,6 +17,8 @@ import { formatFileSize } from "src/utils/utils";
 import SectionCard from "../components/SectionCard";
 import SideDrawer from "../components/SideDrawer";
 import UiOnlyFlag from "../components/UiOnlyFlag";
+import ViewerLock from "../components/ViewerLock";
+import { REVIEW_COPY } from "../workspace/designReview/designReview.constants";
 import { PERSONAL_DATA } from "../buildDrawer/starts/startUtils";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import { extOf } from "../buildDrawer/forms/shared/buildFiles";
@@ -23,6 +26,7 @@ import { ROLES } from "../workspace/sources/sources.constants";
 import AddFilesPanel from "./AddFilesPanel";
 import { STOPPED_BUILD } from "src/api/simulate-environments/designBuild";
 import DesignBuildView from "./DesignBuildView";
+import AgentTypeField from "./AgentTypeField";
 import { PlanLine, PlanRow, Quiet } from "./planParts";
 
 // What the page says under its title once the design is approved; the
@@ -166,8 +170,8 @@ FilePreview.propTypes = {
 };
 
 /**
- * The proposed design: the brief, then the records, tools, rules, people and
- * scenarios, each line citing where it came from. Parts fill in as the files
+ * The proposed design: the brief, then the records, tools, rules and people,
+ * each line citing where it came from. Parts fill in as the files
  * are read. "Approve and build" is the one action; it waits for the reading
  * and for something to build. Once approved, the build shows above the design,
  * which stays read only unless a check sends it back.
@@ -182,11 +186,14 @@ export default function DesignReview({
   onLeaveOut,
   live = false,
   disabled = false,
+  rowActions,
+  rowEditor,
+  afterParts = null,
+  viewerLocked = false,
+  approveHint = "",
 }) {
   const [adding, setAdding] = useState(false);
   const [openFile, setOpenFile] = useState(null);
-  // The first few cases, until asked for all of them.
-  const [allCases, setAllCases] = useState(false);
   const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
   const timeout = reduce ? 0 : undefined;
   const addRef = useRef(null);
@@ -248,7 +255,16 @@ export default function DesignReview({
           ],
         ]
       : []),
-    ["Channel", brief.channel],
+    brief.agentType
+      ? [
+          "Agent type",
+          <AgentTypeField
+            key={brief.agentType.askId}
+            {...brief.agentType}
+            disabled={!editable}
+          />,
+        ]
+      : ["Channel", brief.channel],
     ["Agent", brief.agent || "None yet. Connect one after you save."],
   ];
 
@@ -260,11 +276,7 @@ export default function DesignReview({
   const shownBlocker = useRef(blocker);
   if (blocker) shownBlocker.current = blocker;
 
-  const { records, tools, rules, people, scenarios } = summary;
-  const extraScenarios = Math.max(
-    0,
-    (brief.scenarioCount || 0) - (scenarios?.length || 0),
-  );
+  const { records, tools, rules, people } = summary;
 
   return (
     // The workspace pads the page, so it lines up with the source review step.
@@ -276,6 +288,7 @@ export default function DesignReview({
             ? summary.readingLine ||
               `Reading ${readingNames}. The design fills in as it's read.`
             : BUILD_LINE[build?.status] ||
+              summary.approveNote ||
               "Nothing is built until you approve. Then you review the build and save it as v1."
         }
         actions={
@@ -288,21 +301,40 @@ export default function DesignReview({
               timeout={timeout}
               unmountOnExit
             >
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                // Approving drops files still in the add panel, so it waits.
-                disabled={
-                  disabled || reading || approveBlocked || building || adding
-                }
-                onClick={onApprove}
-                startIcon={
-                  <Iconify icon="solar:check-circle-linear" width={14} />
-                }
-              >
-                {building ? "Building…" : "Approve and build"}
-              </Button>
+              <Box sx={{ display: "flex" }}>
+                <ViewerLock
+                  locked={viewerLocked}
+                  title={REVIEW_COPY.viewerLocked}
+                >
+                  <Tooltip arrow title={approveHint}>
+                    <span>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="primary"
+                        // Approving drops files still in the add panel, so it waits.
+                        disabled={
+                          disabled ||
+                          reading ||
+                          approveBlocked ||
+                          building ||
+                          adding ||
+                          Boolean(approveHint)
+                        }
+                        onClick={onApprove}
+                        startIcon={
+                          <Iconify
+                            icon="solar:check-circle-linear"
+                            width={14}
+                          />
+                        }
+                      >
+                        {building ? "Building…" : "Approve and build"}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                </ViewerLock>
+              </Box>
             </Fade>
           </>
         }
@@ -481,7 +513,11 @@ export default function DesignReview({
         <PlanRow label="Records" reading={pending("records")}>
           {records?.length ? (
             records.map((t) => (
-              <PlanLine key={t.name} src={t.src}>
+              <PlanLine
+                key={t.index ?? t.name}
+                src={t.src}
+                actions={rowActions?.("records", t)}
+              >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
                 </Box>
@@ -509,7 +545,11 @@ export default function DesignReview({
         <PlanRow label="Tools" reading={pending("tools")}>
           {tools?.length ? (
             tools.map((t) => (
-              <PlanLine key={t.name} src={t.src}>
+              <PlanLine
+                key={t.index ?? t.name}
+                src={t.src}
+                actions={rowActions?.("tools", t)}
+              >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
                 </Box>
@@ -535,11 +575,18 @@ export default function DesignReview({
 
         <PlanRow label="Rules" reading={pending("rules")}>
           {rules?.length ? (
-            rules.map((r) => (
-              <PlanLine key={`${r.src}-${r.text}`} src={r.src}>
-                {r.text}
-              </PlanLine>
-            ))
+            rules.map(
+              (r) =>
+                rowEditor?.("rules", r) || (
+                  <PlanLine
+                    key={r.index ?? `${r.src}-${r.text}`}
+                    src={r.src}
+                    actions={rowActions?.("rules", r)}
+                  >
+                    {r.text}
+                  </PlanLine>
+                ),
+            )
           ) : (
             <PlanLine empty>None yet</PlanLine>
           )}
@@ -547,57 +594,17 @@ export default function DesignReview({
 
         <PlanRow label="People" reading={pending("people")}>
           {(people || []).map((p) => (
-            <PlanLine key={p.name} src={p.src}>
+            <PlanLine
+              key={p.index ?? p.name}
+              src={p.src}
+              actions={rowActions?.("people", p)}
+            >
               {p.name}
               {p.note && <Quiet>{p.note}</Quiet>}
             </PlanLine>
           ))}
         </PlanRow>
-
-        <PlanRow
-          label="Scenarios"
-          reading={pending("scenarios")}
-          count={(scenarios?.length || 0) + extraScenarios}
-        >
-          {scenarios?.length ? (
-            [
-              ...scenarios.slice(0, 6).map((s) => (
-                <PlanLine key={s.text} src={s.src}>
-                  {s.text}
-                </PlanLine>
-              )),
-              scenarios.length > 6 && (
-                <Collapse key="rest" in={allCases} timeout={timeout}>
-                  {scenarios.slice(6).map((s) => (
-                    <PlanLine key={s.text} src={s.src}>
-                      {s.text}
-                    </PlanLine>
-                  ))}
-                </Collapse>
-              ),
-              scenarios.length > 6 && (
-                <PlanLine key="all" empty>
-                  <ButtonBase
-                    onClick={() => setAllCases((v) => !v)}
-                    aria-expanded={allCases}
-                    sx={linkSx}
-                  >
-                    {allCases
-                      ? "Show fewer"
-                      : `Show all ${scenarios.length}, written and checked when it builds`}
-                  </ButtonBase>
-                </PlanLine>
-              ),
-              extraScenarios > 0 && (
-                <PlanLine key="more" empty>
-                  {`${extraScenarios} more written when it builds`}
-                </PlanLine>
-              ),
-            ]
-          ) : (
-            <PlanLine empty>Written once it knows what the agent does</PlanLine>
-          )}
-        </PlanRow>
+        {afterParts}
       </Stack>
 
       <FilePreview
@@ -626,4 +633,9 @@ DesignReview.propTypes = {
   onApprove: PropTypes.func.isRequired,
   // (fileId) to leave a file out after a failed check.
   onLeaveOut: PropTypes.func,
+  rowActions: PropTypes.func,
+  rowEditor: PropTypes.func,
+  afterParts: PropTypes.node,
+  viewerLocked: PropTypes.bool,
+  approveHint: PropTypes.string,
 };

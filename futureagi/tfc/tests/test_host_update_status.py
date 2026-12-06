@@ -410,6 +410,7 @@ class FileTests(unittest.TestCase):
     def test_atomic_replacement_returns_opened_complete_inode(self):
         replacement = self.directory / "replacement"
         replacement.write_bytes(b"new complete inode")
+        replacement.chmod(0o644)
         original_read = os.read
         replaced = False
 
@@ -1016,6 +1017,7 @@ class EndpointTests(DatabaseTestCase):
             (None, OrganizationRoles.OWNER, 200),
             (None, OrganizationRoles.ADMIN, 200),
             (None, OrganizationRoles.WORKSPACE_ADMIN, 403),
+            (8, OrganizationRoles.WORKSPACE_ADMIN, 403),
             (9, OrganizationRoles.OWNER, 403),
         ]
         for level, role, expected in cases:

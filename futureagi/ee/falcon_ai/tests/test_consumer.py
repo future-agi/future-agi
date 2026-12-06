@@ -7,6 +7,7 @@ Tests cover:
 - Chat message handling
 - Feedback handling
 - Disconnect cleanup
+- Reconnect replay limited to the conversation owner
 """
 
 import asyncio
@@ -369,6 +370,10 @@ class TestFalconAIConsumer:
         consumer.organization_id = str(org.id)
         consumer.workspace = workspace
         consumer.workspace_id = str(workspace.id)
+        # connect() sets the user; this test drives receive_json directly.
+        consumer.user = consumer.scope["user"]
+        # Conversation scoping has its own tests (test_workspace_memories.py).
+        consumer._owns_conversation = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -465,3 +470,153 @@ def test_removed_member_connect_is_refused_before_former_org():
     async_to_sync(consumer.connect)()
     consumer.close.assert_called_once_with(code=4002)
     consumer.accept.assert_not_called()
+
+
+REPLAY_TEXT_MARKER = "synthetic-replay-text"
+REPLAY_TOOL_MARKER = "synthetic-replay-tool-result"
+
+
+@pytest.fixture
+def stream_buffers(monkeypatch):
+    """In-memory stand-in for the stream buffer, keyed by conversation id.
+
+    Returns the seeded streams and the conversation ids whose buffer was read.
+    """
+    streams = {}
+    reads = []
+
+    class FakeStreamBuffer:
+        def __init__(self, conversation_id):
+            self.conversation_id = str(conversation_id)
+
+        def get_status(self):
+            reads.append(self.conversation_id)
+            return streams.get(self.conversation_id, {}).get("status")
+
+        def get_all_events(self):
+            reads.append(self.conversation_id)
+            return list(streams.get(self.conversation_id, {}).get("events", []))
+
+    monkeypatch.setattr("ee.falcon_ai.consumers.StreamBuffer", FakeStreamBuffer)
+    return streams, reads
+
+
+def _seed_stream(streams, conversation_id, status):
+    """Buffer a text delta and a tool result for the conversation."""
+    cid = str(conversation_id)
+    events = [
+        {
+            "type": "text_delta",
+            "data": {"delta": REPLAY_TEXT_MARKER, "conversation_id": cid},
+        },
+        {
+            "type": "tool_call_result",
+            "data": {
+                "call_id": "synthetic-call",
+                "tool_name": "synthetic_tool",
+                "status": "completed",
+                "result_summary": REPLAY_TOOL_MARKER,
+                "conversation_id": cid,
+            },
+        },
+    ]
+    if status == "done":
+        events.append(
+            {
+                "type": "done",
+                "data": {"message_id": str(uuid.uuid4()), "conversation_id": cid},
+            }
+        )
+    streams[cid] = {"status": status, "events": events}
+    return events
+
+
+def _workspace_peer(organization, workspace):
+    """Synthetic second member of the same organization and workspace."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+
+    suffix = uuid.uuid4().hex
+    peer = User.objects.create_user(
+        email=f"falcon-peer-{suffix}@example.invalid",
+        password="Synthetic-falcon-peer-password",
+        name="Synthetic Falcon Peer",
+        organization=organization,
+        organization_role="Member",
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=peer,
+        organization=organization,
+        defaults={"role": "Member", "level": Level.MEMBER, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=peer,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Member",
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+            "organization_membership": org_membership,
+        },
+    )
+    return User.objects.get(pk=peer.pk)
+
+
+def _reconnect_frames(user, organization, workspace, conversation_id):
+    """Send a reconnect frame as ``user`` and return every frame sent back."""
+    from asgiref.sync import async_to_sync
+
+    consumer = _make_consumer(query_string="", user=user)
+    consumer.user = user
+    consumer.organization = organization
+    consumer.organization_id = str(organization.id)
+    consumer.workspace = workspace
+    async_to_sync(consumer.receive_json)(
+        {"type": "reconnect", "conversation_id": str(conversation_id)}
+    )
+    return [call.args[0] for call in consumer.send_json.call_args_list]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("status", ["running", "done"])
+def test_reconnect_replays_buffered_stream_only_to_owner(
+    stream_buffers, conversation, user, workspace, status
+):
+    streams, reads = stream_buffers
+    events = _seed_stream(streams, conversation.id, status)
+    organization = user.organization
+
+    owner_frames = _reconnect_frames(user, organization, workspace, conversation.id)
+    assert owner_frames[0] == {
+        "type": "reconnect_status",
+        "data": {"status": status, "event_count": len(events)},
+    }
+    assert owner_frames[1:] == events
+    assert REPLAY_TEXT_MARKER in str(owner_frames)
+    assert REPLAY_TOOL_MARKER in str(owner_frames)
+
+    peer = _workspace_peer(organization, workspace)
+    other_org, outsider = _member_with_legacy_fk(membership_active=True)
+    reads.clear()
+    for caller, caller_org, caller_workspace in (
+        (peer, organization, workspace),
+        (outsider, other_org, None),
+    ):
+        frames = _reconnect_frames(
+            caller, caller_org, caller_workspace, conversation.id
+        )
+        assert frames == [
+            {
+                "type": "error",
+                "data": {
+                    "error": "Conversation not found",
+                    "conversation_id": str(conversation.id),
+                },
+            }
+        ]
+        assert REPLAY_TEXT_MARKER not in str(frames)
+        assert REPLAY_TOOL_MARKER not in str(frames)
+    # Neither status nor events were read for the other callers.
+    assert reads == []

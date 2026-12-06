@@ -3,10 +3,15 @@ package scheduled
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // ExecuteFunc is called by the scheduler to execute a scheduled job.
@@ -22,10 +27,17 @@ type Scheduler struct {
 	workerCh     chan *ScheduledJob
 	stopCh       chan struct{}
 	wg           sync.WaitGroup
+
+	// client posts job outcomes to the job's webhook_url, which the API
+	// caller chose.
+	client atomic.Pointer[http.Client]
 }
 
-// NewScheduler creates and starts a scheduler.
-func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff time.Duration, workerCount int) *Scheduler {
+// NewScheduler creates and starts a scheduler. Job webhooks go through
+// netguard: a webhook_url that is or resolves to a loopback, link-local or
+// metadata address (or a private one, unless allowPrivateWebhooks) is refused
+// before anything is sent, redirects included.
+func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff time.Duration, workerCount int, allowPrivateWebhooks bool) *Scheduler {
 	if resultTTL <= 0 {
 		resultTTL = 24 * time.Hour
 	}
@@ -44,6 +56,10 @@ func NewScheduler(store Store, executeFunc ExecuteFunc, resultTTL, retryBackoff 
 		workerCh:     make(chan *ScheduledJob, workerCount*2),
 		stopCh:       make(chan struct{}),
 	}
+	s.client.Store(&http.Client{
+		Timeout:   5 * time.Second,
+		Transport: netguard.SharedTransport(allowPrivateWebhooks),
+	})
 
 	// Start workers.
 	for i := 0; i < workerCount; i++ {
@@ -133,13 +149,15 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 			job.Status = StatusPending
 			job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
 			slog.Warn("scheduler: job failed, will retry",
-				"job_id", job.ID, "attempt", job.Attempts, "error", err)
+				append([]any{"job_id", job.ID, "attempt", job.Attempts}, failureAttrs(err)...)...)
 		} else {
 			job.Status = StatusFailed
-			job.Error = err.Error()
+			// The error is stored, served to the job's owner and posted to the
+			// job's webhook, so it carries no credential an upstream quoted.
+			job.Error = models.RedactSecrets(err.Error())
 			job.ExpiresAt = time.Now().Add(s.resultTTL)
 			slog.Error("scheduler: job failed permanently",
-				"job_id", job.ID, "attempts", job.Attempts, "error", err)
+				append([]any{"job_id", job.ID, "attempts", job.Attempts}, failureAttrs(err)...)...)
 		}
 	}
 
@@ -151,6 +169,18 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 	if job.WebhookURL != "" && job.IsTerminal() {
 		go s.fireWebhook(job)
 	}
+}
+
+// failureAttrs is what a log line records about a failed attempt. An API
+// error is recorded as its code and status; the pipeline's own failure line
+// already records its text with credentials removed. Any other error is
+// recorded with credentials removed.
+func failureAttrs(err error) []any {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return []any{"code", apiErr.Code, "status", apiErr.Status}
+	}
+	return []any{"error", models.RedactSecrets(err.Error())}
 }
 
 func (s *Scheduler) fireWebhook(job *ScheduledJob) {
@@ -170,14 +200,20 @@ func (s *Scheduler) fireWebhook(job *ScheduledJob) {
 		return
 	}
 
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Post(job.WebhookURL, "application/json", bytes.NewReader(body))
+	resp, err := s.client.Load().Post(job.WebhookURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		slog.Warn("scheduler: webhook delivery failed",
-			"job_id", job.ID, "url", job.WebhookURL, "error", err)
+			"job_id", job.ID, "url", models.RedactCredentials(job.WebhookURL),
+			"error", models.RedactSecrets(err.Error()))
 		return
 	}
 	resp.Body.Close()
+}
+
+// SetWebhookClient replaces the client that posts job outcomes. It is safe to
+// call while the scheduler runs; tests use it to reach a local server.
+func (s *Scheduler) SetWebhookClient(c *http.Client) {
+	s.client.Store(c)
 }
 
 func (s *Scheduler) gc() {

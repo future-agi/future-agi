@@ -143,6 +143,18 @@ describe('mutations', () => {
     expect(client.getQueryData(scoped('id', 'draft'))).toMatchObject({ revision: 3, baseVersion: 1 });
     expect(axios.get).not.toHaveBeenCalled();
   });
+  it('sends the expected draft revision with a discard', async () => {
+    axios.delete.mockResolvedValue({});
+    const { result } = renderHook(() => api.useDiscardSkillDraft('id'), { wrapper });
+    await act(() => result.current.mutateAsync({ revision: 4 }));
+    expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/id/draft/', { headers, params: { revision: 4 }, data: {} });
+  });
+  it('sends the expected context draft revision as a query parameter with a discard', async () => {
+    axios.delete.mockResolvedValue({});
+    const { result } = renderHook(() => api.useDiscardContextDraft('ctx'), { wrapper });
+    await act(() => result.current.mutateAsync({ revision: 4 }));
+    expect(axios.delete).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/contexts/ctx/draft/', { headers, params: { revision: 4 }, data: {} });
+  });
   it('sends publish warning acknowledgment and force explicitly', async () => {
     axios.post.mockResolvedValue(envelope({ version: { number: 2 }, unchanged: false }));
     const { result } = renderHook(() => api.usePublishSkillDraft('id'), { wrapper });
@@ -279,6 +291,20 @@ describe('v1.1 release and scope integration', () => {
     expect(axios.post.mock.calls[0][1].evidence_run_id).toBe('keep-this-run');
     expect(input.evidenceRunId).toBe('keep-this-run');
     expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['move', api.useSetSkillLabel, { label: 'production', version: 2, expectedVersion: 1, expectedReleaseRevision: 4 }],
+    ['remove', api.useRemoveSkillLabel, { label: 'production', expectedVersion: 1, expectedReleaseRevision: 4 }],
+    ['publish', api.usePublishSkillDraft, { revision: 7, labels: ['production'], expectedReleaseRevision: 4 }],
+  ])('refreshes the production move comparison after a label %s', async (_, useReleaseMutation, input) => {
+    axios.put.mockResolvedValue(envelope({ name: 'production', version: 2 }));
+    axios.post.mockResolvedValue(envelope({ version: { number: 3 } }));
+    axios.delete.mockResolvedValue({});
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useReleaseMutation('id'), { wrapper });
+    await act(() => result.current.mutateAsync(input));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: api.skillsKeys.v11(context, 'id', 'runtimeComparison') });
   });
 
   it('refreshes the immutable version read’s mutable label metadata after a move', async () => {

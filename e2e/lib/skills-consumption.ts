@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, readdir, lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { mcpSession, type McpCredentials } from './mcp-client';
 
 export interface SkillFile { path: string; content: string }
 export interface SkillFileMeta { path: string; sha256: string; size_bytes: number }
@@ -11,15 +12,11 @@ export interface SkillManifest {
   skill_id: string; name: string; version: number; version_id: string; digest: string;
   files: SkillFileMeta[]; file_count: number; next_file_offset: number | null;
 }
-export interface SkillCredentials { apiKey: string; secretKey: string; workspaceId: string }
+export type SkillCredentials = McpCredentials;
 interface Chunk {
   path: string; sha256: string; size_bytes: number; total_chars: number;
   offset: number; next_offset: number | null; eof: boolean; text: string;
 }
-interface ToolResult {
-  isError?: boolean; content: { type: string; text?: string }[]; structuredContent: unknown;
-}
-
 export const sha256 = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 // services/skills_hub/packages.py:manifest_digest uses Python code-point sorting
@@ -138,43 +135,14 @@ export async function installSkillCommand(command: string, apiUrl: string, crede
   } finally { await rm(project, { recursive: true, force: true }); }
 }
 
-export function parseSkillToolResult<T>(result: ToolResult): T {
-  assert.notEqual(result.isError, true, 'MCP returned a tool error');
-  const payload = JSON.parse(result.content.filter(item => item.type === 'text').map(item => item.text).join(''));
-  // mcp_app.py emits the same executor-unwrapped object in both representations.
-  assert.deepEqual(result.structuredContent, payload, 'MCP structured/text disagreement');
-  assert.notEqual(payload._mcp?.truncated, true, 'MCP payload was truncated');
-  return payload as T;
-}
-
 /** HTTP through /mcp exercises api_executor and bounded_response, not a REST substitute.
  * Pin resolved immutable versions for continuation; all requests share one 120s deadline.
  */
 export async function readSkillViaMcp(apiUrl: string, credentials: SkillCredentials, name: string) {
-  const origin = localApi(apiUrl);
-  const signal = AbortSignal.timeout(120_000);
-  let id = 0;
-  let protocolVersion = '2025-03-26'; // tfc/asgi.py /mcp, stateless streamable JSON HTTP.
-  const headers = () => ({ 'X-Api-Key': credentials.apiKey, 'X-Secret-Key': credentials.secretKey,
-    'X-Workspace-Id': credentials.workspaceId, 'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': protocolVersion });
-  async function rpc<T>(method: string, params: unknown): Promise<T> {
-    const response = await fetch(`${origin}/mcp`, { method: 'POST', headers: headers(), signal,
-      redirect: 'error', body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
-    assert.equal(response.status, 200, `MCP ${method} HTTP status`);
-    const message = await response.json();
-    assert.equal(message.error, undefined, `MCP ${method} protocol error`);
-    return message.result as T;
-  }
-  const init = await rpc<{ protocolVersion: string }>('initialize', { protocolVersion, capabilities: {},
-    clientInfo: { name: 'skills-e2e', version: '1.0.0' } });
-  protocolVersion = init.protocolVersion;
-  const notification = await fetch(`${origin}/mcp`, { method: 'POST', headers: headers(), signal, redirect: 'error',
-    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) });
-  assert.equal(notification.status, 202);
-  async function tool<T>(name: string, args: unknown): Promise<T> {
-    return parseSkillToolResult<T>(await rpc<ToolResult>('tools/call', { name, arguments: args }));
-  }
+  localApi(apiUrl);
+  const session = await mcpSession(apiUrl, credentials,
+    { signal: AbortSignal.timeout(120_000), clientName: 'skills-e2e' });
+  const tool = <T>(toolName: string, args: unknown) => session.callTool<T>(toolName, args);
   const list = await tool<{ results: { id: string; name: string }[] }>('list_skills', { search: name });
   assert.deepEqual(list.results.map(skill => skill.name), [name], 'MCP list exact name');
   // tools.yaml get_skill / resolve returns file_count and next_file_offset (25 per MCP page).

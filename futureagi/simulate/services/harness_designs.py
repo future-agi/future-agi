@@ -27,12 +27,13 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from simulate.constants.harness_environment import (
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
 )
@@ -50,6 +51,7 @@ from simulate.services.harness_releases import (
     _error,
     _release_archives,
     _visible,
+    copy_modality,
     design_world_outputs,
     register_release,
 )
@@ -91,6 +93,17 @@ _ZIP_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
+# suffix -> (content type, does the body carry that format's signature)
+_AUDIO = {
+    ".wav": ("audio/wav", lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE"),
+    ".mp3": (
+        "audio/mpeg",
+        lambda b: (
+            b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0)
+        ),
+    ),
+    ".m4a": ("audio/mp4", lambda b: b[4:8] == b"ftyp"),
+}
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -99,7 +112,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 def document_type(name: str, body: bytes) -> str:
     """The document's content type, decided by its signature and checked before it is stored:
-    a PDF, a docx or xlsx whose zip would not expand too far, or UTF-8 text."""
+    a PDF, a docx or xlsx whose zip would not expand too far, a wav, mp3 or m4a, or UTF-8 text."""
     suffix = Path(name).suffix.lower()
     if body.startswith(b"%PDF-"):
         if suffix != ".pdf":
@@ -127,6 +140,15 @@ def document_type(name: str, body: bytes) -> str:
                 "document_unsupported", f"{name} expands too far to be read safely", 415
             )
         return _ZIP_TYPES[suffix]
+    if suffix in _AUDIO:
+        content_type, is_audio = _AUDIO[suffix]
+        if not is_audio(body):
+            raise _error(
+                "document_unsupported",
+                f"{name} is not a valid {suffix} audio file",
+                415,
+            )
+        return content_type
     if suffix in _TEXT_TYPES:
         try:
             body.decode("utf-8")
@@ -137,7 +159,7 @@ def document_type(name: str, body: bytes) -> str:
         return _TEXT_TYPES[suffix]
     raise _error(
         "document_unsupported",
-        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or Markdown file",
+        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, Markdown, WAV, MP3 or M4A file",
         415,
     )
 
@@ -233,11 +255,11 @@ def design_source_basis(job, target_table, captured):
 
 
 def design_base_url(request) -> str:
-    """Where the gateway workflow reaches the platform, as seen from this request."""
-    return (
-        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-        or request.build_absolute_uri("/")
-    ).rstrip("/")
+    """Where the gateway workflow reaches the platform: the configured public URL,
+    never the request's Host."""
+    from simulate.services.hosted_harness_ingress import _public_base_url
+
+    return _public_base_url(request)
 
 
 def schedule_reviewed_design(job, base_url):
@@ -351,15 +373,20 @@ def _documents(
 
 
 def is_design(metadata: dict[str, Any]) -> bool:
-    # A customize copy also carries `design` (its template); it is launched and finished as a copy.
-    return isinstance(metadata.get("design"), dict) and not metadata.get(
-        "customization"
+    # A customize copy also carries `design` (its template); it is launched and finished as a
+    # copy. A design with an agent connected onto it (`release_composition`) is an environment.
+    return (
+        isinstance(metadata.get("design"), dict)
+        and not metadata.get("customization")
+        and not metadata.get("release_composition")
     )
 
 
 # The same test, for a queryset.
-DESIGN_JOBS = Q(payload__metadata__has_key="design") & ~Q(
-    payload__metadata__has_key="customization"
+DESIGN_JOBS = (
+    Q(payload__metadata__has_key="design")
+    & ~Q(payload__metadata__has_key="customization")
+    & ~Q(payload__metadata__has_key="release_composition")
 )
 
 
@@ -453,7 +480,7 @@ def design_payload(
     *,
     name: str,
     requirements: str,
-    modality: str,
+    modality: str | None,
     template_suite: HarnessSuiteRelease | None = None,
     document_ids: list[Any] | None = None,
     source_selection: dict | None = None,
@@ -507,7 +534,8 @@ def design_payload(
     payload["metadata"]["design"] = {
         "name": design_slug(name),
         "requirements": requirements,
-        "modality": modality,
+        "modality": modality
+        or (copy_modality(template_suite.environment) if template_suite else None),
         "template": template,
         "documents": [serialize_document(one) for one in documents],
         "resume_from": str(resume_from.id) if resume_from is not None else None,
@@ -546,7 +574,7 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         organization,
         name=str((job.payload.get("metadata") or {}).get("name") or design["name"]),
         requirements=str(design.get("requirements") or ""),
-        modality=str(design.get("modality") or "chat"),
+        modality=design.get("modality"),
         template_suite=(
             _visible(HarnessSuiteRelease, organization, template["suite"]["digest"])
             if template
@@ -560,6 +588,12 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
+    else:
+        from simulate.services.harness_design_edits import EDITS_KEY, carried_edits
+
+        carried = carried_edits(job)
+        if carried is not None:
+            payload["metadata"][EDITS_KEY] = carried
     previous = job.payload["metadata"]
     if previous.get("design_source_selection"):
         if not previous.get("design_source_pin"):
@@ -573,6 +607,15 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     return payload
 
 
+def with_design_attempt(metadata, attempt_id):
+    """`metadata` naming the attempt its design control process runs for: agent-learning-kit's
+    `DesignJob` requires it, and the design's result and markers carry it back."""
+    return {
+        **metadata,
+        "design": {**metadata["design"], "attempt_id": str(attempt_id)},
+    }
+
+
 @dataclass(frozen=True)
 class DesignLaunch:
     """What the gateway puts in a design job's sandbox, and the process it runs there."""
@@ -584,10 +627,7 @@ class DesignLaunch:
     documents: tuple = ()
 
     def guest_metadata(self, metadata, attempt_id):
-        return {
-            **metadata,
-            "design": {**metadata["design"], "attempt_id": str(attempt_id)},
-        }
+        return with_design_attempt(metadata, attempt_id)
 
     def controller_job(self, shared):
         metadata = shared["metadata"]
@@ -813,6 +853,10 @@ def _register(
             "name": suite.name,
             "scenarios": len(suite.personas),
         },
+        # The agent type the builder settled on; absent from an older ALK's result.
+        "modality": result.get("modality")
+        if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
+        else None,
     }, None
 
 
@@ -893,6 +937,11 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         **(payload.get("metadata") or {}),
         "design_result": design_result or None,
     }
+    if design_result.get("modality"):
+        payload["metadata"]["design"] = {
+            **payload["metadata"]["design"],
+            "modality": design_result["modality"],
+        }
     job.payload = payload
     if world:
         # The workspace shows the sealed world beside what the session checkpointed.

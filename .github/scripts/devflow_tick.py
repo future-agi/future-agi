@@ -1,6 +1,7 @@
 """Dev-flow heartbeat: base-health breaker, escape rate and the merge digest.
 
-Runs from pr-digest.yml on every push to dev, and the breaker also runs on
+The breaker (--breaker-only) runs from base-health-breaker.yml on every push
+to dev; the digest runs from pr-digest.yml. The breaker also runs on
 every live batch-train tick (devflow_train.py), so rollup-only traffic trips
 it too. The breaker never runs in a merge_group workflow: that workflow file is the candidate's, so it gets no
 write scope. The breaker (--breaker-only) runs every time; the full digest at most once an hour (the workflow gates it). It reads
@@ -18,7 +19,8 @@ Slack message:
   rollup stands for its members: failures whose members overlap (one bad
   member across nested rollups, or in the queue alone) count once.
   The base is probably red: an open issue with
-  the base-red label per failing job, plus a Slack line. The batch train
+  the base-red label per failing job, plus a Slack line when
+  SLACK_WEBHOOK_URL is set. The batch train
   pauses while any such issue is open. The breaker closes its own issue when
   the job no longer trips and a later queue build of its workflow passed.
   When a person closes one, only failures in runs created after that close
