@@ -612,7 +612,10 @@ class NativeAcceptance:
         """The release an upgrade rehearsal starts from: a dispatched tag, else latest_source().
 
         The upgrade legs and the Distributed trials (--resolve-source) both
-        call this, so they install the same release and record the same fallback.
+        call this, each in its own job. The calls can disagree when the latest
+        release's images land between them; scripts/update-rehearsal-proven.sh
+        then refuses the mismatched markers (fails closed) and the run needs a
+        rerun.
         """
         source=os.environ.get(UPGRADE_SOURCE_ENV,'')
         if not source:

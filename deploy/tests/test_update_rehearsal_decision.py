@@ -728,9 +728,24 @@ class RehearsalWorkflowTest(unittest.TestCase):
         self.assertIn('printf \'tag=%s\\n\' "$tag" >> "$GITHUB_OUTPUT"', resolve)
         # The fallback record is kept; it is not a proof marker.
         retain = self.step(body, "name: Retain the upgrade source record")
+        self.assertIn("        if: always()\n", retain)
         self.assertIn("          name: distributed-trials-upgrade-source\n", retain)
         self.assertIn("/upgrade-source.json\n", retain)
+        self.assertIn("/failure.json\n", retain)
         self.assertIn("          if-no-files-found: ignore\n", retain)
+        # Order keeps pull request head code out of the resolver: the merge
+        # ref is checked out first, the resolver runs inside it, and it is
+        # removed before anything else runs.
+        self.assertLess(
+            body.index("- name: Check out the merge ref for the shared resolver\n"),
+            body.index("- name: Resolve the upgrade source the upgrade legs use\n"),
+        )
+        cd = resolve.index("          cd merge-ref\n")
+        run = resolve.index(" --resolve-source --out \"$out\"\n")
+        rm = resolve.index("          rm -rf merge-ref\n")
+        self.assertLess(cd, run)
+        self.assertLess(run, rm)
+        self.assertLess(rm, resolve.index('tag=$(cat "$out/source-tag")\n'))
         install = self.step(
             body,
             "name: Install current stable, upgrade retained data and reapply the"
