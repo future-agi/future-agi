@@ -156,8 +156,13 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 			if c.results == nil {
 				c.results = make(map[scanCacheKey]string)
 			}
-			// Clone so a key cut from a larger value retains only its own bytes.
-			c.results[scanCacheKey{text: strings.Clone(text), strict: strict}] = out
+			// Clone so a key cut from a larger value retains only its own bytes,
+			// and share the copy when the result is the text unchanged.
+			k := scanCacheKey{text: strings.Clone(text), strict: strict}
+			if out == text {
+				out = k.text
+			}
+			c.results[k] = out
 		}
 	}
 	return out, nil
