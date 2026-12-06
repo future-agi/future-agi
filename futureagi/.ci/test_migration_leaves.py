@@ -592,8 +592,8 @@ class WorkflowTest(unittest.TestCase):
         )
         self.assertRegex(step, r"::warning[^\n]*\n\s+exit 0\n")
         # Each Git read is bounded, and so is the step. A read that runs out
-        # of time passes with a warning (E2E CI's leaf check still decides),
-        # and the time the reads took is logged.
+        # of time passes with a warning (Backend CI's required migration
+        # conflict check decides), and the time the reads took is logged.
         self.assertIn("\n        timeout-minutes: 6\n", step)
         self.assertIn('timeout 150 git show "$BASE_SHA:$script"', step)
         self.assertIn("timeout 150 git archive HEAD ", step)

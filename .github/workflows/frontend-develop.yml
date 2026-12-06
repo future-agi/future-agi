@@ -145,8 +145,10 @@ jobs:
       - name: One latest migration per app
         # A merge group whose app has two latest migrations cannot merge: the
         # required Backend and E2E checks say no within minutes. This pipeline
-        # is not required, so it went on building and testing for about 45
-        # minutes per such group (6 Dec 2026), on runners the queue needed.
+        # is not a required check on dev today (the note at the top is about
+        # why it has no paths filter), so it went on building and testing for
+        # about 45 minutes per such group (6 Dec 2026), on runners the queue
+        # needed.
         # A "no" here fails this job, so no frontend job starts and Frontend
         # Develop Pass fails. The same check as E2E CI's changes job: the
         # script comes from the landed base and reads the group's migration
@@ -166,7 +168,8 @@ jobs:
           fi
           # Blobs come on demand from this blobless checkout, about 830 of
           # them. A failed or slow read leaves nothing to judge, and a doubt
-          # passes: E2E CI's leaf check still decides a real double leaf. Each
+          # passes: Backend CI's makemigrations conflict check (in the required
+          # Backend Tests Pass) is the authority on a real double leaf. Each
           # read is stopped after 150 seconds so a slow read cannot hold the
           # job, and the time the reads took is logged.
           mkdir "$RUNNER_TEMP/candidate"
@@ -178,7 +181,7 @@ jobs:
             status=$?
           echo "Migration files read in $((SECONDS - started)) s (status $status)."
           if [[ $status == 124 ]]; then
-            echo "::warning title=Migration check::Reading the migration files out of Git took over 150 seconds and was stopped; E2E CI and Backend CI decide."
+            echo "::warning title=Migration check::Reading the migration files out of Git took over 150 seconds and was stopped; Backend CI's migration conflict check (required) decides."
             exit 0
           elif [[ $status != 0 ]]; then
             echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
