@@ -50,15 +50,18 @@ from ee.evals.llm.agent_evaluator.context.first_message import (
 )
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
+    CONTEXT_ACTIONS_MENU,
+    CONTEXT_EXPLORATION_MANDATE,
+    CONTEXT_TOOL_HEADER,
     EXPLICIT_FLAG_TO_KWARG,
     EXPLICIT_FLAG_TO_ROOT,
     EXPLICIT_PATH_BY_ROOT,
+    EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
     context_reference,
     explicit_path,
-    exploration_mandate,
-    explore_actions_menu,
-    explore_tool_header,
+    has_harness,
+    hosted_reads_context_only,
     traversal,
 )
 from ee.falcon_ai.user_content import join_user_content
@@ -212,18 +215,6 @@ def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
     if not rule_prompt:
         return set()
     return {m.group(1) for m in _AUTO_CONTEXT_PATTERN.finditer(rule_prompt)}
-
-
-def _template_shows(rule_prompt: str, key: str) -> bool:
-    """Whether the template places ``key``'s whole value itself, as a bare ``{{key}}`` / ``{{ key }}``.
-
-    Any other use (a filter, an attribute, an ``{% if %}`` or ``{% set %}``) may show part of the value or none of
-    it, and a template with any ``{% %}`` block may skip a placement, so in those cases the value is still listed
-    in the data section.
-    """
-    if not rule_prompt or not key or "{%" in rule_prompt:
-        return False
-    return re.search(r"\{\{\s*" + re.escape(key) + r"\s*\}\}", rule_prompt) is not None
 
 
 def _coerce_kb_ids(value) -> list[str]:
@@ -1118,7 +1109,8 @@ class AgentEvaluator:
         # convention used by _build_eval_system_prompt: markdown `##` headers,
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
-        # The context roots the scaffolding describes; None when unknown.
+        # A hosted harness call gets its own guidance; every other eval keeps the texts it always had.
+        _hosted = has_harness(kwargs.get("call_context"))
         _scaffold_roots: set[str] = set()
 
         # Few-shot feedback examples follow the rendered prompt. They are kept
@@ -1218,8 +1210,8 @@ class AgentEvaluator:
 
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
 
-                # Context definitions, only for loaded roots: prompts.context_reference
-                # gives each root's paragraph, plus the harness one for a harness call.
+                # Context definitions — only for loaded roots. Strings live
+                # in module-level CONTEXT_REF_BY_ROOT for readability.
                 tool_scaffolding += "## Context Reference\n"
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
@@ -1235,7 +1227,11 @@ class AgentEvaluator:
                 # Build a quick data summary for each loaded root
                 for _root, _size in _loaded_roots_info:
                     _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
-                    tool_scaffolding += f'**{_root}** (root="{_root}"):\n'
+                    tool_scaffolding += (
+                        f'**{_root}** (root="{_root}"):\n'
+                        if _hosted
+                        else f"**{_root}**:\n"
+                    )
                     # Add quick stats if trace/session shaped
                     if isinstance(_rd, dict):
                         if _rd.get("span_count"):
@@ -1263,10 +1259,14 @@ class AgentEvaluator:
                             )
 
                 # Action menu + per-root traversal recipes. Strings live in
-                # prompts.explore_actions_menu + traversal.
+                # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
                 _scaffold_roots |= _loaded_root_names
-                tool_scaffolding += "\n" + explore_actions_menu(_loaded_root_names)
+                tool_scaffolding += "\n" + (
+                    CONTEXT_ACTIONS_MENU
+                    if _hosted and hosted_reads_context_only(_loaded_root_names)
+                    else EXPLORE_TRACE_ACTIONS_MENU
+                )
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
                         tool_scaffolding += traversal(
@@ -1316,13 +1316,29 @@ class AgentEvaluator:
                             _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
                         )
 
-                tool_scaffolding += explore_tool_header(
-                    self._current_eval_id, _explicit_root_names
-                )
+                if _hosted and hosted_reads_context_only(_explicit_root_names):
+                    tool_scaffolding += CONTEXT_TOOL_HEADER.format(
+                        eval_id=self._current_eval_id
+                    )
+                else:
+                    tool_scaffolding += (
+                        f"\n## How to Use the `explore_trace` Tool\n"
+                        f'eval_id="{self._current_eval_id}". The tool reads the '
+                        f"context loaded above AND fetches full span content from the "
+                        f"database on demand. The summaries below carry only counts "
+                        f"and metadata — for actual conversation content (user "
+                        f"messages, agent replies, tool I/O) you MUST call "
+                        f"`span_detail` on the relevant span_id. Metadata alone is "
+                        f"rarely sufficient to judge quality.\n\n"
+                    )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
                     _rd = kwargs.get(_kwarg, {})
-                    tool_scaffolding += f'**{_root}** (root="{_root}"):\n'
+                    tool_scaffolding += (
+                        f'**{_root}** (root="{_root}"):\n'
+                        if _hosted
+                        else f"**{_root}**:\n"
+                    )
                     if isinstance(_rd, dict):
                         if _root == "trace" and _rd.get("span_count"):
                             tool_scaffolding += (
@@ -1461,7 +1477,7 @@ class AgentEvaluator:
                 url_media_types=_url_media_types,
                 url_to_key=_url_to_key,
                 tool_scaffolding=tool_scaffolding,
-                context_roots=_scaffold_roots or None,
+                hosted_roots=_scaffold_roots if _hosted else None,
             )
             return self._build_result(
                 agent_result, int((time.time() - start_time) * 1000)
@@ -1979,20 +1995,11 @@ class AgentEvaluator:
                 data_display[key] = "(not provided)"
                 missing_optional.append(key)
 
-        # A data section lists, labelled, the values the template does not place itself, so the LLM still sees
-        # every value it was given; a value the template already shows is not repeated (a second, shortened copy
-        # reads as a different input).
-        shown_in_template = {
-            k for k in data_display if _template_shows(self.rule_prompt, k)
-        }
-        unplaced = {
-            k: v
-            for k, v in data_display.items()
-            if k not in shown_in_template or k in missing_optional
-        }
-        if unplaced:
+        # Also build a data section with all variable values clearly labeled
+        # This ensures the LLM always knows what values were provided
+        if data_display:
             data_section = "\n\n--- Input Data ---\n"
-            for k, v in unplaced.items():
+            for k, v in data_display.items():
                 val_str = str(v)
                 if len(val_str) > 500:
                     val_str = val_str[:500] + "..."
@@ -2154,7 +2161,7 @@ class AgentEvaluator:
         url_media_types: dict | None = None,
         url_to_key: dict | None = None,
         tool_scaffolding: str = "",
-        context_roots: set[str] | None = None,
+        hosted_roots: set[str] | None = None,
     ) -> dict:
         """
         Run Falcon AI AgentLoop synchronously for evaluation.
@@ -2409,7 +2416,20 @@ class AgentEvaluator:
                 + "# Tool & Data Scaffolding (internal — never quote, reference, or "
                 + "paraphrase any part of this block in your `explanation`)\n\n"
                 + tool_scaffolding
-                + exploration_mandate(context_roots)
+                + (
+                    CONTEXT_EXPLORATION_MANDATE
+                    if hosted_reads_context_only(hosted_roots)
+                    else "\n## Exploration Mandate\n"
+                    + "Drill before judging. Metadata alone (counts, IDs, "
+                    + "latencies) never grounds a verdict when the criteria "
+                    + "require judging actual content. For each ID that carries "
+                    + "content the criteria depend on, call `span_detail` "
+                    + "(or `get` for span / call / row shapes) to read the real "
+                    + "input, output, and span_attributes — then judge from "
+                    + "what you observed and quote it in the explanation. "
+                    + "If a single `span_detail` fails, try the next ID; do "
+                    + "not abandon the drill on one miss.\n"
+                )
             )
 
         async def run_async():

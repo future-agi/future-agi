@@ -816,8 +816,9 @@ def test_run_preserves_protect_runtime_template_variable(mapped_value, protect_r
         )
     assert result.eval_results[0]["output"] == "Passed"
     assert f"Check {mapped_value}" in evaluator._eval_prompt
-    # The template places the value itself, so it is not repeated in a data section.
-    assert "<protect_runtime>" not in evaluator._eval_prompt
+    assert (
+        f"<protect_runtime>{mapped_value}</protect_runtime>" in evaluator._eval_prompt
+    )
     assert inputs["protect_runtime"] == mapped_value
 
 

@@ -59,8 +59,18 @@ def clear_trace_data(eval_id: str) -> None:
     clear_context_data(eval_id)
 
 
-# One `get` returns at most this many characters; a longer list is read in slices.
+# One `get` returns at most this many characters; a hosted call's long values are read in slices.
 GET_MAX_CHARS = 4000
+
+
+def _hosted_call(root: str, data) -> bool:
+    """A hosted harness call's context: the only data the slice, quoted-key and read-on features apply to."""
+    return (
+        root == "call"
+        and isinstance(data, dict)
+        and isinstance(data.get("harness"), dict)
+        and bool(data["harness"])
+    )
 
 
 class TraceExploreInput(PydanticBaseModel):
@@ -78,8 +88,7 @@ class TraceExploreInput(PydanticBaseModel):
     action: str = Field(
         description=(
             "Action to perform. Works on any root: "
-            "'keys' (list fields; query=path lists the fields under it), "
-            "'get' (read path, query=field.path), "
+            "'keys' (list fields), 'get' (read path, query=field.path), "
             "'search' (find text, query=substring). "
             "Trace-only (root=trace): "
             "'summary' (overview), 'span_tree' (hierarchy), "
@@ -94,9 +103,7 @@ class TraceExploreInput(PydanticBaseModel):
         default=None,
         description=(
             "For 'get': a dot/bracket path like `transcript[0].content` or "
-            "`metrics.user_wpm`; `[a:b]` reads items a to b-1 of a list, e.g. "
-            "`transcript[20:40]`, or characters a to b-1 of a text. For "
-            "'search': a substring to find. For "
+            "`metrics.user_wpm`. For 'search': a substring to find. For "
             "'span_detail': the span ID or name."
         ),
     )
@@ -145,16 +152,17 @@ class TraceExplorerTool(BaseTool):
         spans = _extract_spans(data) if isinstance(data, (dict, list)) else []
 
         # Generic actions — work on any data shape
+        hosted = _hosted_call(params.root, data)
         if params.action == "keys":
-            if params.query:
-                found = self._resolve(data, params.query)
+            if hosted and params.query:
+                found = self._resolve(data, params.query, hosted=True)
                 if isinstance(found, ToolResult):
                     return found
                 listed: ToolResult = self._keys(found[0], params.query)
                 return listed
             return self._keys(data)
         elif params.action == "get":
-            return self._get_path(data, params.query)
+            return self._get_path(data, params.query, hosted=hosted)
         elif params.action == "search":
             # If we have spans, use the structured span search; otherwise
             # fall back to generic substring search across the full blob.
@@ -251,12 +259,12 @@ class TraceExplorerTool(BaseTool):
     # ------------------------------------------------------------------
 
     def _keys(self, data, path: str | None = None):
-        """List keys with type + size hints: the top level, or the value at ``path`` with each key's full path."""
+        """List top-level keys with type + size hints; with ``path`` (hosted calls), each key's full path."""
         if isinstance(data, dict):
             lines = ["## Keys", ""]
-            for k in sorted(data.keys(), key=str):
+            for k in sorted(data.keys()) if path is None else sorted(data, key=str):
                 v = data[k]
-                name = _key_path(path or "", str(k))
+                name = k if path is None else _key_path(path, str(k))
                 if isinstance(v, list):
                     lines.append(f"- `{name}`: list[{len(v)} items]")
                 elif isinstance(v, dict):
@@ -278,36 +286,36 @@ class TraceExplorerTool(BaseTool):
             content=f"Top-level value: {type(data).__name__} = {str(data)[:500]}"
         )
 
-    def _get_path(self, data, path: str | None):
+    def _get_path(self, data, path: str | None, hosted: bool = False):
         """Walk a dot / bracket path into the payload and return that value.
 
-        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`, a key in quotes `a["x.y"]`, and a slice of a list or a
-        text, `a[10:20]` (either end may be left out), so a long value can be read in parts.
+        Supports: `a.b.c`, `a[0].b`, `[0]`, `a.b[2].c`; on a hosted call also `a["x.y"]` and slices `a[10:20]`.
         """
         if not path:
             return ToolResult.error(
                 "Provide a path in `query`, e.g. `transcript[0].content` or "
                 "`metrics.user_wpm`."
             )
-        found = self._resolve(data, path)
+        found = self._resolve(data, path, hosted=hosted)
         if isinstance(found, ToolResult):
             return found
         current, sliced = found
         rendered = _render(current)
         if len(rendered) > GET_MAX_CHARS:
-            more = _read_on(path, sliced, current)
-            rendered = (
-                rendered[:GET_MAX_CHARS]
-                + f"\n... [truncated, {len(rendered)} chars total.{more}]"
+            more = _read_on(path, sliced, current) if hosted else ""
+            rendered = rendered[:GET_MAX_CHARS] + (
+                f"\n... [truncated, {len(rendered)} chars total.{more}]"
+                if hosted
+                else f"\n... [truncated, {len(rendered)} chars total]"
             )
         return ToolResult(
             content=f"## Path: `{path}`\n\n{rendered}",
             data={"path": path, "type": type(current).__name__},
         )
 
-    def _resolve(self, data, path: str):
-        """The value at ``path`` and, when the path ends in a slice, the path before it and the indexes it kept;
-        or a ToolResult error."""
+    def _resolve(self, data, path: str, hosted: bool = False):
+        """The value at ``path`` and, after a trailing slice, its list's path and kept indexes; or a ToolResult
+        error."""
         try:
             current = data
             i = 0
@@ -327,7 +335,7 @@ class TraceExplorerTool(BaseTool):
                         current = _dict_get(current, segment)
                         segment = ""
                     quote = path[i + 1 : i + 2]
-                    if quote in {'"', "'"}:
+                    if hosted and quote in {'"', "'"}:
                         # A key in quotes, for a key holding "." or "[".
                         end = path.find(quote + "]", i + 2)
                         if end == -1:
@@ -341,7 +349,7 @@ class TraceExplorerTool(BaseTool):
                     if end == -1:
                         return ToolResult.error(f"Unclosed bracket in path: {path}")
                     idx = path[i + 1 : end]
-                    if ":" in idx:
+                    if hosted and ":" in idx:
                         # A list is sliced by items, a text by characters.
                         if not isinstance(current, (list, str)):
                             return ToolResult.error(
@@ -886,9 +894,7 @@ def _window(value: list, low: int) -> int:
 
 
 def _read_on(path: str, sliced: tuple[str, range] | None, value) -> str:
-    """How to read the rest of a value cut at one read. A list: two reads of whole items that each fit, then the
-    rest. An object: one key at a time. A text: the next range, then the rest. A path that ends in a slice is
-    read on from that slice's own start, never past its stop."""
+    """The reads that cover the rest of a cut value (list slices, object keys or text ranges), within any slice."""
     base, kept = sliced if sliced is not None else (path, None)
     first = kept.start if kept is not None else 0
     if isinstance(value, dict):

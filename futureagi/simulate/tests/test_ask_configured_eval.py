@@ -373,7 +373,7 @@ def test_a_marker_at_the_end_of_long_instructions_the_criteria_do_not_name_reach
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("size", [200_001, 79_960])
+@pytest.mark.parametrize("size", [200_001, 79_800])
 def test_an_input_the_agent_evaluator_would_cut_is_unmeasured_and_never_sent(
     organization,
     workspace,
@@ -386,7 +386,7 @@ def test_an_input_the_agent_evaluator_would_cut_is_unmeasured_and_never_sent(
     size,
 ):
     """Over the evaluator's cut for one value (200,000), or a rendered message over
-    its cut for one message (80,000) once the criteria are added."""
+    its cut for one message (80,000) once the criteria and the echo are added."""
     agent_version.configuration_snapshot = {
         **agent_version.configuration_snapshot,
         "description": ("Refund rules in words. " * (size // 23 + 1))[:size],

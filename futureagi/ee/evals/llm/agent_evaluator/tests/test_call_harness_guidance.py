@@ -2,15 +2,18 @@
 
 import pytest
 
-from ee.evals.llm.agent_evaluator import prompts
 from ee.evals.llm.agent_evaluator.prompts import (
     CONTEXT_REF_BY_ROOT,
     EXPLICIT_PATH_BY_ROOT,
     HARNESS_CALL_PATH,
     HARNESS_CALL_REF,
+    HOSTED_CALL_EXPLICIT_PATH,
+    HOSTED_CALL_REF,
+    HOSTED_CALL_TRAVERSAL,
     TRAVERSAL_BY_ROOT,
     context_reference,
     explicit_path,
+    hosted_reads_context_only,
     traversal,
 )
 
@@ -26,17 +29,19 @@ HARNESS_CALL = {
 PLAIN_CALL = {"id": "c2", "status": "completed", "call_summary": "asked about an order"}
 
 BUILDERS = (
-    (context_reference, CONTEXT_REF_BY_ROOT, HARNESS_CALL_REF),
-    (traversal, TRAVERSAL_BY_ROOT, HARNESS_CALL_PATH),
-    (explicit_path, EXPLICIT_PATH_BY_ROOT, HARNESS_CALL_PATH),
+    (context_reference, CONTEXT_REF_BY_ROOT, HOSTED_CALL_REF + HARNESS_CALL_REF),
+    (traversal, TRAVERSAL_BY_ROOT, HOSTED_CALL_TRAVERSAL + HARNESS_CALL_PATH),
+    (
+        explicit_path,
+        EXPLICIT_PATH_BY_ROOT,
+        HOSTED_CALL_EXPLICIT_PATH + HARNESS_CALL_PATH,
+    ),
 )
 
 
 @pytest.mark.parametrize("build, table, harness_part", BUILDERS)
-def test_harness_call_gets_the_root_text_then_the_harness_part(
-    build, table, harness_part
-):
-    assert build("call", HARNESS_CALL) == table["call"] + harness_part
+def test_harness_call_gets_the_hosted_text(build, table, harness_part):
+    assert build("call", HARNESS_CALL) == harness_part
 
 
 @pytest.mark.parametrize("build, table, harness_part", BUILDERS)
@@ -118,7 +123,7 @@ def test_the_evaluator_sends_the_harness_guidance_for_a_harness_call(rule_prompt
     sent = _scaffolding_sent(HARNESS_CALL, rule_prompt)
     assert HARNESS_CALL_REF in sent
     assert HARNESS_CALL_PATH in sent
-    assert CONTEXT_REF_BY_ROOT["call"] in sent
+    assert CONTEXT_REF_BY_ROOT["call"] not in sent
 
 
 @pytest.mark.parametrize(
@@ -143,27 +148,21 @@ def test_harness_parts_are_plain_constants_not_built_from_the_call():
     }
     for build, _table, _ in BUILDERS:
         assert build("call", other) == build("call", HARNESS_CALL)
-    assert isinstance(prompts.HARNESS_CALL_REF, str) and isinstance(
-        prompts.HARNESS_CALL_PATH, str
-    )
 
 
 @pytest.mark.parametrize(
-    "roots, span_shaped",
+    "roots, context_only",
     [
-        ({"call"}, False),
-        ({"row"}, False),
-        ({"call", "row"}, False),
-        ({"span"}, True),
-        ({"trace"}, True),
-        ({"session"}, True),
-        ({"call", "trace"}, True),
+        (None, False),
+        ({"call"}, True),
+        ({"call", "row"}, True),
+        ({"span"}, False),
+        ({"trace"}, False),
+        ({"session"}, False),
+        ({"call", "trace"}, False),
     ],
 )
-def test_the_tool_header_is_the_span_one_only_when_a_span_shaped_root_is_loaded(
-    roots, span_shaped
+def test_a_hosted_call_reads_with_keys_and_get_unless_a_span_shaped_root_is_loaded(
+    roots, context_only
 ):
-    expected = prompts.SPAN_TOOL_HEADER if span_shaped else prompts.CONTEXT_TOOL_HEADER
-
-    assert prompts.explore_tool_header_template(roots) is expected
-    assert prompts.explore_tool_header("e1", roots) == expected.format(eval_id="e1")
+    assert hosted_reads_context_only(roots) is context_only
