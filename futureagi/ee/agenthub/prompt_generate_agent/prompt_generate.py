@@ -1180,20 +1180,6 @@ class PromptGenerator:
             if result:
                 response = result
 
-        if ws_manager:
-            result = await _get_llm_response_async(
-                self.llm,
-                messages,
-                True,
-                "improve_id",
-                improve_id,
-                organization_id,
-                current_activity,
-                ws_manager,
-            )
-            if result:
-                response = result
-
         logger.info(f"Change plan generated: {len(response)} characters")
         return response
 
