@@ -790,6 +790,128 @@ def ingest_files_to_s3(files, kb_id, org):
         return None
 
 
+# Rows whose cell text is loaded at once when indexing a dataset into a KB.
+DATASET_KB_ROW_BATCH = 500
+
+
+@temporal_activity(time_limit=3600, queue="tasks_l")
+def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
+    """Index an existing dataset's rows into a Knowledge Base.
+
+    For each row, the values of `column_ids` are concatenated (in the given
+    order) into one document and embedded via KBIndexer.process_content,
+    reusing the same chunk/embed/upsert path as file-based ingestion.
+    """
+    if not column_ids:
+        return None
+
+    if is_kb_deleted_or_cancelled(kb_id):
+        logger.info(f"KB {kb_id} was deleted/cancelled, skipping dataset ingestion")
+        return None
+
+    try:
+        kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+        kb_file.status = StatusType.PROCESSING.value
+        kb_file.save()
+
+        row_ids = list(
+            Row.objects.filter(dataset_id=dataset_id, deleted=False)
+            .order_by("order", "id")
+            .values_list("id", flat=True)
+        )
+
+        indexer = KBIndexer()
+        indexed_count = 0
+        error_count = 0
+        latest_error = None
+
+        # One worker pool shared across every row, instead of process_content
+        # spinning up its own each call.
+        with ThreadPoolExecutor(max_workers=20) as shared_executor:
+            for start in range(0, len(row_ids), DATASET_KB_ROW_BATCH):
+                # Only one batch of cell text is held in memory at a time.
+                batch = row_ids[start : start + DATASET_KB_ROW_BATCH]
+                cells_by_row = {}
+                for row_id, column_id, value in (
+                    Cell.objects.filter(
+                        row_id__in=batch, column_id__in=column_ids, deleted=False
+                    )
+                    .exclude(value__isnull=True)
+                    .exclude(value="")
+                    .values_list("row_id", "column_id", "value")
+                ):
+                    cells_by_row.setdefault(row_id, {})[str(column_id)] = value
+
+                for row_id in batch:
+                    if is_kb_deleted_or_cancelled(kb_id):
+                        logger.info(
+                            f"KB {kb_id} was deleted/cancelled during dataset ingestion, stopping"
+                        )
+                        return None
+
+                    row_cells = cells_by_row.get(row_id, {})
+                    row_text = "\n\n".join(
+                        row_cells[col_id]
+                        for col_id in column_ids
+                        if col_id in row_cells
+                    )
+                    if not row_text.strip():
+                        continue
+
+                    try:
+                        indexer.process_content(
+                            row_text,
+                            str(row_id),
+                            str(kb_id),
+                            str(org),
+                            executor=shared_executor,
+                        )
+                        indexed_count += 1
+                    except Exception as e:
+                        logger.error(
+                            f"Error indexing row {row_id} into KB {kb_id}: {e}"
+                        )
+                        error_count += 1
+                        latest_error = str(e)
+
+                # The indexer keeps every chunk it embeds; these are stored now.
+                indexer.chunks.clear()
+
+        if is_kb_deleted_or_cancelled(kb_id):
+            logger.info(f"KB {kb_id} was deleted/cancelled, skipping status update")
+            return None
+
+        kb_file.refresh_from_db()
+        if error_count:
+            kb_file.status = (
+                StatusType.PARTIAL_COMPLETED.value
+                if indexed_count
+                else StatusType.FAILED.value
+            )
+            kb_file.last_error = (
+                f"{error_count} row(s) failed to index. {latest_error}"[:10000]
+            )
+        elif not indexed_count:
+            kb_file.status = StatusType.FAILED.value
+            kb_file.last_error = "No content found in the selected columns to index."
+        else:
+            kb_file.status = StatusType.COMPLETED.value
+        kb_file.save()
+
+        return {"indexed": indexed_count, "errors": error_count}
+
+    except Exception as e:
+        logger.exception(f"Error ingesting dataset {dataset_id} into KB {kb_id}: {e}")
+        try:
+            kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
+            kb_file.status = StatusType.FAILED.value
+            kb_file.last_error = str(e)
+            kb_file.save()
+        except Exception as inner_e:
+            logger.error(f"Error updating KB status: {inner_e}")
+        return None
+
+
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def remove_kb_files(files, org, kb_id):
     if not kb_id:
