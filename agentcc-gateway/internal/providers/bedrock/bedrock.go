@@ -68,8 +68,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		region:      region,
 		credentials: creds,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			Timeout:       timeout,
+			CheckRedirect: cfg.RedirectPolicy(nil),
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 		headers:   cfg.Headers,

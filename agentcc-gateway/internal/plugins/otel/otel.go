@@ -137,7 +137,7 @@ func (p *Plugin) Metrics() *otelpkg.Metrics {
 }
 
 // ProcessRequest creates a trace span and stores it for the request.
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled {
 		return pipeline.ResultContinue()
 	}
@@ -191,8 +191,8 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// Caller-supplied dimensions (profile, tenant, application...) and, when
 	// configured, allowlisted request headers.
 	p.attachMetadata(span, rc)
-	p.attachBodyExtras(span, rc)
-	p.attachRequestHeaders(span, rc)
+	p.attachBodyExtras(ctx, span, rc)
+	p.attachRequestHeaders(ctx, span, rc)
 
 	// Add resource attributes from config.
 	for k, v := range p.attributes {
@@ -204,7 +204,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 }
 
 // ProcessResponse populates the span with response data, exports it, and records metrics.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled {
 		return pipeline.ResultContinue()
 	}
@@ -293,7 +293,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	p.attachEndpointAttributes(span, rc)
 
 	if p.includeBodies {
-		p.attachBodies(span, rc)
+		p.attachBodies(ctx, span, rc)
 	}
 
 	span.End()

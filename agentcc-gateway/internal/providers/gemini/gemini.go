@@ -74,7 +74,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		httpClient: &http.Client{
 			Transport:     transport,
 			Timeout:       timeout,
-			CheckRedirect: keepCredentialInOrigin,
+			CheckRedirect: cfg.RedirectPolicy(keepCredentialInOrigin),
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 		headers:   cfg.Headers,

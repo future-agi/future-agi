@@ -443,6 +443,9 @@ func (c *Config) TLSAddr() string {
 }
 
 type ProviderConfig struct {
+	// A playground submission must not replay its POST on an HTTP redirect.
+	SingleAttempt bool `yaml:"-" json:"-"`
+
 	// AllowAmbientGoogleAuth is set only for the operator registry, never for tenant overrides.
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
@@ -1824,6 +1827,14 @@ func (c *Config) Addr() string {
 // DefaultAPIPathPrefix is the version segment assumed for an OpenAI-format
 // provider that does not state one.
 const DefaultAPIPathPrefix = "/v1"
+
+// RedirectPolicy preserves the adapter's normal policy on ordinary requests.
+func (c *ProviderConfig) RedirectPolicy(normal func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	if c.SingleAttempt {
+		return func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return normal
+}
 
 // EffectiveAPIPathPrefix returns the version segment for this provider,
 // normalised to a leading slash and no trailing one.

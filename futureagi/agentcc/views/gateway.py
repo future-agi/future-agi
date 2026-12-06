@@ -1,7 +1,6 @@
 import datetime
 import os
 import re
-import uuid
 
 import httpx
 import structlog
@@ -88,9 +87,11 @@ from agentcc.serializers.provider_credential import (
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
     GATEWAY_SYNC_WARNING,
+    OrgConfigRejected,
     error_log_fields,
     kept_extra_config_secrets,
     measure_org_payload,
+    playground_org_config,
     provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
@@ -1424,7 +1425,6 @@ class AgentccGatewayViewSet(ViewSet):
     @action(detail=True, methods=["post"], url_path="test-playground")
     def test_playground(self, request, pk=None):
         """Send a real chat completion through the gateway to test guardrails."""
-        playground_key_id = None
         try:
             client = get_gateway_client()
 
@@ -1434,38 +1434,33 @@ class AgentccGatewayViewSet(ViewSet):
             if not prompt:
                 return self._gm.bad_request("prompt is required")
 
-            # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
             if not org_id:
                 return self._gm.bad_request(
                     "An active organization is required for playground testing"
                 )
-            if not self._ensure_org_config_pushed(client, org_id):
+            try:
+                config = playground_org_config(org_id)
+            except OrgConfigRejected:
                 return self._gm.bad_request(
                     "Could not sync the active organization config to the gateway"
                 )
 
-            playground_key_id, api_key = self._create_playground_api_key(client, org_id)
-            if not api_key:
-                return self._gm.bad_request(
-                    "Could not obtain an API key for playground testing"
-                )
-
             # If no model specified, try to pick the first available one
             if not model:
-                model = self._pick_default_model(client, org_id=org_id)
+                model = self._pick_default_model(org_id)
                 if not model:
                     return self._gm.bad_request(
                         "No model specified and no providers configured. "
                         "Please specify a model or configure a provider first."
                     )
 
-            status_code, body, headers = client.send_chat_completion(
+            status_code, body, headers = client.run_playground(
+                org_id=org_id,
+                config=config,
                 prompt=prompt,
                 model=model,
-                api_key=api_key,
-                system_prompt=system_prompt or None,
-                cache_control="no-store",
+                system_prompt=system_prompt,
             )
 
             # Extract guardrail info from response
@@ -1495,58 +1490,11 @@ class AgentccGatewayViewSet(ViewSet):
         except GatewayClientError as e:
             return self._gm.bad_request(f"Gateway error: {e}")
         except Exception as e:
-            logger.exception("test_playground_error", error=str(e))
-            return self._gm.bad_request(str(e))
-        finally:
-            if playground_key_id:
-                try:
-                    client.revoke_key(playground_key_id)
-                except GatewayClientError as e:
-                    logger.warning(
-                        "playground_key_revoke_failed",
-                        key_id=playground_key_id,
-                        error=str(e),
-                    )
+            # Config validation errors may contain provider credentials.
+            logger.warning("test_playground_error", error_type=type(e).__name__)
+            return self._gm.bad_request("Could not run the gateway playground")
 
-    def _ensure_org_config_pushed(self, client, org_id):
-        """Push the org's active config to the gateway (idempotent)."""
-        try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization_id=org_id, is_active=True, deleted=False
-            ).first()
-            if not config:
-                return True
-
-            # The playground calls the replica the push reaches, so whether
-            # the bulk sync serves the org to the others does not matter here.
-            if not push_org_config(org_id, config, replica_only=True):
-                logger.warning("playground_config_push_failed", org_id=org_id)
-                return False
-
-            client.get_org_config(org_id)
-            return True
-        except Exception as e:
-            logger.warning("playground_config_push_failed", org_id=org_id, error=str(e))
-            return False
-
-    def _create_playground_api_key(self, client, org_id):
-        playground_key_name = f"__playground_{org_id[:8]}_{uuid.uuid4().hex[:8]}__"
-        try:
-            result = client.create_key(
-                name=playground_key_name,
-                owner="playground",
-                metadata={
-                    "org_id": str(org_id),
-                    "purpose": "playground-testing",
-                    "allow_policy_override": "true",
-                },
-            )
-            return result.get("id", ""), result.get("key", "")
-        except GatewayClientError as e:
-            logger.warning("playground_key_create_failed", org_id=org_id, error=str(e))
-            return None, None
-
-    def _pick_default_model(self, client, org_id=None):
+    def _pick_default_model(self, org_id):
         if not org_id:
             return None
         try:

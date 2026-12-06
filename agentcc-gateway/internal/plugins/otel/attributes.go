@@ -1,6 +1,7 @@
 package otel
 
 import (
+	"context"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -145,7 +146,7 @@ func (m *headerMatcher) match(name string) bool {
 // attachRequestHeaders copies allowlisted headers as http.request.header.<name>.
 // Joined string, not semconv's array: arrays land in the non-queryable
 // attributes_extra. Redacted, unlike metadata.
-func (p *Plugin) attachRequestHeaders(span *otelpkg.Span, rc *models.RequestContext) {
+func (p *Plugin) attachRequestHeaders(ctx context.Context, span *otelpkg.Span, rc *models.RequestContext) {
 	if p.captureHeaders == nil || len(rc.RequestHeaders) == 0 {
 		return
 	}
@@ -165,7 +166,7 @@ func (p *Plugin) attachRequestHeaders(span *otelpkg.Span, rc *models.RequestCont
 		names = names[:maxCapturedHeaders]
 	}
 
-	redactor := p.redactorFor(rc)
+	redactor := p.redactorFor(ctx, rc)
 	mode := privacyMode(rc)
 	for _, name := range names {
 		v := strings.Join(rc.RequestHeaders.Values(name), headerValueSeparator)
@@ -187,7 +188,7 @@ const bodyDroppedAttr = "agentcc.body_dropped"
 // attachBodyExtras emits the body's unknown top-level fields — extra_body, plus
 // every OpenAI param newer than UnmarshalJSON's fixed list, which is why it
 // defaults on. Already provenance-filtered upstream; this caps and redacts.
-func (p *Plugin) attachBodyExtras(span *otelpkg.Span, rc *models.RequestContext) {
+func (p *Plugin) attachBodyExtras(ctx context.Context, span *otelpkg.Span, rc *models.RequestContext) {
 	if !p.bodyAttributes {
 		return
 	}
@@ -206,7 +207,7 @@ func (p *Plugin) attachBodyExtras(span *otelpkg.Span, rc *models.RequestContext)
 	}
 	sort.Strings(keys)
 
-	redactor := p.redactorFor(rc)
+	redactor := p.redactorFor(ctx, rc)
 	mode := privacyMode(rc)
 	kept := 0
 	for _, k := range keys {

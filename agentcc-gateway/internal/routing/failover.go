@@ -81,6 +81,15 @@ func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cb
 	return f
 }
 
+// WithSingleAttempt preserves routing, admission and the per-attempt timeout,
+// but never retries an admitted provider or calls a second one on error.
+func (f *Failover) WithSingleAttempt() *Failover {
+	scoped := *f
+	scoped.retryer = nil
+	scoped.cfg.MaxAttempts = 1
+	return &scoped
+}
+
 // WithCircuitBreakerFilter scopes admission and outcome recording per attempt.
 // The request-local filter must identify the actual instance used by the call.
 func (f *Failover) WithCircuitBreakerFilter(filter func(string) bool) *Failover {

@@ -96,15 +96,15 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	}
 
 	// Per-org ACL check (runs even if global ACL is disabled — org can have its own).
-	if p.tenantStore != nil {
+	if store := p.tenantStore.ForRequest(ctx); store != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg := store.Get(orgID)
 			if orgCfg != nil && orgCfg.IPACL != nil && orgCfg.IPACL.Enabled {
 				if clientIP == nil {
 					return pipeline.ResultError(models.ErrForbidden("Client IP address could not be determined"))
 				}
-				nets := p.getOrgNets(orgID, orgCfg.IPACL)
+				nets := p.getOrgNets(orgID, orgCfg.IPACL, store == p.tenantStore)
 
 				if p.matchesAny(clientIP, nets.deny) {
 					slog.Warn("ip_acl: request denied by org acl",
@@ -133,9 +133,11 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 }
 
 // getOrgNets returns cached parsed CIDR networks for an org, parsing on first access.
-func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig) *orgACLNets {
-	if v, ok := p.orgNets.Load(orgID); ok {
-		return v.(*orgACLNets)
+func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig, useCache bool) *orgACLNets {
+	if useCache {
+		if v, ok := p.orgNets.Load(orgID); ok {
+			return v.(*orgACLNets)
+		}
 	}
 
 	nets := &orgACLNets{}
@@ -150,7 +152,9 @@ func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig) *orgACLNets {
 		}
 	}
 
-	p.orgNets.Store(orgID, nets)
+	if useCache {
+		p.orgNets.Store(orgID, nets)
+	}
 	return nets
 }
 

@@ -513,6 +513,13 @@ class OrgConfig(GatewayAdminContractModel):
     model_map: dict[str, str] | None = Field(None, validation_alias=AliasChoices('model_map', 'modelMap'))
 
 
+class PlaygroundRequest(GatewayAdminContractModel):
+    prompt: str
+    model: str
+    system_prompt: str | None = Field(None, validation_alias=AliasChoices('system_prompt', 'systemPrompt'))
+    config: OrgConfig | None = None
+
+
 class CreateKeyRequest(GatewayAdminContractModel):
     name: str
     owner: str | None = None

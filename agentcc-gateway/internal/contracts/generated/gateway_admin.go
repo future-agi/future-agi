@@ -482,6 +482,13 @@ type OrgConfig struct {
 	ModelMap      map[string]string          `json:"model_map,omitempty"`
 }
 
+type PlaygroundRequest struct {
+	Prompt       string     `json:"prompt"`
+	Model        string     `json:"model"`
+	SystemPrompt *string    `json:"system_prompt,omitempty"`
+	Config       *OrgConfig `json:"config,omitempty"`
+}
+
 type CreateKeyRequest struct {
 	Name      string            `json:"name"`
 	Owner     *string           `json:"owner,omitempty"`

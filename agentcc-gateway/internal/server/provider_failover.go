@@ -28,7 +28,7 @@ func (h *Handlers) targetOverrides(ctx context.Context, rc *models.RequestContex
 		if p, ok := cache[id]; ok {
 			return p
 		}
-		p := h.applyOrgProviderOverride(orgID, orgCfg, id, nil)
+		p := h.orgProviders(ctx).applyOrgProviderOverride(orgID, orgCfg, id, nil)
 		cache[id] = p
 		return p
 	}
@@ -77,7 +77,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		// only under an accepted provider lock, and only when it is a managed
 		// key, whose request the credits plugin has already admitted.
 		if h.orgProvidersOnly(callCtx, rc) && p == base && (rc.Metadata["provider_locked"] != "true" || h.configuredProvidersBarred(callCtx, rc)) {
-			return nil, routing.ExcludeTarget(h.unavailableModelError(rc, rc.Model))
+			return nil, routing.ExcludeTarget(h.unavailableModelError(ctx, rc, rc.Model))
 		}
 		resolved[id] = p
 		return h.admitProvider(callCtx, registry, rc, id, p)

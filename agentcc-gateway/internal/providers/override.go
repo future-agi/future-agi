@@ -34,6 +34,7 @@ type OrgProviderCache struct {
 	// allowPrivateBaseURLs lets an org base_url point at private and LAN
 	// addresses; see validateBaseURL.
 	allowPrivateBaseURLs bool
+	singleAttempt        bool
 }
 
 // NewOrgProviderCache creates a cache pre-loaded with base provider configs.
@@ -44,6 +45,13 @@ func NewOrgProviderCache(baseCfgs map[string]config.ProviderConfig, allowPrivate
 		baseCfgs:             baseCfgs,
 		allowPrivateBaseURLs: allowPrivateBaseURLs,
 	}
+}
+
+// ForSingleAttempt shares only operator settings, never live adapters.
+func (c *OrgProviderCache) ForSingleAttempt() *OrgProviderCache {
+	cache := NewOrgProviderCache(c.baseCfgs, c.allowPrivateBaseURLs)
+	cache.singleAttempt = true
+	return cache
 }
 
 // Get returns a cached provider for the org+provider combo, or nil if not cached.
@@ -95,6 +103,7 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 	}
 
 	orgCfg := resolveOrgConfig(baseCfg, apiKey, tenantCfg)
+	orgCfg.SingleAttempt = c.singleAttempt
 	if tenantCfg != nil && tenantCfg.BaseURL != "" {
 		if IsSystemOneFormat(orgCfg.APIFormat) {
 			// Decision calls go through the operator's proxy, whose dial sees

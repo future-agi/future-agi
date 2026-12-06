@@ -37,7 +37,7 @@ type APIKey struct {
 	Owner            string            `json:"owner"`
 	Status           string            `json:"status"`   // active, revoked, expired
 	KeyType          string            `json:"key_type"` // "byok" or "managed"
-	Source           string            `json:"source"`   // "config" (from config.yaml) or "sync" (from control plane)
+	Source           string            `json:"source"`   // "config", "sync" or a request-lifetime playground credential
 	AllowedModels    []string          `json:"allowed_models,omitempty"`
 	AllowedProviders []string          `json:"allowed_providers,omitempty"`
 	AllowedIPs       []string          `json:"allowed_ips,omitempty"`
@@ -256,20 +256,42 @@ func (ks *KeyStore) Get(id string) *APIKey {
 	return ks.byID[id]
 }
 
-// List returns all keys.
+// List returns the key inventory, excluding credentials scoped to a single request.
 func (ks *KeyStore) List() []*APIKey {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
 
 	keys := make([]*APIKey, 0, len(ks.byID))
 	for _, k := range ks.byID {
-		keys = append(keys, k)
+		if k.Source != playgroundSource {
+			keys = append(keys, k)
+		}
 	}
 	return keys
 }
 
 // Create adds a new key. Returns the APIKey and the raw key value.
 func (ks *KeyStore) Create(name, owner string, models, providers []string, metadata map[string]string) (*APIKey, string) {
+	return ks.create("sync", name, owner, models, providers, metadata)
+}
+
+const playgroundSource = "playground"
+
+// NewPlaygroundKey mints a credential for one local chat. It is neither a
+// control-plane key nor an inventory item. The caller must defer release.
+func (ks *KeyStore) NewPlaygroundKey(orgID string) (raw string, release func()) {
+	key, raw := ks.create(playgroundSource, "", "playground", nil, nil, map[string]string{
+		"org_id": orgID, "purpose": "playground-testing", "allow_policy_override": "true",
+	})
+	return raw, func() {
+		ks.mu.Lock()
+		defer ks.mu.Unlock()
+		delete(ks.byHash, key.KeyHash)
+		delete(ks.byID, key.ID)
+	}
+}
+
+func (ks *KeyStore) create(source, name, owner string, models, providers []string, metadata map[string]string) (*APIKey, string) {
 	rawKey := generateKey()
 	hash := HashKey(rawKey)
 	prefix := keyPrefix(rawKey)
@@ -281,6 +303,10 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 	for ks.byID[id] != nil {
 		id = newKeyID()
 	}
+	if source == playgroundSource {
+		name = fmt.Sprintf("__playground_%.8s_%.8s__", metadata["org_id"], id[len("key_"):])
+		prefix = ""
+	}
 
 	key := &APIKey{
 		keyUsage:         &keyUsage{},
@@ -290,7 +316,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
-		Source:           "sync", // mark as sync-sourced so periodic SyncFromHashes can manage lifecycle
+		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
@@ -557,8 +583,8 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		if sk.KeyHash == "" {
 			continue
 		}
-		// Skip if hash belongs to a config key (config.yaml wins).
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		// Neither config keys nor live playground requests belong to sync.
+		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source != "sync" {
 			continue
 		}
 

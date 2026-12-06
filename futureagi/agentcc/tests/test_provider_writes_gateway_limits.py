@@ -1208,7 +1208,7 @@ def test_patch_asks_for_the_key_for_a_query_mark_on_the_saved_url(
 
 @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
 @patch("agentcc.services.config_push._assemble_providers", return_value={})
-def test_a_push_over_the_limit_counts_as_synced_for_its_replica_only(
+def test_a_push_over_the_limit_reaches_one_replica_but_is_not_synced(
     _providers, _policies
 ):
     org_id = str(uuid.uuid4())
@@ -1216,11 +1216,9 @@ def test_a_push_over_the_limit_counts_as_synced_for_its_replica_only(
 
     with patch(CLIENT) as client, patch(LIMIT, 1):
         fleet = push_org_config(org_id, config)
-        replica = push_org_config(org_id, config, replica_only=True)
 
     assert fleet is False
-    assert replica is True
-    assert client.return_value.set_org_config.call_count == 2
+    client.return_value.set_org_config.assert_called_once()
 
 
 def test_the_last_bulk_record_names_only_the_orgs_left_out():

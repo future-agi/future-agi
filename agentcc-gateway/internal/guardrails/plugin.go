@@ -54,8 +54,20 @@ func NewPlugin(engine *Engine, registry map[string]Guardrail, dynamicFactory Dyn
 func (p *GuardrailPlugin) Name() string  { return "guardrails" }
 func (p *GuardrailPlugin) Priority() int { return 50 } // After auth (20), RBAC (30), budget (40). Before cache (200).
 
+// A pinned config needs its own dynamic-check cache as well as its own store:
+// a live invocation may already have built the same named check with different
+// parameters. Nested admission calls on this plugin reuse the scoped cache.
+func (p *GuardrailPlugin) forRequest(ctx context.Context) *GuardrailPlugin {
+	store := p.tenantStore.ForRequest(ctx)
+	if store == p.tenantStore {
+		return p
+	}
+	return NewPlugin(p.engine, p.registry, p.dynamicFactory, p.policyStore, store)
+}
+
 // ProcessRequest runs pre-stage guardrails.
 func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p = p.forRequest(ctx)
 	// Speech has no chat body at admission. The relay binds this plugin after auth
 	// and checks complete protocol text units before forwarding them instead.
 	if rc.EndpointType == "speech_relay" || rc.EndpointType == "transcription_relay" {
@@ -93,6 +105,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 
 // ProcessResponse runs post-stage guardrails.
 func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p = p.forRequest(ctx)
 	// Declaration-only dispatch refusals already recorded their selected outcome.
 	// There is no response to inspect; the post seam is invoked only to finalize
 	// observers/accounting. Re-running checks here duplicates the refusal and can

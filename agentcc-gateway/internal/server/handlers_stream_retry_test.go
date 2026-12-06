@@ -385,9 +385,9 @@ func TestHandleStreamFailoverUsesOrgProviderOverride(t *testing.T) {
 	}
 
 	h := &Handlers{
-		registry:         registry,
-		engine:           pipeline.NewEngine(),
-		orgProviderCache: providers.NewOrgProviderCache(cfg.Providers, false),
+		registry:            registry,
+		engine:              pipeline.NewEngine(),
+		orgProviderResolver: orgProviderResolver{providers.NewOrgProviderCache(cfg.Providers, false)},
 	}
 	orgCfg := &tenant.OrgConfig{
 		Providers: map[string]*tenant.ProviderConfig{

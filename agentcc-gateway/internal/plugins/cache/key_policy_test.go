@@ -189,7 +189,7 @@ func TestSelectedPoliciesBypassEveryCacheLayer(t *testing.T) {
 					}
 					// A matching conditional must not short-circuit admission. Seed
 					// both the old policy partition and the unscoped namespace too.
-					fp, _ := p.keyPolicyCacheState(rc)
+					fp, _ := p.keyPolicyCacheState(context.Background(), rc)
 					key := BuildCacheKey(orgScope(rc), namespaceWithKeyPolicies("default", fp), rc.Request)
 					exact.Backend.Set(key, makeResp("cached"), time.Minute)
 					exact.Backend.Set(BuildCacheKey(orgScope(rc), "default", rc.Request), makeResp("unscoped"), time.Minute)
