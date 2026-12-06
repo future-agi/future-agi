@@ -112,6 +112,7 @@ vi.mock(
 
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
+import logger from "src/utils/logger";
 
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
@@ -165,15 +166,14 @@ const advance = async (ms) => {
   }
 };
 
-const renderGrid = () =>
+const newQueryClient = () =>
+  new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 5000 } },
+  });
+
+const renderGrid = (client = newQueryClient()) =>
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({
-          defaultOptions: { queries: { retry: false, staleTime: 5000 } },
-        })
-      }
-    >
+    <QueryClientProvider client={client}>
       <MemoryRouter>
         <DevelopDataV2 datasetId="dataset-1" />
       </MemoryRouter>
@@ -241,5 +241,78 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     await advance(30000);
 
     expect(gridRowIds()).toEqual(ROW_IDS);
+  });
+});
+
+// While the upload is processing the grid polls every 5s and refreshes its
+// rows; these cover a poll that finds no live grid to refresh.
+describe("DevelopDataV2 manual row refresh without a live grid", () => {
+  let warnSpy;
+  let errorSpy;
+
+  const logged = (spy, message) =>
+    spy.mock.calls.filter(([first]) => first === message).length;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gridState.api = null;
+    server.requests = [];
+    server.isDone = () => false;
+    server.delayMs = () => 0;
+    getMock.mockReset();
+    getMock.mockImplementation(detailResponse);
+    warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    errorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it("skips a refresh that runs before the grid has mounted and reports it once", async () => {
+    // An SDK dataset with no rows shows the add-rows view instead of the
+    // grid, so the grid never mounts while the poll keeps running.
+    const client = newQueryClient();
+    client.setQueryData(["dataset-detail", "dataset-1", 0, [], [], ""], {
+      data: {
+        result: {
+          datasetConfig: { isSdk: true },
+          table: [],
+          column_config: [],
+        },
+      },
+    });
+    renderGrid(client);
+
+    await advance(11000);
+
+    expect(gridState.api).toBeNull();
+    expect(
+      logged(warnSpy, "[refreshRowsManual] skipped: grid is not mounted"),
+    ).toBe(1);
+    expect(logged(errorSpy, "[refreshRowsManual] failed")).toBe(0);
+  });
+
+  it("stops a refresh whose grid unmounts while its page request is in flight", async () => {
+    let slowPages = false;
+    server.delayMs = (_request, kind) =>
+      slowPages && kind === "page" ? 3000 : 0;
+    const { unmount } = renderGrid();
+    await advance(1000);
+    expect(gridState.api).not.toBeNull();
+
+    // The 5s poll sends its page request; the grid goes away before the
+    // response lands.
+    slowPages = true;
+    await advance(5000);
+    unmount();
+    await advance(5000);
+
+    expect(logged(warnSpy, "[refreshRowsManual] stopped: grid unmounted")).toBe(
+      1,
+    );
+    expect(logged(errorSpy, "[refreshRowsManual] failed")).toBe(0);
   });
 });

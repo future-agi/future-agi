@@ -34,6 +34,7 @@ import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
 import _ from "lodash";
 import ColumnDropdown from "src/components/ColumnDropdown/ColumnDropdown";
 import axios, { endpoints } from "src/utils/axios";
+import { getLiveGridApi } from "src/utils/gridApi";
 
 const DevelopBarLeftSection = ({
   resizerRef = {},
@@ -122,7 +123,9 @@ const DevelopBarLeftSection = ({
   };
 
   const handleHeightSelect = ({ height }) => {
-    const api = gridApi?.current;
+    // Nothing before the grid's first onGridReady; a destroyed API after the
+    // grid unmounts (the provider keeps the last one it was given).
+    const api = getLiveGridApi(gridApi?.current);
     if (!api) return;
 
     api.forEachNode((node) => node.setRowHeight(height));

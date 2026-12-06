@@ -14,6 +14,16 @@ export function isGridApiLive(api) {
   }
 }
 
+/**
+ * Returns `api` while its grid is mounted and not destroyed, otherwise null.
+ * Use it to read the API again after every `await`: a grid can unmount (tab
+ * switch, navigation) while a request is in flight, which clears a React ref
+ * to null and destroys any API a provider still holds.
+ */
+export function getLiveGridApi(api) {
+  return isGridApiLive(api) ? api : null;
+}
+
 export function withLiveGridApi(api, callback) {
   if (!isGridApiLive(api)) return false;
   callback(api);
