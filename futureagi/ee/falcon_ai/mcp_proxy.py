@@ -74,7 +74,10 @@ class MCPConnectorProxy:
         # Keep the configured endpoint as before: a slash before the query is
         # part of its path, while a terminal slash on a bare path was trimmed.
         original = parsed._replace(fragment="")
-        if not (parsed.query or parsed.params or parsed.fragment):
+        # Parsing drops an empty "?" or "#", so check the configured text: a
+        # delimiter after the path (even with nothing after it) keeps the path.
+        after_host = connector.server_url.split(parsed.netloc, 1)[-1]
+        if not any(mark in after_host for mark in "?;#"):
             original = original._replace(path=path)
         url = original.geturl()
         if path.endswith("/mcp"):

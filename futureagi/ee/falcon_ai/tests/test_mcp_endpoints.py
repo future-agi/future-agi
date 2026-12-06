@@ -33,6 +33,19 @@ def test_candidate_order_and_query(transport, path, fragment, expected_paths):
     ]
 
 
+@pytest.mark.parametrize(
+    "transport,server_url,expected",
+    [
+        ("streamable_http", f"{ORIGIN}/mcp/?", [f"{ORIGIN}/mcp/"]),
+        ("streamable_http", f"{ORIGIN}/mcp/", [f"{ORIGIN}/mcp"]),
+        ("sse", f"{ORIGIN}/sse/?", [f"{ORIGIN}/mcp", f"{ORIGIN}/sse/"]),
+    ],
+)
+def test_empty_query_keeps_the_configured_path(transport, server_url, expected):
+    connector = SimpleNamespace(transport=transport, server_url=server_url)
+    assert MCPConnectorProxy()._get_endpoint_urls(connector) == expected
+
+
 def test_discover_tools_at_keyed_mcp_endpoint(monkeypatch):
     tools = [{"name": "lookup", "inputSchema": {"type": "object"}}]
 
