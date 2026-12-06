@@ -29,7 +29,11 @@ from simulate.models.hosted_harness import (
 )
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    TestExecution,
+)
 from simulate.selectors.debug_failures import connected_call_count
 from simulate.services.run_dashboard_v3 import CHART_BUCKETS
 from simulate.services.run_results_v3_page import CALL_VALUE_FIELDS, group_call_values
@@ -377,6 +381,145 @@ def _make_other_workspace_test_execution(
         agent_definition=agent_definition,
     )
     return hidden_run_test, hidden_test_execution
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCallReporting:
+    def test_deleting_a_failed_call_updates_run_reports(
+        self, auth_client, run_test, scenario, pass_fail_eval_config
+    ):
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_calls=3,
+            completed_calls=2,
+            failed_calls=1,
+        )
+        first, second, failed = [
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status=call_status,
+                duration_seconds=duration,
+                avg_agent_latency_ms=latency,
+                eval_outputs={
+                    str(pass_fail_eval_config.id): {
+                        "name": pass_fail_eval_config.name,
+                        "output_type": "Pass/Fail",
+                        "output": verdict,
+                    }
+                },
+            )
+            for call_status, verdict, duration, latency in (
+                ("completed", "Passed", 10, 100),
+                ("completed", "Passed", 20, 200),
+                ("failed", "Failed", 100, 1000),
+            )
+        ]
+        CallExecutionSnapshot.objects.create(
+            call_execution=failed,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=failed.status,
+        )
+        kpis_url = f"/simulate/test-executions/{test_execution.id}/kpis/"
+        before = auth_client.get(kpis_url)
+        assert before.status_code == status.HTTP_200_OK
+        assert (before.data["total_calls"], before.data["failed_calls"]) == (3, 1)
+
+        deleted = auth_client.delete(f"/simulate/call-executions/{failed.id}/delete/")
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT
+
+        after = auth_client.get(kpis_url)
+        assert after.status_code == status.HTTP_200_OK
+        assert (after.data["total_calls"], after.data["failed_calls"]) == (2, 0)
+        assert after.data["total_duration"] == 30
+        assert after.data["avg_quality_gate"] == 100
+
+        params = {"execution_id": str(test_execution.id)}
+        analytics = auth_client.get("/sdk/api/v1/simulation/analytics/", params)
+        assert analytics.status_code == status.HTTP_200_OK
+        result = analytics.json()["result"]
+        assert result["system_summary"]["total_calls"] == 2
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"]["avg_quality_gate"] == summary["total_pass_rate"]
+
+        metrics = auth_client.get("/sdk/api/v1/simulation/metrics/", params)
+        assert metrics.status_code == status.HTTP_200_OK
+        live_metrics = metrics.json()["result"]["metrics"]
+        calls = live_metrics["calls"]
+        assert (calls["total"], calls["completed"], calls["failed"]) == (2, 2, 0)
+        percentiles = live_metrics["latency"]["percentiles"]
+        assert percentiles == {"p50": 150, "p95": 195, "p99": 199}
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(first.id), str(second.id)}
+        # The smaller page would come back short if the deleted call used a slot.
+        for limit in (10, 2):
+            response = auth_client.get(url, {"limit": limit})
+            assert response.status_code == status.HTTP_200_OK
+            page = response.json()
+            assert page["count"] == len(page["results"]) == 2
+            assert {row["id"] for row in page["results"]} == expected_ids
+            assert page["next"] is None
+
+    def test_run_call_list_excludes_deleted_snapshots(
+        self, auth_client, test_execution, scenario
+    ):
+        call = CallExecution.objects.create(
+            test_execution=test_execution, scenario=scenario, status="completed"
+        )
+        live_snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+        )
+        # The newest snapshot would occupy a page slot if filtered after pagination.
+        CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+            deleted=True,
+        )
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(call.id), str(live_snapshot.id)}
+        response = auth_client.get(url, {"limit": len(expected_ids)})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert page["count"] == len(page["results"]) == len(expected_ids)
+        assert {row["id"] for row in page["results"]} == expected_ids
+        assert page["next"] is None
+
+    def test_cancelled_call_keeps_its_execution_failure_count(
+        self, auth_client, run_test, scenario
+    ):
+        from simulate.services.alk_simulate_ingestion import _roll_up_external_execution
+
+        execution = TestExecution.objects.create(
+            run_test=run_test, status=TestExecution.ExecutionStatus.RUNNING
+        )
+        for call_status in (
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+        ):
+            CallExecution.objects.create(
+                test_execution=execution, scenario=scenario, status=call_status
+            )
+        _roll_up_external_execution(execution.id)
+
+        response = auth_client.get(
+            "/sdk/api/v1/simulation/metrics/", {"execution_id": str(execution.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        calls = result["metrics"]["calls"]
+        assert result["total_calls"] == calls["total"] == 2
+        assert result["completed_calls"] == calls["completed"] == 0
+        # Only the status-specific KPI excludes cancellations from its failed count.
+        assert result["failed_calls"] == 2
+        assert calls["failed"] == 1
 
 
 # ============================================================================
