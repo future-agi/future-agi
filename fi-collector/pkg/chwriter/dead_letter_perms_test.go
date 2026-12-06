@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func checkDeadLetterMode(t *testing.T, path string, want os.FileMode) {
@@ -95,18 +97,31 @@ func TestNewRejectsNonCleanDeadLetterFile(t *testing.T) {
 	t.Chdir(dir)
 	// Do not use filepath.Join for the configured path: it would remove the
 	// very components New must reject before preparing any directory.
-	for _, path := range []string{dir + "/link/../rows/spans.jsonl", "rows/./spans.jsonl", "rows//spans.jsonl", "../spans.jsonl"} {
+	for _, path := range []string{dir + "/link/../rows/spans.jsonl", "rows/./spans.jsonl", "rows//spans.jsonl", "rows/", "./rows/spans.jsonl", "../spans.jsonl"} {
 		w, err := New(Config{URL: "http://localhost", DeadLetterFile: path})
 		if w != nil {
 			w.Close()
 			t.Fatal("unexpected writer for a non-clean path")
 		}
-		if err == nil || err.Error() != "chwriter: dead_letter_file must be a clean path without '..' components" {
+		if err == nil || err.Error() != "chwriter: dead_letter_file must be a clean path (no '.' or '..' components, repeated or trailing separators)" {
 			t.Fatal("expected a path-independent dead-letter configuration error")
 		}
 	}
 	if _, err := os.Stat("rows"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("invalid configuration must not prepare a directory")
+	}
+
+	// The README quick start uses a bare relative file name.
+	w, err := New(Config{URL: "http://localhost", DeadLetterFile: "dead_letter.jsonl"})
+	if err != nil {
+		t.Fatalf("clean relative dead-letter path rejected: %v", err)
+	}
+	defer w.Close()
+	if err := w.appendDeadLetter([]map[string]any{{"id": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dead_letter.jsonl")); err != nil {
+		t.Fatal("relative dead-letter file was not created in the working directory")
 	}
 }
 
@@ -141,5 +156,122 @@ func TestNewContinuesWhenDeadLetterModeCannotBeRestricted(t *testing.T) {
 	}
 	if strings.Contains(out, "private-marker") {
 		t.Fatal("startup warning included a dead-letter path")
+	}
+	// Only the file name must not be a symlink; rows still reach a file
+	// under a symlinked parent directory.
+	if err := w.appendDeadLetter([]map[string]any{{"id": 1}}); err != nil {
+		t.Fatalf("append under a symlinked directory failed: %v", err)
+	}
+	checkDeadLetterMode(t, filepath.Join(target, "private-marker-spans.jsonl"), 0o600)
+}
+
+// The first append applies the startup ownership checks to the inode it
+// opened. A file that is not the collector's own single-link regular file
+// keeps its mode, and a symlinked file name is never followed.
+func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file modes")
+	}
+	rows := []map[string]any{{"id": 1}}
+	looseFile := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Set the starting mode independently of the test process's umask.
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newWriter := func(t *testing.T, path string, logs *strings.Builder) *Writer {
+		t.Helper()
+		w, err := New(Config{URL: "http://localhost", DeadLetterFile: path, Logger: slog.New(slog.NewJSONHandler(logs, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { w.Close() })
+		return w
+	}
+	appendKeepsMode := func(t *testing.T, path, inode string) {
+		t.Helper()
+		var logs strings.Builder
+		w := newWriter(t, path, &logs)
+		checkDeadLetterMode(t, inode, 0o644)
+		if err := w.appendDeadLetter(rows); err != nil {
+			t.Fatalf("rows must still be appended: %v", err)
+		}
+		checkDeadLetterMode(t, inode, 0o644)
+		if info, err := os.Stat(inode); err != nil || info.Size() == 0 {
+			t.Fatal("rows were not appended")
+		}
+		if !strings.Contains(logs.String(), "could not be restricted to 0600") {
+			t.Fatal("append did not warn that the mode was left unchanged")
+		}
+	}
+
+	t.Run("multiply-linked file", func(t *testing.T) {
+		dir := t.TempDir()
+		other := filepath.Join(dir, "other.jsonl")
+		looseFile(t, other)
+		path := filepath.Join(dir, "spans.jsonl")
+		if err := os.Link(other, path); err != nil {
+			t.Fatal(err)
+		}
+		appendKeepsMode(t, path, other)
+	})
+
+	t.Run("foreign owner", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("creating a file with another owner requires root")
+		}
+		path := filepath.Join(t.TempDir(), "spans.jsonl")
+		looseFile(t, path)
+		if err := os.Chown(path, 65534, 65534); err != nil {
+			t.Skipf("cannot give the file another owner here: %v", err)
+		}
+		appendKeepsMode(t, path, path)
+	})
+
+	t.Run("symlinked file name", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "target.jsonl")
+		looseFile(t, target)
+		path := filepath.Join(t.TempDir(), "spans.jsonl")
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		var logs strings.Builder
+		w := newWriter(t, path, &logs)
+		if err := w.appendDeadLetter(rows); !errors.Is(err, ErrDeadLetterWrite) {
+			t.Fatal("append followed a symlinked dead-letter file name")
+		}
+		checkDeadLetterMode(t, target, 0o644)
+		if info, err := os.Stat(target); err != nil || info.Size() != 0 {
+			t.Fatal("rows were written through a symlinked dead-letter file name")
+		}
+	})
+}
+
+func TestRestrictOwnedModeRefusesStickyDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file modes")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := restrictOwnedMode(fd, unix.S_IFDIR, 0o700); !errors.Is(err, os.ErrPermission) {
+		t.Fatal("a sticky shared directory must keep its mode")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSticky == 0 || info.Mode().Perm() != 0o755 {
+		t.Errorf("sticky directory mode changed to %v", info.Mode())
 	}
 }

@@ -115,15 +115,16 @@ func benchCleanDistinct(b *testing.B, wireBytes int) {
 		b.Fatal("clean fixture does not have the requested protobuf body size")
 	}
 
+	// No reserve and no shared pool are left for the benchmark's cache. With
+	// zero units, even one candidate (including a rejected one) would mask a
+	// leaf; TestScanTextCleanLeavesNeedNoFindingBudget checks that. Clean
+	// text can be reused in-place, but never its cache or request.
+	drained := requestWithNoAllowance()
 	b.ReportAllocs()
 	b.SetBytes(int64(wireBytes - framing))
 	for b.Loop() {
-		// Reserve the entire allowance for a different cache. With zero
-		// units, even one candidate (including a rejected one) would mask
-		// a leaf. Clean text can be reused in-place, but never its cache.
-		budget := NewRequestBudget(1)
-		budget.Project()
-		cache := NewCacheWithBudget(budget)
+		req := drained
+		cache := NewCacheWithBudget(&req)
 		st, err := ScrubResourceSpansWithStats(rs, cache)
 		if err != nil || st.Spans != n || st.Unscannable != 0 || len(cache.results) != n {
 			b.Fatal("distinct clean leaves were not all scanned without finding budget")

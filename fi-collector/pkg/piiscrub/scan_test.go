@@ -137,6 +137,36 @@ func cacheWithSmallAllowance(n int) *Cache {
 	return NewCacheWithBudget(NewRequestBudget(recognize.MaxRequestFindings - n + 1))
 }
 
+// Return a request with no finding units left for its next project: a
+// one-candidate reserve for every unit leaves no shared pool, and every
+// reserve is already claimed. Copy the value for each fresh request.
+func requestWithNoAllowance() RequestBudget {
+	var b RequestBudget
+	b.ReserveProjects(recognize.MaxRequestFindings)
+	for range recognize.MaxRequestFindings {
+		b.Project()
+	}
+	return b
+}
+
+func TestScanTextCleanLeavesNeedNoFindingBudget(t *testing.T) {
+	req := requestWithNoAllowance()
+	c := NewCacheWithBudget(&req)
+	const prose = "ordinary prose ordinary prose ordinary prose"
+	for i := 0; i < 4; i++ {
+		in := benchTextID(i) + prose
+		if got, err := c.ScanText(in, true); err != nil || got != in {
+			t.Fatal("candidate-free text was masked without finding budget")
+		}
+	}
+	if got, err := c.ScanText("one@example.com", true); err != nil || got != UnscannableValue {
+		t.Fatal("a cache with no finding units admitted a candidate")
+	}
+	if len(c.results) != 4 || c.MaskedByBudget() != 1 {
+		t.Fatal("clean leaves must be cached and the candidate masked by the budget")
+	}
+}
+
 func TestScanTextCacheAfterExhaustion(t *testing.T) {
 	c := cacheWithSmallAllowance(1)
 	check := func(in, want string, strict bool) {

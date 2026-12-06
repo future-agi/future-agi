@@ -297,9 +297,10 @@ func New(cfg Config) (*Writer, error) {
 		cfg.DeadLetterFile = defaultDeadLetterFile
 	}
 	// Startup opens the parent and basename separately; append opens the full
-	// path. Never clean a configured path across a possible symlink.
+	// path. Never clean a configured path across a possible symlink: reject
+	// any path filepath.Clean would change, including a leading "./".
 	if p := cfg.DeadLetterFile; filepath.Clean(p) != p || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
-		return nil, errors.New("chwriter: dead_letter_file must be a clean path without '..' components")
+		return nil, errors.New("chwriter: dead_letter_file must be a clean path (no '.' or '..' components, repeated or trailing separators)")
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o700); err != nil {
 		return nil, fmt.Errorf("chwriter: prepare dead-letter dir: %w", err)
@@ -1317,17 +1318,19 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 	defer w.dlMu.Unlock()
 
 	if *dl == nil {
+		// Never follow a symlink in place of the file name, as at startup.
 		f, err := os.OpenFile(path,
-			os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			os.O_APPEND|os.O_CREATE|os.O_WRONLY|unix.O_NOFOLLOW, 0o600)
 		if err != nil {
 			return nil, err
 		}
 		// OpenFile's mode applies only on creation. Restrict the open file
-		// before appending, including when it was created by an older writer.
-		// A file the collector can append to but does not own keeps its mode:
-		// losing dead-letter rows would be worse than a looser mode, so the
+		// before appending, including when it was created by an older writer,
+		// with the startup checks: a foreign owner, a multiply-linked file or a
+		// non-regular file keeps its mode, even for a privileged collector.
+		// Losing dead-letter rows would be worse than a looser mode, so the
 		// write goes ahead and the operator is told.
-		if err := f.Chmod(0o600); err != nil {
+		if err := restrictOwnedMode(int(f.Fd()), unix.S_IFREG, 0o600); err != nil {
 			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway")
 		}
 		*dl = f

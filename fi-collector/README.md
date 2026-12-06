@@ -53,9 +53,15 @@ credentials from the YAML into a deployment.
 
 ```bash
 # Still in fi-collector/; configure the database endpoints and auth first.
-FI_DEAD_LETTER_FILE=./dead_letter.jsonl \
+FI_DEAD_LETTER_FILE=dead_letter.jsonl \
   ./bin/fi-collector --config config/collector.yaml
 ```
+
+`FI_DEAD_LETTER_FILE` must be a clean path: the collector refuses to start
+with a leading `./`, any `.` or `..` component, or repeated or trailing
+separators. The collector never writes rows through a symlink at the file
+name itself; such a write fails and counts as lost rows. A symlinked parent
+directory still works.
 
 Set `FI_AUTH_REDIS_ADDR` for quota enforcement, usage metering, and cache
 invalidation. For self-hosted/local deployments without the Cloud usage-event
@@ -522,9 +528,11 @@ For the settings policy and Prometheus alert rules, see
 [PII redaction in the collector](#pii-redaction-in-the-collector).
 
 The scrub walk's regression test times 100 spans with distinct 1 KiB message
-arrays and a fresh cache per batch. Its floor is 50 KiB of message content per
-second, excluding fixture construction and copying. This is a test bound,
-not an end-to-end ingestion capacity measurement.
+arrays and a fresh cache per batch. It fails if the best of three walks takes
+longer than 160 ms, a floor of about 625 KiB of message content per second,
+excluding fixture construction and copying. Under the race detector it times
+25 spans against the same 160 ms limit. This is a test bound, not an
+end-to-end ingestion capacity measurement.
 
 While usage events are enabled, the collector also checks those counters every
 60 seconds and, only when the dropped or failed totals grew, logs one warning
