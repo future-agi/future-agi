@@ -2205,7 +2205,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_comparison_runs_whenever_the_shards_ran_and_gates_the_merge(self):
         job = WORKFLOW.split("  collection:\n", 1)[1].split("  backend-tests:\n", 1)[0]
-        self.assertIn("    needs: [changes, test]\n", job)
+        # queue-pool only picks the runner pool (hosted unless opted in).
+        self.assertIn("    needs: [changes, test, queue-pool]\n", job)
         # Never skipped while the shards ran: the gate passes a skipped job.
         self.assertIn(
             "    if: ${{ !cancelled() && needs.test.result != 'skipped' }}\n", job
