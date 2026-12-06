@@ -33,6 +33,8 @@ from accounts.services.member_role_service import (
     actor_may_rewrite_pending_invites,
     actor_outranks_pending_invites,
     assign_pending_workspace_seat,
+    invalidate_invite_links_after_raise,
+    pending_invite_grants,
     pending_workspace_invitees,
     record_invite_editor,
     set_member_workspace_role,
@@ -778,6 +780,15 @@ class WorkspaceMembershipView(APIView):
             assignments.append((user_email, user_role, ws_level))
 
         emails = [email for email, _, _ in assignments]
+        # Lock order: the named accounts first, then their org rows, seats and
+        # invites, as the accept view takes them. A pending invitee's account
+        # row is written when a raise resets its accept links.
+        list(
+            User.objects.select_for_update(no_key=True)
+            .annotate(email_lower=Lower("email"))
+            .filter(email_lower__in=emails)
+            .order_by("pk")
+        )
         pending = pending_workspace_invitees(organization, emails)
         if any(row.user.is_deactivated for row in pending.values()):
             return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
@@ -1003,48 +1014,68 @@ class WorkspaceMembershipView(APIView):
                 else:
                     action = "already_member"
 
-                if waiting_membership is not None:
-                    existing_seats[target_user.pk] = assign_pending_workspace_seat(
-                        org_membership=waiting_membership,
-                        workspace=workspace,
-                        seat=existing_membership,
-                        level=ws_level,
-                        actor=user,
-                    )
-                    # The pending invite now holds this actor's choices, so it
-                    # names them as the inviter, whatever their rank.
-                    record_invite_editor(
-                        organization=organization, target_user=target_user, actor=user
-                    )
-                elif existing_membership is None:
-                    link = {}
-                    if not account_created and is_legacy_org_account(
-                        target_user, organization
-                    ):
-                        # An existing account read from the legacy user fields
-                        # keeps its org role: no Viewer org membership is
-                        # created in its place.
-                        link["organization_membership"] = None
-                    existing_seats[target_user.pk] = create_workspace_membership(
-                        workspace=workspace,
-                        user=target_user,
-                        role=ws_role,
-                        level=ws_level,
-                        invited_by=user,
-                        **link,
-                    )
-                elif action == "role_updated":
-                    # A pending invite's entry for this workspace changes too.
-                    set_member_workspace_role(
-                        organization=organization,
-                        target_user=target_user,
-                        membership=existing_membership,
-                        role=ws_role,
-                        level=ws_level,
-                    )
-                    record_invite_editor(
-                        organization=organization, target_user=target_user, actor=user
-                    )
+                # A savepoint per address: an error below rolls back the raise
+                # and the link reset together, never one without the other.
+                with transaction.atomic():
+                    grants_before = pending_invite_grants(organization, target_user)
+                    if waiting_membership is not None:
+                        existing_seats[target_user.pk] = assign_pending_workspace_seat(
+                            org_membership=waiting_membership,
+                            workspace=workspace,
+                            seat=existing_membership,
+                            level=ws_level,
+                            actor=user,
+                        )
+                        # The pending invite now holds this actor's choices, so
+                        # it names them as the inviter, whatever their rank.
+                        record_invite_editor(
+                            organization=organization,
+                            target_user=target_user,
+                            actor=user,
+                        )
+                        # A raise makes accept links sent before it unusable.
+                        invalidate_invite_links_after_raise(
+                            organization=organization,
+                            target_user=target_user,
+                            before=grants_before,
+                        )
+                    elif existing_membership is None:
+                        link = {}
+                        if not account_created and is_legacy_org_account(
+                            target_user, organization
+                        ):
+                            # An existing account read from the legacy user
+                            # fields keeps its org role: no Viewer org
+                            # membership is created in its place.
+                            link["organization_membership"] = None
+                        existing_seats[target_user.pk] = create_workspace_membership(
+                            workspace=workspace,
+                            user=target_user,
+                            role=ws_role,
+                            level=ws_level,
+                            invited_by=user,
+                            **link,
+                        )
+                    elif action == "role_updated":
+                        # A pending invite's entry for this workspace changes
+                        # too.
+                        set_member_workspace_role(
+                            organization=organization,
+                            target_user=target_user,
+                            membership=existing_membership,
+                            role=ws_role,
+                            level=ws_level,
+                        )
+                        record_invite_editor(
+                            organization=organization,
+                            target_user=target_user,
+                            actor=user,
+                        )
+                        invalidate_invite_links_after_raise(
+                            organization=organization,
+                            target_user=target_user,
+                            before=grants_before,
+                        )
                 added_users.append(
                     {
                         "email": target_user.email,

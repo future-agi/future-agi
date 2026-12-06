@@ -143,6 +143,9 @@ class OrganizationInvite(BaseModel):
                 raise ValueError("This invite is no longer pending.")
             self.level = current.level
             self.workspace_access = current.workspace_access
+            # The inviter is stamped from the same read: a role change since
+            # this object was loaded may have named another one.
+            self.invited_by_id = current.invited_by_id
 
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()

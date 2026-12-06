@@ -463,6 +463,15 @@ class WorkspaceInviteAPIView(APIView):
                         get_error_message("CANNOT_INVITE_ADDRESS")
                     )
 
+            # Lock order: the named accounts first, then their org rows, seats
+            # and invites, as the accept view takes them. A pending invitee's
+            # account row is written when a raise resets its accept links.
+            list(
+                accounts.select_for_update(no_key=True)
+                .filter(email_lower__in=lowered)
+                .order_by("pk")
+            )
+
             # MemberReactivateAPIView handles organization reactivation; a
             # workspace invitation must leave the organization's decision intact.
             org_seats = (
@@ -554,58 +563,72 @@ class WorkspaceInviteAPIView(APIView):
                     if target_user is None:
                         raise User.DoesNotExist
 
-                    # Add user to workspaces
-                    rewrote_invite = waiting_membership is not None
-                    for workspace in workspaces:
-                        key = (target_user.pk, workspace.pk)
-                        membership = seats.get(key)
-                        created = membership is None
-                        if waiting_membership is not None:
-                            seats[key] = (
-                                member_role_service.assign_pending_workspace_seat(
-                                    org_membership=waiting_membership,
-                                    workspace=workspace,
-                                    seat=membership,
-                                    level=workspace_level,
-                                    actor=user,
+                    # A savepoint per address: an error below rolls back the
+                    # raise and the link reset together, never one without
+                    # the other.
+                    with transaction.atomic():
+                        grants_before = member_role_service.pending_invite_grants(
+                            organization, target_user
+                        )
+                        # Add user to workspaces
+                        rewrote_invite = waiting_membership is not None
+                        for workspace in workspaces:
+                            key = (target_user.pk, workspace.pk)
+                            membership = seats.get(key)
+                            created = membership is None
+                            if waiting_membership is not None:
+                                seats[key] = (
+                                    member_role_service.assign_pending_workspace_seat(
+                                        org_membership=waiting_membership,
+                                        workspace=workspace,
+                                        seat=membership,
+                                        level=workspace_level,
+                                        actor=user,
+                                    )
                                 )
-                            )
-                        elif created:
-                            seats[key] = create_workspace_membership(
-                                workspace=workspace,
-                                user=target_user,
-                                role=workspace_role,
-                                level=workspace_level,
-                                invited_by=user,
-                                organization_membership=resolve_org_membership(
-                                    target_user, organization
-                                ),
-                            )
-                        else:
-                            if membership.deleted:
-                                membership.deleted = False
-                                membership.deleted_at = None
-                                membership.is_active = True
-                                membership.invited_by = user
-                            # A pending invite's entry for this workspace
-                            # changes too.
-                            member_role_service.set_member_workspace_role(
+                            elif created:
+                                seats[key] = create_workspace_membership(
+                                    workspace=workspace,
+                                    user=target_user,
+                                    role=workspace_role,
+                                    level=workspace_level,
+                                    invited_by=user,
+                                    organization_membership=resolve_org_membership(
+                                        target_user, organization
+                                    ),
+                                )
+                            else:
+                                if membership.deleted:
+                                    membership.deleted = False
+                                    membership.deleted_at = None
+                                    membership.is_active = True
+                                    membership.invited_by = user
+                                # A pending invite's entry for this workspace
+                                # changes too.
+                                member_role_service.set_member_workspace_role(
+                                    organization=organization,
+                                    target_user=target_user,
+                                    membership=membership,
+                                    role=workspace_role,
+                                    level=workspace_level,
+                                )
+                                rewrote_invite = True
+                        if rewrote_invite:
+                            # A pending invite changed above now holds this
+                            # actor's choices, so it names them as the
+                            # inviter, whatever their rank.
+                            member_role_service.record_invite_editor(
                                 organization=organization,
                                 target_user=target_user,
-                                membership=membership,
-                                role=workspace_role,
-                                level=workspace_level,
+                                actor=user,
                             )
-                            rewrote_invite = True
-                    if rewrote_invite:
-                        # A pending invite changed above now holds this
-                        # actor's choices, so it names them as the inviter,
-                        # whatever their rank.
-                        member_role_service.record_invite_editor(
-                            organization=organization,
-                            target_user=target_user,
-                            actor=user,
-                        )
+                            # A raise makes accept links sent before it
+                            # unusable.
+                            member_role_service.invalidate_invite_links_after_raise(
+                                organization=organization,
+                                target_user=target_user,
+                                before=grants_before,
+                            )
 
                     results.append(
                         {
@@ -1342,6 +1365,9 @@ class UserRoleUpdateAPIView(APIView):
                 new_level = Level.from_string(new_role)
                 try:
                     with transaction.atomic():
+                        # Lock order: the account first, so the grants read
+                        # below are the ones the change starts from.
+                        target_user.lock_row()
                         grants_before = member_role_service.pending_invite_grants(
                             organization, target_user
                         )
@@ -1482,6 +1508,22 @@ class UserRoleUpdateAPIView(APIView):
                 # inviter. The actor's rank is the one read above, which counts
                 # the legacy user fields.
                 with transaction.atomic():
+                    # Lock order: the account, its org rows, its workspace
+                    # rows, then the invite, as the accept view and
+                    # OrganizationInvite.accept() take them.
+                    target_user.lock_row()
+                    list(
+                        OrganizationMembership.all_objects.select_for_update().filter(
+                            user=target_user, organization=organization
+                        )
+                    )
+                    list(
+                        WorkspaceMembership._base_manager.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(user=target_user, workspace__organization=organization)
+                        .order_by("pk")
+                    )
                     if actor_level >= Level.ADMIN:
                         allowed = member_role_service.actor_outranks_pending_invites(
                             organization=organization,

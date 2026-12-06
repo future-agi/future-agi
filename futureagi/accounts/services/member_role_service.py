@@ -206,7 +206,7 @@ def invalidate_invite_links_after_raise(
     after = pending_invite_grants(organization, target_user)
     if not _invite_grants_raised(before, after):
         return False
-    return invalidate_pending_invite_links(target_user)
+    return invalidate_pending_invite_links(target_user, organization)
 
 
 def record_invite_editor(
@@ -295,8 +295,40 @@ def _check_workspace_scope(
     actor's level in that workspace. A target's pending invite is changed only
     when ``_actor_may_replace_invite`` allows it.
 
+    A ``ws_level`` edit without ``org_level`` skips the rank check of the org
+    level path, yet rewrites the target's pending invite and names the actor
+    as its inviter. Any actor, an org Admin included, must then rank above
+    each pending invite (an Owner may change any), as
+    ``actor_outranks_pending_invites`` reads it.
+
     Raises ``MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN")`` (403).
     """
+    if org_level is None and ws_level is not None and workspace_id is not None:
+        ranked_target = User.objects.filter(id=target_user_id).first()
+        if ranked_target is not None:
+            # Lock order: the org rows and seats before the invite rows read
+            # below, as OrganizationInvite.accept() takes them.
+            list(
+                OrganizationMembership.all_objects.select_for_update().filter(
+                    user=ranked_target, organization=organization
+                )
+            )
+            list(
+                WorkspaceMembership._base_manager.select_for_update(of=("self",))
+                .filter(user=ranked_target, workspace__organization=organization)
+                .order_by("pk")
+            )
+            ranking_membership = get_org_membership(actor, organization=organization)
+            ranking_level = (
+                ranking_membership.level_or_legacy if ranking_membership else 0
+            )
+            if not actor_outranks_pending_invites(
+                organization=organization,
+                actor_level=ranking_level,
+                target_user=ranked_target,
+            ):
+                raise MemberRoleUpdateError("ROLE_ASSIGN_FORBIDDEN", status_code=403)
+
     scope = _revocable_workspace_ids(organization, actor)
     if scope is None:
         return []

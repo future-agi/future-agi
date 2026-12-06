@@ -37,6 +37,7 @@ from accounts.serializers.rbac import (
     WorkspaceMemberRoleUpdateSerializer,
 )
 from accounts.services import member_role_service
+from accounts.services.invite_tokens import invalidate_pending_invite_links
 from accounts.services.workspace_members import list_workspace_members
 from accounts.utils import (
     build_invite_links,
@@ -150,6 +151,38 @@ def _actor_manages_invite_workspaces(actor, invite):
     return False
 
 
+def _lock_invitee_rows(organization, account):
+    """Lock ``account``, then its org rows, then its workspace rows in
+    ``organization``, the order the accept view and
+    ``OrganizationInvite.accept()`` take them in. A pending invite read or
+    written after this call is then locked last, as there. Call inside a
+    transaction."""
+    account.lock_row()
+    list(
+        OrganizationMembership.all_objects.select_for_update().filter(
+            user=account, organization=organization
+        )
+    )
+    list(
+        WorkspaceMembership._base_manager.select_for_update(of=("self",))
+        .filter(user=account, workspace__organization=organization)
+        .order_by("pk")
+    )
+
+
+def _actor_outranks_pending_invites(organization, actor_level, account):
+    """Rank check only: whether an org Admin or Owner at ``actor_level`` ranks
+    above each of ``account``'s pending invites in ``organization``, as on the
+    members role endpoint (an Owner may change any). An actor below org Admin
+    is not refused here; the route's own checks limit what they may change.
+    Call inside a transaction, after ``_lock_invitee_rows``."""
+    if actor_level < Level.ADMIN:
+        return True
+    return member_role_service.actor_outranks_pending_invites(
+        organization=organization, actor_level=actor_level, target_user=account
+    )
+
+
 # =====================================================================
 # Invite endpoints
 # =====================================================================
@@ -237,6 +270,22 @@ class InviteCreateAPIView(APIView):
                 )
                 return gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+        # An org Admin replaces a pending invite only when ranked above it, as
+        # on the members role endpoint. The whole batch is checked before any
+        # write; each account is checked again under its lock below.
+        with transaction.atomic():
+            named_accounts = User.objects.annotate(email_lower=Lower("email")).filter(
+                email_lower__in=emails
+            )
+            for account in named_accounts.order_by("pk"):
+                _lock_invitee_rows(organization, account)
+                if not _actor_outranks_pending_invites(
+                    organization, actor_level, account
+                ):
+                    return gm.forbidden_response(
+                        get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                    )
+
         created_invites = []
         already_members = []
 
@@ -282,6 +331,22 @@ class InviteCreateAPIView(APIView):
                     continue
 
                 with transaction.atomic():
+                    if existing_user is not None:
+                        # Lock order: the account, its org rows, its
+                        # workspace rows, then the invite, as the accept view
+                        # and OrganizationInvite.accept() take them.
+                        _lock_invitee_rows(organization, existing_user)
+                        if not _actor_outranks_pending_invites(
+                            organization, actor_level, existing_user
+                        ):
+                            # Allowed by the batch check above; a pending
+                            # invite sent since then is left as it is, and
+                            # the address is not listed as invited.
+                            logger.info(
+                                "invite_skipped_pending_invite_outranks_actor",
+                                user_id=str(existing_user.id),
+                            )
+                            continue
                     # Read before the upsert below: an invite already pending
                     # here means this call re-sends it, not a return.
                     awaiting_accept = OrganizationInvite.objects.filter(
@@ -289,6 +354,13 @@ class InviteCreateAPIView(APIView):
                         target_email=email,
                         status=InviteStatus.PENDING,
                     ).exists()
+                    grants_before = (
+                        member_role_service.pending_invite_grants(
+                            organization, existing_user
+                        )
+                        if existing_user is not None
+                        else None
+                    )
                     invite, created = OrganizationInvite.objects.update_or_create(
                         organization=organization,
                         target_email=email,
@@ -309,6 +381,22 @@ class InviteCreateAPIView(APIView):
                         workspace_access,
                         awaiting_accept=awaiting_accept,
                     )
+
+                    if existing_user is not None and grants_before is None:
+                        # A new invite to an existing account (one sent after
+                        # a cancel, say) makes accept links sent for an
+                        # earlier invite unusable; the email below carries a
+                        # link minted after it.
+                        invalidate_pending_invite_links(existing_user, organization)
+                    elif existing_user is not None:
+                        # The upsert above names this actor as the inviter. A
+                        # raise makes accept links sent before it unusable;
+                        # the email below carries a link minted after it.
+                        member_role_service.invalidate_invite_links_after_raise(
+                            organization=organization,
+                            target_user=existing_user,
+                            before=grants_before,
+                        )
 
                     existing = User.objects.filter(email=email).first()
                     # Accept only when this invite activated the membership.
@@ -550,8 +638,41 @@ class InviteResendAPIView(APIView):
                 return gm.forbidden_response(
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
-            invite.level = new_org_level
-            invite.save(update_fields=["level"])
+            invitee = User.objects.filter(email__iexact=invite.target_email).first()
+            with transaction.atomic():
+                if invitee is not None:
+                    # Lock order: the account, its org rows, its workspace
+                    # rows, then the invite, as the accept view and
+                    # OrganizationInvite.accept() take them.
+                    _lock_invitee_rows(organization, invitee)
+                    if not _actor_outranks_pending_invites(
+                        organization, actor_level, invitee
+                    ):
+                        return gm.forbidden_response(
+                            get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                        )
+                grants_before = (
+                    member_role_service.pending_invite_grants(organization, invitee)
+                    if invitee is not None
+                    else None
+                )
+                invite.level = new_org_level
+                invite.save(update_fields=["level"])
+                if invitee is not None:
+                    # The invite now holds this actor's choice, so it names
+                    # them as the inviter, as on the other role endpoints.
+                    member_role_service.record_invite_editor(
+                        organization=organization,
+                        target_user=invitee,
+                        actor=request.user,
+                    )
+                    # A raise makes accept links sent before it unusable; the
+                    # email below carries a link minted after it.
+                    member_role_service.invalidate_invite_links_after_raise(
+                        organization=organization,
+                        target_user=invitee,
+                        before=grants_before,
+                    )
 
         invite.refresh_expiration()
 

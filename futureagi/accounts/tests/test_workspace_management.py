@@ -2688,6 +2688,397 @@ class TestWorkspaceMembershipAssignments:
         ).exists()
 
 
+ACCEPT_URL = "/accounts/accept-invitation/{uid}/{token}/"
+
+# Every route that can raise what a pending invite grants.
+RAISE_ROUTES = [
+    "org_invite",
+    "invite_resend",
+    "update_user",
+    "members_role",
+    "legacy_role_update",
+    "workspace_members",
+    "workspace_invite",
+]
+
+
+def _accept_link_parts(account):
+    """The uid and token of the accept link the app builds for ``account``."""
+    from accounts.utils import build_invite_accept_link
+
+    uid, token = build_invite_accept_link(account).rsplit("/", 2)[-2:]
+    return uid, token
+
+
+def _invite_through_route(client, organization, workspace, email):
+    """Invite ``email`` as an org Viewer, workspace Viewer in ``workspace``,
+    through POST /accounts/organization/invite/."""
+    response = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": [email],
+            "org_level": Level.VIEWER,
+            "workspace_access": [
+                {"workspace_id": str(workspace.pk), "level": Level.WORKSPACE_VIEWER}
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    invite = OrganizationInvite.objects.get(
+        organization=organization,
+        target_email=email,
+        status=InviteStatus.PENDING,
+    )
+    return User.objects.get(email=email), invite
+
+
+def _raise_through_route(route, client, target, workspace, second_workspace):
+    """Raise ``target`` to org Member, or add them as workspace Member in
+    ``second_workspace``, through ``route``."""
+    if route == "org_invite":
+        return client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": [target.email],
+                "org_level": Level.MEMBER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.pk),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+    if route == "invite_resend":
+        invite = OrganizationInvite.objects.get(
+            target_email__iexact=target.email, status=InviteStatus.PENDING
+        )
+        return client.post(
+            "/accounts/organization/invite/resend/",
+            {"invite_id": str(invite.pk), "org_level": Level.MEMBER},
+            format="json",
+        )
+    if route == "update_user":
+        return client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(target.pk),
+                "organization_role": OrganizationRoles.MEMBER,
+            },
+            format="json",
+        )
+    if route == "members_role":
+        return client.post(
+            "/accounts/organization/members/role/",
+            {"user_id": str(target.pk), "org_level": Level.MEMBER},
+            format="json",
+        )
+    if route == "legacy_role_update":
+        return client.post(
+            "/accounts/user/role/update/",
+            {
+                "user_id": str(target.pk),
+                "new_role": OrganizationRoles.MEMBER,
+                "workspace_id": str(workspace.pk),
+            },
+            format="json",
+        )
+    if route == "workspace_members":
+        return client.post(
+            f"/accounts/workspaces/{second_workspace.pk}/members/",
+            {
+                "users": [
+                    {
+                        "email": target.email,
+                        "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    }
+                ]
+            },
+            format="json",
+        )
+    return client.post(
+        "/accounts/workspace/invite/",
+        {
+            "emails": [target.email],
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "workspace_ids": [str(second_workspace.pk)],
+        },
+        format="json",
+    )
+
+
+def _raise_status(route):
+    return (
+        status.HTTP_201_CREATED if route == "workspace_members" else status.HTTP_200_OK
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPendingInviteRaiseFromInviteRoute:
+    """An invitee created by POST /accounts/organization/invite/ has a
+    generated password and has never signed in. A raise of their pending
+    invite on any route makes the accept links sent before it unusable and
+    names the actor as the inviter; a link minted after it still works. An
+    account that has signed in is never changed."""
+
+    @pytest.fixture(autouse=True)
+    def _no_invite_email(self, monkeypatch):
+        monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", Mock())
+
+    @pytest.fixture
+    def second_owner(self, organization, workspace):
+        return _org_member(organization, workspace, "second-owner@example.com", "Owner")
+
+    @pytest.mark.parametrize("route", RAISE_ROUTES)
+    def test_raise_refuses_accept_links_sent_before_it(
+        self,
+        user,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        route,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, "raise-route@example.com"
+        )
+        assert invitee.has_usable_password()
+        assert not invitee.is_active
+        assert invitee.last_login is None
+        assert invite.invited_by_id == user.id
+        old_uid, old_token = _accept_link_parts(invitee)
+        assert default_token_generator.check_token(invitee, old_token)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_200_OK
+
+        response = _raise_through_route(
+            route,
+            _client_for(second_owner, workspace),
+            invitee,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == _raise_status(route), response.json()
+        invitee = User.objects.get(pk=invitee.pk)
+        assert not invitee.is_active
+        assert not default_token_generator.check_token(invitee, old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.invited_by_id == second_owner.id
+
+        # A link minted after the raise, as a resend sends, still works.
+        new_uid, new_token = _accept_link_parts(invitee)
+        assert default_token_generator.check_token(invitee, new_token)
+        new_url = ACCEPT_URL.format(uid=new_uid, token=new_token)
+        assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+    @pytest.mark.parametrize("route", [r for r in RAISE_ROUTES if r != "invite_resend"])
+    def test_raise_of_a_signed_in_member_leaves_their_account(
+        self, organization, workspace, second_workspace, second_owner, route
+    ):
+        from django.utils import timezone
+
+        member = _org_member(
+            organization, workspace, "signed-in-viewer@example.com", "Viewer"
+        )
+        User.objects.filter(pk=member.pk).update(last_login=timezone.now())
+        before = User.objects.get(pk=member.pk)
+
+        response = _raise_through_route(
+            route,
+            _client_for(second_owner, workspace),
+            before,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == _raise_status(route), response.json()
+        after = User.objects.get(pk=member.pk)
+        assert after.password == before.password
+        assert after.last_login == before.last_login
+        assert after.is_active
+
+    def test_raise_of_a_pending_invite_to_an_account_signed_in_elsewhere(
+        self, auth_client, organization, workspace, second_workspace, second_owner
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils import timezone
+
+        from accounts.utils import generate_password
+
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        account = User.objects.create_user(
+            email="signed-in-elsewhere@example.com",
+            password=generate_password(),
+            name="Elsewhere",
+            organization=other_org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        User.objects.filter(pk=account.pk).update(last_login=timezone.now())
+        _, invite = _invite_through_route(
+            auth_client, organization, workspace, account.email
+        )
+        before = User.objects.get(pk=account.pk)
+        token = default_token_generator.make_token(before)
+
+        response = _raise_through_route(
+            "members_role",
+            _client_for(second_owner, workspace),
+            before,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        after = User.objects.get(pk=account.pk)
+        assert after.password == before.password
+        assert after.has_usable_password()
+        assert after.last_login == before.last_login
+        assert default_token_generator.check_token(after, token)
+        invite.refresh_from_db()
+        assert invite.level == Level.MEMBER
+        assert invite.invited_by_id == second_owner.id
+
+    def test_reset_skips_an_invitee_who_has_signed_in(
+        self, auth_client, organization, workspace
+    ):
+        from django.utils import timezone
+
+        from accounts.services.invite_tokens import invalidate_pending_invite_links
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "signed-in-invitee@example.com"
+        )
+        User.objects.filter(pk=invitee.pk).update(last_login=timezone.now())
+        before = User.objects.get(pk=invitee.pk)
+        hash_before = before.password
+
+        assert invalidate_pending_invite_links(before, organization) is False
+
+        after = User.objects.get(pk=invitee.pk)
+        assert after.password == hash_before
+        assert after.has_usable_password()
+
+    def test_reset_changes_a_route_created_invitee(
+        self, auth_client, organization, workspace
+    ):
+        from accounts.services.invite_tokens import invalidate_pending_invite_links
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "never-signed-in@example.com"
+        )
+        before = User.objects.get(pk=invitee.pk)
+        assert before.has_usable_password()
+        hash_before = before.password
+
+        assert invalidate_pending_invite_links(before, organization) is True
+
+        after = User.objects.get(pk=invitee.pk)
+        assert after.password != hash_before
+        assert not after.has_usable_password()
+
+    def test_reset_skips_a_change_in_another_organization(
+        self, auth_client, organization, workspace
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        from accounts.services.invite_tokens import invalidate_pending_invite_links
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "home-org-invitee@example.com"
+        )
+        before = User.objects.get(pk=invitee.pk)
+        _, token = _accept_link_parts(before)
+        other_org = Organization.objects.create(name="Other Raise Org")
+
+        assert invalidate_pending_invite_links(before, other_org) is False
+
+        after = User.objects.get(pk=invitee.pk)
+        assert after.password == before.password
+        assert default_token_generator.check_token(after, token)
+
+    @pytest.mark.parametrize("route", ["org_invite", "invite_resend"])
+    def test_admin_cannot_rewrite_an_owner_level_pending_invite(
+        self, auth_client, organization, workspace, second_workspace, route
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        response = auth_client.post(
+            "/accounts/organization/invite/",
+            {"emails": ["owner-invitee@example.com"], "org_level": Level.OWNER},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="owner-invitee@example.com",
+            status=InviteStatus.PENDING,
+        )
+        access_before = invite.workspace_access
+        inviter_before = invite.invited_by_id
+        invitee = User.objects.get(email="owner-invitee@example.com")
+        _, token = _accept_link_parts(invitee)
+        admin = _org_member(organization, workspace, "org-admin@example.com", "Admin")
+
+        response = _raise_through_route(
+            route,
+            _client_for(admin, workspace),
+            invitee,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+        assert get_error_message("ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        invite.refresh_from_db()
+        assert invite.level == Level.OWNER
+        assert invite.workspace_access == access_before
+        assert invite.invited_by_id == inviter_before != admin.id
+        after = User.objects.get(pk=invitee.pk)
+        assert after.password == invitee.password
+        assert default_token_generator.check_token(after, token)
+
+    def test_new_invite_after_a_cancel_refuses_the_earlier_link(
+        self, auth_client, api_client, organization, workspace
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, "cancel-reissue@example.com"
+        )
+        old_uid, old_token = _accept_link_parts(invitee)
+        response = auth_client.delete(
+            "/accounts/organization/invite/cancel/",
+            {"invite_id": str(invite.pk)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+
+        response = auth_client.post(
+            "/accounts/organization/invite/",
+            {"emails": [invitee.email], "org_level": Level.ADMIN},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invitee = User.objects.get(pk=invitee.pk)
+        assert not default_token_generator.check_token(invitee, old_token)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        new_uid, new_token = _accept_link_parts(invitee)
+        new_url = ACCEPT_URL.format(uid=new_uid, token=new_token)
+        assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestUserRoleUpdateMembershipSync:

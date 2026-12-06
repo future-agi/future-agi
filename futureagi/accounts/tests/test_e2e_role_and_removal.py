@@ -19,6 +19,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.utils import generate_password
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.utils.error_codes import get_error_message
@@ -2239,14 +2240,14 @@ LEGACY_ROLE_URL = "/accounts/user/role/update/"
 
 
 def _never_activated_invitee(organization, email, inviter, invite_level, entries):
-    """An account invited to ``organization`` that has never signed in: no
-    usable password, an inactive account, an inactive org row and seats, and a
-    pending invite from ``inviter`` listing ``entries``
-    (``[(workspace, level)]``)."""
+    """An account invited to ``organization`` that has never signed in, as the
+    invite routes create it: a generated (usable) password, an inactive
+    account, an inactive org row and seats, and a pending invite from
+    ``inviter`` listing ``entries`` (``[(workspace, level)]``)."""
     set_workspace_context(organization=organization)
     invitee = User.objects.create_user(
         email=email,
-        password=None,
+        password=generate_password(),
         name="Invitee",
         organization=organization,
         organization_role=Level.to_org_string(invite_level),
@@ -2346,6 +2347,7 @@ class TestPendingInviteRaise:
             Level.VIEWER,
             [(workspace, Level.WORKSPACE_VIEWER)],
         )
+        assert invitee.has_usable_password()
         token = default_token_generator.make_token(invitee)
         assert default_token_generator.check_token(invitee, token)
 
@@ -2517,3 +2519,92 @@ class TestPendingInviteRaise:
         seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=workspace)
         assert seat.is_active is True
         assert seat.level == Level.WORKSPACE_ADMIN
+
+    @pytest.mark.parametrize("route", ["members_role", "legacy_role_update"])
+    def test_org_admin_workspace_edit_leaves_an_owner_invite(
+        self, user, auth_client, organization, workspace, route
+    ):
+        org_admin = _make_user(
+            organization, "raise-rank-admin@futureagi.com", "Admin", Level.ADMIN
+        )
+        _add_ws_membership(org_admin, workspace, organization, Level.WORKSPACE_ADMIN)
+        resp = auth_client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": ["owner-invite@futureagi.com"],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(workspace.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite = OrganizationInvite.objects.get(
+            organization=organization,
+            target_email="owner-invite@futureagi.com",
+            status=InviteStatus.PENDING,
+        )
+        # The Owner's resend sets the invite to Owner while the org row still
+        # reads Viewer.
+        resp = auth_client.post(
+            "/accounts/organization/invite/resend/",
+            {"invite_id": str(invite.pk), "org_level": Level.OWNER},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        invite.refresh_from_db()
+        assert invite.level == Level.OWNER
+        access_before = invite.workspace_access
+        # Minted after the resend, which reset links sent before its raise.
+        invitee = User.objects.get(email="owner-invite@futureagi.com")
+        org_row = OrganizationMembership._base_manager.get(
+            user=invitee, organization=organization
+        )
+        assert org_row.level == Level.VIEWER
+        token = default_token_generator.make_token(invitee)
+
+        resp = self._change(
+            _make_client(org_admin, workspace),
+            route,
+            invitee,
+            workspace,
+            ws=Level.WORKSPACE_MEMBER,
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        invite.refresh_from_db()
+        assert invite.level == Level.OWNER
+        assert invite.invited_by_id == user.id
+        assert invite.workspace_access == access_before
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=workspace)
+        assert seat.level == Level.WORKSPACE_VIEWER
+        assert default_token_generator.check_token(
+            User.objects.get(pk=invitee.pk), token
+        )
+
+    def test_accept_names_the_inviter_read_under_its_lock(
+        self, user, ws_admin, organization, workspace
+    ):
+        invitee, invite = _never_activated_invitee(
+            organization,
+            "accept-inviter@futureagi.com",
+            ws_admin,
+            Level.VIEWER,
+            [(workspace, Level.WORKSPACE_VIEWER)],
+        )
+        # A role change after ``invite`` was loaded names another inviter.
+        OrganizationInvite.objects.filter(pk=invite.pk).update(invited_by=user)
+        assert invite.invited_by_id == ws_admin.id
+
+        invite.accept(invitee)
+
+        org_row = OrganizationMembership.no_workspace_objects.get(
+            user=invitee, organization=organization
+        )
+        assert org_row.invited_by_id == user.id
+        seat = WorkspaceMembership._base_manager.get(user=invitee, workspace=workspace)
+        assert seat.invited_by_id == user.id

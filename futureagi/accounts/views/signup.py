@@ -1482,12 +1482,28 @@ def update_user(request):
         # The membership role and level change together, with the
         # last-owner rule applied to the membership the access checks read.
         try:
-            member_role_service.change_org_role(
-                organization=current_org,
-                actor_level=Level.OWNER,
-                target_user=user,
-                new_level=Level.from_string(new_role),
-            )
+            with transaction.atomic():
+                # Lock order: the account first, so the grants read below are
+                # the ones the change starts from.
+                user.lock_row()
+                grants_before = member_role_service.pending_invite_grants(
+                    current_org, user
+                )
+                member_role_service.change_org_role(
+                    organization=current_org,
+                    actor_level=Level.OWNER,
+                    target_user=user,
+                    new_level=Level.from_string(new_role),
+                )
+                # A pending invite changed above names this actor as the
+                # inviter, as on the other role endpoints.
+                member_role_service.record_invite_editor(
+                    organization=current_org, target_user=user, actor=request.user
+                )
+                # A raise makes accept links sent before it unusable.
+                member_role_service.invalidate_invite_links_after_raise(
+                    organization=current_org, target_user=user, before=grants_before
+                )
         except member_role_service.MemberRoleUpdateError as exc:
             # An owner passes the rank checks, so the refusals left are the
             # last-owner rule and a deactivated membership.
