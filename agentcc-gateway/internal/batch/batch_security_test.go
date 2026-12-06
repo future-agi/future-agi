@@ -116,8 +116,9 @@ func TestLocalBatchOfAnotherOwnerIsNotFoundAndUntouched(t *testing.T) {
 	waitDoneFor(t, p, "org-a", created.ID)
 }
 
-// A batch with no owner (or a caller naming none) must not match on "" == "".
-func TestBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
+// Pre-ownership batches were replica-local. A missing owner in the new shared
+// store is not a legacy record, and must never authorize access.
+func TestSharedBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
 	ctx := context.Background()
 	forEachStore(t, func(t *testing.T, store SharedStore) {
 		p := fastReplica(t, successHandler, store)
@@ -131,28 +132,16 @@ func TestBatchWithNoOwnerIsNotReadableOrCancellable(t *testing.T) {
 		if err := store.Confirm(ctx, id); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := p.Lookup(ctx, "", id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Lookup of an ownerless batch with no owner = %v, want ErrNotFound", err)
-		}
-		if _, err := p.Lookup(ctx, "org-a", id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Lookup of an ownerless batch as org-a = %v, want ErrNotFound", err)
-		}
-		if _, err := p.CancelByID(ctx, "", id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("CancelByID of an ownerless batch with no owner = %v, want ErrNotFound", err)
+		for _, owner := range []string{"", "org-a"} {
+			if _, err := p.Lookup(ctx, owner, id); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("Lookup of an ownerless shared batch as %q = %v, want ErrNotFound", owner, err)
+			}
+			if _, err := p.CancelByID(ctx, owner, id); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("CancelByID of an ownerless shared batch as %q = %v, want ErrNotFound", owner, err)
+			}
 		}
 		if m, err := store.Meta(ctx, id); err != nil || m.CancelRequested {
 			t.Fatalf("the refused cancel touched the batch: %+v, %v", m, err)
-		}
-	})
-
-	t.Run("local", func(t *testing.T) {
-		p := NewProcessor(successHandler)
-		b := p.Submit(makeRequests(1), 1) // no owner
-		if _, err := p.Lookup(ctx, "", b.ID); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("Lookup of an ownerless local batch with no owner = %v, want ErrNotFound", err)
-		}
-		if _, err := p.CancelByID(ctx, "", b.ID); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("CancelByID of an ownerless local batch with no owner = %v, want ErrNotFound", err)
 		}
 	})
 }

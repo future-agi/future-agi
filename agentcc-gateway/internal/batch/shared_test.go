@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/batch/batchtest"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -38,32 +39,7 @@ func storeFactories() []storeFactory {
 
 func newRedisTestStore(t *testing.T, addr string) (*RedisStore, *redisstate.Client) {
 	t.Helper()
-	client, err := redisstate.NewClient(redisstate.Config{Address: addr, PoolSize: 20, Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	prefix := fmt.Sprintf("test:batch:%d:", time.Now().UnixNano())
-	t.Cleanup(func() {
-		ctx := context.Background()
-		var cursor uint64
-		for {
-			keys, next, err := client.Redis().Scan(ctx, cursor, prefix+"*", 1000).Result()
-			if err != nil {
-				t.Error(err)
-				break
-			}
-			if len(keys) > 0 {
-				if err := client.Redis().Del(ctx, keys...).Err(); err != nil {
-					t.Error(err)
-				}
-			}
-			cursor = next
-			if cursor == 0 {
-				break
-			}
-		}
-		_ = client.Close()
-	})
+	client, prefix := batchtest.RedisNamespace(t, addr)
 	return NewRedisStore(client, prefix), client
 }
 

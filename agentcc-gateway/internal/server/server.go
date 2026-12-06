@@ -1521,15 +1521,20 @@ func (s *Server) metricsHandler(w http.ResponseWriter, r *http.Request) {
 
 // Batch API handlers.
 
-// batchOwnerHeader names the account a batch belongs to. Only the administrator
-// can call the batch routes, and the control plane that does sets it to the
-// organization on whose behalf it acts: a batch is then readable and cancellable
-// only with the same value, and any other value answers "not found", as an
-// unknown batch does. Submit requires it (400 without), and a read or cancel
-// without it finds nothing.
+// The control plane sets batchOwnerHeader to the organization it acts for.
+// Direct admin clients can omit it on submit, read and cancel.
 const batchOwnerHeader = "X-Agentcc-Batch-Owner"
 
-func batchOwner(r *http.Request) string { return r.Header.Get(batchOwnerHeader) }
+// Called only after checkAdminAuth. These routes authenticate the gateway admin
+// bearer, not a tenant API key. Scope the fallback to that exact credential
+// without storing the bearer. NUL cannot appear in an HTTP header value, so an
+// explicit owner cannot alias this namespace (or change existing keyed IDs).
+func batchOwner(r *http.Request) string {
+	if owner := r.Header.Get(batchOwnerHeader); owner != "" {
+		return owner
+	}
+	return "\x00admin:" + auth.HashKey(r.Header.Get("Authorization"))
+}
 
 // batchIdempotencyKeyHeader optionally names a submit. A resubmit with the same
 // key and owner returns the batch submitted first (same batch_id) and runs
@@ -1581,16 +1586,6 @@ func (s *Server) submitBatchHandler(w http.ResponseWriter, r *http.Request) {
 	// Batch results belong to the administrator, not an API-key organization.
 	if err := s.handlers.resultNetworkAdmission(r, nil); err != nil {
 		models.WriteError(w, err)
-		return
-	}
-	// A batch is bound to an owner, who alone can read or cancel it. Without one
-	// it would be readable by any caller that names none, so it is refused.
-	if batchOwner(r) == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"error": batchOwnerHeader + " is required",
-		})
 		return
 	}
 	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)

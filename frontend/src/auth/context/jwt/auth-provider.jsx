@@ -19,7 +19,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
 import logger from "src/utils/logger";
 import { resetAllUserStores } from "src/utils/auth/clearStores";
-import { clearAllBatchSubmissions } from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -175,10 +174,6 @@ export function AuthProvider({ children }) {
           error?.config?.url?.includes("/accounts/user-info/"))
       ) {
         setSession(null);
-        // The session ends here: the gateway Batch Jobs dialog's pending
-        // submissions (request bodies) in this tab go with it. A network or
-        // server error keeps the session, and them.
-        clearAllBatchSubmissions();
       }
 
       dispatch({
@@ -198,13 +193,8 @@ export function AuthProvider({ children }) {
   // When another tab logs in as a different user, force logout this tab
   useEffect(() => {
     const handleStorageChange = (event) => {
-      // Each branch below ends this tab's session. sessionStorage survives the
-      // navigation that follows, so this tab's pending batch submissions
-      // (request bodies) are removed here: the other tab's sign-out cleared
-      // only its own.
       if (event.key === SAML_AUTH_GENERATION_KEY) {
         queryClient.clear();
-        clearAllBatchSubmissions();
         SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
         dispatch({ type: "LOGOUT" });
         window.location.replace("/dashboard/develop");
@@ -221,7 +211,6 @@ export function AuthProvider({ children }) {
       if (!newToken) {
         logger.info("Token cleared in another tab, logging out this tab");
         queryClient.clear();
-        clearAllBatchSubmissions();
         sessionStorage.removeItem(SS_KEY_USER_ID);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
@@ -237,7 +226,6 @@ export function AuthProvider({ children }) {
           "Different user detected in another tab. Forcing logout to prevent data leakage.",
         );
         queryClient.clear();
-        clearAllBatchSubmissions();
         sessionStorage.removeItem(SS_KEY_USER_ID);
         sessionStorage.setItem(
           "auth_error",

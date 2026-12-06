@@ -52,17 +52,6 @@ import {
   useBatchStatus,
   useCancelBatch,
 } from "./hooks/useBatchJobs";
-import { useBatchSubmissionOwner } from "./hooks/useBatchSubmissionOwner";
-import {
-  BATCH_DISCARD_HINT,
-  BATCH_DISCARD_LABEL,
-  BATCH_NEW_KEY_CONFIRM_MESSAGE,
-  BATCH_OUTCOME_UNKNOWN_EXPIRED_MESSAGE,
-  BATCH_OUTCOME_UNKNOWN_MESSAGE,
-  isBatchKeyPastSafeRetry,
-  isBatchOutcomeUnknown,
-  isBatchSubmitErrorOutcomeUnknown,
-} from "./hooks/batchSubmitOutcome";
 
 // ---------------------------------------------------------------------------
 // Gateway Settings Tab
@@ -285,76 +274,17 @@ const SAMPLE_REQUEST = {
 
 const BatchJobsTab = ({ config, gatewayId }) => {
   const batchConfig = config?.batch || config?.batch_api || {};
-  const submitBatch = useSubmitBatch(gatewayId);
-  const cancelBatch = useCancelBatch();
-  // A submission kept from an earlier mount of this tab (a tab switch,
-  // back/forward or a reload while an attempt may have been accepted): the
-  // dialog resumes it in its Retry state, with its requests, concurrency and
-  // key.
-  const [restored] = useState(
-    () => submitBatch.pendingSubmission?.() ?? null,
-  );
   const [submitOpen, setSubmitOpen] = useState(false);
-  const [requestsJson, setRequestsJson] = useState(() =>
-    JSON.stringify(restored ? restored.requests : [SAMPLE_REQUEST], null, 2),
+  const [requestsJson, setRequestsJson] = useState(
+    JSON.stringify([SAMPLE_REQUEST], null, 2),
   );
-  const [maxConcurrency, setMaxConcurrency] = useState(
-    restored?.maxConcurrency ?? 5,
-  );
+  const [maxConcurrency, setMaxConcurrency] = useState(5);
   const [jsonError, setJsonError] = useState("");
   const [trackedJobs, setTrackedJobs] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
-  // Set once an attempt of the current submission had an unknown outcome, and
-  // kept until a success or a discard: the dialog keeps its contents (read
-  // only), and a retry resends the same Idempotency-Key.
-  const [outcomeUnknown, setOutcomeUnknown] = useState(Boolean(restored));
-  // Set when Retry was chosen after the key's safe-retry window: the next
-  // click sends the requests under a new key.
-  const [confirmNewKey, setConfirmNewKey] = useState(false);
 
-  // Whether the current key is older than the window in which the gateway is
-  // known to remember it.
-  const keyPastSafeRetry = () => {
-    const pending = submitBatch.pendingSubmission?.();
-    return Boolean(pending) && isBatchKeyPastSafeRetry(pending.createdAt);
-  };
-  const retryExpired = outcomeUnknown && keyPastSafeRetry();
-
-  // The dialog cannot be closed while a submission is in flight: its outcome
-  // is not known yet. Once an attempt had an unknown outcome (the hook keeps
-  // that with the key), closing keeps the key and the form, so reopening
-  // resumes the same submission; otherwise closing ends the submission and the
-  // next one gets a new key.
-  const closeSubmitDialog = () => {
-    if (submitBatch.isPending) return;
-    setSubmitOpen(false);
-    setConfirmNewKey(false);
-    if (submitBatch.hasUnknownOutcome()) return;
-    submitBatch.resetIdempotencyKey();
-  };
-
-  // Explicitly gives up a submission whose outcome is unknown: the next
-  // submission gets a new key and starts from a fresh form.
-  const discardSubmission = () => {
-    if (submitBatch.isPending) return;
-    setSubmitOpen(false);
-    setOutcomeUnknown(false);
-    setConfirmNewKey(false);
-    submitBatch.resetIdempotencyKey();
-    setRequestsJson(JSON.stringify([SAMPLE_REQUEST], null, 2));
-    setMaxConcurrency(5);
-    setJsonError("");
-  };
-
-  // A retry with the same key returns the same batch: track it once.
-  const trackJob = (batchId, total) => {
-    const submittedAt = new Date().toISOString();
-    setTrackedJobs((prev) =>
-      prev.some((job) => job.batch_id === batchId)
-        ? prev
-        : [{ batch_id: batchId, submittedAt, total }, ...prev],
-    );
-  };
+  const submitBatch = useSubmitBatch();
+  const cancelBatch = useCancelBatch();
 
   const handleJsonChange = useCallback((val) => {
     setRequestsJson(val);
@@ -373,59 +303,29 @@ const BatchJobsTab = ({ config, gatewayId }) => {
   }, []);
 
   const handleSubmit = () => {
-    // Every stored submission was removed under this dialog (a sign-out, or
-    // an organization switch before its reload): the hook no longer has the
-    // submission this Retry state shows, and its requests belong to the
-    // previous session or organization. The hook would send them under a new
-    // key, so nothing is sent here: the dialog stays open on a fresh, editable
-    // form (the sample requests, concurrency 5).
-    if (outcomeUnknown && !submitBatch.hasUnknownOutcome()) {
-      setOutcomeUnknown(false);
-      setConfirmNewKey(false);
-      setRequestsJson(JSON.stringify([SAMPLE_REQUEST], null, 2));
-      setMaxConcurrency(5);
-      setJsonError("");
-      return;
-    }
-    // Checked at click time: the dialog can stay open past the window. Past
-    // it, a retry no longer counts as safe, and a new key is used only after
-    // an explicit confirm.
-    if (outcomeUnknown && !confirmNewKey && keyPastSafeRetry()) {
-      setConfirmNewKey(true);
-      return;
-    }
     let requests;
     try {
       requests = JSON.parse(requestsJson);
     } catch {
       return;
     }
-    if (confirmNewKey) {
-      // Confirmed: a new submission with a new key. The old key and its
-      // unknown outcome are dropped first, so a definite error on the new key
-      // does not leave a Retry with no key behind it.
-      submitBatch.resetIdempotencyKey();
-      setOutcomeUnknown(false);
-      setConfirmNewKey(false);
-    }
     submitBatch.mutate(
       { gatewayId, requests, maxConcurrency },
       {
         onSuccess: (result) => {
           const batchId = result?.batch_id;
-          if (batchId) trackJob(batchId, requests.length);
-          if (isBatchOutcomeUnknown(result)) {
-            setOutcomeUnknown(true);
-            return;
+          if (batchId) {
+            setTrackedJobs((prev) => [
+              {
+                batch_id: batchId,
+                submittedAt: new Date().toISOString(),
+                total: requests.length,
+              },
+              ...prev,
+            ]);
           }
-          setOutcomeUnknown(false);
           setSubmitOpen(false);
           setRequestsJson(JSON.stringify([SAMPLE_REQUEST], null, 2));
-        },
-        onError: (err) => {
-          // A definite error after an unknown outcome does not clear it: the
-          // earlier attempt may have been accepted.
-          if (isBatchSubmitErrorOutcomeUnknown(err)) setOutcomeUnknown(true);
         },
       },
     );
@@ -542,7 +442,7 @@ const BatchJobsTab = ({ config, gatewayId }) => {
       {/* Submit Dialog */}
       <Dialog
         open={submitOpen}
-        onClose={closeSubmitDialog}
+        onClose={() => setSubmitOpen(false)}
         maxWidth={false}
         PaperProps={{ sx: { maxWidth: 960 } }}
         fullWidth
@@ -550,33 +450,10 @@ const BatchJobsTab = ({ config, gatewayId }) => {
         <DialogTitle>Submit Batch Job</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2.5} sx={{ pt: 1 }}>
-            {outcomeUnknown && (
-              <Alert
-                severity={retryExpired ? "warning" : "info"}
-                variant="outlined"
-              >
-                <Typography variant="body2">
-                  {retryExpired
-                    ? BATCH_OUTCOME_UNKNOWN_EXPIRED_MESSAGE
-                    : BATCH_OUTCOME_UNKNOWN_MESSAGE}
-                </Typography>
-                <Typography variant="body2" mt={1}>
-                  {BATCH_DISCARD_HINT}
-                </Typography>
-              </Alert>
-            )}
-            {confirmNewKey && (
-              <Alert severity="warning" variant="outlined">
-                {BATCH_NEW_KEY_CONFIRM_MESSAGE}
-              </Alert>
-            )}
             <Box>
               <Typography variant="subtitle2" mb={1}>
                 Requests (JSON array of chat completion request objects)
               </Typography>
-              {/* After an unknown outcome a retry must send the same requests
-                  and concurrency (other requests under the key are refused):
-                  editing needs a Discard. */}
               <TextField
                 multiline
                 minRows={8}
@@ -584,13 +461,10 @@ const BatchJobsTab = ({ config, gatewayId }) => {
                 fullWidth
                 value={requestsJson}
                 onChange={(e) => handleJsonChange(e.target.value)}
-                InputProps={{ readOnly: outcomeUnknown }}
                 error={Boolean(jsonError)}
                 helperText={
                   jsonError ||
-                  (outcomeUnknown
-                    ? "Discard this submission to edit the requests"
-                    : "Each object should have model and messages fields")
+                  "Each object should have model and messages fields"
                 }
                 sx={{
                   "& .MuiInputBase-input": {
@@ -607,7 +481,6 @@ const BatchJobsTab = ({ config, gatewayId }) => {
               <Slider
                 value={maxConcurrency}
                 onChange={(_, v) => setMaxConcurrency(v)}
-                disabled={outcomeUnknown}
                 min={1}
                 max={50}
                 marks={[
@@ -628,18 +501,7 @@ const BatchJobsTab = ({ config, gatewayId }) => {
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
-          {outcomeUnknown && (
-            <Button
-              color="error"
-              onClick={discardSubmission}
-              disabled={submitBatch.isPending}
-            >
-              {BATCH_DISCARD_LABEL}
-            </Button>
-          )}
-          <Button onClick={closeSubmitDialog} disabled={submitBatch.isPending}>
-            Cancel
-          </Button>
+          <Button onClick={() => setSubmitOpen(false)}>Cancel</Button>
           <Button
             variant="contained"
             onClick={handleSubmit}
@@ -648,13 +510,7 @@ const BatchJobsTab = ({ config, gatewayId }) => {
               submitBatch.isPending ? <CircularProgress size={16} /> : null
             }
           >
-            {submitBatch.isPending
-              ? "Submitting..."
-              : confirmNewKey
-                ? "Submit as a new batch"
-                : outcomeUnknown
-                  ? "Retry"
-                  : "Submit"}
+            {submitBatch.isPending ? "Submitting..." : "Submit"}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1014,7 +870,6 @@ const GatewaySettingsSection = () => {
   );
 
   const { gateway, gatewayId, isLoading: gwLoading } = useGatewayContext();
-  const batchOwner = useBatchSubmissionOwner();
 
   const { data: config, isLoading: configLoading } =
     useGatewayConfig(gatewayId);
@@ -1099,21 +954,7 @@ const GatewaySettingsSection = () => {
 
       {tab === 0 && <SettingsTab config={config} gateway={gateway} />}
       {tab === 1 && <OrgConfigSection />}
-      {/* Keyed by organization, user and gateway: the tab's form and Retry
-          state belong to one submission of one gateway for one organization
-          and user, so another gateway, organization or account starts from
-          its own. */}
-      {tab === 2 && (
-        <BatchJobsTab
-          key={JSON.stringify([
-            batchOwner.organizationId,
-            batchOwner.userId,
-            gatewayId,
-          ])}
-          config={config}
-          gatewayId={gatewayId}
-        />
-      )}
+      {tab === 2 && <BatchJobsTab config={config} gatewayId={gatewayId} />}
       {tab === 3 && <FullConfigTab config={config} />}
     </Box>
   );

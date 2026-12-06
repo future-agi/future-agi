@@ -11,7 +11,6 @@ import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "src/components/snackbar";
 import logger from "src/utils/logger";
-import { clearAllBatchSubmissions } from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -201,12 +200,6 @@ export function OrganizationProvider({ children }) {
       const response = await axios.post(endpoints.organizations.switch, {
         organization_id: newOrganizationId,
       });
-
-      // The switch is accepted: drop the gateway Batch Jobs dialog's pending
-      // submissions first. They hold request bodies in this tab's
-      // sessionStorage, which the hard refresh below keeps, and they belong
-      // to the previous organization.
-      clearAllBatchSubmissions();
 
       const result = response?.data?.result || response?.data || {};
       const orgData = result.organization || {};

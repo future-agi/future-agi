@@ -86,8 +86,8 @@ func (p *Processor) limitsFor(createdAt time.Time) itemLimits {
 	return itemLimits{cutoff: end.Add(-(ceiling + reserve)), deadline: end.Add(-reserve)}
 }
 
-// ErrOwnerRequired is returned by SubmitCtx when no owner is given. A batch with
-// no owner would be readable by any caller that also names none.
+// ErrOwnerRequired is returned when a new submission has no resolved owner.
+// The gateway must supply either the explicit owner or the credential identity.
 var ErrOwnerRequired = errors.New("batch owner is required")
 
 // NewSharedProcessor creates a processor whose batches live in store, so every
@@ -351,22 +351,26 @@ func (p *Processor) retryStore(op func(ctx context.Context) error) error {
 	return err
 }
 
-// Lookup returns a batch by ID for owner. ErrNotFound when it does not exist, and
-// also when it belongs to another owner, or when either owner is empty (a batch
-// with no owner is not readable, and a caller naming none reads nothing): all of
-// these are indistinguishable to the caller. Any other error means the store
-// could not be read (not that the batch is missing). A batch that was never
+// lookupLocal preserves the pre-ownership rule for legacy in-memory batches:
+// any administrator admitted by the network rules could access them by ID.
+// Shared storage did not exist then, so a missing Redis owner still fails closed.
+func (p *Processor) lookupLocal(owner, id string) (*Batch, error) {
+	b, ok := p.Get(id)
+	if !ok || (b.Owner != "" && b.Owner != owner) {
+		return nil, ErrNotFound
+	}
+	return b, nil
+}
+
+// Lookup returns ErrNotFound for an unknown batch or a caller outside its owner
+// scope. Other errors mean the store could not be read. A batch that was never
 // accepted reads as "not_accepted" (see lookupUnaccepted).
 func (p *Processor) Lookup(ctx context.Context, owner, id string) (*Batch, error) {
 	if owner == "" {
 		return nil, ErrNotFound
 	}
 	if p.shared == nil {
-		b, ok := p.Get(id)
-		if !ok || b.Owner == "" || b.Owner != owner {
-			return nil, ErrNotFound
-		}
-		return b, nil
+		return p.lookupLocal(owner, id)
 	}
 	m, err := p.shared.Meta(ctx, id)
 	if err != nil {
@@ -425,8 +429,8 @@ func (p *Processor) CancelByID(ctx context.Context, owner, id string) (*Batch, e
 		return nil, ErrNotFound
 	}
 	if p.shared == nil {
-		if b, ok := p.Get(id); !ok || b.Owner == "" || b.Owner != owner {
-			return nil, ErrNotFound
+		if _, err := p.lookupLocal(owner, id); err != nil {
+			return nil, err
 		}
 		b, ok := p.Cancel(id)
 		if !ok {

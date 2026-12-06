@@ -15,12 +15,6 @@ import {
   isSafeSamlNext,
   SAML_AUTH_GENERATION_KEY,
 } from "./saml-bootstrap";
-import {
-  batchSubmissionScope,
-  forgetBatchSubmissionsInMemory,
-  loadBatchSubmission,
-  saveBatchSubmission,
-} from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 
 describe("SAML bootstrap barrier", () => {
   beforeEach(() => {
@@ -66,37 +60,6 @@ describe("SAML bootstrap barrier", () => {
       Authorization: "Bearer saml-token",
     });
     expect(window.location.search).toBe("");
-  });
-
-  it("removes the previous session's pending batch submissions", () => {
-    forgetBatchSubmissionsInMemory();
-    const scope = batchSubmissionScope("org-b", "user-b", "default");
-    saveBatchSubmission(scope, {
-      key: "user-b-key",
-      createdAt: Date.now(),
-      hadUnknownOutcome: true,
-      requests: [{ model: "m", messages: [{ role: "user", content: "b" }] }],
-      maxConcurrency: 5,
-    });
-    sessionStorage.setItem("unrelated", "kept");
-    expect(
-      sessionStorage.getItem(
-        "agentcc-batch-submission:v2:org-b:user-b:default",
-      ),
-    ).not.toBeNull();
-    window.history.replaceState(null, "", "/?sso_token=saml-token&auth=saml");
-
-    expect(bootstrapSamlSession()).toBe(true);
-
-    expect(
-      sessionStorage.getItem(
-        "agentcc-batch-submission:v2:org-b:user-b:default",
-      ),
-    ).toBeNull();
-    // With it gone from sessionStorage, a load falls back to the in-memory
-    // copy, which is gone too.
-    expect(loadBatchSubmission(scope)).toBeNull();
-    expect(sessionStorage.getItem("unrelated")).toBe("kept");
   });
 
   it("does not treat OAuth redirects as a SAML bootstrap", () => {

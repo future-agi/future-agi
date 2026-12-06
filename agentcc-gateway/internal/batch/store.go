@@ -34,8 +34,8 @@ var (
 // Meta is the shared, replica-independent state of a batch.
 type Meta struct {
 	ID string
-	// Owner is the account the batch belongs to ("" when the submitter named
-	// none). Every read and cancel must present the same owner.
+	// Owner is the explicit organization or the defaulted credential identity.
+	// Every shared batch has one; pre-ownership batches existed only in memory.
 	Owner           string
 	Status          string // processing, completed, cancelled
 	Total           int
