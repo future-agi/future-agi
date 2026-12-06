@@ -6,7 +6,10 @@ A name finding is dropped only when it has no whitespace and the token around
 it either mixes letters and digits and is at least 8 long, or starts with a
 known ID prefix. It is kept when the token looks like a secret or the finding
 overlaps a joined capitalized name, and then only adds the characters that no
-other reported finding holds."""
+other reported finding holds. A token at the end of the text, its dot-joined
+run included, may have been cut there and is never read as an ID; so is one at
+the start of the window ``cut_clear`` scans when that window starts inside the
+text. The start of any other scanned text is never a cut."""
 
 import sys
 from itertools import pairwise
@@ -32,13 +35,15 @@ def _reset_engines():
 
 # The shape of the evidence text where an ID came back with a name token in it.
 SIM_TEXT = (
-    "e2e-sim55-refund-xkqwz: my refund never arrived, write to jane.doe@example.com"
+    "e2e-sim55-refund-xkqwz: my refund never arrived, "
+    "write to jane.doe@example.com"
 )
 
 
-def _find_spans(text, *hits):
+def _find_spans(text, *hits, start_may_be_cut=False):
     """``find_pii`` on *text* with a stand-in analyzer that reports each hit
-    ``(entity, start, end, score)``, as ``(entity, start, end)`` findings."""
+    ``(entity, start, end, score)``, as ``(entity, start, end)`` findings.
+    *start_may_be_cut* goes to ``find_pii``."""
     from tracer.utils import pii_scrubber
 
     results = [
@@ -52,7 +57,7 @@ def _find_spans(text, *hits):
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
         mock.patch.dict(sys.modules, {"presidio_analyzer": presidio}),
     ):
-        (found,) = pii_scrubber.find_pii([text])
+        (found,) = pii_scrubber.find_pii([text], start_may_be_cut=start_may_be_cut)
     assert all(text[f.start : f.end] == f.value for f in found)
     # In order and without overlaps.
     assert all(a.end <= b.start for a, b in pairwise(found))
@@ -162,13 +167,13 @@ class TestReferenceIdsAreNotNames:
     def test_a_dropped_name_does_not_hide_a_value_it_overlapped(self):
         key = "sk-live-abcdefghij1234567890klmn"
         found = _find(
-            f"key {key}", ("PERSON", "abcdefghij", 0.95), ("API_KEY", key, 0.9)
+            f"key {key} set", ("PERSON", "abcdefghij", 0.95), ("API_KEY", key, 0.9)
         )
         assert found == [("API_KEY", key)]
 
     def test_a_key_read_whole_as_a_name_is_found_as_a_key(self):
         key = "sk-test-Jx7Qm2Lp9Rt4Vw8Yz1Bc5Df"
-        text = f"Authorization: Bearer {key}"
+        text = f"Authorization: Bearer {key} sent"
         found = _find(text, ("PERSON", key, 0.95), ("API_KEY", key, 0.9))
         assert found == [("API_KEY", key)]
 
@@ -206,8 +211,8 @@ class TestReferenceIdsAreNotNames:
         [
             ("from john_smith_42 today", "john_smith"),
             ("from john_smith_42 today", "john_smith_42"),
-            ("see mary-jane-watson-4b2a1c9", "mary-jane-watson"),
-            ("see mary-jane-watson-4b2a1c9", "watson"),
+            ("see mary-jane-watson-4b2a1c9 now", "mary-jane-watson"),
+            ("see mary-jane-watson-4b2a1c9 now", "watson"),
             ("from JaneDoe-1 today", "JaneDoe"),
             ("from JaneDoe-1 today", "JaneDoe-1"),
             ("from JANE_DOE_42 today", "JANE_DOE"),
@@ -216,7 +221,7 @@ class TestReferenceIdsAreNotNames:
             ("from Jane__Doe_42 today", "Jane__Doe"),
             ("from JaNe_Doe_42 today", "JaNe_Doe"),
             ("from Jane-doe-42 today", "Jane-doe"),
-            ("attached Jane_Doe_2024.pdf", "2024"),
+            ("attached Jane_Doe_2024.pdf today", "2024"),
             ("from JaneDoe1985 today", "JaneDoe1985"),
             ("from Jane1985_cv today", "Jane1985_cv"),
             ("from J_K_2024 today", "J_K"),
@@ -305,7 +310,11 @@ class TestSecretsStayRedacted:
 
     @pytest.mark.parametrize(
         "context",
-        ["{}: hi, my refund never arrived", "Authorization: Bearer {}"],
+        [
+            "{}: hi, my refund never arrived",
+            "Authorization: Bearer {}",
+            "Authorization: Bearer {} sent",
+        ],
     )
     @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
     def test_a_name_read_into_a_secret_is_kept(self, context, secret, tag):
@@ -361,10 +370,12 @@ class TestSecretsStayRedacted:
     @pytest.mark.parametrize(("secret", "tag"), SECRET_TAGS)
     def test_without_the_guard_the_id_rule_would_drop_it(self, secret, tag):
         """Each case above is decided by the secret-shape guard: every tag is
-        ID-shaped, so the ID rule drops it once the guard says no secret."""
+        ID-shaped, so the ID rule drops it once the guard says no secret. The
+        secret does not end the text: at the end it may have been cut, and the
+        name is kept without the guard."""
         from tracer.utils import pii_scrubber
 
-        text = f"Authorization: Bearer {secret}"
+        text = f"Authorization: Bearer {secret} sent"
         with mock.patch.object(pii_scrubber, "_looks_like_secret", return_value=False):
             assert _find(text, ("PERSON", tag)) == []
 
@@ -401,7 +412,9 @@ class TestSecretsStayRedacted:
         its text on each side of it, so the whole secret is redacted."""
         secret = "sk-" + "proj-" + BODY
         found = _find(
-            f"Bearer {secret}", ("PERSON", secret), ("PHONE_NUMBER", BODY[:10], 0.75)
+            f"Bearer {secret} sent",
+            ("PERSON", secret),
+            ("PHONE_NUMBER", BODY[:10], 0.75),
         )
         assert found == [
             ("PERSON", "sk-" + "proj-"),
@@ -412,7 +425,9 @@ class TestSecretsStayRedacted:
     def test_a_key_that_covers_the_name_is_reported_whole(self):
         secret = "sk-" + "proj-" + BODY
         found = _find(
-            f"Bearer {secret}", ("PERSON", BODY[:10], 0.95), ("API_KEY", secret, 0.9)
+            f"Bearer {secret} sent",
+            ("PERSON", BODY[:10], 0.95),
+            ("API_KEY", secret, 0.9),
         )
         assert found == [("API_KEY", secret)]
 
@@ -448,7 +463,7 @@ class TestSecretsStayRedacted:
         key = "sk" + "_" + BODY
         prefix = "acct-" + "sk" + "_" + BODY[:4]
         found = _find(
-            f"token acct-{key}",
+            f"token acct-{key} sent",
             ("API_KEY", key, 0.9),
             ("PERSON", BODY[:10], 0.95),
             ("PERSON", prefix, 0.95),
@@ -499,7 +514,7 @@ class TestSecretsStayRedacted:
         a short name inside the phone number adds nothing: every character of
         the secret and of the phone number is redacted."""
         secret = "sk-" + "proj-" + BODY
-        text = f"Bearer {secret}{tail}"
+        text = f"Bearer {secret}{tail} sent"
         tags = [
             ("PERSON", secret, 0.85),
             ("PHONE_NUMBER", phone, 0.75),
@@ -510,8 +525,8 @@ class TestSecretsStayRedacted:
         found = _find(text, *tags)
         assert found == expected
         # In order and without overlaps, the findings run from the start of
-        # the secret to the end of the text: nothing of either is left.
-        assert "".join(value for _, value in found) == text[len("Bearer ") :]
+        # the secret to the end of the tail: nothing of either is left.
+        assert "".join(value for _, value in found) == f"{secret}{tail}"
 
 
 # A token that is ID-shaped and secret-shaped (``sk_`` after a joiner), so a
@@ -855,6 +870,236 @@ class TestCutsKeepNoPartOfAValue:
         for limit in range(second[0] + 1, second[1]):
             assert cuts[limit] == text[: second[0]]
         assert cuts[second[1]] == text[: second[1]]
+
+
+def _clip(hits, lo, hi):
+    """``(entity, start, end, score)`` *hits* on ``text[lo:hi]``: each clipped
+    to it and shifted to its offsets, the ones outside it left out."""
+    clipped = []
+    for entity, start, end, score in hits:
+        left, right = max(start, lo) - lo, min(end, hi) - lo
+        if left < right:
+            clipped.append((entity, left, right, score))
+    return clipped
+
+
+def _missed_after_cuts(text, cuts, *hits, start_may_be_cut=False):
+    """The ``(lo, hi)`` of *cuts* where ``find_pii`` on ``text[lo:hi]``, with a
+    stand-in analyzer that reports *hits* clipped to it, leaves a character
+    unredacted that the settle without the ID rule redacts. *start_may_be_cut*
+    goes to ``find_pii``."""
+    missed = []
+    for lo, hi in cuts:
+        clipped = _clip(hits, lo, hi)
+        found = _find_spans(text[lo:hi], *clipped, start_may_be_cut=start_may_be_cut)
+        if not _chars(_settle_as_before(clipped)) <= _chars(found):
+            missed.append((lo, hi))
+    return missed
+
+
+def _window_scan(text, limit, *hits):
+    """``cut_clear(text, limit)`` with a stand-in analyzer that reports each
+    hit ``(entity, start, end, score)`` of *text* clipped to the window the cut
+    scans. Returns the clipped hits and the ``(entity, start, end)`` findings
+    of the window scan, both in the window's offsets. Asserts that the cut
+    tells ``find_pii`` the window's start may be a cut exactly when the window
+    does not start the text."""
+    from tracer.utils import pii_scrubber
+
+    lo = max(0, limit - pii_scrubber.STRADDLE_CHARS)
+    hi = limit + pii_scrubber.STRADDLE_CHARS
+    clipped = _clip(hits, lo, hi)
+    results = [
+        SimpleNamespace(entity_type=entity, start=start, end=end, score=score)
+        for entity, start, end, score in clipped
+    ]
+    engine = mock.Mock()
+    engine.analyze_iterator.return_value = [results]
+    presidio = SimpleNamespace(BatchAnalyzerEngine=mock.Mock(return_value=engine))
+    real_find_pii = pii_scrubber.find_pii
+    scans = []
+
+    def scan(texts, **kwargs):
+        found = real_find_pii(texts, **kwargs)
+        scans.append((list(texts), kwargs, found))
+        return found
+
+    with (
+        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+        mock.patch.dict(sys.modules, {"presidio_analyzer": presidio}),
+        mock.patch.object(pii_scrubber, "find_pii", side_effect=scan),
+    ):
+        pii_scrubber.cut_clear(text, limit)
+    ((texts, kwargs, found),) = scans
+    assert texts == [text[lo:hi]]
+    assert kwargs == {"start_may_be_cut": lo > 0}
+    return clipped, [(f.entity, f.start, f.end) for f in found[0]]
+
+
+# Tokens a cut can shorten, as (text before, token, text after, the part the
+# model tags as a name). Cut at the end: a random key that drops under 32
+# characters, and a JWT tagged on its header that loses a later segment. Cut
+# at the start, as only the window ``cut_clear`` scans can be: a prefixed
+# secret that loses its prefix, a secret that loses the backslash of the
+# escape glued on before it, and a JWT tagged on its signature that loses its
+# header.
+CUT_AT_END = {
+    "a random key": ("Speaker ", RANDOM_KEY, " said hello", RANDOM_KEY),
+    "a JWT tagged on its header": ("Bearer ", JWT, " sent", JWT_HEADER),
+}
+CUT_AT_START = {
+    "a prefixed secret": (
+        "Bearer ",
+        "gh" + "p_" + BODY,
+        " sent",
+        "gh" + "p_" + BODY,
+    ),
+    "a secret behind an escape": (
+        '{"result": "token:' + "\\" + "n",
+        "sk-" + "proj-" + BODY,
+        '"}',
+        "sk-" + "proj-" + BODY,
+    ),
+    "a JWT tagged on its signature": ("Bearer ", JWT, " sent", JWT_SIGNATURE),
+}
+
+
+class TestATruncatedTokenKeepsItsName:
+    """A scanned text can be cut inside a token, and what made the token a
+    secret shape (its prefix, its length, the escape glued on before it, a
+    JWT's other segments) may lie past the cut. Any scanned text may be cut at
+    its end (a cut field keeps a prefix); only the window ``cut_clear`` scans
+    can also start inside a token, and then the cut tells ``find_pii`` so. A
+    token whose run, dots included, touches the end of the scanned text, or
+    its start when that start may be a cut, is never read as an ID, so every
+    character of a name on it that the settle without the ID rule redacts
+    stays redacted. Each case is cut at every offset in the token and scanned
+    as cut text is."""
+
+    @pytest.mark.parametrize("case", list(CUT_AT_END))
+    def test_a_token_cut_at_the_end_keeps_its_name(self, case):
+        before, token, after, tag = CUT_AT_END[case]
+        text = before + token + after
+        at = text.index(token)
+        start = text.index(tag)
+        hits = [("PERSON", start, start + len(tag), 0.85)]
+        cuts = [(0, hi) for hi in range(at + 1, at + len(token) + 1)]
+        assert _missed_after_cuts(text, cuts, *hits) == []
+
+    @pytest.mark.parametrize("case", list(CUT_AT_START))
+    def test_a_token_cut_at_the_start_keeps_its_name(self, case):
+        """Scanned as a window whose start may be a cut."""
+        before, token, after, tag = CUT_AT_START[case]
+        text = before + token + after
+        at = text.index(token)
+        start = text.index(tag)
+        hits = [("PERSON", start, start + len(tag), 0.85)]
+        cuts = [(lo, len(text)) for lo in range(at - 2, at + len(token))]
+        missed = _missed_after_cuts(text, cuts, *hits, start_may_be_cut=True)
+        assert missed == []
+
+    def test_a_token_cut_at_the_window_start_keeps_its_name(self):
+        from tracer.utils import pii_scrubber
+
+        straddle = pii_scrubber.STRADDLE_CHARS
+        secret = "gh" + "p_" + BODY
+        text = f"Bearer {secret} sent " + "word " * 120
+        at = text.index(secret)
+        hits = [("PERSON", at, at + len(secret), 0.85)]
+        # Each limit, the first included, starts the scanned window inside the
+        # secret, so no window holds its whole prefix.
+        limits = range(at + 1 + straddle, at + len(secret) + straddle)
+        assert len(text) > limits[-1]
+        missed = []
+        for limit in limits:
+            clipped, found = _window_scan(text, limit, *hits)
+            if not _chars(_settle_as_before(clipped)) <= _chars(found):
+                missed.append(limit)
+        assert missed == []
+
+    def test_a_token_cut_at_the_window_end_keeps_its_name(self):
+        from tracer.utils import pii_scrubber
+
+        straddle = pii_scrubber.STRADDLE_CHARS
+        text = "word " * 60 + f"Speaker {RANDOM_KEY} said hello"
+        at = text.index(RANDOM_KEY)
+        hits = [("PERSON", at, at + len(RANDOM_KEY), 0.85)]
+        # Each limit puts the end of the scanned window inside the key.
+        limits = range(at + 1 - straddle, at + len(RANDOM_KEY) - straddle)
+        assert limits[0] > 0
+        missed = []
+        for limit in limits:
+            clipped, found = _window_scan(text, limit, *hits)
+            if not _chars(_settle_as_before(clipped)) <= _chars(found):
+                missed.append(limit)
+        assert missed == []
+
+    def test_an_id_strictly_inside_a_cut_text_still_drops_the_name(self):
+        """Control: a cut that leaves the ID strictly inside the text keeps
+        the ID rule, so the name on it is dropped."""
+        token = CHAIN_TOKENS["dropped"]
+        text = f"Ref {token} 5550100 sent"
+        at = text.index(token)
+        end = at + len(token)
+        hits = [("PERSON", at, end, 0.85)]
+        cuts = [(0, hi) for hi in range(end + 1, len(text) + 1)]
+        cuts += [(lo, len(text)) for lo in range(at)]
+        reported = [
+            (lo, hi)
+            for lo, hi in cuts
+            if _find_spans(text[lo:hi], *_clip(hits, lo, hi))
+        ]
+        assert reported == []
+
+    def test_an_id_strictly_inside_the_window_still_drops_the_name(self):
+        """Control: an ID strictly inside the window ``cut_clear`` scans keeps
+        the ID rule."""
+        token = CHAIN_TOKENS["dropped"]
+        text = "word " * 60 + f"Ref {token} sent " + "word " * 60
+        at = text.index(token)
+        hits = [("PERSON", at, at + len(token), 0.85)]
+        clipped, found = _window_scan(text, at, *hits)
+        assert [end - start for _, start, end, _ in clipped] == [len(token)]
+        assert found == []
+
+    def test_an_id_that_opens_a_text_still_drops_the_name(self):
+        """Control: the start of a text ``find_pii`` is given is never a cut,
+        so an ID that opens it keeps the ID rule and the name on it is
+        dropped. Only when told the start may be a cut is the name kept."""
+        token = CHAIN_TOKENS["dropped"]
+        text = f"{token} 5550100 sent"
+        hits = [("PERSON", 0, len(token), 0.85)]
+        assert _find_spans(text, *hits) == []
+        kept = _find_spans(text, *hits, start_may_be_cut=True)
+        assert kept == [("PERSON", 0, len(token))]
+
+    def test_an_id_that_opens_the_text_in_the_window_still_drops_the_name(self):
+        """Control: a window ``cut_clear`` scans from the start of the text
+        does not start at a cut, so an ID that opens the text keeps the ID
+        rule there."""
+        token = CHAIN_TOKENS["dropped"]
+        text = f"{token} sent " + "word " * 120
+        hits = [("PERSON", 0, len(token), 0.85)]
+        clipped, found = _window_scan(text, len(token) + 20, *hits)
+        assert clipped == hits
+        assert found == []
+
+    @pytest.mark.parametrize(
+        ("text", "tag"),
+        [
+            ("Order shipped: ORDER-8841-AB", "AB"),
+            ("Your order is ORDER-8841-AB.", "AB"),
+            ("ORDER-8841-AB", "ORDER-8841-AB"),
+            ("attached Jane_Doe_2024.pdf", "2024"),
+        ],
+    )
+    def test_an_id_at_the_end_of_the_text_is_kept_as_a_name(self, text, tag):
+        """Pinned trade-off: an ID at the end of the scanned text, or joined to
+        it by dots, may have been cut there, so it is not read as an ID and a
+        name on it is reported as without the ID rule: an ID that ends a text,
+        one followed only by a sentence-final period, a value that is a whole
+        ID, a file name that ends a text."""
+        assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
 
 
 class TestRealNamesAreStillFound:

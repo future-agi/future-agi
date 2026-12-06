@@ -327,15 +327,19 @@ class PiiFinding:
     replacement: str
 
 
-def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
+def find_pii(
+    texts: Sequence[str], *, start_may_be_cut: bool = False
+) -> list[list[PiiFinding]] | None:
     """The personal data Presidio finds in each of *texts*, in order and
     without overlaps (the likelier reading of a span wins), analysed in one
     batch. ``None`` when nothing could look: the engines are missing or the
     analysis failed. Unlike the scrubbers, this does not fail open, so a caller
     can tell "nothing found" from "not looked at". A name the model reads into
     a reference ID or token (an order number, a tool-call id, a session label)
-    is not reported unless the token looks like a secret or a joined name; see
-    ``_settle_findings``. Every other entity is."""
+    is not reported unless the token looks like a secret or a joined name, or
+    touches the end of the text, where it may have been cut, or its start when
+    *start_may_be_cut* (a scan window that starts inside a text); see
+    ``_is_reference_id`` and ``_settle_findings``. Every other entity is."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -357,7 +361,7 @@ def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
         )
         return None
     return [
-        _settle_findings(text, list(analyzed))
+        _settle_findings(text, list(analyzed), start_may_be_cut=start_may_be_cut)
         for text, analyzed in zip(texts, results, strict=True)
     ]
 
@@ -500,7 +504,9 @@ def _in_joined_name(token: str, start: int, end: int) -> bool:
     )
 
 
-def _is_reference_id(text: str, entity: str, start: int, end: int) -> bool:
+def _is_reference_id(
+    text: str, entity: str, start: int, end: int, *, start_may_be_cut: bool = False
+) -> bool:
     """Whether a PERSON finding at ``text[start:end]`` sits on a token shaped
     like a reference ID. The finding must hold only token characters (so no
     whitespace and no letter outside ASCII), and the whole token around it,
@@ -509,12 +515,27 @@ def _is_reference_id(text: str, entity: str, start: int, end: int) -> bool:
     start with a known ID prefix and go on past it (``call_``). The shape is
     read on the token, not the finding: the model can read a name into part of
     an ID (``refund-xkqwz``). The guards that keep such a finding anyway are
-    ``_keeps_name``. Linear in the length of the run around the finding."""
+    ``_keeps_name``. Linear in the length of the run around the finding.
+
+    A token that may have been cut is never an ID: one whose run, dots
+    included (``_JWT_CHARS``, as a JWT is read), touches the end of *text*,
+    or its start when *start_may_be_cut*. A caller can scan text cut at its
+    end, and ``cut_clear`` scans a window that can also start inside a token,
+    so the prefix, length or JWT shape that made the token a secret may lie
+    past the cut. Such a name is settled as without this rule. A caller's
+    text never starts at a cut (every cut keeps a prefix), so only
+    ``cut_clear`` sets *start_may_be_cut*, for a window that does not start
+    the text. A run that touches no edge that may be a cut is bounded there
+    by the same characters as in the text it was cut from, so every check
+    here and in ``_keeps_name`` reads it the same in both."""
     if entity != _ID_RULE_ENTITY or start >= end:
         return False
     if not all(ch in _ID_CHARS for ch in text[start:end]):
         return False
     left, right = _run(text, start, end, _ID_CHARS)
+    run_left, run_right = _run(text, left, right, _JWT_CHARS)
+    if run_right == len(text) or (start_may_be_cut and run_left == 0):
+        return False
     token = text[left:right].strip(_ID_JOINERS)
     if any(token.startswith(p) and len(token) > len(p) for p in _ID_PREFIXES):
         return True
@@ -557,9 +578,12 @@ def _uncovered(
     return runs
 
 
-def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
+def _settle_findings(
+    text: str, found: Sequence[Any], *, start_may_be_cut: bool = False
+) -> list[PiiFinding]:
     """The analyzer results *found* on *text* as findings without overlaps,
-    after the reference-ID rule, in four passes.
+    after the reference-ID rule, in four passes. *start_may_be_cut* goes to
+    ``_is_reference_id`` in each of them.
 
     (a) Every finding except a name on an ID-shaped token
     (``_is_reference_id``) is settled at its own score, as without this rule:
@@ -603,7 +627,9 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     kept_names = []
     for hit in every:
         entity, start, end, _ = hit
-        if _is_reference_id(text, entity, start, end):
+        if _is_reference_id(
+            text, entity, start, end, start_may_be_cut=start_may_be_cut
+        ):
             if _keeps_name(text, start, end):
                 kept_names.append(hit)
             continue
@@ -629,7 +655,9 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
         scores[key] = max(score, scores.get(key, score))
     held = []
     for f in _without_overlaps(text, every):
-        if _is_reference_id(text, f.entity, f.start, f.end):
+        if _is_reference_id(
+            text, f.entity, f.start, f.end, start_may_be_cut=start_may_be_cut
+        ):
             held.append((f.start, f.end))
             continue
         runs = _uncovered(f.start, f.end, taken)
@@ -677,14 +705,17 @@ def cut_clear(text: str, limit: int) -> str:
     number in it), so a cut inside such a group, or on a boundary between two of
     its parts, moves back to the group's start. Findings with at least one
     character between them are cut apart, each on its own. Only the
-    STRADDLE_CHARS on each side of the cut are scanned."""
+    STRADDLE_CHARS on each side of the cut are scanned. That window is the text
+    ``find_pii`` sees, so a token at its end, or at its start when the window
+    does not start the text, may have been cut by it and is never read as an
+    ID (``_is_reference_id``)."""
     if len(text) <= limit:
         return text
     if limit <= 0:
         return ""
     start = max(0, limit - STRADDLE_CHARS)
     window = text[start : limit + STRADDLE_CHARS]
-    found = find_pii([window])
+    found = find_pii([window], start_may_be_cut=start > 0)
     hits = (found if found is not None else find_pii_basic([window]))[0]
     cut = limit - start
     spans = _merged_spans(hits)
