@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback } from "react";
+import React, { useMemo, useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -22,7 +22,11 @@ export default function WidgetCanvas({
   emptyState,
   chatRef,
   traceId,
+  savedViewId,
 }) {
+  // Fresh analysis is stored against a saved view, so an unsaved view
+  // cannot run it.
+  const canRunAnalysis = Boolean(savedViewId);
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
   const getAnalysisCache = useMemo(
@@ -34,10 +38,37 @@ export default function WidgetCanvas({
     [traceId, analysisCache],
   );
 
+  // Unsaved view: record the trace each piece of Falcon-supplied analysis
+  // content was first shown on, so it is not shown on another trace. Only new
+  // or changed content is recorded; a trace change alone must not move it.
+  const contentTraces = useImagineStore((s) => s.contentTraces);
+  useEffect(() => {
+    if (canRunAnalysis || !traceId || !widgets?.length) return;
+    const recorded = contentTraces || {};
+    widgets.forEach((w) => {
+      if (!w.dynamicAnalysis || w.type !== "markdown") return;
+      const content = w.config?.content;
+      if (!content || recorded[w.id]?.content === content) return;
+      useImagineStore.getState().recordContentTrace(w.id, traceId, content);
+    });
+  }, [widgets, traceId, canRunAnalysis, contentTraces]);
+
   // Resolve data bindings — converts dataBinding → config using live trace data
   const resolvedWidgets = useMemo(
-    () => resolveBindings(widgets, traceData, getAnalysisCache),
-    [widgets, traceData, getAnalysisCache],
+    () =>
+      resolveBindings(widgets, traceData, getAnalysisCache, {
+        canRunAnalysis,
+        traceId,
+        contentTraces,
+      }),
+    [
+      widgets,
+      traceData,
+      getAnalysisCache,
+      canRunAnalysis,
+      traceId,
+      contentTraces,
+    ],
   );
 
   // Watch for Falcon WS updates and cache analysis results
@@ -125,7 +156,7 @@ export default function WidgetCanvas({
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={handleRunAnalysis}
+              onRunAnalysis={canRunAnalysis ? handleRunAnalysis : undefined}
             />
           </Box>
         );
@@ -145,4 +176,5 @@ WidgetCanvas.propTypes = {
   emptyState: PropTypes.node,
   chatRef: PropTypes.object,
   traceId: PropTypes.string,
+  savedViewId: PropTypes.string,
 };

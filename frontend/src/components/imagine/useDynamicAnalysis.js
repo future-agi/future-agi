@@ -171,6 +171,8 @@ export function runAnalysis(widget, traceId) {
 
   const store = useImagineStore.getState();
   const savedViewId = store._savedViewId;
+  // Analysis is stored against a saved view; an unsaved view has none yet.
+  if (!savedViewId) return false;
 
   // Clear cache so skeleton shows
   store.setAnalysis(traceId, widget.id, null);
