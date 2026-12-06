@@ -259,14 +259,13 @@ class MCPConnectorProxy:
                 sess_headers = {**headers, "Mcp-Session-Id": cached_sid}
                 data = self._post_jsonrpc(cached_url, payload, sess_headers, timeout)
                 return cached_url, data
-            except Exception as e:
-                if not (
-                    isinstance(e, httpx.HTTPStatusError)
-                    and e.response.status_code in (400, 401, 403, 404)
-                ):
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (400, 401, 403, 404):
                     raise _safe_endpoint_error(e) from None
                 # Session expired or unknown to the server — try a fresh init.
                 self._clear_session(connector)
+            except (SsrfBlocked, httpx.HTTPError, ValueError) as e:
+                raise _safe_endpoint_error(e) from None
 
         # No cache or cache miss — try URLs with initialization
         urls = self._get_endpoint_urls(connector)
@@ -308,13 +307,12 @@ class MCPConnectorProxy:
                     cached_url, payload, sess_headers, timeout
                 )
                 return cached_url, data
-            except Exception as e:
-                if not (
-                    isinstance(e, httpx.HTTPStatusError)
-                    and e.response.status_code in (400, 401, 403, 404)
-                ):
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (400, 401, 403, 404):
                     raise _safe_endpoint_error(e) from None
                 self._clear_session(connector)
+            except (SsrfBlocked, httpx.HTTPError, ValueError) as e:
+                raise _safe_endpoint_error(e) from None
 
         urls = self._get_endpoint_urls(connector)
         last_error: Exception = RuntimeError("No MCP endpoint configured.")
