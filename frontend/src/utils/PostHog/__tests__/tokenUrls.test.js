@@ -513,6 +513,59 @@ describe("redact one-time tokens in analytics URLs", () => {
     });
   });
 
+  it("redacts links shown in autocaptured element text and attributes", () => {
+    const shown = `Share link: https://app.example.test/shared/${mark}?view=grid copied`;
+    const title = `Open app.example.test/tracer/shared/${mark}`;
+    const label = `Copy /shared/${mark}`;
+    const chain = `button.copy-link:attr__aria-label="${label}"attr__class="copy-link"attr__title="${title}"`
+      + `nth-child="1"nth-of-type="1"text="${shown}";div.dialog:attr__data-note="say \\"hi\\" /dashboard"nth-child="2"`;
+    const element = { tag_name: "button", attr__class: "copy-link" };
+    const event = redactEventUrls({
+      event: "$autocapture",
+      properties: {
+        $el_text: shown,
+        $elements: [{ ...element, $el_text: shown, "attr__aria-label": label, attr__title: title }],
+        $elements_chain: chain,
+      },
+    });
+    const cleanShown = "Share link: https://app.example.test/shared/:token?view=grid copied";
+    const cleanTitle = "Open app.example.test/tracer/shared/:token";
+    const cleanLabel = "Copy /shared/:token";
+    expect(event.properties.$el_text).toBe(cleanShown);
+    expect(event.properties.$elements).toEqual([
+      { ...element, $el_text: cleanShown, "attr__aria-label": cleanLabel, attr__title: cleanTitle },
+    ]);
+    expect(event.properties.$elements_chain).toBe(
+      chain.replace(shown, cleanShown).replace(title, cleanTitle).replace(label, cleanLabel),
+    );
+    expect(JSON.stringify(event)).not.toContain(mark);
+  });
+
+  it("leaves ordinary element text and attributes unchanged", () => {
+    const text = "Use and/or 1/2 cup, see https://docs.example.test/guide?step=2, docs.example.test/start or /dashboard";
+    const event = {
+      event: "$autocapture",
+      properties: {
+        $el_text: text,
+        $elements: [{ tag_name: "a", $el_text: text, attr__href: "/dashboard", attr__title: text }],
+        $elements_chain: `a:attr__href="/dashboard"attr__title="${text}"href="/dashboard"nth-child="1"text="${text}"`,
+      },
+    };
+    expect(redactEventUrls(event)).toBe(event);
+  });
+
+  it("redacts a share link in autocapture text before it is sent", async () => {
+    const { ph, send } = await start("/dashboard");
+    const shown = `Copied https://app.example.test/shared/${mark}`;
+    ph.capture("$autocapture", { $el_text: shown, $elements_chain: `span:nth-child="1"text="${shown}"` });
+    const event = bodies(send, "/e/").find((body) => body.event === "$autocapture");
+    expect(event.properties).toMatchObject({
+      $el_text: "Copied https://app.example.test/shared/:token",
+      $elements_chain: 'span:nth-child="1"text="Copied https://app.example.test/shared/:token"',
+    });
+    expect(JSON.stringify(bodies(send, "/e/"))).not.toContain(mark);
+  });
+
   it("keeps the session-entry record off disk and off the wire on start and rotation", async () => {
     const checkWrites = watchPersistence();
     const { ph, send } = await start(`/shared/${mark}?view=grid`);

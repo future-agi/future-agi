@@ -62,6 +62,22 @@ export function redactTokenUrl(value) {
   return origin + pathname + query + fragment;
 }
 
+// A link inside free text: a URL with a scheme, or a path that starts a word,
+// optionally after a bare host name. Stop at quotes and backslashes so escaped
+// text stays intact. No lookbehind, for older browsers.
+const embeddedUrlPattern =
+  /((?:https?|wss?):\/\/[^\s"'<>\\]+)|(^|[^\w/.:-])((?:[a-z\d-]+\.)+[a-z]{2,}(?::\d+)?)?(\/[^\s"'<>\\]+)/gi;
+const urlKeyPattern = /(?:^|[_$])(?:url|pathname|referrer|href|src|action|path|link)$/i;
+// Autocapture copies element text and attributes, which can show a link.
+const elementTextKeyPattern = /^(?:\$el_text|\$selected_content|attr__.+)$/;
+
+export function redactEmbeddedUrls(text) {
+  if (typeof text !== "string") return text;
+  return text.replace(embeddedUrlPattern, (match, url, before, host = "", path) =>
+    url ? redactTokenUrl(url) : `${before}${host}${redactTokenUrl(path)}`,
+  );
+}
+
 // PostHog includes URL fields in nested $set/$set_once, web vitals and link
 // attributes as well as in the event's top-level properties. Copy on change.
 export function redactEventUrls(data, checkStringValues = false) {
@@ -70,10 +86,11 @@ export function redactEventUrls(data, checkStringValues = false) {
   for (const [key, value] of Object.entries(data)) {
     let clean = value;
     if (key === "$elements_chain" && typeof value === "string") {
-      clean = value.replace(
-        /((?:href|src|action)=")((?:\\.|[^"\\])*)"/g,
-        (_, prefix, url) => `${prefix}${redactTokenUrl(url)}"`,
-      );
+      clean = value.replace(/([\w$-]+)="((?:\\.|[^"\\])*)"/g, (pair, name, text) => {
+        if (/(?:^|_)(?:href|src|action)$/.test(name)) return `${name}="${redactTokenUrl(text)}"`;
+        if (name === "text" || name.startsWith("attr__")) return `${name}="${redactEmbeddedUrls(text)}"`;
+        return pair;
+      });
     } else if (key === "$heatmap_data" && value && typeof value === "object") {
       // Heatmap URLs are keys; combine point lists if redaction unifies two.
       const points = new Map();
@@ -85,7 +102,9 @@ export function redactEventUrls(data, checkStringValues = false) {
       }
       if (changed) clean = Object.fromEntries(points);
     } else if (typeof value === "string") {
-      if (checkStringValues || /(?:^|[_$])(?:url|pathname|referrer|href|src|action|path|link)$/i.test(key)) {
+      if (!urlKeyPattern.test(key) && elementTextKeyPattern.test(key)) {
+        clean = redactEmbeddedUrls(value);
+      } else if (checkStringValues || urlKeyPattern.test(key)) {
         // A cached campaign value may itself be a percent-encoded link.
         const url = checkStringValues && value.includes("%") && !isUrl(value) ? decode(value) : value;
         const redacted = redactTokenUrl(url);
