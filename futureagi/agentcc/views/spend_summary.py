@@ -115,14 +115,14 @@ class SpendSummaryView(APIView):
                 .values("name")[:1]
             )
             for row in (
-                logs.values(
-                    "organization_id",
+                logs.annotate(
                     key_name=Coalesce(
                         KeyTextTransform("auth_key_name", "metadata"),
                         Subquery(stored_name),
                         output_field=TextField(),
                     ),
                 )
+                .values("organization_id", "key_name")
                 .exclude(key_name="")
                 .annotate(total=cost_sum)
                 .filter(total__gt=0)
