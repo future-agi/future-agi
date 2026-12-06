@@ -129,12 +129,17 @@ flows/sdk-ingestion/eval-structure-scope.spec.ts	send request.get `${E2E.apiUrl}
 flows/settings/api-key-expiry.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	3	reviewed first-hop expression
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	3	reviewed first-hop expression
+flows/settings/client-libraries.spec.ts	binding page,actor,probe,request	1	backendRequestContext
+flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_INFO}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
 flows/simulate/evidence-import-from-observe.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-observe-in-drawer.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-tenant-scope.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
+flows/simulate/sandbox-logs.spec.ts	binding page,actor,request	1	backendRequestContext
+flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${envLogEndpoint}`	2	backendRequestContext
+flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${runLogEndpoint}`	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	binding browser,request,scopeActors	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	send request.fetch `${E2E.apiUrl}${SKILLS}${path}`	1	backendRequestContext
 flows/skills/install-turn.spec.ts	binding actor,request,page,probe	1	backendRequestContext
@@ -231,6 +236,7 @@ lib/key-administrator.ts	factory req=request	1	ApiClient
 lib/licensed-customer.ts	factory req=pwRequest	1	ApiClient
 lib/mock-model-fixtures.ts	factory req=request	1	ApiClient
 lib/otlp-delivery.ts	send req.post url	1	reviewed first-hop expression
+lib/page-sign-in.ts	factory req=request	1	ApiClient
 lib/scope-actors.ts	factory context=browser	1	browser; not an API context
 lib/scope-actors.ts	factory req=pwRequest	1	ApiClient + ScopeActors.headers
 lib/scope-actors.ts	send req.fetch `${E2E.apiUrl}${path}`	1	reviewed first-hop expression
