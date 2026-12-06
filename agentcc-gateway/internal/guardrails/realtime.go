@@ -107,7 +107,9 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 		}
 	}
 	if p.tenantStore != nil {
-		org := p.tenantStore.Get(rc.Metadata["org_id"])
+		// Settings and checks come from one snapshot.
+		snap := p.orgSnapshotFor(rc, rc.Metadata["org_id"])
+		org := snap.orgConfig()
 		if org != nil && org.Guardrails != nil {
 			for name, check := range org.Guardrails.Checks {
 				if check == nil || !check.Enabled || (p.engine != nil && p.engine.HasRule(name)) {
@@ -126,7 +128,7 @@ func (p *GuardrailPlugin) BindRealtime(rc *models.RequestContext, readable Realt
 				if requested == policy.RequestPolicyStrict {
 					action = ActionBlock
 				}
-				g := p.getGuardrail(rc.Metadata["org_id"], name, check)
+				g := snap.checks[name]
 				if g == nil || (g.Stage() != StagePre && g.Stage() != StagePost) {
 					if action == ActionBlock {
 						return nil, realtimeUnsupported("configured guardrail implementation or stage is unavailable")

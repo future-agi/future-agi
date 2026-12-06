@@ -138,6 +138,12 @@ type RequestContext struct {
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
 
+	// GuardrailSnapshot is the org guardrail snapshot (config and the checks
+	// built from it, under one revision) this request uses. The guardrails
+	// plugin sets it on first use so every stage of the request sees the same
+	// revision, even if a config reload publishes a newer one meanwhile.
+	GuardrailSnapshot any `json:"-"`
+
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
 	EmbeddingResponse *EmbeddingResponse
@@ -260,6 +266,7 @@ func (rc *RequestContext) Release() {
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
+	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil
 	rc.ChatRoute = ""

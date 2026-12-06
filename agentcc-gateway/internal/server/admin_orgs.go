@@ -258,16 +258,23 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	previous := h.store.GetAll()
 	h.store.LoadBulk(configs)
 
 	// Evict all cached provider instances since all configs changed.
 	if h.orgProviderCache != nil {
 		h.orgProviderCache.EvictAll()
 	}
-	// Invalidate all dynamic guardrail caches.
+	// Invalidate all dynamic guardrail caches, including those of orgs the
+	// new set drops: their guardrail snapshots must be replaced as well.
 	if h.onConfigChange != nil {
 		for orgID := range configs {
 			h.onConfigChange(orgID)
+		}
+		for orgID := range previous {
+			if _, kept := configs[orgID]; !kept {
+				h.onConfigChange(orgID)
+			}
 		}
 	}
 
