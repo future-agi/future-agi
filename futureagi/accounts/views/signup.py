@@ -1330,7 +1330,7 @@ def resend_invitation_emails(request):
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - per-user resend boundary
             # Mail errors can repeat the address or the link, so log the
             # failure class only, without the exception text or traceback.
             logger.error(

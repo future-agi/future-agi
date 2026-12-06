@@ -354,7 +354,7 @@ class InviteCreateAPIView(APIView):
                     invite_id=str(invite_id) if invite_id else None,
                     user_id=str(existing_user.id) if existing_user else None,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - per-invite boundary; class only
                 # Database errors can repeat the address, so log the failure
                 # class only, without the exception text or traceback.
                 logger.error(

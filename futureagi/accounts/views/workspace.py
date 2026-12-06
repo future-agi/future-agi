@@ -423,7 +423,7 @@ class WorkspaceManagementView(APIView):
                             created_users.append(email)
                             added_users.append(email)
 
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - per-user boundary
                             # Log error but continue with other users. Mail
                             # errors can repeat the address, password or link,
                             # so log the failure class only and answer with

@@ -162,7 +162,7 @@ def clear_user_redis_cache(user_id):
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort cleanup
         logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")
         return False
 

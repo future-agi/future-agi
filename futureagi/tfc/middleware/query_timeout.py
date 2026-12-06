@@ -24,7 +24,7 @@ class QueryTimeoutMiddleware:
 
         if execution_time > 10:  # Log slow queries
             path = redact_token_path(request.path)
-            logger.warning(f"Slow query detected: {path} took {execution_time:.2f}s")
+            logger.warning("slow_request", path=path, seconds=round(execution_time, 2))
 
         return response
 

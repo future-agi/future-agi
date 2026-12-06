@@ -606,7 +606,7 @@ def send_invite_email(email, organization, inviter):
             },
             [email],
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
         # Mail errors often repeat the recipient address, so log the failure
         # class only, without the exception text or traceback.
         logger.error(
