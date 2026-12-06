@@ -266,9 +266,7 @@ def _assert_refresh_refused(provider, refresh_token):
     assert refresh is not None
 
     with pytest.raises(TokenError) as refused:
-        async_to_sync(provider.exchange_refresh_token)(
-            CLIENT, refresh, ["evaluations"]
-        )
+        async_to_sync(provider.exchange_refresh_token)(CLIENT, refresh, ["evaluations"])
 
     # The same answer whatever the reason.
     assert (refused.value.error, refused.value.error_description) == (
