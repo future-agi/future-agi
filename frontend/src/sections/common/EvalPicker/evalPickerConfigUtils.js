@@ -17,11 +17,13 @@ const ROW_TYPE_CONTEXT_OPTIONS = {
 export const contextOptionsForRowType = (rowType) =>
   ROW_TYPE_CONTEXT_OPTIONS[rowType] || null;
 
-// Only an agent eval that does not run on a decision model reads context
-// options, the same rule as the backend's `takes_call_context`. Code and
-// LLM-judge evals never read them, and Jev rejects any of them.
+// A UI convenience only: the server owns this rule (`takes_call_context`) and
+// drops a call context a decision-model eval cannot run with. Only an agent
+// eval that does not run on a decision model reads context options.
 export const takesContextOptions = (evalType, model) =>
-  evalType === "agent" && !isDecisionModel(model);
+  evalType === "agent" &&
+  !isDecisionModel(model) &&
+  !(typeof model === "string" && model.toLowerCase().startsWith("jev-"));
 
 // The host's default context (a harness run ticks call context) for a new
 // eval that reads it; any other eval starts without it.
