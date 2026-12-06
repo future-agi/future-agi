@@ -558,6 +558,25 @@ export function CodeBoxes({
   );
 }
 
+// Where a Select's menu goes for its field's current position (fixed
+// coordinates); null once the field is off screen. Opens upward when there
+// isn't room below.
+const menuPlace = (el, count) => {
+  const r = el?.getBoundingClientRect();
+  if (!r) return null;
+  if (r.bottom < 0 || r.top > window.innerHeight) return null;
+  const height = Math.min(260, count * 32 + 10);
+  const below = window.innerHeight - r.bottom - 8;
+  const up = below < height && r.top > below;
+  return {
+    left: r.left,
+    width: r.width,
+    ...(up
+      ? { bottom: window.innerHeight - r.top + 4 }
+      : { top: r.bottom + 4 }),
+  };
+};
+
 // A small listbox: data region and member roles.
 export function Select({
   label,
@@ -589,36 +608,28 @@ export function Select({
     const close = (e) => {
       if (!inside(e.target)) setOpen(false);
     };
-    const dismiss = () => setOpen(false);
-    // Scrolling the page moves the trigger away from the menu, so close;
-    // scrolling the menu's own list does not.
-    const onScroll = (e) => {
-      if (!menu.current?.contains(e.target)) setOpen(false);
+    // A scroll or resize moves the field, so the menu follows it, and closes
+    // only once the field has left the screen. (Closing on every scroll
+    // also closed it on the browser's own scroll adjustments while the page
+    // settles after load.) Scrolling the menu's own list is ignored.
+    const follow = (e) => {
+      if (e?.target && menu.current?.contains(e.target)) return;
+      const next = menuPlace(trigger.current, options.length);
+      if (next) setPlace(next);
+      else setOpen(false);
     };
     document.addEventListener("mousedown", close);
-    window.addEventListener("resize", dismiss);
-    document.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", follow);
+    document.addEventListener("scroll", follow, true);
     return () => {
       document.removeEventListener("mousedown", close);
-      window.removeEventListener("resize", dismiss);
-      document.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", follow);
+      document.removeEventListener("scroll", follow, true);
     };
-  }, [open]);
+  }, [open, options.length]);
 
   const openMenu = () => {
-    const r = trigger.current?.getBoundingClientRect();
-    if (r) {
-      const height = Math.min(260, options.length * 32 + 10);
-      const below = window.innerHeight - r.bottom - 8;
-      const up = below < height && r.top > below;
-      setPlace({
-        left: r.left,
-        width: r.width,
-        ...(up
-          ? { bottom: window.innerHeight - r.top + 4 }
-          : { top: r.bottom + 4 }),
-      });
-    }
+    setPlace(menuPlace(trigger.current, options.length));
     setOpen(true);
   };
 

@@ -82,4 +82,54 @@ describe("Signal Select menu", () => {
     fireEvent.keyDown(trigger, { key: "Tab" });
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  it("stays open and follows its field when the page scrolls", () => {
+    render(<InCard />);
+    const trigger = screen.getByRole("combobox");
+    trigger.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 136,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.mouseDown(trigger);
+    expect(screen.getByRole("listbox").style.top).toBe("140px");
+    // The browser (or the user) scrolls the page: the field moves up 40px.
+    trigger.getBoundingClientRect = () => ({
+      top: 60,
+      bottom: 96,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.scroll(document);
+    expect(screen.getByRole("listbox").style.top).toBe("100px");
+  });
+
+  it("closes once its field has scrolled off screen", () => {
+    render(<InCard />);
+    const trigger = screen.getByRole("combobox");
+    trigger.getBoundingClientRect = () => ({
+      top: 100,
+      bottom: 136,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.mouseDown(trigger);
+    trigger.getBoundingClientRect = () => ({
+      top: -80,
+      bottom: -44,
+      left: 20,
+      right: 360,
+      width: 340,
+      height: 36,
+    });
+    fireEvent.scroll(document);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
 });
