@@ -8,14 +8,17 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
   contexts, evaluate, HOSTED, inner, OFF_POOL, OPT_IN, optedIn, POOL, poolSaysPaid, SELECTION, STEP_HOSTED, STEP_PAID,
-  wantsOffPool,
+  UPSTREAM, wantsOffPool,
 } from './queue-runner-test-helpers.mjs';
 
 const root = new URL('../../', import.meta.url);
 const read = file => readFileSync(new URL(file, root), 'utf8');
 const workflowFile = name => `.github/workflows/${name}.yml`;
-// Each of these has its own queue-pool job. The queue wrapper reads the answer
-// of the backend-ci it calls; skills-e2e-journeys is called from E2E CI.
+// Each of these has its own opt-in queue-pool job. The queue wrapper reads the
+// answer of the backend-ci it calls. skills-e2e-journeys, called from E2E CI,
+// has its own queue-pool too, run for every upstream merge group whatever the
+// opt-in says (its worker's paid label does not follow the switch); see the
+// journeys test below.
 const POOL_WORKFLOWS = ['backend-ci', 'e2e-ci', 'python-types'];
 const WORKFLOWS = ['backend-queue-ci', ...POOL_WORKFLOWS, 'skills-e2e-journeys'];
 // The wrapper's only moved job reads the called workflow's output, not a job of its own.
@@ -23,6 +26,10 @@ const WRAPPER_POOL = "(needs.backend.outputs.pool == 'blacksmith')";
 const CHECKOUT = 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262';
 const FORK_CHECK = '.github/scripts/merge_group_forks.py';
 const FORK_CHECK_TEST = '.github/scripts/test_merge_group_forks.py';
+// The registered Skills journeys worker's only label.
+const JOURNEYS_PAID = 'blacksmith-8vcpu-ubuntu-2404';
+// The journeys' queue-pool asks for every upstream merge group, opt-in or not.
+const JOURNEYS_POOL_IF = `\${{ !cancelled() && github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' }}`;
 const needsOf = job => (job.needs === undefined ? [] : [].concat(job.needs));
 // Jobs that may run on the paid pool, by workflow.
 const MOVED = {
@@ -144,6 +151,70 @@ test('every queue workflow asks one hosted job, run from the target branch, whet
   }
 });
 
+test('the Skills journeys worker follows queue-pool fail-closed: paid label only on a blacksmith answer, else a failing hosted hold', () => {
+  const { jobs } = parse(read(workflowFile('skills-e2e-journeys')));
+  assert.deepEqual(Object.keys(jobs).sort(), ['queue-hold', 'queue-pool', 'worker']);
+  const { 'queue-pool': pool, 'queue-hold': hold, worker } = jobs;
+  // The same check as E2E CI's queue-pool, but not behind the opt-in: the
+  // worker's paid label does not follow BACKEND_QUEUE_RUNNER, so every
+  // upstream merge group asks.
+  const reference = parse(read(workflowFile('e2e-ci'))).jobs['queue-pool'];
+  assert.equal(pool.if, JOURNEYS_POOL_IF);
+  assert.doesNotMatch(JSON.stringify(pool), /BACKEND_QUEUE_RUNNER/);
+  assert.equal(pool.needs, undefined);
+  for (const key of ['runs-on', 'timeout-minutes', 'permissions', 'outputs', 'steps'])
+    assert.deepEqual(pool[key], reference[key], `skills-e2e-journeys/queue-pool: ${key}`);
+  // The worker never changes label; whether it starts is the pool answer.
+  assert.equal(worker['runs-on'], JOURNEYS_PAID);
+  assert.equal(worker.env.RUNNER_LABEL, JOURNEYS_PAID);
+  assert.deepEqual(worker.permissions, { contents: 'read' });
+  assert.deepEqual(needsOf(worker), ['queue-pool']);
+  // The hold is hosted, holds nothing, and fails (never a passing skip).
+  assert.deepEqual(needsOf(hold), ['queue-pool']);
+  assert.equal(hold['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(hold.permissions, {});
+  assert.equal(hold.strategy, undefined);
+  assert.equal(hold['continue-on-error'] ?? false, false);
+  assert.equal(hold.steps.length, 1);
+  assert.equal(hold.steps[0].uses, undefined);
+  assert.equal(hold.steps[0]['continue-on-error'] ?? false, false);
+  assert.match(hold.steps[0].run, /::error\b/);
+  assert.match(hold.steps[0].run, /\n *exit 1\s*$/);
+  let paidSeen = false;
+  let heldSeen = false;
+  for (const event_name of ['merge_group', 'pull_request', 'push', 'workflow_dispatch', 'schedule'])
+    for (const repository of [UPSTREAM, 'someone/future-agi'])
+      for (const head of [repository, 'someone/fork'])
+        for (const BACKEND_QUEUE_RUNNER of ['', 'hosted', 'blacksmith', 'blacksmith-overflow'])
+          // A skipped queue-pool job has no output: GitHub gives '' for it.
+          for (const result of ['success', 'failure', 'skipped', 'cancelled'])
+            for (const answer of ['', 'hosted', 'blacksmith', 'BLACKSMITH', 'unknown'])
+              for (const journeys of ['[]', '["j3","063"]'])
+                for (const cancelled of [false, true]) {
+                  const event = event_name === 'pull_request' ? { pull_request: { head: { repo: { full_name: head } } } } : {};
+                  const ctx = {
+                    github: { event_name, repository, event }, vars: { BACKEND_QUEUE_RUNNER }, inputs: { journeys },
+                    needs: { 'queue-pool': { result, outputs: { pool: answer } } }, cancelled: () => cancelled,
+                  };
+                  const label = JSON.stringify({ ...ctx, cancelled });
+                  const group = event_name === 'merge_group';
+                  const paid = result === 'success' && answer.toLowerCase() === 'blacksmith';
+                  const sameRepo = event_name !== 'pull_request' || head === repository;
+                  const runs = evaluate(inner(worker.if), ctx);
+                  const holds = evaluate(inner(hold.if), ctx);
+                  assert.equal(runs, !cancelled && sameRepo && (!group || paid), label);
+                  assert.equal(holds, !cancelled && group && journeys !== '[]' && !paid, label);
+                  // Fail-closed: a merge group reaches the paid label only on a
+                  // successful blacksmith answer, whatever the switch says.
+                  if (group && runs) assert.ok(paid, label);
+                  // A selected merge group gets exactly one of the two.
+                  if (group && journeys !== '[]' && !cancelled) assert.notEqual(runs, holds, label);
+                  paidSeen ||= group && runs;
+                  heldSeen ||= holds;
+                }
+  assert.ok(paidSeen && heldSeen);
+});
+
 test('the fork check passes its own tests, and both test runners start them', () => {
   execFileSync('python3', ['-I', '-B', fileURLToPath(new URL(FORK_CHECK_TEST, root))], { stdio: 'inherit' });
   const policy = parse(read(workflowFile('backend-ci'))).jobs['policy-self-test'];
@@ -251,7 +322,7 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
         assert.equal(job.uses, `./.github/workflows/${callerTargets[key]}.yml`, key);
         continue; // This call schedules no runner; the callee is inspected in the same loop.
       }
-      if (id === 'queue-pool') continue; // Hosted, checked above.
+      if (id === 'queue-pool') continue; // Hosted, checked above (the journeys' one in its own test).
       const actual = job['runs-on'];
       if (Object.hasOwn(KEPT_HOSTED, key)) {
         assert.equal(actual, KEPT_HOSTED[key] === 'private package token' ? HOSTED : 'ubuntu-latest', `${key}: ${KEPT_HOSTED[key]}`);
@@ -265,8 +336,17 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
         assert.equal(actual, 'ubuntu-latest', key);
         continue;
       }
+      // Not moved by the switch: the worker keeps its paid label and starts in a
+      // merge group only on its own queue-pool's blacksmith answer; otherwise the
+      // hosted hold fails. Both are pinned by the journeys test below.
       if (key === 'skills-e2e-journeys/worker') {
-        assert.equal(actual, 'blacksmith-8vcpu-ubuntu-2404', key);
+        assert.equal(actual, JOURNEYS_PAID, key);
+        assert.deepEqual(needsOf(job), ['queue-pool'], key);
+        continue;
+      }
+      if (key === 'skills-e2e-journeys/queue-hold') {
+        assert.equal(actual, 'ubuntu-latest', key);
+        assert.deepEqual(needsOf(job), ['queue-pool'], key);
         continue;
       }
       (moved[name] ??= []).push(id);

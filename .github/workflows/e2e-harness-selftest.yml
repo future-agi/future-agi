@@ -32,11 +32,13 @@ on:
       - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/python-types.yml"
+      # Also the journeys runner choice (scripts/skills-journeys-pool.test.mjs).
       - ".github/workflows/skills-e2e-journeys.yml"
       - ".github/workflows/retarget-proof.yml"
       - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
-      # The queue runner pool fork check (merge-queue-runners.test.mjs runs its tests).
+      # The queue runner pool fork check (merge-queue-runners.test.mjs runs its
+      # tests; skills-journeys-pool.test.mjs reads its timeouts).
       - ".github/scripts/merge_group_forks.py"
       - ".github/scripts/test_merge_group_forks.py"
       # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs),

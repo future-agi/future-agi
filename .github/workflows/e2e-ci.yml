@@ -2127,8 +2127,11 @@ jobs:
       && needs.application-wheels.result == 'success'
       && needs.changes.outputs.any == 'true' && needs.changes.outputs.journeys != '[]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # A called job cannot exceed these: the journeys' own queue-pool job reads
+    # each queued pull request's head repository.
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/skills-e2e-journeys.yml
     with:
       sdk: ${{ needs.skill-packages.outputs.sdk }}
