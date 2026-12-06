@@ -706,14 +706,20 @@ class WorkspaceMembershipView(APIView):
             OrganizationRoles.ADMIN,
         ]
 
+        def actor_seat_level(lock):
+            seats = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace, user=user, is_active=True
+            )
+            if lock:
+                seats = seats.select_for_update()
+            actor_seat = seats.first()
+            return actor_seat.level_or_legacy if actor_seat else 0
+
+        # Read without a lock here; it is read again under its lock after the
+        # named accounts are locked below.
         actor_ws_level = 0
         if not has_org_permission:
-            actor_seat = (
-                WorkspaceMembership.no_workspace_objects.select_for_update()
-                .filter(workspace=workspace, user=user, is_active=True)
-                .first()
-            )
-            actor_ws_level = actor_seat.level_or_legacy if actor_seat else 0
+            actor_ws_level = actor_seat_level(lock=False)
             if actor_ws_level < Level.WORKSPACE_ADMIN:
                 return self._gm.forbidden_response(
                     get_error_message("UNAUTHORIZED_ACCESS")
@@ -780,15 +786,28 @@ class WorkspaceMembershipView(APIView):
             assignments.append((user_email, user_role, ws_level))
 
         emails = [email for email, _, _ in assignments]
-        # Lock order: the named accounts first, then their org rows, seats and
-        # invites, as the accept view takes them. A pending invitee's account
-        # row is written when a raise resets its accept links.
+        # Lock order: the named accounts first, then the actor's seat, then
+        # the named accounts' org rows, seats and invites, as the accept view
+        # and the other invite routes take them. A pending invitee's account
+        # row is written when a raise resets its accept links. The actor's
+        # own account is locked with them, in the same pk order, when their
+        # seat is locked next: that seat can be a named seat of a concurrent
+        # request.
+        named_or_actor = Q(email_lower__in=emails)
+        if not has_org_permission:
+            named_or_actor |= Q(pk=user.pk)
         list(
             User.objects.select_for_update(no_key=True)
             .annotate(email_lower=Lower("email"))
-            .filter(email_lower__in=emails)
+            .filter(named_or_actor)
             .order_by("pk")
         )
+        if not has_org_permission:
+            actor_ws_level = actor_seat_level(lock=True)
+            if actor_ws_level < Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
         pending = pending_workspace_invitees(organization, emails)
         if any(row.user.is_deactivated for row in pending.values()):
             return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
@@ -1033,11 +1052,13 @@ class WorkspaceMembershipView(APIView):
                             target_user=target_user,
                             actor=user,
                         )
-                        # A raise makes accept links sent before it unusable.
+                        # A raise makes accept links sent before it unusable;
+                        # the invitee is sent a new one.
                         invalidate_invite_links_after_raise(
                             organization=organization,
                             target_user=target_user,
                             before=grants_before,
+                            resend_from=user,
                         )
                     elif existing_membership is None:
                         link = {}
@@ -1075,6 +1096,7 @@ class WorkspaceMembershipView(APIView):
                             organization=organization,
                             target_user=target_user,
                             before=grants_before,
+                            resend_from=user,
                         )
                 added_users.append(
                     {

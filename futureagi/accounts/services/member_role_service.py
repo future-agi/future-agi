@@ -143,9 +143,13 @@ def update_member_role(
                 )
 
         if invitee is not None:
-            # A raise makes accept links sent before it unusable.
+            # A raise makes accept links sent before it unusable; the invitee
+            # is sent a new one.
             invalidate_invite_links_after_raise(
-                organization=organization, target_user=invitee, before=grants_before
+                organization=organization,
+                target_user=invitee,
+                before=grants_before,
+                resend_from=actor,
             )
 
     return changes
@@ -198,15 +202,40 @@ def invalidate_invite_links_after_raise(
     organization: Organization,
     target_user: User,
     before: Optional[tuple[int, dict[str, int]]],
+    resend_from: Optional[User] = None,
 ) -> bool:
     """Make ``target_user``'s earlier accept links unusable when their pending
     invites in ``organization`` now grant more than ``before`` (read with
     ``pending_invite_grants`` ahead of the change). Call inside the
-    transaction that made the change. Returns whether links were reset."""
+    transaction that made the change. Returns whether links were reset.
+
+    With ``resend_from``, a reset also emails the invitee a new link, sent as
+    from that inviter once the change commits. Routes that send the invite
+    email themselves leave it out."""
     after = pending_invite_grants(organization, target_user)
     if not _invite_grants_raised(before, after):
         return False
-    return invalidate_pending_invite_links(target_user, organization)
+    reset = invalidate_pending_invite_links(target_user, organization)
+    if reset and resend_from is not None:
+        _send_invite_email_on_commit(
+            email=target_user.email, organization=organization, inviter=resend_from
+        )
+    return reset
+
+
+def _send_invite_email_on_commit(
+    *, email: str, organization: Organization, inviter: User
+) -> None:
+    """Send the invite email, with a link minted from the committed account,
+    after the current transaction commits. A rolled-back change sends
+    nothing."""
+
+    def send() -> None:
+        from accounts import utils as account_utils
+
+        account_utils.send_invite_email(email, organization, inviter)
+
+    transaction.on_commit(send)
 
 
 def record_invite_editor(
@@ -868,7 +897,14 @@ def _lower_workspace_access(
 
 
 def pending_workspace_invitees(organization, emails):
-    """Lock the waiting org memberships for a batch of normalized addresses."""
+    """Lock the org memberships of the pending invitees in a batch of
+    normalized addresses.
+
+    A pending invitee has a pending invite in ``organization`` and has not
+    accepted it: their org row is inactive, or their account is inactive and
+    has never signed in. A re-sent invite, or one sent again after a
+    cancel, can leave such an account's org row active, so the row's
+    ``is_active`` alone does not decide it."""
     invites = OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=OuterRef("user__email"),
@@ -879,9 +915,10 @@ def pending_workspace_invitees(organization, emails):
         .select_related("user")
         .annotate(email_lower=Lower("user__email"))
         .filter(
+            Q(is_active=False)
+            | Q(user__is_active=False, user__last_login__isnull=True),
             Exists(invites),
             organization=organization,
-            is_active=False,
             email_lower__in=emails,
         )
         .order_by("pk")

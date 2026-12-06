@@ -13,11 +13,12 @@ def invalidate_pending_invite_links(user, organization) -> bool:
     a link minted after this call (a resend) still works.
 
     Only an invitee still waiting on the accept is changed: inactive, never
-    signed in, never active, with a pending invite in their own organization
-    (the invite ``accept_invitation_mail`` looks up). An account that has
-    signed in, or one awaiting its own signup activation, keeps its password.
-    A link only ever accepts the invite in the account's own organization, so
-    a change in any other ``organization`` leaves the account alone.
+    signed in, never active, with a pending invite in ``organization``. An
+    account that has signed in, or one awaiting its own signup activation,
+    keeps its password. An account whose own organization is another one only
+    ever accepts the invite there, so a change in ``organization`` leaves it
+    alone. An account with no organization of its own (an invitee created
+    from an address alone) is reset for a pending invite in ``organization``.
     The row is read again under a lock, so a concurrent accept is seen.
     Returns whether the links were reset.
     """
@@ -35,13 +36,12 @@ def invalidate_pending_invite_links(user, organization) -> bool:
         if (
             current.is_active
             or current.last_login is not None
-            or current.organization_id is None
-            or current.organization_id != organization.id
+            or current.organization_id not in (None, organization.id)
             or current.ever_activated
         ):
             return False
         if not OrganizationInvite.objects.filter(
-            organization_id=current.organization_id,
+            organization_id=organization.id,
             target_email__iexact=current.email,
             status=InviteStatus.PENDING,
         ).exists():

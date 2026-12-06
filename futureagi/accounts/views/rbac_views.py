@@ -629,6 +629,8 @@ class InviteResendAPIView(APIView):
 
         # Optionally update org level if provided — with escalation guard
         new_org_level = request.validated_data.get("org_level")
+        invitee = None
+        actor_level = 0
         if new_org_level is not None:
             actor_membership = get_org_membership(request.user)
             if not actor_membership:
@@ -639,18 +641,34 @@ class InviteResendAPIView(APIView):
                     get_error_message("INVITE_LEVEL_SET_FORBIDDEN")
                 )
             invitee = User.objects.filter(email__iexact=invite.target_email).first()
-            with transaction.atomic():
-                if invitee is not None:
-                    # Lock order: the account, its org rows, its workspace
-                    # rows, then the invite, as the accept view and
-                    # OrganizationInvite.accept() take them.
-                    _lock_invitee_rows(organization, invitee)
-                    if not _actor_outranks_pending_invites(
-                        organization, actor_level, invitee
-                    ):
-                        return gm.forbidden_response(
-                            get_error_message("ROLE_ASSIGN_FORBIDDEN")
-                        )
+        with transaction.atomic():
+            if invitee is not None:
+                # Lock order: the account, its org rows, its workspace rows,
+                # then the invite, as the accept view and
+                # OrganizationInvite.accept() take them.
+                _lock_invitee_rows(organization, invitee)
+            # The invite is read again under its lock: one accepted or
+            # cancelled since the read above is no longer resent, and its
+            # level and expiry are left as they are.
+            locked_invite = (
+                OrganizationInvite.objects.select_for_update()
+                .filter(
+                    pk=invite.pk,
+                    organization=organization,
+                    status=InviteStatus.PENDING,
+                )
+                .first()
+            )
+            if locked_invite is None:
+                return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+            invite = locked_invite
+            if new_org_level is not None:
+                if invitee is not None and not _actor_outranks_pending_invites(
+                    organization, actor_level, invitee
+                ):
+                    return gm.forbidden_response(
+                        get_error_message("ROLE_ASSIGN_FORBIDDEN")
+                    )
                 grants_before = (
                     member_role_service.pending_invite_grants(organization, invitee)
                     if invitee is not None
@@ -673,9 +691,9 @@ class InviteResendAPIView(APIView):
                         target_user=invitee,
                         before=grants_before,
                     )
+            invite.refresh_expiration()
 
-        invite.refresh_expiration()
-
+        # Sent after the commit, so the link is minted from the saved account.
         send_invite_email(invite.target_email, organization, request.user)
 
         log_audit(

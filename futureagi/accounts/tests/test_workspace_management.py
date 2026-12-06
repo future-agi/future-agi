@@ -2689,6 +2689,7 @@ class TestWorkspaceMembershipAssignments:
 
 
 ACCEPT_URL = "/accounts/accept-invitation/{uid}/{token}/"
+ACCEPT_PASSWORD = "SecurePass123!"
 
 # Every route that can raise what a pending invite grants.
 RAISE_ROUTES = [
@@ -3005,6 +3006,282 @@ class TestPendingInviteRaiseFromInviteRoute:
         after = User.objects.get(pk=invitee.pk)
         assert after.password == before.password
         assert default_token_generator.check_token(after, token)
+
+    @pytest.mark.parametrize("route", ["workspace_members", "workspace_invite"])
+    def test_new_seat_for_a_reinvited_invitee_refuses_earlier_links(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        route,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        email = "reinvited-seat@example.com"
+        _invite_through_route(auth_client, organization, workspace, email)
+        # The same invite sent again leaves the waiting invitee's org row
+        # active; their accept links still work.
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, email
+        )
+        assert _org_membership(invitee, organization).is_active
+        assert not invitee.is_active
+        assert invitee.last_login is None
+        old_uid, old_token = _accept_link_parts(invitee)
+        assert default_token_generator.check_token(invitee, old_token)
+        old_url = ACCEPT_URL.format(uid=old_uid, token=old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_200_OK
+
+        response = _raise_through_route(
+            route,
+            _client_for(second_owner, workspace),
+            invitee,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == _raise_status(route), response.json()
+        invitee = User.objects.get(pk=invitee.pk)
+        assert not invitee.is_active
+        assert not default_token_generator.check_token(invitee, old_token)
+        assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.invited_by_id == second_owner.id
+        assert {
+            "workspace_id": str(second_workspace.pk),
+            "level": Level.WORKSPACE_MEMBER,
+        } in invite.workspace_access
+        # The new seat waits for the accept, as for any pending invitee.
+        seat = WorkspaceMembership._base_manager.get(
+            user=invitee, workspace=second_workspace
+        )
+        assert not seat.is_active
+
+        new_uid, new_token = _accept_link_parts(invitee)
+        assert default_token_generator.check_token(invitee, new_token)
+        new_url = ACCEPT_URL.format(uid=new_uid, token=new_token)
+        assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+        # The new link accepts the invite with the raised seat.
+        response = api_client.post(
+            new_url,
+            {"new_password": ACCEPT_PASSWORD, "repeat_password": ACCEPT_PASSWORD},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+        seat.refresh_from_db()
+        assert seat.is_active
+        assert seat.level == Level.WORKSPACE_MEMBER
+
+    def test_reset_changes_an_invitee_with_no_organization_of_their_own(
+        self, auth_client, organization, workspace
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        from accounts.services.invite_tokens import invalidate_pending_invite_links
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "no-home-org@example.com"
+        )
+        User.objects.filter(pk=invitee.pk).update(organization=None)
+        before = User.objects.get(pk=invitee.pk)
+        _, token = _accept_link_parts(before)
+        other_org = Organization.objects.create(name="No Invite Org")
+
+        # Without a pending invite in the organization, nothing changes.
+        assert invalidate_pending_invite_links(before, other_org) is False
+        assert default_token_generator.check_token(
+            User.objects.get(pk=invitee.pk), token
+        )
+
+        assert invalidate_pending_invite_links(before, organization) is True
+
+        after = User.objects.get(pk=invitee.pk)
+        assert not after.has_usable_password()
+        assert not default_token_generator.check_token(after, token)
+
+    @pytest.mark.parametrize(
+        "route", ["members_role", "workspace_members", "workspace_invite"]
+    )
+    def test_raise_of_an_invitee_with_no_organization_of_their_own(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        route,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, _ = _invite_through_route(
+            auth_client, organization, workspace, "no-home-org-raise@example.com"
+        )
+        User.objects.filter(pk=invitee.pk).update(organization=None)
+        before = User.objects.get(pk=invitee.pk)
+        _, token = _accept_link_parts(before)
+        assert default_token_generator.check_token(before, token)
+
+        response = _raise_through_route(
+            route,
+            _client_for(second_owner, workspace),
+            before,
+            workspace,
+            second_workspace,
+        )
+
+        assert response.status_code == _raise_status(route), response.json()
+        after = User.objects.get(pk=invitee.pk)
+        assert not after.is_active
+        assert not default_token_generator.check_token(after, token)
+
+    @pytest.mark.parametrize(
+        "route",
+        [
+            "update_user",
+            "members_role",
+            "legacy_role_update",
+            "workspace_members",
+            "workspace_invite",
+        ],
+    )
+    def test_raise_sends_the_invitee_a_new_link(
+        self,
+        auth_client,
+        api_client,
+        organization,
+        workspace,
+        second_workspace,
+        second_owner,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        route,
+    ):
+        from django.contrib.auth.tokens import default_token_generator
+
+        invitee, invite = _invite_through_route(
+            auth_client, organization, workspace, "new-link@example.com"
+        )
+        _, old_token = _accept_link_parts(invitee)
+        sent = []
+
+        def send_invite_email(email, org, inviter):
+            account = User.objects.get(email__iexact=email)
+            sent.append((email, org.pk, inviter.pk, _accept_link_parts(account)))
+
+        monkeypatch.setattr("accounts.utils.send_invite_email", send_invite_email)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _raise_through_route(
+                route,
+                _client_for(second_owner, workspace),
+                invitee,
+                workspace,
+                second_workspace,
+            )
+            # Nothing is sent before the change commits.
+            assert sent == []
+
+        assert response.status_code == _raise_status(route), response.json()
+        after = User.objects.get(pk=invitee.pk)
+        assert not default_token_generator.check_token(after, old_token)
+        assert len(sent) == 1
+        email, org_pk, inviter_pk, (uid, token) = sent[0]
+        assert (email.lower(), org_pk, inviter_pk) == (
+            invitee.email.lower(),
+            organization.pk,
+            second_owner.pk,
+        )
+        assert default_token_generator.check_token(after, token)
+        url = ACCEPT_URL.format(uid=uid, token=token)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+        response = api_client.post(
+            url,
+            {"new_password": ACCEPT_PASSWORD, "repeat_password": ACCEPT_PASSWORD},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.ACCEPTED
+
+    @pytest.mark.parametrize(
+        "status_since", [InviteStatus.ACCEPTED, InviteStatus.CANCELLED]
+    )
+    def test_resend_leaves_an_invite_that_is_no_longer_pending(
+        self, auth_client, organization, workspace, monkeypatch, status_since
+    ):
+        from accounts.views import rbac_views
+
+        _, invite = _invite_through_route(
+            auth_client, organization, workspace, "resend-settled@example.com"
+        )
+        lock_invitee_rows = rbac_views._lock_invitee_rows
+
+        def settle_then_lock(org, account):
+            # The invite is accepted or cancelled after the view first read
+            # it and before it takes the invitee's locks.
+            OrganizationInvite.objects.filter(pk=invite.pk).update(status=status_since)
+            lock_invitee_rows(org, account)
+
+        monkeypatch.setattr(rbac_views, "_lock_invitee_rows", settle_then_lock)
+        send = Mock()
+        monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", send)
+
+        response = auth_client.post(
+            "/accounts/organization/invite/resend/",
+            {"invite_id": str(invite.pk), "org_level": Level.MEMBER},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert get_error_message("INVITE_NOT_FOUND") in str(response.json())
+        invite.refresh_from_db()
+        assert invite.status == status_since
+        assert invite.level == Level.VIEWER
+        send.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "status_since", [InviteStatus.ACCEPTED, InviteStatus.CANCELLED]
+    )
+    def test_resend_without_level_leaves_an_invite_no_longer_pending(
+        self, auth_client, organization, workspace, monkeypatch, status_since
+    ):
+        from accounts.views import rbac_views
+
+        _, invite = _invite_through_route(
+            auth_client, organization, workspace, "resend-plain@example.com"
+        )
+        created_before = invite.created_at
+        get_org_membership = rbac_views.get_org_membership
+
+        def settle_then_read(user):
+            # The invite is accepted or cancelled after the view first read
+            # it and before it is read again under its lock.
+            OrganizationInvite.objects.filter(pk=invite.pk).update(status=status_since)
+            return get_org_membership(user)
+
+        monkeypatch.setattr(rbac_views, "get_org_membership", settle_then_read)
+        send = Mock()
+        monkeypatch.setattr("accounts.views.rbac_views.send_invite_email", send)
+
+        response = auth_client.post(
+            "/accounts/organization/invite/resend/",
+            {"invite_id": str(invite.pk)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        assert get_error_message("INVITE_NOT_FOUND") in str(response.json())
+        invite.refresh_from_db()
+        assert invite.status == status_since
+        assert invite.created_at == created_before
+        send.assert_not_called()
 
     @pytest.mark.parametrize("route", ["org_invite", "invite_resend"])
     def test_admin_cannot_rewrite_an_owner_level_pending_invite(

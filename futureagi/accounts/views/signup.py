@@ -1500,9 +1500,13 @@ def update_user(request):
                 member_role_service.record_invite_editor(
                     organization=current_org, target_user=user, actor=request.user
                 )
-                # A raise makes accept links sent before it unusable.
+                # A raise makes accept links sent before it unusable; the
+                # invitee is sent a new one.
                 member_role_service.invalidate_invite_links_after_raise(
-                    organization=current_org, target_user=user, before=grants_before
+                    organization=current_org,
+                    target_user=user,
+                    before=grants_before,
+                    resend_from=request.user,
                 )
         except member_role_service.MemberRoleUpdateError as exc:
             # An owner passes the rank checks, so the refusals left are the

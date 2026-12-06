@@ -380,20 +380,27 @@ class WorkspaceInviteAPIView(APIView):
             ]
 
             selected_ids = [workspace.id for workspace in workspaces]
+
+            def actor_seat_levels(lock):
+                actor_seats = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace_id__in=selected_ids, user=user, is_active=True
+                ).order_by("pk")
+                if lock:
+                    actor_seats = actor_seats.select_for_update()
+                return {seat.workspace_id: seat.level_or_legacy for seat in actor_seats}
+
+            def manages_every_selected_workspace(levels):
+                return all(
+                    levels.get(ws_id, 0) >= Level.WORKSPACE_ADMIN
+                    for ws_id in selected_ids
+                )
+
+            # Read without a lock here; read again under their locks after the
+            # named accounts are locked below.
             actor_ws_levels = {}
             if not has_org_permission:
-                actor_seats = (
-                    WorkspaceMembership.no_workspace_objects.select_for_update()
-                    .filter(workspace_id__in=selected_ids, user=user, is_active=True)
-                    .order_by("pk")
-                )
-                actor_ws_levels = {
-                    seat.workspace_id: seat.level_or_legacy for seat in actor_seats
-                }
-                if any(
-                    actor_ws_levels.get(ws_id, 0) < Level.WORKSPACE_ADMIN
-                    for ws_id in selected_ids
-                ):
+                actor_ws_levels = actor_seat_levels(lock=False)
+                if not manages_every_selected_workspace(actor_ws_levels):
                     return self._gm.forbidden_response(
                         get_error_message("UNAUTHORIZED_ACCESS")
                     )
@@ -463,14 +470,27 @@ class WorkspaceInviteAPIView(APIView):
                         get_error_message("CANNOT_INVITE_ADDRESS")
                     )
 
-            # Lock order: the named accounts first, then their org rows, seats
-            # and invites, as the accept view takes them. A pending invitee's
-            # account row is written when a raise resets its accept links.
+            # Lock order: the named accounts first, then the actor's seats,
+            # then the named accounts' org rows, seats and invites, as the
+            # accept view and the other invite routes take them. A pending
+            # invitee's account row is written when a raise resets its accept
+            # links. The actor's own account is locked with them, in the same
+            # pk order, when their seats are locked next: those seats can be
+            # named seats of a concurrent request.
+            named_or_actor = Q(email_lower__in=lowered)
+            if not has_org_permission:
+                named_or_actor |= Q(pk=user.pk)
             list(
                 accounts.select_for_update(no_key=True)
-                .filter(email_lower__in=lowered)
+                .filter(named_or_actor)
                 .order_by("pk")
             )
+            if not has_org_permission:
+                actor_ws_levels = actor_seat_levels(lock=True)
+                if not manages_every_selected_workspace(actor_ws_levels):
+                    return self._gm.forbidden_response(
+                        get_error_message("UNAUTHORIZED_ACCESS")
+                    )
 
             # MemberReactivateAPIView handles organization reactivation; a
             # workspace invitation must leave the organization's decision intact.
@@ -490,15 +510,14 @@ class WorkspaceInviteAPIView(APIView):
                 if active and not deleted
             }
             inactive_members = prior_members - active_members
-            pending = {}
-            if inactive_members:
-                pending = member_role_service.pending_workspace_invitees(
-                    organization, lowered
-                )
-                if inactive_members - {row.user_id for row in pending.values()}:
-                    return self._gm.bad_request(
-                        get_error_message("CANNOT_INVITE_ADDRESS")
-                    )
+            # Pending invitees are decided from their invites, not from the
+            # org row: a re-sent invite can leave a waiting invitee's org row
+            # active, and a seat added for them is a raise of that invite.
+            pending = member_role_service.pending_workspace_invitees(
+                organization, lowered
+            )
+            if inactive_members - {row.user_id for row in pending.values()}:
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             # Validate the entire batch, including seats awaiting restoration.
             target_seats = (
@@ -623,11 +642,12 @@ class WorkspaceInviteAPIView(APIView):
                                 actor=user,
                             )
                             # A raise makes accept links sent before it
-                            # unusable.
+                            # unusable; the invitee is sent a new one.
                             member_role_service.invalidate_invite_links_after_raise(
                                 organization=organization,
                                 target_user=target_user,
                                 before=grants_before,
+                                resend_from=user,
                             )
 
                     results.append(
@@ -1413,11 +1433,13 @@ class UserRoleUpdateAPIView(APIView):
                             target_user=target_user,
                             actor=user,
                         )
-                        # A raise makes accept links sent before it unusable.
+                        # A raise makes accept links sent before it unusable;
+                        # the invitee is sent a new one.
                         member_role_service.invalidate_invite_links_after_raise(
                             organization=organization,
                             target_user=target_user,
                             before=grants_before,
+                            resend_from=user,
                         )
                 except member_role_service.MemberRoleUpdateError as exc:
                     if exc.status_code == 403:
@@ -1555,11 +1577,13 @@ class UserRoleUpdateAPIView(APIView):
                     member_role_service.record_invite_editor(
                         organization=organization, target_user=target_user, actor=user
                     )
-                    # A raise makes accept links sent before it unusable.
+                    # A raise makes accept links sent before it unusable; the
+                    # invitee is sent a new one.
                     member_role_service.invalidate_invite_links_after_raise(
                         organization=organization,
                         target_user=target_user,
                         before=grants_before,
+                        resend_from=user,
                     )
 
                 return self._gm.success_response(
