@@ -454,7 +454,10 @@ def get_valid_access_token(connector) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
-    Raises RuntimeError if no token is available and refresh fails.
+    Raises RuntimeError if no token is available and refresh fails. Raises
+    ``ConnectorChanged`` as it is if the refresh lost to another change (a
+    newer sign-in, a repoint): no token is returned then, and the caller
+    answers that the connector changed without saving anything.
     """
     access_token = _decode_token(connector.oauth_access_token)
 
@@ -468,6 +471,8 @@ def get_valid_access_token(connector) -> str:
             try:
                 refresh_access_token(connector)
                 access_token = _decode_token(connector.oauth_access_token)
+            except ConnectorChanged:
+                raise
             except Exception as e:
                 logger.error(
                     "oauth_refresh_failed",

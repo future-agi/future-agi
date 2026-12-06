@@ -351,6 +351,8 @@ class MCPConnectorDiscoverView(APIView):
 
         proxy = MCPConnectorProxy()
         result = proxy.discover_tools_sync(connector)
+        if result.get("error") == CONNECTOR_CHANGED:
+            return _connector_changed_response()
 
         if result["success"]:
             connector.refresh_from_db()
@@ -392,6 +394,8 @@ class MCPConnectorTestView(APIView):
 
         proxy = MCPConnectorProxy()
         result = proxy.test_connection_sync(connector)
+        if result.get("error") == CONNECTOR_CHANGED:
+            return _connector_changed_response()
 
         if result["success"]:
             return Response({"status": True, "result": result})
@@ -492,6 +496,9 @@ class MCPConnectorAuthenticateView(APIView):
         # Non-OAuth: test the connection and discover tools
         proxy = MCPConnectorProxy()
         test_result = proxy.test_connection_sync(connector)
+        if test_result.get("error") == CONNECTOR_CHANGED:
+            # Nothing was sent; verification and the last error stay as stored.
+            return _connector_changed_response()
 
         if test_result.get("success"):
             connector.is_verified = True
@@ -706,6 +713,10 @@ class MCPConnectorOAuthCallbackView(APIView):
                     connector=connector.name,
                     count=result.get("count", 0),
                 )
+            elif result.get("error") == CONNECTOR_CHANGED:
+                # Changed meanwhile (pointed elsewhere, or a newer sign-in):
+                # nothing more is written.
+                changed = True
             else:
                 logger.warning(
                     "oauth_callback_discovery_failed",

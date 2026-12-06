@@ -14,8 +14,9 @@ means a new registration; listing without a workspace follows the same rule
 as reading one connector; an old workspace-admin role name stored on an
 organization membership grants nothing there; the admin form leaves the
 credentials and verification out and refuses a page loaded before another
-edit; a refresh is not saved over a newer sign-in; and a connector holding a
-credential is called at its configured URL only.
+edit, the app's own saves included; a refresh is not saved over a newer
+sign-in, and a call whose refresh loses sends nothing; and a connector holding
+a credential is called at its configured URL only.
 
 Servers, tokens and codes here are synthetic; the network is replaced by a
 mock transport, and the edit is made from inside it, mid-call.
@@ -275,8 +276,10 @@ class TestTokenRefresh:
         result = MCPConnectorProxy().discover_tools_sync(connector)
 
         assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        # Nothing at all goes to the server: not the old token, and not a
+        # request without one either.
         sent = [auth for url, auth in old_server.requests if url == OLD_SERVER_URL]
-        assert sent == [None]
+        assert sent == []
         _assert_row_keeps_the_repoint(connector)
 
 
@@ -389,6 +392,96 @@ class TestRefreshBoundToItsSignIn:
         assert row.server_url == OLD_SERVER_URL
         assert row.oauth_access_token == ""
         assert row.oauth_refresh_token == ""
+
+
+def _expired_verified_connector(user, workspace):
+    """A verified OAuth connector whose access token is due for a refresh."""
+    return _connector(
+        user,
+        workspace,
+        oauth_token_expires_at=timezone.now() - timedelta(minutes=5),
+        is_verified=True,
+        discovered_tools=[{"name": SERVER_TOOL}],
+        enabled_tool_names=[SERVER_TOOL],
+        last_error="",
+    )
+
+
+@pytest.mark.django_db
+class TestRefreshLosingDuringACall:
+    """A call whose token refresh loses to a newer sign-in at the same server
+    answers that the connector changed. It sends nothing to the server (not
+    even without a token) and leaves verification and the last error as they
+    are stored."""
+
+    @pytest.fixture
+    def server(self, old_server, user, workspace):
+        connector = _expired_verified_connector(user, workspace)
+        old_server.connector, old_server.repoint_on = connector, TOKEN_URL
+        old_server.edit = _newer_sign_in_same_registration
+        # A call without a token is refused, as a real server would.
+        old_server.status = 401
+        return old_server
+
+    @staticmethod
+    def _calls_to_the_server(server):
+        return [auth for url, auth in server.requests if url == OLD_SERVER_URL]
+
+    @staticmethod
+    def _assert_row_untouched_by_the_call(connector):
+        row = _row(connector)
+        assert row.server_url == OLD_SERVER_URL
+        assert row.is_verified is True
+        assert row.last_error == ""
+        assert row.discovered_tools == [{"name": SERVER_TOOL}]
+        assert row.enabled_tool_names == [SERVER_TOOL]
+        # The newer sign-in is kept.
+        assert _decoded(row.oauth_access_token) == NEWER_ACCESS
+        assert _decoded(row.oauth_refresh_token) == NEWER_REFRESH
+
+    def test_discover_answers_connector_changed(self, auth_client, server):
+        connector = server.connector
+
+        resp = auth_client.post(
+            f"{LIST_URL}{connector.id}/discover/", {}, format="json"
+        )
+
+        assert resp.status_code == 502, resp.content
+        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert TOKEN_URL in [url for url, _ in server.requests]
+        assert self._calls_to_the_server(server) == []
+        self._assert_row_untouched_by_the_call(connector)
+
+    def test_proxy_discovery_answers_connector_changed(self, server):
+        # The server is unchanged, so an error save would still land: the
+        # call must not try one.
+        connector = server.connector
+
+        result = MCPConnectorProxy().discover_tools_sync(connector)
+
+        assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        assert self._calls_to_the_server(server) == []
+        self._assert_row_untouched_by_the_call(connector)
+
+    def test_test_answers_connector_changed(self, auth_client, server):
+        connector = server.connector
+
+        resp = auth_client.post(f"{LIST_URL}{connector.id}/test/", {}, format="json")
+
+        assert resp.status_code == 502, resp.content
+        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert self._calls_to_the_server(server) == []
+        self._assert_row_untouched_by_the_call(connector)
+
+    def test_a_tool_call_answers_connector_changed(self, server):
+        connector = server.connector
+
+        result = MCPConnectorProxy().execute_tool_sync(connector, SERVER_TOOL, {})
+
+        assert result["is_error"] is True
+        assert models.CONNECTOR_CHANGED in result["content"]
+        assert self._calls_to_the_server(server) == []
+        self._assert_row_untouched_by_the_call(connector)
 
 
 @pytest.mark.django_db
@@ -903,6 +996,69 @@ class TestAdminSave:
         assert form_fields.isdisjoint(VERIFIED_POST)
         assert "last_discovery_at" not in form_fields
         assert {"name", "server_url", "transport"} <= form_fields
+
+
+@pytest.mark.django_db
+class TestAdminPageAfterOtherWriters:
+    """The page version moves with each save the app itself makes: a page
+    loaded before an edit through the connector API, or before a save through
+    ``save_if_target_unchanged``, is refused and writes nothing."""
+
+    def test_a_page_loaded_before_an_api_repoint_is_refused(
+        self, staff_client, auth_client, user, workspace, dns
+    ):
+        connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)  # still shows A
+        api = auth_client.patch(
+            f"{LIST_URL}{connector.id}/", {"server_url": NEW_SERVER_URL}, format="json"
+        )
+        assert api.status_code == 200, api.content
+        data["name"] = "Renamed connector"
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 200
+        assert CONNECTOR_PAGE_STALE in resp.content.decode()
+        _assert_row_keeps_the_repoint(connector)
+        assert _row(connector).name == "Synthetic connector"
+
+    def test_a_page_loaded_before_an_api_rename_is_refused(
+        self, staff_client, auth_client, user, workspace, dns
+    ):
+        # The rename leaves the server and transport alone: only the time of
+        # the last save tells the page is out of date.
+        connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)  # old name, active
+        api = auth_client.patch(
+            f"{LIST_URL}{connector.id}/", {"name": "Renamed by API"}, format="json"
+        )
+        assert api.status_code == 200, api.content
+        data.pop("is_active")  # the staff edit: switch the connector off
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 200
+        assert CONNECTOR_PAGE_STALE in resp.content.decode()
+        row = _row(connector)
+        assert row.name == "Renamed by API"
+        assert row.is_active is True
+
+    def test_a_page_loaded_before_a_checked_save_is_refused(
+        self, staff_client, user, workspace, old_server
+    ):
+        # A token refresh saves through save_if_target_unchanged and changes
+        # no field on the page: only the time of the last save moves.
+        connector = _verified_connector(user, workspace)
+        data = _load_change_page(staff_client, connector)
+        oauth_client.refresh_access_token(_row(connector))
+        assert _decoded(_row(connector).oauth_access_token) == NEW_ACCESS
+        data["name"] = "Renamed connector"
+
+        resp = staff_client.post(_change_url(connector), data)
+
+        assert resp.status_code == 200
+        assert CONNECTOR_PAGE_STALE in resp.content.decode()
+        assert _row(connector).name == "Synthetic connector"
 
 
 @pytest.mark.django_db

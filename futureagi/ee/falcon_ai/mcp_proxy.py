@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from agentcc.services.credential_manager import decrypt_token
 from ee.falcon_ai import outbound
-from ee.falcon_ai.models import CONNECTOR_CHANGED
+from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 
 logger = structlog.get_logger(__name__)
 
@@ -402,6 +402,10 @@ class MCPConnectorProxy:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
@@ -430,6 +434,10 @@ class MCPConnectorProxy:
             if not self._save_discovery(connector, tools, loaded_target):
                 return {"success": False, "error": CONNECTOR_CHANGED}
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             message = outbound.failure_message(e)
@@ -488,6 +496,8 @@ class MCPConnectorProxy:
                         error=str(e),
                     )
                     await asyncio.sleep(1)
+        except ConnectorChanged:
+            return self._connector_changed_tool_result(connector, tool_name)
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -548,6 +558,8 @@ class MCPConnectorProxy:
                         error=str(e),
                     )
                     time.sleep(1)
+        except ConnectorChanged:
+            return self._connector_changed_tool_result(connector, tool_name)
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -578,14 +590,37 @@ class MCPConnectorProxy:
                 connector, payload, headers, timeout=10.0
             )
             return {"success": True, "status_code": 200}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.info(
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
             )
             return {"success": False, "error": outbound.failure_message(e)}
 
+    @staticmethod
+    def _connector_changed_tool_result(connector, tool_name):
+        """The answer to a tool call whose token refresh lost to another
+        change: nothing was sent to the server."""
+        logger.warning(
+            "mcp_tool_call_connector_changed",
+            connector=connector.name,
+            tool=tool_name,
+        )
+        return {
+            "content": (
+                f"Error calling {connector.name}.{tool_name}: {CONNECTOR_CHANGED}"
+            ),
+            "is_error": True,
+        }
+
     def _build_headers(self, connector):
-        """Build auth headers for the MCP server."""
+        """Build auth headers for the MCP server.
+
+        Raises ``ConnectorChanged`` if refreshing the OAuth token lost to
+        another change; callers answer with ``CONNECTOR_CHANGED`` and save
+        nothing.
+        """
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -607,6 +642,10 @@ class MCPConnectorProxy:
             try:
                 access_token = get_valid_access_token(connector)
                 headers["Authorization"] = f"Bearer {access_token}"
+            except ConnectorChanged:
+                # The refresh lost to another change: no request is sent at
+                # all, rather than one without the header.
+                raise
             except RuntimeError as e:
                 logger.error(
                     "oauth_header_error",
