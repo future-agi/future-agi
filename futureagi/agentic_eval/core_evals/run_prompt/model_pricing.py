@@ -19,7 +19,7 @@ _PROVIDER_PRIORITY = (
 
 
 def _normalize_model_name(name: str) -> str:
-    return name.strip().lower()
+    return name.strip().lower().replace(".", "-")
 
 
 def _extract_provider_hint(model_name_normalized: str) -> Optional[str]:
