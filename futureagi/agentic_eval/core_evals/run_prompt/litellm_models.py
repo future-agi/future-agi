@@ -105,6 +105,9 @@ class LiteLLMModelManager:
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
+        # The saved provider key entry the last get_api_key call resolved to;
+        # None when it used a custom model's credentials.
+        self.api_key_entry = None
         if organization_id:
             self._add_custom_models(organization_id)
         self._remove_failed_models()
@@ -232,7 +235,7 @@ class LiteLLMModelManager:
         os.environ[api_key_name] = api_key
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
-
+        self.api_key_entry = None
         try:
             custom_models = CustomAIModel.objects.get(
                 organization=organization_id,
@@ -276,6 +279,7 @@ class LiteLLMModelManager:
         )
         if api_key_entry is None:
             raise MissingProviderKeyError(provider)
+        self.api_key_entry = api_key_entry
 
         if api_key_entry.key:
             from model_hub.utils.custom_model_credentials import (

@@ -9709,42 +9709,41 @@ class GetProviderStatusView(APIView):
             # own key wins over the organization-level key (no workspace), as it
             # does when a run resolves the provider key.
             existing_keys_dict = {
-                key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
+                key.provider: {
+                    "id": str(key.id),
+                    "masked_key": key.masked_actual_key,
+                    # When the provider last rejected the saved key; None once
+                    # it is accepted again or replaced. No key material.
+                    "auth_failed_at": key.auth_failed_at,
+                }
                 for key in sorted(
                     existing_keys, key=lambda row: row.workspace_id is not None
                 )
             }
 
             # Format response with provider status
-            provider_status = [
-                {
-                    "provider": provider[0],  # Get the provider value from choice tuple
-                    "display_name": provider[
-                        1
-                    ],  # Get the display name from choice tuple
-                    "has_key": provider[0] in existing_keys_dict,
-                    "masked_key": (
-                        existing_keys_dict.get(provider[0]).get("masked_key")
-                        if existing_keys_dict.get(provider[0])
-                        else None
-                    ),
-                    "logo_url": ProviderLogoUrls.get_url_by_provider(provider[0]),
-                    "type": (
-                        "json"
-                        if any(
-                            provider[0].startswith(json_provider)
-                            for json_provider in PROVIDERS_WITH_JSON
-                        )
-                        else "text"
-                    ),
-                    "id": (
-                        existing_keys_dict.get(provider[0]).get("id")
-                        if existing_keys_dict.get(provider[0])
-                        else None
-                    ),
-                }
-                for provider in providers
-            ]
+            provider_status = []
+            for provider_id, display_name in providers:
+                key_info = existing_keys_dict.get(provider_id, {})
+                provider_status.append(
+                    {
+                        "provider": provider_id,
+                        "display_name": display_name,
+                        "has_key": provider_id in existing_keys_dict,
+                        "masked_key": key_info.get("masked_key"),
+                        "logo_url": ProviderLogoUrls.get_url_by_provider(provider_id),
+                        "type": (
+                            "json"
+                            if any(
+                                provider_id.startswith(json_provider)
+                                for json_provider in PROVIDERS_WITH_JSON
+                            )
+                            else "text"
+                        ),
+                        "id": key_info.get("id"),
+                        "auth_failed_at": key_info.get("auth_failed_at"),
+                    }
+                )
 
             return self._gm.success_response({"providers": provider_status})
 

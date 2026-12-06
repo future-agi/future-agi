@@ -153,6 +153,7 @@ class StandardSTTHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -201,6 +202,7 @@ class StandardSTTHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
 
