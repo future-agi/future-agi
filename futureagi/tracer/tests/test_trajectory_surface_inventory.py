@@ -51,6 +51,14 @@ READY_HANDLING: dict[str, str] = {
         "dropped on exit; it never reads attributes_extra from a live store "
         "(the cohort SQL it times is trace_skills, registered below)"
     ),
+    "tracer/management/commands/eval_sampling_overflow_audit.py": (
+        "operator-only overflow audit: preflight reads system.columns "
+        "metadata only; residency_statement reads "
+        "JSONExtractRaw(toString(attributes_extra), key) for policy keys and "
+        "emits aggregate counts without refusing a promoted key or sentinel "
+        "(gap: on items_v1 rows a promoted key reads as absent and the "
+        "sentinels are counted as stored keys)"
+    ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
         "still lists stored keys (gap: sentinels shown, promoted key absent)"
