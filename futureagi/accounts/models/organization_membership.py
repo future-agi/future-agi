@@ -1,11 +1,47 @@
 import uuid
 
 from django.db import models
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.base_model import BaseModel
+
+
+def _is_stored_workspace_admin_pair(level, role) -> bool:
+    return bool(level == Level.ADMIN and role == OrganizationRoles.WORKSPACE_ADMIN)
+
+
+def org_admin_q(prefix: str = "") -> Q:
+    """Filter for organization memberships at Admin or above, as
+    ``OrganizationMembership.level_or_legacy`` reads them.
+
+    ``prefix`` is the lookup path to the membership (for example
+    ``"organization__user_memberships__"``). The filter has no negation, so
+    through a multi-valued relation every condition applies to the same
+    membership row.
+    """
+
+    def on_row(**lookups: object) -> Q:
+        return Q(**{f"{prefix}{name}": value for name, value in lookups.items()})
+
+    pair_role = OrganizationRoles.WORKSPACE_ADMIN
+    not_pair_role = (
+        on_row(role__lt=pair_role)
+        | on_row(role__gt=pair_role)
+        | on_row(role__isnull=True)
+    )
+    legacy_admin_roles = [
+        role
+        for role, level in Level.ORG_STRING_TO_LEVEL.items()
+        if level >= Level.ADMIN
+    ]
+    return (
+        on_row(level__gt=Level.ADMIN)
+        | (on_row(level=Level.ADMIN) & not_pair_role)
+        | on_row(level__isnull=True, role__in=legacy_admin_roles)
+    )
 
 
 class OrganizationMembership(BaseModel):
@@ -75,11 +111,26 @@ class OrganizationMembership(BaseModel):
     def level_or_legacy(self):
         """
         Return the integer level. If `level` is not yet backfilled,
-        derive it from the legacy `role` string.
+        derive it from the legacy `role` string with the organization-scope
+        mapping, so a workspace role string never reads as organization Admin.
+
+        An older data migration (accounts 0015) stored level 8 on rows whose
+        role is "workspace_admin". Such a row reads as Member here. This is a
+        read-time correction only; the stored row is not changed. It covers
+        that exact pair and nothing else: the migration wrote 8 for no other
+        workspace role string and never wrote 15, so any other stored level
+        was set later and is returned as written.
+
+        User.organization_role does not tell a later grant apart: it is one
+        value per account, also written when the account's role changes in
+        another organization. ``org_admin_q`` is the same rule as a query
+        filter.
         """
-        if self.level is not None:
-            return self.level
-        return Level.STRING_TO_LEVEL.get(self.role, 0)
+        if self.level is None:
+            return Level.ORG_STRING_TO_LEVEL.get(self.role, 0)
+        if _is_stored_workspace_admin_pair(self.level, self.role):
+            return Level.ORG_STRING_TO_LEVEL[self.role]
+        return self.level
 
     def save(self, *args, **kwargs):
         # Ensure user is added to invited_organizations ManyToMany field

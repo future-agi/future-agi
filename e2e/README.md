@@ -733,6 +733,54 @@ and checks four things: the install stays on the Distributed setup
 run the head commit's `:local` images, the first account still signs in, and the trace is still
 there.
 
+### Merge-queue runners
+
+In `future-agi/future-agi`, `BACKEND_QUEUE_RUNNER=blacksmith` can move merge-group jobs in Backend CI,
+its queue wrapper, E2E CI and Python types to `blacksmith-4vcpu-ubuntu-2404`, including planning,
+collection and the required checks. PR, push, scheduled and manual runs keep their previous runners.
+
+**Jobs moved by this switch stay hosted for fork-origin candidates.** Backend CI, E2E CI and Python
+types each first run a small GitHub-hosted `queue-pool` job (`.github/scripts/merge_group_forks.py`);
+the queue wrapper reads Backend CI's answer through that workflow's `pool` output. The check walks the
+candidate's first-parent merge commits back to where it leaves the target branch, so entries ahead of
+it in a cumulative candidate count too, and maps each commit to its pull request, newest first. Moved
+jobs select the 4-vCPU label only when it answers `blacksmith`: every pull request's head repository is
+this repository. A fork, a deleted head repository, a commit it cannot map, more entries than its cap,
+an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
+script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
+under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
+the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
+caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
+labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
+
+Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
+per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
+Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
+
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
+
+Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
+code never receives paid runners): the registered Skills journeys worker keeps its existing
+`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
+
+These stay on their hosted labels:
+
+- Fresh migrate and Extended overlay: their checkout references a private token (Extended overlay is
+  also skipped on merge groups).
+- The ordinary E2E shards, the Skills cohorts, the campaign executor and Error Feed: they move Docker's
+  data root before building, and that has not been verified on the 4-vCPU disk layout. They stay hosted
+  until a trusted disk canary passes.
+
+If the 4-vCPU pool is unavailable, an authorized operator can unset the variable, then dequeue and
+re-enqueue affected entries to schedule those jobs on GitHub-hosted runners. Changing the variable does
+not move already queued jobs; do not cancel `merge_group` runs by hand.
+
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix

@@ -64,6 +64,11 @@ from simulate.selectors.evidence_import import (
     OPEN_CASE_STATUSES,
     import_evidence,
 )
+from simulate.services.agent_epoch_constraints import (
+    agent_for_environment,
+    enforce_agent_epoch_constraints,
+    read_epoch_constraints,
+)
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import dispatch_run
 from simulate.services.agent_fix_notify import notify_issue_job_ended
@@ -367,6 +372,12 @@ def _require_launchable(
             f"an epoch cannot change this agent's {', '.join(refused)}",
             status_code=422,
         )
+    enforce_agent_epoch_constraints(
+        agent_for_environment(environment),
+        surfaces=launch.surfaces,
+        locked_paths=launch.locked_paths,
+        allowed_models=launch.allowed_models,
+    )
     if blocked := _active_epoch_refusal(environment):
         raise blocked
     # Drafts are made from failures, so the epoch writes variations of what fails
@@ -578,15 +589,18 @@ def _run(
             apply_policy=True,
         )
         if launch.max_minutes is None:
-            suite = HarnessSuiteMember.no_workspace_objects.filter(
-                suite_version_id=environment.suite_version_id
-            ).count()
-            # Every scenario of the suite is the epoch's to check, with variations of
-            # the most failing ones it can write them of.
-            variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
-            launch = launch.model_copy(
-                update={"max_minutes": default_max_minutes(suite + variations)}
-            )
+            constraints = read_epoch_constraints(agent_for_environment(environment))
+            if constraints.max_minutes is not None:
+                resolved_minutes = constraints.max_minutes
+            else:
+                suite = HarnessSuiteMember.no_workspace_objects.filter(
+                    suite_version_id=environment.suite_version_id
+                ).count()
+                # Every scenario of the suite is the epoch's to check, with variations of
+                # the most failing ones it can write them of.
+                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                resolved_minutes = default_max_minutes(suite + variations)
+            launch = launch.model_copy(update={"max_minutes": resolved_minutes})
         if launch.diagnosis_override is None:
             override = (
                 str(locked.launch.get("diagnosis_override") or "").strip() or None

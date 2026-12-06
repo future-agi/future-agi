@@ -15,8 +15,10 @@ import re
 from typing import Callable
 
 MERGE_SUBJECT = re.compile(r"^Merge pull request #(\d+) ")
-# max_entries_to_merge on the dev queue ruleset is 5; leave room, fail past it.
-MAX_MEMBERS = 20
+# The chain from the landed base holds every unlanded queue entry ahead, not
+# just one group (max_entries_to_merge is 5), so it grows with the queue; 66
+# has been seen. Leave room, fail past it.
+MAX_MEMBERS = 100
 
 
 class NotAChain(ValueError):

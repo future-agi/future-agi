@@ -6,6 +6,7 @@ from django.contrib.auth.tokens import (
     default_token_generator,
 )
 from django.db import transaction
+from django.db.models import Q
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
@@ -27,8 +28,17 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
+from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    _refuse_peer_workspace_admin_rows,
+)
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.utils import generate_password, resolve_org, resolve_org_role
+from accounts.utils import (
+    generate_password,
+    lock_account_and_membership,
+    resolve_org,
+    resolve_org_role,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.settings import settings
@@ -980,29 +990,99 @@ class WorkspaceMembershipView(APIView):
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        try:
-            membership = WorkspaceMembership.no_workspace_objects.get(
-                workspace=workspace, user_id=member_id, is_active=True
-            )
-        except WorkspaceMembership.DoesNotExist:
+        # Only a member of this workspace is looked up, so no other account's
+        # row is locked below.
+        target_user = User.objects.filter(
+            id=member_id,
+            workspace_memberships__workspace=workspace,
+            workspace_memberships__is_active=True,
+        ).first()
+        if target_user is None:
             return self._gm.not_found("User not found in workspace")
 
-        # Prevent removing the last admin
-        if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
-            admin_count = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace,
-                role=OrganizationRoles.WORKSPACE_ADMIN,
-                is_active=True,
-            ).count()
-            if admin_count <= 1:
-                return self._gm.bad_request(
-                    "Cannot remove the last admin from workspace"
+        with transaction.atomic():
+            # The member's account row, then the membership rows, in the order
+            # the other member-changing paths take them. Everything below is
+            # read after these locks, so a removal of the same member running
+            # alongside is seen before anything is decided.
+            lock_account_and_membership(organization, target_user)
+            # The member's row here and every active Workspace Admin row of
+            # this workspace, in one statement in id order, so two removals of
+            # different admins wait on each other and the second counts what
+            # the first left, and neither holds a row the other needs first.
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
+                    workspace=workspace,
+                    is_active=True,
                 )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            try:
+                membership = WorkspaceMembership.no_workspace_objects.get(
+                    workspace=workspace, user_id=member_id, is_active=True
+                )
+            except WorkspaceMembership.DoesNotExist:
+                return self._gm.not_found("User not found in workspace")
 
-        # Soft delete membership
-        membership.is_active = False
-        membership.save()
+            # Below org Admin, the rules of WorkspaceMemberRemoveAPIView,
+            # checked before any write: org Admins and Owners and other
+            # Workspace Admins stay, and so does a member's last workspace.
+            if not has_org_permission:
+                refusal = self._sub_admin_removal_refusal(
+                    organization, workspace, member_id
+                )
+                if refusal is not None:
+                    return refusal
+
+            # Prevent removing the last admin
+            if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
+                admin_count = WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    role=OrganizationRoles.WORKSPACE_ADMIN,
+                    is_active=True,
+                ).count()
+                if admin_count <= 1:
+                    return self._gm.bad_request(
+                        "Cannot remove the last admin from workspace"
+                    )
+
+            # Soft delete membership
+            membership.is_active = False
+            membership.save()
 
         return self._gm.success_response(
             {"message": "User removed from workspace successfully"}
         )
+
+    def _sub_admin_removal_refusal(self, organization, workspace, member_id):
+        """The answer refusing a removal by a Workspace Admin below org Admin,
+        or None when the removal may go ahead. Called with the member's
+        account and membership rows locked, so the rows it counts are read
+        after any removal of the same member that ran first."""
+        target_org_membership = OrganizationMembership.no_workspace_objects.filter(
+            user_id=member_id, organization=organization
+        ).first()
+        if (
+            target_org_membership
+            and target_org_membership.level_or_legacy >= Level.ADMIN
+        ):
+            return self._gm.forbidden_response(
+                get_error_message("CANNOT_REMOVE_ORG_ADMIN_FROM_WS")
+            )
+        try:
+            _refuse_peer_workspace_admin_rows(member_id, [workspace.id])
+        except MemberRoleUpdateError as exc:
+            return self._gm.forbidden_response(get_error_message(exc.code))
+        # Every org member keeps at least one workspace. Counted across all
+        # of them, not only the request's.
+        active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
+            user_id=member_id,
+            workspace__organization=organization,
+            is_active=True,
+        ).count()
+        if active_ws_count <= 1:
+            return self._gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
+        return None

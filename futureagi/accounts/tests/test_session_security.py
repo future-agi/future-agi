@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import decrypt_message
 from accounts.models import User
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -276,7 +276,11 @@ class TestPasswordResetRetiresSessions:
             last_used_at=timezone.now(),
         )
         reset_token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(reset_row.id)}
+            {
+                "user_id": str(user.id),
+                "id": str(reset_row.id),
+                "purpose": PASSWORD_RESET_PURPOSE,
+            }
         )
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         new_password = "BrandNewPass123!"
