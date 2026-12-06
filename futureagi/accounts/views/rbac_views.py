@@ -1055,7 +1055,9 @@ class MemberRoleUpdateAPIView(APIView):
         responses={
             200: MemberRoleUpdateResponseSerializer,
             **ACCOUNTS_ERROR_RESPONSES,
-            # A deadlock the update lost, rolled back; sent with Retry-After.
+            # A retryable conflict (a lost deadlock, or a workspace row found
+            # after the locks that was not picked): rolled back whole, safe to
+            # send again. Sent with Retry-After.
             409: AccountsErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -1086,7 +1088,9 @@ class MemberRoleUpdateAPIView(APIView):
             )
         except member_role_service.MemberRoleUpdateError as exc:
             if exc.retryable:
-                # A deadlock the update lost: rolled back whole, safe to send again.
+                # A retryable conflict (a lost deadlock, or a workspace row
+                # found after the locks that was not picked): rolled back
+                # whole, safe to send again.
                 response = gm.custom_error_response(
                     exc.status_code, get_error_message(exc.code), code=exc.code
                 )

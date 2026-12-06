@@ -41,8 +41,9 @@ def _apply(org, actor, target_user, **levels) -> ToolResult | None:
         )
     except member_role_service.MemberRoleUpdateError as error:
         if error.retryable:
-            # A deadlock the update lost: rolled back whole, nothing changed,
-            # and the same call may be made again.
+            # A retryable conflict (a lost deadlock, or a workspace row found
+            # after the locks that was not picked): rolled back whole, safe to
+            # send again.
             retry_after = member_role_service.ROLE_UPDATE_RETRY_AFTER_S
             return ToolResult.error(
                 get_error_message(error.code),
