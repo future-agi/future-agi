@@ -171,13 +171,6 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 			return &models.APIError{Status: http.StatusForbidden, Type: models.ErrTypeGuardrail,
 				Code: "realtime_guardrail_unsupported", Message: "configured blocking guardrails cannot inspect this speech protocol; use a supported text direction"}
 		}
-		// A binding already behind the org's guardrail config (its new
-		// revision is still building) would be refused on its first frame;
-		// refuse it before the vendor is dialled instead.
-		if speechPolicy.Current() != nil {
-			return &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeGuardrail,
-				Code: "guardrail_unavailable", Message: "org guardrail config is being updated; reconnect shortly"}
-		}
 		conn, resp, err := speechDialer.DialContext(ctx, session.URL, session.Header)
 		if err != nil {
 			return speechDialError(resp, err)
@@ -225,9 +218,10 @@ func (h *Handlers) relaySpeech(w http.ResponseWriter, r *http.Request, vendor, p
 		relayConfig.FilterProvider = inspector.Provider
 	}
 	// The session is bound to one revision of the org's guardrail config. Once
-	// that config changes, both directions refuse their next frame, including
-	// on a session that bound no checks, and the client reconnects to bind
-	// the new revision.
+	// a newer published revision changes what the session binds from
+	// (RealtimePolicy.Current), both directions refuse their next frame,
+	// including on a session that bound no checks, and the client reconnects
+	// to bind the new revision.
 	relayConfig.FilterClient = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterClient)
 	relayConfig.FilterProvider = refuseAfterPolicyChange(speechPolicy, relayConfig.FilterProvider)
 	realtime.NewRelay(relaySession, relayConfig, slog.Default()).Start()

@@ -43,6 +43,7 @@ type speechFixture struct {
 	received []string
 	dials    int
 	orgs     *tenant.Store // the gateway's org configs; writes fire no change callback
+	plugin   *guardrails.GuardrailPlugin
 }
 
 // All upstream traffic terminates at an owned loopback HTTP/WebSocket recorder.
@@ -129,7 +130,8 @@ func newSpeechFixture(t *testing.T, vendor, stage, source, action string, replie
 		change(&grCfg, checks)
 	}
 	gr := guardrails.NewEngine(grCfg, checks)
-	engine := pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(gr, checks, nil, policies, tenants))
+	f.plugin = guardrails.NewPlugin(gr, checks, nil, policies, tenants)
+	engine := pipeline.NewEngine(authplugin.New(keys, true), f.plugin)
 	if source == "unavailable" {
 		engine = pipeline.NewEngine(authplugin.New(keys, true))
 		gr = nil

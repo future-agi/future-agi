@@ -610,12 +610,10 @@ func TestOrgReloadRealtimeSessionRefusedAfterRevisionChange(t *testing.T) {
 	if err := bound.Current(); err == nil {
 		t.Fatal("Current reports an outdated binding as current")
 	}
-	rebound, err := p.BindRealtime(first, RealtimeTextBoth)
-	if err != nil {
-		t.Fatalf("rebind: %v", err)
-	}
-	if gen := realtimeGen(t, rebound); gen != "1" {
-		t.Fatalf("binding again on the same request took revision gen %q", gen)
+	// Binding again on the same request would bind its own, outdated
+	// revision, so it is refused before any dial.
+	if rebound, err := p.BindRealtime(first, RealtimeTextBoth); err == nil || err.Status != 503 || err.Code != "guardrail_unavailable" {
+		t.Fatalf("binding again on a request holding an outdated revision: %v %+v", rebound, err)
 	}
 
 	next := reloadRequest()
@@ -676,6 +674,252 @@ func TestOrgReloadRealtimeSessionFollowsOnlyGuardrailChanges(t *testing.T) {
 			t.Fatalf("session without checks kept running after checks were added: %v", err)
 		}
 	})
+}
+
+// keyScopedConfig is an org with one warn org check, alpha, and a blocking
+// Enforce policy on each of key-a (check guard, generation keyGen) and key-b
+// (check other, generation otherGen).
+func keyScopedConfig(keyGen, otherGen string) *tenant.OrgConfig {
+	cfg := reloadActionConfig("1", "warn")
+	cfg.Guardrails.KeyPolicies = []*tenant.KeyGuardrailPolicy{
+		{ID: "pol-a", Name: "pol-a", Mode: "enforce", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
+			"guard": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": keyGen}},
+		}},
+		{ID: "pol-b", Name: "pol-b", Mode: "enforce", KeyIDs: []string{"key-b"}, Checks: map[string]*tenant.GuardrailCheck{
+			"other": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": otherGen}},
+		}},
+	}
+	return cfg
+}
+
+// A realtime session ends only when a published revision changes what it
+// binds from: another key's policy, a Monitor policy or a non-blocking check
+// of its own key leave it running; a change to its key's blocking check or
+// to an org check ends it.
+func TestOrgReloadRealtimeSessionFollowsOnlyWhatItBinds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(cfg *tenant.OrgConfig)
+		ends   bool
+	}{
+		{"another key's policy", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.KeyPolicies[1].Checks["other"].Config["gen"] = "2"
+		}, false},
+		{"a Monitor policy of its key", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.KeyPolicies = append(cfg.Guardrails.KeyPolicies, &tenant.KeyGuardrailPolicy{
+				ID: "pol-m", Name: "pol-m", Mode: "monitor", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
+					"watch": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": "m"}},
+				},
+			})
+		}, false},
+		{"a warn check of its key", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.KeyPolicies[0].Checks["note"] = &tenant.GuardrailCheck{Enabled: true, Action: "warn", Config: map[string]interface{}{"gen": "n"}}
+		}, false},
+		{"its key's blocking check", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.KeyPolicies[0].Checks["guard"].Config["gen"] = "2"
+		}, true},
+		{"an org check", func(cfg *tenant.OrgConfig) {
+			cfg.Guardrails.Checks["alpha"].Action = "block"
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRebuildFactory("", "", 0)
+			store := tenant.NewStore()
+			store.Set("org", keyScopedConfig("1", "1"))
+			p := NewPlugin(nil, nil, f.build, nil, store)
+			rc := keyTestContext("key-a")
+			defer rc.Release()
+			bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+			if err != nil {
+				t.Fatalf("bind: %+v", err)
+			}
+			if len(bound.rules[StagePre]) != 2 {
+				t.Fatalf("bound %d pre-stage rules, want alpha and guard", len(bound.rules[StagePre]))
+			}
+
+			changed := keyScopedConfig("1", "1")
+			tc.change(changed)
+			store.Set("org", changed)
+			p.InvalidateDynamicCache("org")
+			err2 := bound.Current()
+			if tc.ends && (err2 == nil || err2.Error() != "guardrail_unavailable") {
+				t.Fatalf("session kept running after a change to what it binds: %v", err2)
+			}
+			if !tc.ends && err2 != nil {
+				t.Fatalf("session ended by a change to what it does not bind: %v", err2)
+			}
+		})
+	}
+}
+
+// A realtime session is refused before the dial (503) while the published
+// revision is behind the store in what the session would bind: after a
+// failed build of the new config, and in the window before a change is
+// published. A store change that does not touch what it binds does not
+// refuse it.
+func TestOrgReloadRealtimeBindRefusedWhilePublishedIsBehind(t *testing.T) {
+	refused := func(t *testing.T, p *GuardrailPlugin) {
+		t.Helper()
+		rc := reloadRequest()
+		defer rc.Release()
+		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+		if err == nil || err.Status != 503 || err.Code != "guardrail_unavailable" || bound != nil {
+			t.Fatalf("session bound behind the store was not refused before the dial: %+v", err)
+		}
+	}
+	t.Run("failed build", func(t *testing.T) {
+		f := newRebuildFactory("", "2", -1)
+		store := tenant.NewStore()
+		store.Set("org", reloadActionConfig("1", "warn"))
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		done := fastRebuilds(p, 2, time.Hour)
+		if err := p.ReloadOrg("org"); err != nil {
+			t.Fatal(err)
+		}
+		store.Set("org", reloadActionConfig("2", "block"))
+		p.InvalidateDynamicCache("org") // fails: gen 1 keeps serving
+		refused(t, p)
+		waitRebuild(t, done)
+		refused(t, p)
+		if got := servedGen(t, p); got != "gen-1" {
+			t.Fatalf("chat not served the published revision: %q", got)
+		}
+	})
+	t.Run("before publish", func(t *testing.T) {
+		f := newRebuildFactory("", "", 0)
+		store := tenant.NewStore()
+		store.Set("org", reloadActionConfig("1", "warn"))
+		p := NewPlugin(nil, nil, f.build, nil, store)
+		done := fastRebuilds(p, 3, time.Hour)
+		if err := p.ReloadOrg("org"); err != nil {
+			t.Fatal(err)
+		}
+
+		// A change outside what the session binds is not a reason to refuse.
+		same := reloadActionConfig("1", "warn")
+		same.Providers = map[string]*tenant.ProviderConfig{"synthetic": {Enabled: true}}
+		store.Set("org", same)
+		rc := reloadRequest()
+		bound, err := p.BindRealtime(rc, RealtimeTextBoth)
+		rc.Release()
+		if err != nil || bound.Current() != nil {
+			t.Fatalf("an unrelated pending change refused the session: %+v", err)
+		}
+		waitRebuild(t, done)
+
+		store.Set("org", reloadActionConfig("2", "block"))
+		refused(t, p)
+		p.InvalidateDynamicCache("org")
+		waitRebuild(t, done)
+		next := reloadRequest()
+		defer next.Release()
+		fresh, err := p.BindRealtime(next, RealtimeTextBoth)
+		if err != nil {
+			t.Fatalf("bind after publish: %+v", err)
+		}
+		if gen := realtimeGen(t, fresh); gen != "2" {
+			t.Fatalf("session bound after publish took gen %q", gen)
+		}
+	})
+}
+
+// bindRealtimeKeyPolicies binds the key's policies from the snapshot it is
+// given, not from the store or the newest published revision.
+func TestOrgReloadRealtimeKeyPoliciesBindFromTheGivenSnapshot(t *testing.T) {
+	keyPolicyGen := func(gen string) *tenant.OrgConfig {
+		return &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{{
+			ID: "pol", Name: "pol", Mode: "enforce", KeyIDs: []string{"key-a"},
+			Checks: map[string]*tenant.GuardrailCheck{
+				"guard": {Enabled: true, Action: "block", Config: map[string]interface{}{"gen": gen}},
+			},
+		}}}}
+	}
+	f := newRebuildFactory("", "", 0)
+	store := tenant.NewStore()
+	store.Set("org", keyPolicyGen("1"))
+	p := NewPlugin(nil, nil, f.build, nil, store)
+	rc := keyTestContext("key-a")
+	defer rc.Release()
+	snap := p.orgSnapshotFor(rc, "org")
+
+	store.Set("org", keyPolicyGen("2"))
+	p.InvalidateDynamicCache("org")
+	pinned := &RealtimePolicy{}
+	if err := p.bindRealtimeKeyPolicies(pinned, rc, RealtimeTextBoth, snap); err != nil {
+		t.Fatalf("bind: %+v", err)
+	}
+	if gen := realtimeGen(t, pinned); gen != "1" {
+		t.Fatalf("key policies bound from gen %q, want the given snapshot's gen 1", gen)
+	}
+
+	next := keyTestContext("key-a")
+	defer next.Release()
+	fresh, err := p.BindRealtime(next, RealtimeTextBoth)
+	if err != nil {
+		t.Fatalf("bind after publish: %+v", err)
+	}
+	if gen := realtimeGen(t, fresh); gen != "2" {
+		t.Fatalf("session bound after publish took gen %q", gen)
+	}
+}
+
+// A config change during a background round restarts the round's count and
+// backoff: the new config gets the full number of attempts.
+func TestOrgReloadRebuildRoundRestartsOnConfigChange(t *testing.T) {
+	failing := func(gen string) *tenant.OrgConfig {
+		cfg := rebuildGen(gen)
+		cfg.Guardrails.Checks["alpha"].Config["fail"] = true
+		return cfg
+	}
+	f := newRebuildFactory("", "", 0)
+	store := tenant.NewStore()
+	store.Set("org", rebuildGen("1"))
+	p := NewPlugin(nil, nil, f.build, nil, store)
+	done := fastRebuilds(p, 3, time.Hour)
+	// Each wait of the worker is reported and lasts until the test steps it.
+	waits, step := make(chan time.Duration), make(chan struct{})
+	p.rebuildSleep = func(d time.Duration) {
+		waits <- d
+		<-step
+	}
+	nextWait := func() time.Duration {
+		t.Helper()
+		select {
+		case d := <-waits:
+			return d
+		case <-time.After(5 * time.Second):
+			t.Fatal("background worker did not wait")
+			return 0
+		}
+	}
+	if err := p.ReloadOrg("org"); err != nil {
+		t.Fatal(err)
+	}
+
+	store.Set("org", failing("2"))
+	p.InvalidateDynamicCache("org") // fails and starts the worker
+	var got []time.Duration
+	got = append(got, nextWait())
+	step <- struct{}{} // gen 2 fails once more
+	got = append(got, nextWait())
+	store.Set("org", failing("3")) // changes during the round
+	step <- struct{}{}
+	for range 2 {
+		got = append(got, nextWait())
+		step <- struct{}{}
+	}
+	waitRebuild(t, done)
+
+	ms := time.Millisecond
+	if want := []time.Duration{ms, 2 * ms, 2 * ms, 4 * ms}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("worker waits %v, want %v (backoff restarted for the new config)", got, want)
+	}
+	if n := f.count("3"); n != 3 {
+		t.Fatalf("changed config built %d times in the round, want 3 (a full count)", n)
+	}
+	if n := f.count("2"); n != 2 {
+		t.Fatalf("first config built %d times, want 2 (the reload and one retry)", n)
+	}
 }
 
 // A check whose first build failed is bound to a realtime session as on chat:

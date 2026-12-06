@@ -2,8 +2,6 @@ package guardrails
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,15 +35,14 @@ import (
 // each check's config, so an instance is always built from the config of the
 // revision that asks for it.
 type orgSnapshot struct {
-	owner       *GuardrailPlugin // the plugin that built it
-	orgID       string
-	revision    uint64
-	config      *tenant.OrgConfig    // nil when the org has no config
-	configHash  [32]byte             // the store's hash of config
-	hasConfig   bool                 // whether the store held a config for the org
-	rulesDigest [32]byte             // digest of config's guardrail section (digestGuardrails)
-	builtAt     time.Time            // when the build started
-	checks      map[string]Guardrail // enabled org checks by name; nil value = no implementation
+	owner      *GuardrailPlugin // the plugin that built it
+	orgID      string
+	revision   uint64
+	config     *tenant.OrgConfig    // nil when the org has no config
+	configHash [32]byte             // the store's hash of config
+	hasConfig  bool                 // whether the store held a config for the org
+	builtAt    time.Time            // when the build started
+	checks     map[string]Guardrail // enabled org checks by name; nil value = no implementation
 }
 
 // requestSnapshots is what a request holds in GuardrailSnapshot: the snapshot
@@ -55,24 +52,6 @@ type requestSnapshots struct {
 	owner *GuardrailPlugin
 	snaps []*orgSnapshot
 }
-
-// digestGuardrails identifies the content of a config's guardrail section:
-// org checks, settings and key policies. A section that cannot be encoded is
-// identified by its address, so only the same object compares equal.
-func digestGuardrails(cfg *tenant.OrgConfig) [32]byte {
-	var section *tenant.GuardrailConfig
-	if cfg != nil {
-		section = cfg.Guardrails
-	}
-	body, err := json.Marshal(section)
-	if err != nil {
-		body = []byte(fmt.Sprintf("unencodable-%p", section))
-	}
-	return sha256.Sum256(body)
-}
-
-// noRulesDigest is digestGuardrails of a config with no guardrail section.
-var noRulesDigest = digestGuardrails(nil)
 
 // How long a snapshot older than its org's config can keep serving.
 //
@@ -304,7 +283,7 @@ func (p *GuardrailPlugin) orgSnapshotFor(rc *models.RequestContext, orgID string
 			p.servedBehind(orgID, slot)
 		}
 	} else if cfg, hash, ok := p.tenantStore.GetWithHash(orgID); cfg == nil {
-		snap = &orgSnapshot{owner: p, orgID: orgID, configHash: hash, hasConfig: ok, rulesDigest: noRulesDigest}
+		snap = &orgSnapshot{owner: p, orgID: orgID, configHash: hash, hasConfig: ok}
 	} else {
 		built, _ := p.reloadOrg(orgID, true)
 		if snap = p.publishedOrgSnapshot(orgID); snap == nil {
@@ -453,7 +432,7 @@ func (p *GuardrailPlugin) countSnapshotEvent(name, help string) {
 func (p *GuardrailPlugin) buildOrgSnapshot(orgID string, revision uint64, cfg *tenant.OrgConfig, hash [32]byte, hasConfig bool) (*orgSnapshot, error) {
 	snap := &orgSnapshot{
 		owner: p, orgID: orgID, revision: revision, config: cfg,
-		configHash: hash, hasConfig: hasConfig, rulesDigest: digestGuardrails(cfg), builtAt: time.Now(),
+		configHash: hash, hasConfig: hasConfig, builtAt: time.Now(),
 	}
 	if cfg == nil || cfg.Guardrails == nil {
 		return snap, nil
