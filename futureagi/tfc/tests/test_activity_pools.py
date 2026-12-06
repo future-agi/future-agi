@@ -432,6 +432,8 @@ def test_every_pool_is_reported_and_a_long_full_one_warned_about():
     interceptor = ap.PoolInterceptor({"eval_run": eval_run}, default=default)
     try:
         blocked = eval_run.submit(release.wait)
+        # A second call waits for the only thread.
+        waiting = eval_run.submit(lambda: None)
         # Full for two minutes, as if the threads had been taken that long.
         eval_run._full_since = time.monotonic() - 120
         with capture_logs() as records:
@@ -439,6 +441,7 @@ def test_every_pool_is_reported_and_a_long_full_one_warned_about():
     finally:
         release.set()
         blocked.result(timeout=5)
+        waiting.result(timeout=5)
         eval_run.shutdown(wait=True)
         default.shutdown(wait=True)
 
@@ -449,7 +452,8 @@ def test_every_pool_is_reported_and_a_long_full_one_warned_about():
     assert [(r["pool"], r["log_level"]) for r in saturated] == [
         ("eval_run", "warning")
     ]
-    assert saturated[0]["in_flight"] == saturated[0]["threads"] == 1
+    assert saturated[0]["threads"] == 1
+    assert saturated[0]["queued"] == 1
 
 
 def test_the_worker_gets_a_standalone_reporter_that_survives_a_failed_report():
@@ -548,3 +552,24 @@ def test_a_burst_of_issue_wakes_leaves_the_sweep_its_admission():
     assert sweep.startswith("activity-feed_sweeps")
     assert drain.startswith("activity-feed_alerts")
     assert sweeps.rejected_total == 0
+
+
+def test_a_pool_full_at_capacity_with_nothing_waiting_is_not_warned_about():
+    from structlog.testing import capture_logs
+
+    release = threading.Event()
+    eval_run = ap.CountingPool("eval_run", PoolSpec(threads=1, admission_cap=None))
+    interceptor = ap.PoolInterceptor({"eval_run": eval_run})
+    try:
+        blocked = eval_run.submit(release.wait)
+        eval_run._full_since = time.monotonic() - 120
+        with capture_logs() as records:
+            snapshots = interceptor.report(saturated_after=60)
+    finally:
+        release.set()
+        blocked.result(timeout=5)
+        eval_run.shutdown(wait=True)
+
+    assert snapshots[0]["in_flight"] == snapshots[0]["threads"] == 1
+    assert snapshots[0]["queued"] == 0
+    assert [r["event"] for r in records] == ["activity_pool_occupancy"]

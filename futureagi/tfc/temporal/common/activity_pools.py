@@ -321,12 +321,18 @@ class PoolInterceptor(Interceptor):
     def report(self, saturated_after: float) -> list[dict]:
         """Log one ``activity_pool_occupancy`` line per pool, the default
         included, and a WARNING for each pool whose threads have all been
-        taken for longer than ``saturated_after`` seconds."""
+        taken for longer than ``saturated_after`` seconds while work is
+        waiting for them. A pool that is merely at its designed capacity,
+        with nothing waiting, is reported but not warned about."""
         pools = [*self.pools.values(), *([self.default] if self.default else [])]
         snapshots = [pool.snapshot() for pool in pools]
         for snapshot in snapshots:
             logger.info("activity_pool_occupancy", **snapshot)
-            if snapshot["full_for_s"] > saturated_after:
+            waiting = (
+                snapshot["queued"] > 0
+                or snapshot["max_wait_s"] > SATURATED_WAIT_WARN_SECONDS
+            )
+            if snapshot["full_for_s"] > saturated_after and waiting:
                 logger.warning(
                     "activity_pool_saturated",
                     saturated_after_s=saturated_after,
@@ -339,6 +345,9 @@ REPORT_SECONDS_SETTING = "TEMPORAL_ACTIVITY_POOL_REPORT_SECONDS"
 SATURATED_SECONDS_SETTING = "TEMPORAL_ACTIVITY_POOL_SATURATED_WARN_SECONDS"
 DEFAULT_REPORT_SECONDS = 30
 DEFAULT_SATURATED_SECONDS = 60
+# A full pool is warned about only if some call waited longer than this for a
+# thread since the last report, or calls are waiting now.
+SATURATED_WAIT_WARN_SECONDS = 1.0
 
 
 async def _report_forever(
