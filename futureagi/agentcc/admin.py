@@ -5,8 +5,8 @@ from typing import Any
 
 from django import forms
 from django.contrib import admin, messages
-from django.contrib.admin.models import LogEntry
 from django.contrib.admin.actions import delete_selected
+from django.contrib.admin.models import LogEntry
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import QuerySet
@@ -224,8 +224,9 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
 
     def get_actions(self, request: HttpRequest) -> dict[str, Any]:
         actions = super().get_actions(request)
-        if "delete_selected" in actions:
-            _, name, description = actions["delete_selected"]
+        entry = actions.get("delete_selected")
+        if entry is not None:
+            _, name, description = entry
             # The stock action logs, then deletes, outside a transaction. Run
             # it in one so the locks taken while deciding hold until it ends.
             actions["delete_selected"] = (_atomic_delete_selected, name, description)

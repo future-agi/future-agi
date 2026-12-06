@@ -15,9 +15,9 @@ from django.contrib import admin, messages
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
-from django.forms.models import model_to_dict
 from django.db import connection
 from django.db.models.query import QuerySet
+from django.forms.models import model_to_dict
 from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
