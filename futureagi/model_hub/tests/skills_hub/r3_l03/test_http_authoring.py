@@ -268,8 +268,7 @@ def test_http_authoring_rejects_unknown_fields_leaf_ids_and_stale_discard(
     )
     root = f"{BASE}{receipt['context_id']}/"
     assert (
-        admin.delete(root + "draft/?revision=999", {}, format="json").status_code
-        == 409
+        admin.delete(root + "draft/?revision=999", {}, format="json").status_code == 409
     )
     assert (
         admin.delete(
