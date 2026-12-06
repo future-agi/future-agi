@@ -1,16 +1,15 @@
 # Multi-stage build: distroless runtime with no shell or package manager.
-# The build stage starts from fi-collector-base (golang + `go mod download`
-# already baked in, see Dockerfile.base) so source edits never re-download
-# modules; republish it (base-image-publish.yml) when go.mod/go.sum change,
-# then bump the tag and digest together. The runtime stage strips everything except the static commands and
+# The build stage copies the module cache from fi-collector-base (see
+# Dockerfile.base) but uses GO_IMAGE for the compiler. This allows updating
+# Go independently of publishing a refreshed module cache. The runtime stage strips everything except the static commands and
 # collector config.
 # Conventions shared by every futureagi/* image: TESTING.md › Image conventions.
 
-# The healthcheck probe keeps the plain toolchain, whose tag floats on the
-# 1.24 minor on purpose: Go patch releases carry standard-library security
+# The compiler and healthcheck use the same toolchain, whose tag floats on the
+# 1.27 minor on purpose: Go patch releases carry standard-library security
 # fixes that are compiled into the binaries. Build stages only, never shipped.
 ARG BUILD_IMAGE=futureagi/fi-collector-base:v1.0.0@sha256:063fecad580320789034d10a1359fcac356c7dc9df553a7bc5a0dd7be3bee74c
-ARG GO_IMAGE=golang:1.24-alpine
+ARG GO_IMAGE=golang:1.27-alpine
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
@@ -18,11 +17,15 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c8918
 # Cross-compile on the build host ($BUILDPLATFORM): the Go toolchain never runs
 # under QEMU for linux/arm64. The binaries are static, so this changes CI time
 # only.
-FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS deps
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+COPY --from=deps /go/pkg/mod /go/pkg/mod
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src
 
+COPY go.mod go.sum ./
+RUN go mod download
 COPY . .
 
 # Static build (CGO_ENABLED=0) so we can drop to distroless static.
