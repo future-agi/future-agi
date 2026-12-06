@@ -13,6 +13,7 @@ import "@fontsource/inter/700.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import { captureAwsMarketplaceLinkCode } from "./auth/aws-marketplace-link";
 import { SplashScreen } from "./components/loading-screen";
 import {
   CURRENT_ENVIRONMENT,
@@ -40,6 +41,10 @@ import { initPostHog } from "./utils/PostHog";
 import { applyTranslationDomGuard } from "./utils/translationDomGuard";
 
 applyTranslationDomGuard();
+
+// Move an AWS Marketplace link code out of the address bar before Sentry,
+// PostHog or the router read the URL.
+captureAwsMarketplaceLinkCode();
 
 const IS_PRODUCTION = CURRENT_ENVIRONMENT === "production";
 const DEFAULT_TRACES_SAMPLE_RATE = IS_PRODUCTION ? 0.1 : 1.0;

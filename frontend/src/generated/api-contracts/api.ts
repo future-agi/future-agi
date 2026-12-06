@@ -24,6 +24,8 @@ import type {
   ALKSimulateStatusUpdateResponseApi,
   APICallCountResponseApi,
   APIKeyBulkResponseApi,
+  AWSMarketplaceLaunchClaimRequestApi,
+  AWSMarketplaceLaunchClaimResponseApi,
   AWSMarketplaceSignupRequestApi,
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
@@ -3186,6 +3188,85 @@ export const accountsActivateRead = async (
   );
 };
 
+export type accountsAwsMarketplaceLaunchClaimCreateResponse200 = {
+  data: AWSMarketplaceLaunchClaimResponseApi;
+  status: 200;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponseSuccess =
+  accountsAwsMarketplaceLaunchClaimCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsAwsMarketplaceLaunchClaimCreateResponseError = (
+  | accountsAwsMarketplaceLaunchClaimCreateResponse400
+  | accountsAwsMarketplaceLaunchClaimCreateResponse401
+  | accountsAwsMarketplaceLaunchClaimCreateResponse403
+  | accountsAwsMarketplaceLaunchClaimCreateResponse404
+  | accountsAwsMarketplaceLaunchClaimCreateResponse500
+  | accountsAwsMarketplaceLaunchClaimCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsAwsMarketplaceLaunchClaimCreateResponse =
+  | accountsAwsMarketplaceLaunchClaimCreateResponseSuccess
+  | accountsAwsMarketplaceLaunchClaimCreateResponseError;
+
+export const getAccountsAwsMarketplaceLaunchClaimCreateUrl = () => {
+  return `/accounts/aws-marketplace/launch-claim/`;
+};
+
+/**
+ * Takes the single-use code from the "Launch software" redirect. The code
+works once; every refusal (unknown, expired or used code, or a user who is
+not an active Owner of the organization) answers the same 400.
+ * @summary Link an AWS Marketplace subscription to the signed-in user's organization.
+ */
+export const accountsAwsMarketplaceLaunchClaimCreate = async (
+  aWSMarketplaceLaunchClaimRequestApi: AWSMarketplaceLaunchClaimRequestApi,
+  options?: RequestInit,
+): Promise<accountsAwsMarketplaceLaunchClaimCreateResponse> => {
+  return apiMutator<accountsAwsMarketplaceLaunchClaimCreateResponse>(
+    getAccountsAwsMarketplaceLaunchClaimCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(aWSMarketplaceLaunchClaimRequestApi),
+    },
+  );
+};
+
 export type accountsAwsMarketplaceLaunchSoftwareCreateResponse200 = {
   data: void;
   status: 200;
@@ -3251,8 +3332,9 @@ export const getAccountsAwsMarketplaceLaunchSoftwareCreateUrl = () => {
 };
 
 /**
- * This endpoint authenticates an existing AWS Marketplace customer
-and redirects appropriately.
+ * A customer with no user yet goes to sign-up. An existing customer goes to
+the normal sign-in page with a single-use link code; this endpoint never
+signs anyone in and never revokes existing sessions.
  * @summary Handle "Launch Software" action from AWS Marketplace
  */
 export const accountsAwsMarketplaceLaunchSoftwareCreate = async (

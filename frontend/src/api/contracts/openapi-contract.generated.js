@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1460,
+  endpointCount: 1461,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -415,6 +415,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/aws-marketplace/launch-claim/": {
+      post: {
+        operationId: "accounts_aws-marketplace_launch-claim_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/AWSMarketplaceLaunchClaimRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AWSMarketplaceLaunchClaimResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -63987,6 +64021,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AWSMarketplaceLaunchClaimRequest: {
+      required: ["code"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    AWSMarketplaceLaunchClaimResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/AWSMarketplaceLaunchClaimResult",
+        },
+      },
+    },
     AWSMarketplaceSignupRequest: {
       required: ["onboarding_token", "email", "full_name"],
       type: "object",
@@ -122963,6 +123022,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "date-time",
           "x-nullable": true,
+        },
+      },
+    },
+    AWSMarketplaceLaunchClaimResult: {
+      required: ["message", "linked"],
+      type: "object",
+      properties: {
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        linked: {
+          title: "Linked",
+          type: "boolean",
         },
       },
     },

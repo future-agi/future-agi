@@ -79,6 +79,13 @@ describe("known Sentry protocol URL fields", () => {
       `/x?saml_code=${initial}&next=%2Fy%3Fcode%3Dordinary`,
       "/x?next=%2Fy%3Fcode%3Dordinary",
     ],
+    [
+      `https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=${late}`,
+      "https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop",
+    ],
+    [`/auth/jwt/login#aws_link_code=${late}`, "/auth/jwt/login"],
+    [`/auth/jwt/register?onboarding_token=${late}`, "/auth/jwt/register"],
+    [`/auth/jwt/register?onboarding_gcp_token=${late}`, "/auth/jwt/register"],
   ])("redacts structured protocol URL %s", (input, expected) => {
     expect(scrubProtocolUrl(input)).toBe(expected);
     expect(scrubProtocolUrl(expected)).toBe(expected);
@@ -269,6 +276,39 @@ describe("known Sentry protocol URL fields", () => {
     expect(safe.exception.values[0].type).toBe("SecurityError");
     expect(safe.message).toBe("Ordinary safe diagnostic");
     expect(JSON.stringify(event)).toBe(original);
+  });
+
+  it("projects a marketplace link code kept by navigation timing, LoAF and Replay", () => {
+    // The app removes ?aws_link_code with replaceState, but the navigation
+    // performance entry, script invoker and Replay URL list keep the arrival URL.
+    const arrival = `https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop&aws_link_code=${late}`;
+    const clean =
+      "https://app.owned.invalid/auth/jwt/login?returnTo=%2Fdashboard%2Fdevelop";
+    const span = {
+      op: "browser.navigation",
+      description: arrival,
+      data: { "performance.entry.name": arrival, duration: 12 },
+      attributes: { "browser.script.invoker": arrival },
+    };
+    expect(scrubSamlSpan(span)).toEqual({
+      ...span,
+      description: clean,
+      data: { "performance.entry.name": clean, duration: 12 },
+      attributes: { "browser.script.invoker": clean },
+    });
+    const replay = samlUrlPrivacyIntegration().processEvent({
+      type: "replay_event",
+      urls: [arrival],
+    });
+    expect(replay.urls).toEqual([clean]);
+    expect(
+      JSON.stringify(
+        scrubSamlRecordingEvent({
+          type: 5,
+          data: { tag: "performanceSpan", payload: span },
+        }),
+      ),
+    ).not.toContain(late);
   });
 
   it("redacts navigation before breadcrumb buffering", () => {

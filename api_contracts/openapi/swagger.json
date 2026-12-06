@@ -857,11 +857,76 @@
                 }
             ]
         },
+        "/accounts/aws-marketplace/launch-claim/": {
+            "post": {
+                "operationId": "accounts_aws-marketplace_launch-claim_create",
+                "summary": "Link an AWS Marketplace subscription to the signed-in user's organization.",
+                "description": "Takes the single-use code from the \"Launch software\" redirect. The code\nworks once; every refusal (unknown, expired or used code, or a user who is\nnot an active Owner of the organization) answers the same 400.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AWSMarketplaceLaunchClaimRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AWSMarketplaceLaunchClaimResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
         "/accounts/aws-marketplace/launch-software/": {
             "post": {
                 "operationId": "accounts_aws-marketplace_launch-software_create",
                 "summary": "Handle \"Launch Software\" action from AWS Marketplace",
-                "description": "This endpoint authenticates an existing AWS Marketplace customer\nand redirects appropriately.",
+                "description": "A customer with no user yet goes to sign-up. An existing customer goes to\nthe normal sign-in page with a single-use link code; this endpoint never\nsigns anyone in and never revokes existing sessions.",
                 "parameters": [
                     {
                         "name": "x-amzn-marketplace-token",
@@ -115969,6 +116034,54 @@
                     "title": "Repeat password",
                     "type": "string",
                     "minLength": 1
+                }
+            }
+        },
+        "AWSMarketplaceLaunchClaimRequest": {
+            "required": [
+                "code"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "AWSMarketplaceLaunchClaimResult": {
+            "required": [
+                "message",
+                "linked"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "linked": {
+                    "title": "Linked",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AWSMarketplaceLaunchClaimResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AWSMarketplaceLaunchClaimResult"
                 }
             }
         },
