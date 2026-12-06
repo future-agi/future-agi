@@ -202,6 +202,41 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
   });
 }
 
+/**
+ * Project-scoped runtime skill loads for an agent's linked tracing project.
+ * Omits `service` and `agent` so any OTel service.name or gen_ai.agent.name in
+ * the 1:1 linked project matches.
+ */
+export function useProjectRuntimeSkills({
+  projectId,
+  skillIds = [],
+  window: windowValue = '7d',
+  from = undefined,
+  to = undefined,
+  cursor = undefined,
+  enabled = true,
+} = {}) {
+  const bounds = useMemo(
+    () => (from && to ? { from, to } : runtimeWindow(windowValue)),
+    [from, to, windowValue],
+  );
+  const idsParam = projectParam(skillIds);
+  return useSkillV11Query({
+    parts: ['projectRuntimeSkills', { projectId, skillIds: idsParam, window: windowValue, ...bounds, cursor }],
+    load: runtimeRead({
+      route: 'agentUsage',
+      params: () => ({
+        ...bounds,
+        cursor,
+        project_id: projectId,
+        group_by: 'version',
+        ...(idsParam ? { skill_ids: idsParam } : {}),
+      }),
+    }),
+    enabled: Boolean(projectId) && enabled,
+  });
+}
+
 /** Endpoint 9: the context release card, with `changed_skills`. */
 export function useContextComparison(contextId, { eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
