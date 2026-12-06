@@ -18,9 +18,9 @@ pool, sized as before. Same routing mechanism as
 ``tfc.temporal.embedded._QueueRoutingExecutor``.
 """
 
+import asyncio
 import concurrent.futures
 import contextvars
-import asyncio
 import os
 import threading
 import time
@@ -58,7 +58,15 @@ POOLS: dict[str, PoolSpec] = {
     # at full width on one worker do not wait for each other's threads.
     "eval_run": PoolSpec(threads=20, admission_cap=None),
     "eval_batch": PoolSpec(threads=2, admission_cap=None),
+    # The scheduled sweep and the per-workspace policy-save wakes only.
     "feed_sweeps": PoolSpec(threads=3, admission_cap=6),
+    # Per-issue wakes, one per published issue: a burst of them fails fast
+    # here instead of using up the admission budget the sweep needs. The
+    # sweep picks up any issue whose wake was rejected.
+    "feed_wakes": PoolSpec(threads=2, admission_cap=4),
+    # The 30 s alert drain (no retries, 120 s limit): one run plus one
+    # orphaned thread of a timed-out run, each with its own thread.
+    "feed_alerts": PoolSpec(threads=2, admission_cap=2),
     "integrations": PoolSpec(threads=2, admission_cap=4),
 }
 
@@ -82,11 +90,12 @@ ACTIVITY_POOL: dict[str, str] = {
     "run_evals_on_spans": "eval_batch",
     "process_in_line_evals": "eval_batch",
     "sweep_feed_escalations": "feed_sweeps",
-    "evaluate_feed_issue": "feed_sweeps",
-    "drain_feed_alerts": "feed_sweeps",
+    "evaluate_feed_issue": "feed_wakes",
+    "drain_feed_alerts": "feed_alerts",
     "poll_active_integrations": "integrations",
     "check_integration_error_alerts": "integrations",
 }
+
 
 class _Route:
     """One activity's claim on its pool: one unfinished call at a time.

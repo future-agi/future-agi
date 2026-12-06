@@ -132,7 +132,7 @@ def test_a_saturated_background_pool_rejects_without_submitting():
         pool = interceptor.pools["feed_sweeps"]
         inbound = interceptor.intercept_activity(_Next())
         first = asyncio.ensure_future(
-            inbound.execute_activity(_call("drain_feed_alerts", release.wait))
+            inbound.execute_activity(_call("sweep_feed_escalations", release.wait))
         )
         try:
             assert await _until(lambda: pool.in_flight == 1)
@@ -491,3 +491,58 @@ def test_eval_pools_fit_the_default_task_width():
     assert ap.POOLS["eval_reconcile"].threads == 8
     assert ap.POOLS["eval_run"].admission_cap is None
     assert ap.POOLS["eval_reconcile"].admission_cap is None
+
+
+def test_feed_alerts_and_issue_wakes_do_not_share_the_sweep_pool():
+    assert ap.ACTIVITY_POOL["drain_feed_alerts"] == "feed_alerts"
+    assert ap.ACTIVITY_POOL["evaluate_feed_issue"] == "feed_wakes"
+    in_sweep_pool = [
+        name for name, pool in ap.ACTIVITY_POOL.items() if pool == "feed_sweeps"
+    ]
+    assert in_sweep_pool == ["sweep_feed_escalations"]
+    assert ap.POOLS["feed_alerts"].threads >= 1
+    assert ap.POOLS["feed_alerts"].admission_cap <= 4
+
+
+def test_a_burst_of_issue_wakes_leaves_the_sweep_its_admission():
+    release = threading.Event()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(loop, specs=dict(ap.POOLS), default_max_workers=2)
+        wakes = interceptor.pools["feed_wakes"]
+        inbound = interceptor.intercept_activity(_Next())
+        cap = ap.POOLS["feed_wakes"].admission_cap
+        blocked = [
+            asyncio.ensure_future(
+                inbound.execute_activity(_call("evaluate_feed_issue", release.wait))
+            )
+            for _ in range(cap)
+        ]
+        try:
+            assert await _until(lambda: wakes.admitted == cap)
+            with pytest.raises(ApplicationError) as caught:
+                await inbound.execute_activity(
+                    _call("evaluate_feed_issue", lambda: None)
+                )
+            sweep = await asyncio.wait_for(
+                inbound.execute_activity(_call("sweep_feed_escalations", _thread_name)),
+                timeout=5,
+            )
+            drain = await asyncio.wait_for(
+                inbound.execute_activity(_call("drain_feed_alerts", _thread_name)),
+                timeout=5,
+            )
+            return caught.value, sweep, drain, interceptor.pools["feed_sweeps"]
+        finally:
+            release.set()
+            await asyncio.gather(*blocked)
+
+    try:
+        error, sweep, drain, sweeps = asyncio.run(run())
+    finally:
+        release.set()
+    assert error.type == ap.SATURATED_ERROR_TYPE
+    assert sweep.startswith("activity-feed_sweeps")
+    assert drain.startswith("activity-feed_alerts")
+    assert sweeps.rejected_total == 0
