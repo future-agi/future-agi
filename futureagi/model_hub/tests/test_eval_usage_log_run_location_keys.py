@@ -12,7 +12,7 @@ taken from the caller on the other paths either. Any other caller key is kept.
 Covers the shared helpers and the dataset / experiment eval writer
 (``EvaluationRunner._handle_api_call``). The playground writer
 (``run_eval_func``) is covered in ``test_run_eval_func_config_isolation`` and
-the external eval writer in ``tracer/tests/test_external_eval_leak``.
+the external eval writer in the tracer app's external eval tests.
 Synthetic data only.
 """
 
