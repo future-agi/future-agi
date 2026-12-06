@@ -41,6 +41,7 @@ from model_hub.models.develop_dataset import (
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
+    EvalTemplateVersion,
     UserEvalMetric,
 )
 from tfc.middleware.workspace_context import set_workspace_context
@@ -1761,7 +1762,7 @@ class TestEditAndRunUserEvalView:
     ):
         """Test successfully editing and running a user evaluation."""
         payload = {
-            "name": "Updated Eval",
+            "name": "updated-eval",
             "output_column_id": str(output_column.id),
             "config": {
                 "model": "gpt-4",
@@ -1779,6 +1780,8 @@ class TestEditAndRunUserEvalView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "updated-eval"
 
     def test_edit_and_run_user_eval_without_name(
         self, auth_client, dataset, user_eval_metric, output_column
@@ -1802,6 +1805,239 @@ class TestEditAndRunUserEvalView:
 
         # Name is optional in edit API, so it should succeed
         assert response.status_code == status.HTTP_200_OK
+
+    def test_edit_persists_new_name(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """Renaming an eval writes the new name to the instance."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "toxicity-check-v2",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "toxicity-check-v2"
+
+    def test_edit_renames_dataset_columns_without_reprocessing(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """A rename updates the eval and reason headers and leaves cells alone."""
+        eval_col = Column.objects.create(
+            name=user_eval_metric.name,
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+        )
+        reason_col = Column.objects.create(
+            name=f"{user_eval_metric.name}-reason",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION_REASON.value,
+            source_id=f"{eval_col.id}-sourceid-{user_eval_metric.id}",
+        )
+        row = Row.objects.create(dataset=dataset, order=0)
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=eval_col,
+            value="0.92",
+            status=CellStatus.PASS.value,
+        )
+        reason_cell = Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=reason_col,
+            value="Looks grounded",
+            status=CellStatus.PASS.value,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "renamed-eval",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        eval_col.refresh_from_db()
+        reason_col.refresh_from_db()
+        eval_cell.refresh_from_db()
+        reason_cell.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value
+        assert eval_col.name == "renamed-eval"
+        assert reason_col.name == "renamed-eval-reason"
+        assert eval_cell.value == "0.92"
+        assert eval_cell.status == CellStatus.PASS.value
+        assert reason_cell.value == "Looks grounded"
+        assert reason_cell.status == CellStatus.PASS.value
+
+    def test_edit_rejects_name_taken_by_another_eval(
+        self,
+        auth_client,
+        dataset,
+        organization,
+        workspace,
+        eval_template,
+        user_eval_metric,
+        output_column,
+    ):
+        """A rename cannot collide with another eval on the same dataset."""
+        eval_template.owner = OwnerChoices.USER.value
+        eval_template.save(update_fields=["owner"])
+        UserEvalMetric.objects.create(
+            name="already-taken",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.NOT_STARTED.value,
+            config={},
+        )
+        original_name = user_eval_metric.name
+        original_pinned_version_id = user_eval_metric.pinned_version_id
+        version_count = EvalTemplateVersion.objects.filter(
+            eval_template=eval_template
+        ).count()
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "already-taken",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == original_name
+        assert user_eval_metric.pinned_version_id == original_pinned_version_id
+        assert (
+            EvalTemplateVersion.objects.filter(eval_template=eval_template).count()
+            == version_count
+        )
+
+    def test_edit_rejects_invalid_name_format(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """The rename path applies the same name rules as creating an eval."""
+        original_name = user_eval_metric.name
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "Has Spaces",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == original_name
+
+    def test_edit_with_blank_name_keeps_existing_name(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """Editing other fields must not blank out the name."""
+        original_name = user_eval_metric.name
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == original_name
+
+    def test_edit_with_unchanged_name_is_not_a_collision(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """Re-sending the eval's own name must not trip the uniqueness check."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": user_eval_metric.name,
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "Test Evaluation"
+
+    def test_edit_rename_without_existing_column_creates_none(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """An eval that never ran has no column to rename."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "never-ran",
+                "run": False,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "never-ran"
+        assert not Column.objects.filter(
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+            dataset=dataset,
+        ).exists()
+
+    def test_edit_save_as_template_does_not_rename_eval(
+        self,
+        auth_client,
+        dataset,
+        organization,
+        user_eval_metric,
+        output_column,
+    ):
+        """The save_as_template name belongs to the template, not the instance."""
+        original_name = user_eval_metric.name
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "copied-template",
+                "run": False,
+                "save_as_template": True,
+                "config": {"mapping": {"output": "Output Column"}},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == original_name
+        assert EvalTemplate.objects.filter(
+            name="copied-template", organization=organization, deleted=False
+        ).exists()
 
     def test_edit_and_run_user_eval_nonexistent(
         self, auth_client, dataset, output_column
