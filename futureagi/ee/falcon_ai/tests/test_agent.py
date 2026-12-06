@@ -401,3 +401,67 @@ class TestDashboardRequestFromFalcon:
         assert "create_dashboard" in offered[0]
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == ("create_dashboard", "completed")
+
+
+@pytest.mark.django_db(transaction=True)
+class TestCatalogAsksFromGeneralChat:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "ask, tool_name",
+        [
+            ("List the Epochs for this environment", "list_epochs"),
+            ("List the published skills in this workspace", "list_skills"),
+        ],
+    )
+    async def test_general_chat_offers_the_tool_schema(
+        self, falcon_context, conversation, monkeypatch, ask, tool_name
+    ):
+        monkeypatch.setattr(
+            "ee.falcon_ai.modes.check_ee_feature", lambda *_, **__: None
+        )
+        agent = AgentLoop(falcon_context, conversation)
+        offered = []
+
+        async def stream(messages, tools=None):
+            offered.append({t["function"]["name"]: t["function"] for t in tools or []})
+            yield {
+                "choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}],
+                "model": "test-model",
+            }
+
+        agent.llm_client.stream_completion = stream
+
+        await agent.run(ask, [], AsyncMock(), context_page="general")
+
+        assert agent.mode == "general"
+        [tool] = [t for t in agent._all_tools if t.name == tool_name]
+        function = offered[0][tool_name]
+        assert function["description"] == tool.description
+        assert function["parameters"]["type"] == "object"
+
+    @pytest.mark.asyncio
+    async def test_epoch_tools_are_not_offered_without_the_plan(
+        self, falcon_context, conversation, monkeypatch
+    ):
+        from tfc.ee_gating import FeatureUnavailable
+
+        def deny(feature, **_):
+            raise FeatureUnavailable(feature)
+
+        monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", deny)
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client.stream_completion = _model_that_calls_when_offered(
+            "list_epochs", {}, []
+        )
+
+        result = await agent.run(
+            "List the Epochs for this environment",
+            [],
+            AsyncMock(),
+            context_page="general",
+        )
+
+        names = {t.name for t in agent._all_tools}
+        assert "list_epochs" not in names
+        assert {"list_evidence_imports", "list_skills"} <= names
+        assert result["tool_calls"] == []

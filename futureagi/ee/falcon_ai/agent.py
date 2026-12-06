@@ -13,6 +13,7 @@ from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
+    drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
@@ -215,7 +216,10 @@ class AgentLoop:
         if tools_override is not None:
             self.tools = tools_override
         else:
-            self.tools = load_tools_for_mode(self.mode)
+            # Entitlement checks may query the database, so run them off the loop.
+            self.tools = await database_sync_to_async(drop_unentitled_tools)(
+                load_tools_for_mode(self.mode), self.tool_context.organization
+            )
 
         # 1b. Load external MCP connector tools (skip when tools are overridden)
         if tools_override is None:
