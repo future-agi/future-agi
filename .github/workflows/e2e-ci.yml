@@ -147,6 +147,39 @@ jobs:
           fi
           cd "$RUNNER_TEMP/candidate"
           python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
+      - name: One spec per flow id
+        # Two spec files that claim one flow id fail the flow catalog check, but
+        # that check runs on each stack's last shard, after every image is built:
+        # on 5 Dec 2026 one such clash failed 13 merge groups in a row, about 40
+        # minutes each. This refuses it before the plan step, the same way as the
+        # migration check above: the reader comes from the base commit and reads
+        # the candidate's specs as text out of Git, so nothing of the candidate
+        # runs. The catalog check stays the authority.
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          policy=${BASE_SHA:-$GITHUB_SHA}
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=
+          fi
+          script=e2e/scripts/flow-ids.mjs
+          if [[ -z $policy ]] || ! git cat-file -e "$policy^{commit}" || [[ -z $(git ls-tree "$policy" -- "$script") ]]; then
+            echo "::notice title=Flow id check::The base commit has no flow id reader; the flow catalog check on the last shard decides."
+            exit 0
+          fi
+          # As above: a failed fetch leaves nothing to judge, and a doubt passes.
+          mkdir -p "$RUNNER_TEMP/flow-ids/e2e"
+          if ! git show "$policy:$script" > "$RUNNER_TEMP/flow-ids/flow-ids.mjs" ||
+            ! git archive HEAD ':(glob)e2e/flows/**/*.spec.ts' | tar -x -C "$RUNNER_TEMP/flow-ids/e2e" --strip-components=1; then
+            echo "::warning title=Flow id check::Could not read the flow specs out of Git; the flow catalog check on the last shard decides."
+            exit 0
+          fi
+          if ! grep -q -- '--duplicates' "$RUNNER_TEMP/flow-ids/flow-ids.mjs"; then
+            echo "::notice title=Flow id check::The base commit's flow id reader has no duplicate check; the flow catalog check on the last shard decides."
+            exit 0
+          fi
+          node "$RUNNER_TEMP/flow-ids/flow-ids.mjs" --duplicates "$RUNNER_TEMP/flow-ids/e2e"
       - name: The e2e-standalone label, from the event or the pull request now
         id: labels
         env:
@@ -1295,7 +1328,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/once-per-stack"
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          # A failure earlier on this shard, such as the catalog check, skips the
+          # stack boot, so the SDK ref and both suites are skipped and there is
+          # no SDK ref to pin. The record still says so, and the report job
+          # refuses any outcome that is not success.
+          if [[ -n $SDK_SHA || $SDK_PYTHON != skipped || $SDK_TYPESCRIPT != skipped ]]; then
+            [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          fi
           jq -n --arg catalog "$CATALOG" --arg python "$SDK_PYTHON" --arg typescript "$SDK_TYPESCRIPT" \
             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg sdk "$SDK_SHA" --arg stack "$E2E_STACK" \
             --arg date "$E2E_QUARANTINE_TODAY" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson total "$TOTAL" \
@@ -1711,6 +1750,9 @@ jobs:
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
+        # About twice the slowest cohort's normal run (22 min), so a hung run frees its
+        # merge group instead of holding it until the job timeout.
+        timeout-minutes: 45
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
       - name: Upload redacted Skills failure screenshots
         if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}
@@ -2002,6 +2044,9 @@ jobs:
       # Raw diagnostics and private attachments stay on this ephemeral machine.
       - name: Run the Skills cohort
         id: suite
+        # About twice the slowest cohort's normal run (22 min), so a hung run frees its
+        # merge group instead of holding it until the job timeout.
+        timeout-minutes: 45
         run: e2e/stack/run-skill-cohort.sh "$SKILLS_COHORT"
       - name: Upload redacted Skills failure screenshots
         if: ${{ !cancelled() && steps.suite.outcome == 'failure' && steps.suite.outputs.screenshots != '' }}

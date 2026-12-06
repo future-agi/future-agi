@@ -1,20 +1,17 @@
 import datetime
-import json
 import os
 import re
 import uuid
 
 import httpx
 import structlog
-from cryptography.exceptions import UnsupportedAlgorithm
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
@@ -63,14 +60,47 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.provider_credential import (
+    AWS_ACCESS_KEY_ID_NAMES,
+    AWS_KEY_NAMES,
+    AWS_SECRET_ACCESS_KEY_NAMES,
+    AWS_SESSION_TOKEN_NAMES,
+    REENTER_KEY_FOR_DESTINATION,
     ProviderBaseURLField,
     allows_keyless_system_one,
+    aws_key_id_error,
+    aws_key_pair_error,
+    changes_destination,
+    credential_name_error,
+    credential_type_error,
+    extra_config_type_error,
+    holds_aws_key_pair,
+    holds_saved_credentials,
+    masked_value_error,
+    not_finite_error,
+    nul_character_error,
+    out_of_range_error,
+    saved_credentials,
+    sends_new_aws_key_id,
+    stated_api_path_prefix,
+    unencodable_text_error,
+    validated_service_account_json,
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    kept_extra_config_secrets,
+    measure_org_payload,
+    provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
+)
+from agentcc.services.credential_manager import (
+    CREDENTIAL_FIELD_SPELLINGS,
+    SECRET_CREDENTIAL_FIELDS,
+    STORED_CREDENTIAL_FIELDS,
+    secret_keys_in,
 )
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
@@ -90,9 +120,45 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+
+# What update-provider answers when the request keeps part of the saved
+# credentials (no key sent, or only part of the AWS keys) and they cannot be
+# decrypted, so nothing can be kept or merged.
+SAVED_CREDENTIALS_UNREADABLE = (
+    "The saved credentials cannot be read, so nothing of them can be kept. "
+    "Send the full key (for AWS, the access key ID and secret access key) "
+    "to replace them."
 )
+
+# Each AWS credential's names in the encrypted credentials, contract name
+# first.
+_AWS_KEY_SPELLINGS = (
+    AWS_ACCESS_KEY_ID_NAMES,
+    AWS_SECRET_ACCESS_KEY_NAMES,
+    AWS_SESSION_TOKEN_NAMES,
+    ("aws_region", "region"),
+)
+
+
+def _fold_credential_spellings(provider_config):
+    """``provider_config`` with each credential under its own field name.
+
+    A key sent as apiKey, awsSecretAccessKey or another spelling the gateway
+    contract reads would otherwise land in plain-text extra_config. The field
+    name wins when both are sent, as it does in the contract.
+    """
+    config = dict(provider_config)
+    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
+        if spelling != field and spelling in config:
+            value = config.pop(spelling)
+            config.setdefault(field, value)
+    return config
+
+
+# Vertex AI multi-region locations, served from aiplatform.{eu|us}.rep.googleapis.com
+# rather than a {region}-aiplatform.googleapis.com host.
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
 
 
 def _prepare_vertex_provider_config(provider_config):
@@ -100,33 +166,7 @@ def _prepare_vertex_provider_config(provider_config):
     config = dict(provider_config)
     raw_key = config.get("service_account_json")
     if raw_key is not None:
-        if not isinstance(raw_key, str) or len(raw_key) > 65536:
-            raise ValueError("Paste valid Google service-account JSON (64 KB maximum).")
-        try:
-            key = json.loads(raw_key)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Paste valid Google service-account JSON.") from exc
-        if (
-            not isinstance(key, dict)
-            or key.get("type") != "service_account"
-            or not all(
-                isinstance(key.get(field), str) and key[field]
-                for field in ("client_email", "private_key", "project_id")
-            )
-            or key.get("token_uri") != "https://oauth2.googleapis.com/token"
-        ):
-            raise ValueError(
-                "The JSON must be a Google service-account key with a project ID."
-            )
-        try:
-            private_key = serialization.load_pem_private_key(
-                key["private_key"].encode(), password=None
-            )
-        except (TypeError, ValueError, UnsupportedAlgorithm) as exc:
-            raise ValueError("The service-account private key is invalid.") from exc
-        if not isinstance(private_key, rsa.RSAPrivateKey):
-            raise ValueError("The service-account private key must be RSA.")
-        config["service_account_json"] = json.dumps(key, separators=(",", ":"))
+        config["service_account_json"] = validated_service_account_json(raw_key)
 
     project = str(config.pop("gcp_project", "") or "").strip()
     location = str(config.pop("gcp_location", "") or "").strip()
@@ -134,11 +174,12 @@ def _prepare_vertex_provider_config(provider_config):
         raise ValueError("Enter a valid Google Cloud project ID.")
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", location):
         raise ValueError("Enter a valid Vertex AI location.")
-    host = (
-        "aiplatform.googleapis.com"
-        if location == "global"
-        else f"{location}-aiplatform.googleapis.com"
-    )
+    if location == "global":
+        host = "aiplatform.googleapis.com"
+    elif location in _VERTEX_MULTI_REGION_LOCATIONS:
+        host = f"aiplatform.{location}.rep.googleapis.com"
+    else:
+        host = f"{location}-aiplatform.googleapis.com"
     config["base_url"] = (
         f"https://{host}/v1beta1/projects/{project}/locations/{location}"
     )
@@ -560,14 +601,16 @@ class AgentccGatewayViewSet(ViewSet):
             )
             providers_map = {}
             for p in providers:
-                extra_config = p.get("extra_config") or {}
+                # Read under every spelling the gateway and the move check
+                # read, so the dialog sends back the prefix that is saved.
+                prefix = stated_api_path_prefix(p.get("extra_config"))
                 providers_map[p["provider_name"]] = {
                     "id": str(p["id"]),
                     "name": p["provider_name"],
                     "display_name": p["display_name"] or p["provider_name"],
                     "base_url": p["base_url"],
                     "api_format": p["api_format"],
-                    "api_path_prefix": extra_config.get("api_path_prefix", "/v1"),
+                    "api_path_prefix": "/v1" if prefix is None else prefix,
                     "models": p["models_list"] or [],
                     "is_active": p["is_active"],
                     "default_timeout": p["default_timeout_seconds"],
@@ -741,6 +784,24 @@ class AgentccGatewayViewSet(ViewSet):
             provider_config = request.validated_data.get("config")
             if not provider_name or not provider_config:
                 return self._gm.bad_request("name and config are required")
+            provider_config = _fold_credential_spellings(provider_config)
+            # The gateway reads its config as UTF-8 JSON, so text that is not
+            # valid UTF-8 (a lone surrogate) in a key or setting could never
+            # be sent. Checked first: the messages below name paths.
+            if reason := unencodable_text_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
+            # JSON has no inf or nan, and a push holding one fails the
+            # gateway's bulk sync, so none is saved (text such as "NaN"
+            # included, which the contract reads as a number).
+            if reason := not_finite_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
+            # Nor a number the gateway cannot decode.
+            if reason := out_of_range_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
+            # The database refuses a NUL character in a JSON value, and its
+            # error quotes the stored text around it.
+            if reason := nul_character_error(provider_config, "config"):
+                return self._gm.bad_request(reason)
             lookup = {
                 "organization": org,
                 "provider_name": provider_name,
@@ -757,14 +818,22 @@ class AgentccGatewayViewSet(ViewSet):
             if errors := limit_errors(provider_config, existing):
                 return self._gm.bad_request(errors)
             if provider_name == "vertex":
-                provider_config = _prepare_vertex_provider_config(provider_config)
+                try:
+                    provider_config = _prepare_vertex_provider_config(provider_config)
+                except ValueError as e:
+                    # Its own fixed messages, which repeat no part of the key.
+                    return self._gm.bad_request(str(e))
             elif "service_account_json" in provider_config:
                 return self._gm.bad_request(
                     "Google service-account credentials can only be used with Vertex AI."
                 )
-            provider_config["base_url"] = ProviderBaseURLField(
-                max_length=500, allow_blank=True
-            ).run_validation(provider_config.get("base_url", ""))
+            try:
+                provider_config["base_url"] = ProviderBaseURLField(
+                    max_length=500, allow_blank=True
+                ).run_validation(provider_config.get("base_url", ""))
+            except DRFValidationError as e:
+                # The field's own fixed messages ("Enter a valid URL.").
+                return self._gm.bad_request(" ".join(str(m) for m in e.detail))
             saved_base_url = existing.base_url if existing else None
             try:
                 ensure_provider_base_url_allowed(
@@ -778,8 +847,6 @@ class AgentccGatewayViewSet(ViewSet):
             api_key = provider_config.pop("api_key", None)
             if api_key is not None and not isinstance(api_key, str):
                 return self._gm.bad_request("API key must be a string")
-            if isinstance(api_key, str):
-                api_key = api_key.strip()
             credential_fields = (
                 "api_secret",
                 "access_key",
@@ -798,6 +865,41 @@ class AgentccGatewayViewSet(ViewSet):
             }
             if api_key is not None:
                 new_cred_values["api_key"] = api_key
+            # The push sends each credential to the gateway as stored, and a
+            # value of another type fails the whole organization's push.
+            if reason := credential_type_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # A masked value from a read is not a key, in any field. It is
+            # matched as sent: an older mask can end in a space or line break
+            # that trimming takes away.
+            if reason := masked_value_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # The names create, PATCH and rotate allow. api_secret is taken
+            # out of config above, so it is never stored in plain text, but
+            # no gateway provider reads it, and the push would ignore it.
+            if reason := credential_name_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            # A new access key id never pairs with the saved secret.
+            if reason := aws_key_id_error(new_cred_values):
+                return self._gm.bad_request(reason)
+            new_cred_values = {
+                k: v.strip() if isinstance(v, str) else v
+                for k, v in new_cred_values.items()
+            }
+            # Whether the provider is turned on, only when the request says
+            # so: a save that leaves it out keeps the saved state, so an edit
+            # cannot turn a provider that was turned off back on with its
+            # saved key. A new provider is turned on.
+            activation = [
+                provider_config.pop(name)
+                for name in ("is_active", "enabled")
+                if name in provider_config
+            ]
+            if any(not isinstance(value, bool) for value in activation):
+                return self._gm.bad_request("is_active must be true or false.")
+            if len(set(activation)) > 1:
+                return self._gm.bad_request("is_active and enabled must agree.")
+            sent_active = activation[0] if activation else None
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -834,10 +936,23 @@ class AgentccGatewayViewSet(ViewSet):
                         "conn_pool_size",
                     )
                 },
-                "is_active": True,
                 "display_name": provider_config.get("display_name", "")
                 or provider_name,
             }
+            # What is left is stored, and read back, in plain text.
+            if secret_keys := secret_keys_in(defaults["extra_config"]):
+                return self._gm.bad_request(
+                    "config cannot hold a key or other secret outside the "
+                    f"credential fields ({', '.join(secret_keys)})."
+                )
+            if reason := extra_config_type_error(defaults["extra_config"]):
+                return self._gm.bad_request(reason)
+            models_list = defaults["models_list"]
+            if models_list is not None and (
+                not isinstance(models_list, list)
+                or not all(isinstance(model, str) for model in models_list)
+            ):
+                return self._gm.bad_request("models must be a list of model names.")
             with transaction.atomic():
                 try:
                     cred = providers.select_for_update().get()
@@ -846,15 +961,109 @@ class AgentccGatewayViewSet(ViewSet):
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
+                # The URL check above passed against the URL saved then.
+                locked_base_url = cred.base_url if cred else None
+                if locked_base_url != saved_base_url:
+                    try:
+                        ensure_provider_base_url_allowed(
+                            defaults["base_url"], saved_base_url=locked_base_url
+                        )
+                    except ValueError as e:
+                        return self._gm.bad_request(str(e))
 
-                # Omitted keys keep the stored credentials; an explicit empty
-                # key must still pass the same rules as a new provider.
-                credentials = (
-                    CredentialManager.decrypt(bytes(cred.encrypted_credentials))
-                    if cred is not None
-                    else {}
+                # A saved key only goes where it was saved for. Moving the
+                # provider to another base URL, API path prefix or API format
+                # takes the credentials sent with the move, and nothing saved
+                # carries over: an explicit empty key clears it (keyless rules
+                # below). The config replaces extra_config whole, prefix too.
+                moves = cred is not None and changes_destination(
+                    cred,
+                    {
+                        "base_url": defaults["base_url"],
+                        "api_format": defaults["api_format"],
+                        "extra_config": defaults["extra_config"],
+                    },
                 )
+                sends_secret = any(
+                    field in new_cred_values for field in SECRET_CREDENTIAL_FIELDS
+                )
+                if moves and not sends_secret and holds_saved_credentials(cred):
+                    return self._gm.bad_request(REENTER_KEY_FOR_DESTINATION)
+                if sent_active is not None:
+                    defaults["is_active"] = sent_active
+                else:
+                    defaults["is_active"] = cred.is_active if cred is not None else True
+
+                # What the request sends is set over what is saved, or
+                # replaces it:
+                # - No key (a region, say): merged over the saved credentials.
+                # - Only an AWS secret or session token, the dialog's "leave
+                #   blank to keep current": merged over the saved AWS keys,
+                #   so the saved access key id (and secret) stay.
+                # - A new AWS access key id, which comes with its secret (see
+                #   above): the saved keys and session token are replaced,
+                #   since a token belongs to the pair it was issued for; the
+                #   saved region and other settings stay.
+                # - Any other key (an api_key, a service-account JSON): the
+                #   saved credentials are replaced whole, as PATCH and rotate
+                #   replace them, so an old AWS pair or a stored setting such
+                #   as api_path_prefix does not stay live beside it.
+                # A move keeps nothing saved. An explicit empty key must still
+                # pass the same rules as a new provider.
+                aws_only = all(
+                    field in AWS_KEY_NAMES
+                    for field in new_cred_values
+                    if field in SECRET_CREDENTIAL_FIELDS
+                )
+                merges = not sends_secret or (
+                    aws_only and not sends_new_aws_key_id(new_cred_values)
+                )
+                # The saved credentials are read only where something of
+                # them is kept. A full replacement needs none of them, so a
+                # row whose saved credentials cannot be decrypted can still
+                # be given a new key; a merge over them cannot be made.
+                saved = {}
+                if cred is not None and not moves and (merges or aws_only):
+                    saved = saved_credentials(cred)
+                    if saved is None and merges:
+                        return self._gm.bad_request(SAVED_CREDENTIALS_UNREADABLE)
+                    if saved is None:
+                        # A new AWS pair keeps the saved region and other
+                        # settings; none can be read, so none is kept.
+                        saved = {}
+                if merges:
+                    credentials = dict(saved)
+                elif aws_only:
+                    credentials = {
+                        key: value
+                        for key, value in saved.items()
+                        if key in STORED_CREDENTIAL_FIELDS
+                        and key not in SECRET_CREDENTIAL_FIELDS
+                    }
+                else:
+                    credentials = {}
+                for names in _AWS_KEY_SPELLINGS:
+                    # One spelling of a key per row: the one sent replaces a
+                    # saved older one, so the push cannot pick the stale one.
+                    if any(name in new_cred_values for name in names):
+                        for name in names:
+                            credentials.pop(name, None)
                 credentials.update(new_cred_values)
+                # A save that keeps the destination and merges keeps what an
+                # older save left under a secret name in extra_config; the
+                # body cannot carry it back, since no read shows it. A key
+                # the push takes from there moves into the encrypted
+                # credentials, for a field they lack, and pushes as before.
+                # Any other secret-named entry, which the push never sends,
+                # stays in extra_config as it was. Every other entry the body
+                # leaves out is dropped, as update-provider always did.
+                migrated = {}
+                if not moves and merges and cred is not None:
+                    migrated, kept = kept_extra_config_secrets(
+                        cred.extra_config, credentials
+                    )
+                    credentials.update(migrated)
+                    defaults["extra_config"] = {**kept, **defaults["extra_config"]}
                 has_credentials = isinstance(credentials.get("api_key"), str) and bool(
                     credentials["api_key"].strip()
                 )
@@ -862,9 +1071,14 @@ class AgentccGatewayViewSet(ViewSet):
                     provider_name in ("bedrock", "vertex")
                     or defaults["api_format"] == "bedrock"
                 ):
-                    has_credentials = any(
-                        isinstance(value, str) and value.strip()
-                        for value in credentials.values()
+                    # Something the gateway signs with: an api_key, the AWS
+                    # pair, or a service-account JSON. A region, or one AWS
+                    # key alone, is not.
+                    sa_json = credentials.get("service_account_json")
+                    has_credentials = (
+                        has_credentials
+                        or holds_aws_key_pair(credentials)
+                        or (isinstance(sa_json, str) and bool(sa_json.strip()))
                     )
                 if not has_credentials and not allows_keyless_system_one(
                     provider_name, defaults["api_format"], defaults["base_url"]
@@ -872,11 +1086,20 @@ class AgentccGatewayViewSet(ViewSet):
                     return self._gm.bad_request(
                         "API key or provider credentials are required"
                     )
+                # An AWS key this save sends must leave the row holding the
+                # pair, as create, PATCH and rotate require, so a secret or a
+                # session token is never stored beside an api_key without the
+                # key id it signs with.
+                if any(name in new_cred_values for name in AWS_KEY_NAMES) and (
+                    reason := aws_key_pair_error(credentials)
+                ):
+                    return self._gm.bad_request(reason)
 
+                before = measure_org_payload(org.id)
                 if cred is not None:
                     for k, v in defaults.items():
                         setattr(cred, k, v)
-                    if new_cred_values:
+                    if new_cred_values or migrated:
                         cred.encrypted_credentials = CredentialManager.encrypt(
                             credentials
                         )
@@ -890,6 +1113,12 @@ class AgentccGatewayViewSet(ViewSet):
                     cred = AgentccProviderCredential.no_workspace_objects.create(
                         **lookup, **defaults
                     )
+                # Measured as the gateway would receive it: a row it would
+                # leave out, or one that takes the organization over its
+                # size limit, is not kept.
+                if reason := provider_write_error(org.id, before, cred):
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(reason)
 
             synced = self._push_current_config(org)
 
@@ -901,9 +1130,14 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except Exception as e:
-            logger.exception("update_provider_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - any error text can carry a key
+            # Any other error's text can repeat a credential it was handed (a
+            # contract validation error repeats its input), so neither the log
+            # nor the response carries it.
+            logger.warning("update_provider_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"The provider could not be saved ({type(e).__name__})."
+            )
 
     @validated_request(
         request_serializer=GatewayNameRequestSerializer,
@@ -1283,7 +1517,9 @@ class AgentccGatewayViewSet(ViewSet):
             if not config:
                 return True
 
-            if not push_org_config(org_id, config):
+            # The playground calls the replica the push reaches, so whether
+            # the bulk sync serves the org to the others does not matter here.
+            if not push_org_config(org_id, config, replica_only=True):
                 logger.warning("playground_config_push_failed", org_id=org_id)
                 return False
 
@@ -1999,5 +2235,7 @@ class AgentccGatewayViewSet(ViewSet):
                 config = self._get_or_create_org_config(org)
             return push_org_config(str(org.id), config)
         except Exception as e:
-            logger.warning("config_push_failed", org_id=str(org.id), error=str(e))
+            logger.warning(
+                "config_push_failed", org_id=str(org.id), **error_log_fields(e)
+            )
             return False

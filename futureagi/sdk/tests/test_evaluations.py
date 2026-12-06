@@ -220,6 +220,59 @@ class TestStandaloneEvalCostLogging:
         assert raised.value.args == (engine_error,)
         assert raised.value.__context__ is engine_error
 
+    @pytest.mark.requires_ee
+    def test_input_too_large_to_grade_is_recorded_as_an_error_and_not_charged(
+        self, user, workspace, eval_template, monkeypatch
+    ):
+        """The agent evaluator's refusal of an over-cap input costs nothing."""
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        inputs = {"input": "test input", "output": "test output"}
+        log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"mappings": inputs}),
+            deducted_cost=0,
+        )
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *a, **kw: Mock(allowed=True),
+        )
+        emitted = []
+        monkeypatch.setattr(
+            "ee.usage.services.emitter.emit",
+            lambda event, *a, **kw: emitted.append(event),
+        )
+        refusal = InputTooLargeNotSent()
+
+        from structlog.testing import capture_logs
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=refusal),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError) as raised:
+                evaluations._run_eval(eval_template, inputs, None, user, workspace)
+
+        # The user's input is too large: a coded warning, not an error per call.
+        assert [e for e in logs if e["log_level"] in ("error", "critical")] == []
+        assert [
+            e["log_level"]
+            for e in logs
+            if e.get("error_code") == "input_too_large_not_sent"
+        ] == ["warning"]
+        assert log_row.status == APICallStatusChoices.ERROR.value
+        assert log_row.deducted_cost == 0
+        assert json.loads(log_row.config)["output"]["reason"] == str(refusal)
+        assert emitted == []
+        assert str(raised.value) == str(refusal)
+
     def test_success_without_billing_keeps_result_and_skips_log_updates(
         self,
         user,
@@ -255,6 +308,92 @@ class TestStandaloneEvalCostLogging:
         log_json.dumps.assert_not_called()
         assert "ee.usage.services.metering" in standalone_billing_unavailable
         assert "ee.usage.services.config" in standalone_billing_unavailable
+
+    @pytest.mark.parametrize(
+        ("verdict", "expected"),
+        [
+            pytest.param(None, None, id="missing"),
+            pytest.param("Failed", "Failed", id="failed"),
+            pytest.param("Passed", "Passed", id="passed"),
+            # Falsy verdicts keep the "" shape the gateway rejects.
+            pytest.param(False, "", id="false"),
+            pytest.param(0.0, "", id="zero-score"),
+        ],
+    )
+    def test_protect_returns_a_missing_verdict_as_none(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        verdict,
+        expected,
+    ):
+        from dataclasses import replace
+
+        from sdk.utils import evaluations
+
+        result = replace(standalone_eval_result, value=verdict)
+        with patch("evaluations.engine.run_eval", return_value=result) as run:
+            formatted = evaluations._run_protect(
+                {"input": "test input"},
+                {},
+                False,
+                eval_template.eval_id,
+                user,
+                "sdk-eval-id",
+                workspace=workspace,
+            )
+
+        run.assert_called_once()
+        # A missing verdict stays None, never "", so clients can tell
+        # "no verdict" apart from a value.
+        assert formatted["output"] == expected
+        assert type(formatted["output"]) is type(expected)
+        assert formatted["eval_id"] == "sdk-eval-id"
+
+    def test_protect_logs_a_missing_verdict_as_none(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        standalone_eval_result,
+        monkeypatch,
+    ):
+        from dataclasses import replace
+
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"source": "standalone_v2"}),
+        )
+        bill = Mock(return_value=log_row)
+        monkeypatch.setattr(evaluations, "log_and_deduct_cost_for_api_request", bill)
+        result = replace(standalone_eval_result, value=None)
+
+        with patch("evaluations.engine.run_eval", return_value=result) as run:
+            formatted = evaluations._run_protect(
+                {"input": "test input"},
+                {},
+                False,
+                eval_template.eval_id,
+                user,
+                "sdk-eval-id",
+                workspace=workspace,
+            )
+
+        bill.assert_called_once()
+        run.assert_called_once()
+        assert formatted["output"] is None
+        logged = json.loads(log_row.config)["output"]
+        assert logged == {"output": None, "reason": "Evaluation completed"}
+        assert logged["output"] is None
+        assert log_row.status == APICallStatusChoices.SUCCESS.value
+        log_row.save.assert_called_once_with()
 
 
 @pytest.mark.integration

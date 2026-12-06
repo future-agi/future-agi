@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import BuildPhaseTable from "../BuildPhaseTable";
 import { BUILD_STEP_TOTAL, phaseOfStep, phaseRows } from "../buildSteps";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
@@ -29,6 +29,7 @@ export default function BuildStrip({
   stopping = false,
   startedAt,
   readsAgent,
+  onOpenLogs,
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -90,6 +91,15 @@ export default function BuildStrip({
                 ? BUILD_COPY.after(elapsedWords(now - started))
                 : BUILD_COPY.afterNoClock}
           </Typography>
+          {onOpenLogs && (
+            <Button
+              size="small"
+              onClick={onOpenLogs}
+              sx={{ color: "text.primary", flexShrink: 0 }}
+            >
+              Logs
+            </Button>
+          )}
         </Stack>
         {step && (
           <BuildPhaseTable rows={phaseRows(step, { stopping, readsAgent })} />
@@ -109,4 +119,5 @@ BuildStrip.propTypes = {
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
   readsAgent: PropTypes.bool,
+  onOpenLogs: PropTypes.func,
 };

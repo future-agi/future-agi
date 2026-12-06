@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.conf import settings
@@ -145,6 +146,8 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
     HarnessEnvironmentRunEvaluationsSerializer,
     HarnessEnvironmentToolCallEvaluationSerializer,
+    HarnessHistoryQuerySerializer,
+    HarnessHistoryResponseSerializer,
     HarnessLockPreviewSerializer,
     HarnessLockRefusalSerializer,
     HarnessLockVersionSerializer,
@@ -157,12 +160,16 @@ from simulate.serializers.harness_environment import (
     HarnessRunPlanQuerySerializer,
     HarnessRunPlanSerializer,
     HarnessScenarioArchiveSerializer,
+    HarnessScenarioBulkArchiveResponseSerializer,
+    HarnessScenarioBulkArchiveSerializer,
     HarnessScenarioLifecycleResponseSerializer,
     HarnessScenarioRecordsQuerySerializer,
     HarnessScenarioRecordsResponseSerializer,
     HarnessScenarioRestoreSerializer,
     HarnessScenarioRevisionsSerializer,
     HarnessScenarioRunningValidationSerializer,
+    HarnessScenarioRunsQuerySerializer,
+    HarnessScenarioRunsResponseSerializer,
     HarnessScenarioValidateResponseSerializer,
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
@@ -177,7 +184,9 @@ from simulate.serializers.harness_environment import (
     HarnessSourcePrepareSerializer,
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
+    HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
+    HarnessSuiteMembersQuerySerializer,
     HarnessUnlockForbiddenSerializer,
     HarnessUnlockVersionSerializer,
     HarnessVerifyCreateResponseSerializer,
@@ -191,12 +200,17 @@ from simulate.serializers.harness_job import (
     HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
 )
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services import (
     harness_actor_reads,
     harness_actor_uploads,
@@ -246,11 +260,18 @@ from simulate.services.harness_verify import (
 )
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
@@ -260,6 +281,9 @@ from tracer.utils.workspace_scope import (
     project_queryset_for_request,
     project_workspace_scope_q,
 )
+
+if TYPE_CHECKING:
+    from simulate.services.harness_readiness import Pairing
 
 
 def _refused(code: str, errors: dict) -> Response:
@@ -353,10 +377,33 @@ def _bound_by_name(run_test, name):
     return None
 
 
-def _selection_report(job, picks, *, keys, trials):
+def _selected_keys(
+    pairing: "Pairing", *, keys: list[str] | None, exclude: list[str] | None
+) -> list[str] | None:
+    """The keys a readiness read selects: ``keys``, or the pairing's suite without ``exclude``."""
+    from simulate.services.harness_scenario_needs import case_needs
+    from simulate.services.hosted_harness import exclude_from_suite
+
+    # TODO: a suite version with no member rows reads in document order here, while
+    # all_run_keys (the run and plan) finds no scenarios for it.
+    return exclude_from_suite(
+        exclude,
+        include=keys,
+        suite=lambda: [
+            one.key
+            for one in case_needs(
+                environment_version=pairing.environment_version,
+                suite_version=pairing.suite_version,
+            )
+        ],
+    )
+
+
+def _selection_report(job, picks, *, keys, exclude, trials):
     from simulate.services.harness_readiness import resolve_pairing, selection_report
 
     pairing = resolve_pairing(job, **picks)
+    keys = _selected_keys(pairing, keys=keys, exclude=exclude)
     return selection_report(pairing, keys=keys, trials=trials)
 
 
@@ -367,6 +414,20 @@ def _held_back_from(request, job, suite_version_id=None) -> tuple[str, ...]:
     if coding_agent_key(request) is None:
         return ()
     return require_default_suite(job, suite_version_id).scenario_keys
+
+
+def _with_issues(job, members: list[dict]) -> list[dict]:
+    """Each suite member with the Error Feed issue it came from, if any."""
+    issues = issue_scenarios(job, [member["scenario_key"] for member in members])
+    return [
+        {
+            **member,
+            "issue_cluster_id": issue.cluster_id if issue else None,
+            "issue_project_id": issue.project_id if issue else None,
+        }
+        for member in members
+        for issue in [issues.get(member["scenario_key"])]
+    ]
 
 
 def _uuid_or_none(value):
@@ -847,18 +908,35 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise version_reads.version_not_found()
         hidden = _held_back_from(request, job, identifier)
         members = members_without(version_reads.suite_members(job, identifier), hidden)
-        issues = issue_scenarios(job, [member["scenario_key"] for member in members])
-        return Response(
-            [
-                {
-                    **member,
-                    "issue_cluster_id": issue.cluster_id if issue else None,
-                    "issue_project_id": issue.project_id if issue else None,
-                }
-                for member in members
-                for issue in [issues.get(member["scenario_key"])]
-            ]
+        return Response(_with_issues(job, members))
+
+    @validated_request(
+        query_serializer=HarnessSuiteMembersQuerySerializer,
+        responses={200: HarnessSuiteMemberPageSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"versions/suite/(?P<version_id>[0-9a-fA-F-]{36})/members/page",
+    )
+    def suite_member_page(self, request, pk=None, version_id=None):
+        """One page of a suite version's members matching the search, as
+        ``suite_members`` lists them; ``total`` counts every match."""
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        identifier = _uuid_or_none(version_id)
+        if identifier is None:
+            raise version_reads.version_not_found()
+        # As the run plan: a split would tell a coding agent its held-back cases.
+        refuse_coding_agent_split(request, request.validated_query_data.get("split"))
+        hidden = _held_back_from(request, job, identifier)
+        page = version_reads.suite_member_page(
+            job, identifier, hidden=hidden, **request.validated_query_data
         )
+        return Response({**page, "items": _with_issues(job, page["items"])})
 
     @validated_request(
         request_serializer=HarnessVerifyCreateSerializer,
@@ -1528,6 +1606,95 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(scenario_revisions(job, key))
+
+    @viewer_denied("archive scenarios")
+    @validated_request(
+        request_serializer=HarnessScenarioBulkArchiveSerializer,
+        responses={200: HarnessScenarioBulkArchiveResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_archive_scenarios",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="scenarios/archive",
+    )
+    def bulk_archive_scenarios(self, request, pk=None):
+        """Archive up to 50 scenarios in one request, returning archived rows and per-key skips."""
+        from simulate.services.harness_scenario_actions import archive_scenarios
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        return Response(
+            archive_scenarios(
+                job,
+                body["scenario_keys"],
+                reason=body.get("reason") or "",
+                user=request.user,
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessScenarioRunsQuerySerializer,
+        responses={200: HarnessScenarioRunsResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenario_runs",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"scenarios/(?P<key>[^/]{1,255})/runs",
+    )
+    def scenario_runs(self, request, pk=None, key=None):
+        """Bounded per-run trial outcomes for one scenario, newest first."""
+        from simulate.selectors.harness_scenario_runs import scenario_run_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            scenario_run_history(
+                job,
+                key,
+                current_suite_version_id=request.validated_query_data.get(
+                    "suite_version_id"
+                ),
+                limit=request.validated_query_data["limit"],
+            )
+        )
+
+    @validated_request(
+        query_serializer=HarnessHistoryQuerySerializer,
+        responses={200: HarnessHistoryResponseSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_scenarios_history",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="scenarios/history",
+    )
+    def scenarios_history(self, request, pk=None):
+        """Chronological history combining suite/environment versions, runs and evidence imports."""
+        from simulate.selectors.harness_history import environment_history
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(
+            environment_history(
+                job,
+                kinds=query.get("kind") or None,
+                limit=query["limit"],
+                before=query.get("before"),
+                before_id=query.get("before_id"),
+                versioning_enabled=version_reads.versioning_enabled(),
+            )
+        )
 
     @viewer_denied("save environment drafts")
     @validated_request(
@@ -2441,8 +2608,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         query = dict(request.validated_query_data)
         keys = query.pop("keys", None)
+        exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
-        return Response(_selection_report(job, query, keys=keys, trials=trials))
+        return Response(
+            _selection_report(job, query, keys=keys, exclude=exclude, trials=trials)
+        )
 
     @validated_request(
         request_serializer=HarnessCapabilitySelectionSerializer,
@@ -2457,9 +2627,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         body = dict(request.validated_data)
-        keys = body.pop("scenario_ids")
+        keys = body.pop("scenario_ids", None)
+        exclude = body.pop("exclude_scenario_ids", None)
         trials = body.pop("trials")
-        return Response(_selection_report(job, body, keys=keys, trials=trials))
+        return Response(
+            _selection_report(job, body, keys=keys, exclude=exclude, trials=trials)
+        )
 
     # Only this POST carries read filters; other environment actions still require writes.
     select_capabilities._read_query_post = True
@@ -2502,8 +2675,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         options = {
             name: query.pop(name, None) for name in ("keys", "bucket", "row", "cursor")
         }
+        exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
         pairing = resolve_pairing(job, **query)
+        options["keys"] = _selected_keys(pairing, keys=options["keys"], exclude=exclude)
         return Response(case_page(pairing, trials=trials, **options))
 
     @validated_request(
@@ -2583,6 +2758,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """The versions a run of these picks would use, what to warn about and whether
         it would start; no writes. An absent pick is the environment's default."""
         from simulate.services.harness_versioning.run_warnings import preview_run
+        from simulate.services.hosted_harness import all_run_keys, exclude_from_suite
 
         query = request.validated_query_data
         picks = VersionPicks(
@@ -2598,13 +2774,21 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # A coding agent may plan only on the default suite, and never reads its held-back cases.
         refuse_coding_agent_split(request, query.get("split"))
         hidden = _held_back_from(request, job, query.get("suite_version_id"))
+        # The keys the run would resolve for the same exclude.
+        scenario_keys = exclude_from_suite(
+            query.get("exclude_scenario_keys"),
+            include=query.get("scenario_keys"),
+            split=query.get("split"),
+            suite=lambda: all_run_keys(job, picks=picks, hidden=hidden),
+        )
         return Response(
             preview_run(
                 job,
                 picks,
-                scenario_keys=query.get("scenario_keys"),
+                scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
+                trials=query.get("trials", 1),
             )
         )
 
@@ -2622,6 +2806,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
         from simulate.models import TestExecution
         from simulate.selectors.debug_failures import connected_call_counts
+        from simulate.selectors.run_cost import run_cost_summaries
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
         from simulate.services.run_compare import run_versions
@@ -2692,6 +2877,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
+        costs = run_cost_summaries(runs)
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = _execution_payload(
                 run,
@@ -2700,6 +2886,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 pinned=pinned.get(str(run.id)) or {},
                 resume=resumes[run.id],
                 connected_calls=connected[str(run.id)],
+                cost=costs[run.id],
             )
         return Response(page)
 
@@ -2785,6 +2972,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(job)
         job.name = request.validated_data["name"]
         # The list sorts and reports "last updated" from this column, so a
         # rename that left it alone would show a stale time on the row it just
@@ -2819,7 +3009,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
         manual_parameters=[HARNESS_OPERATION_KEY],
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
@@ -3551,3 +3744,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # list's clock beats a special case for a no-op request.
             _touch_content(job)
         return Response(environment_detail(job))
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized build sandbox logs for one environment."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        job = self._job(request, pk, designs=True, adaptations=True)
+        if job is None or job.verify_of_id is not None:
+            return self._not_found()
+        filters, download = filters_from_request(request)
+        payload = build_job_sandbox_logs(job, scope="build", filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"environment-{job.id}",
+        )

@@ -60,7 +60,7 @@ export const shownEnvValues = (credentials, envNames) => {
 };
 
 export const draftHasProgress = (draft) =>
-  draft.stage !== "source" ||
+  draft.stage === "details" ||
   !!draft.scanId ||
   !!draft.folder ||
   !!draft.link?.trim() ||
