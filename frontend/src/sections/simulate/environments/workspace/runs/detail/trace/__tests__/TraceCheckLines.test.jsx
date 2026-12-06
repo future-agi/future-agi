@@ -100,6 +100,27 @@ describe("TraceCheckLines", () => {
     );
     expect(screen.queryByText(/^eval_/)).not.toBeInTheDocument();
   });
+
+  it("treats eval status 'error' as couldn't score and shows not measured for unmeasured sub-goals", () => {
+    render(
+      <TraceCheckLines
+        subGoals={[
+          { name: "g1", result: "unmeasured", passed: null },
+          { name: "g2", result: "unmeasured", passed: null },
+        ]}
+        requiredEvals={[
+          { id: "e1", name: "gating", passed: null, status: "error" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId("trace-check-group-subGoals")).toHaveTextContent(
+      "Sub-goals · 2 not measured",
+    );
+    expect(screen.getByTestId("trace-check-group-evals")).toHaveTextContent(
+      "Required evals · 0 of 1 passed · 1 couldn't score",
+    );
+  });
 });
 
 describe("StatusFilterChips", () => {

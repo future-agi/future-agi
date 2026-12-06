@@ -252,7 +252,8 @@ def names_agent_version(agent, metadata) -> bool:
 
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
+E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
+_E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
 
@@ -1367,6 +1368,9 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     effective_parallelism = serializers.IntegerField()
     resource_profile = serializers.JSONField(allow_null=True)
     snapshot = serializers.JSONField()
+    rejected = serializers.ListField(child=serializers.CharField())
+    credential_files = serializers.ListField(child=serializers.CharField())
+    agent_definition_id = serializers.CharField(required=False)
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
