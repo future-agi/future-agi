@@ -2320,7 +2320,7 @@ def main():
         agent_name=agent_name,
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,
         inbound=True,
-        description="e2e SIM-E2E-071 agent constraints seed",
+        description="e2e SIM-E2E-072 agent constraints seed",
         organization=organization,
         workspace=workspace,
         languages=["en"],
