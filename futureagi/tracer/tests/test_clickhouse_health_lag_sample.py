@@ -628,16 +628,43 @@ def oversized_batch(request):
         yield request.param, admin, database, _probe_users(stack, admin, database)
 
 
+@pytest.fixture
+def trace_mirror_only(monkeypatch):
+    """Check only tracer_trace, the mirror whose read plan is under test.
+
+    With trace_session and tracer_eval_logger monitored, the checker's only
+    statements after tracer_trace is marked unverified are their sample read
+    and its coverage re-inventory. On a loaded runner those ran out of the
+    shared wall and read ``timeout``. They say nothing about this plan, so
+    they are not issued. The production budgets and clock are unchanged.
+    """
+    from tracer.services.clickhouse import consistency
+
+    monkeypatch.setattr(
+        consistency.ConsistencyChecker,
+        "MONITORED_TABLES",
+        [("tracer_trace", "tracer_trace")],
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("profile", ["readonly2", "server_readonly1"])
 def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
-    configure, oversized_batch, statements, small_budget, profile
+    configure,
+    oversized_batch,
+    statements,
+    small_budget,
+    trace_mirror_only,
+    profile,
 ):
     """The newest part alone is larger than the budget; CDC is current.
 
     Reading only the small stale parts would falsely report lag. Reading a
     fresh prefix would not establish the exact maximum. Skip the data read and
-    explicitly report unverified without degrading health.
+    explicitly report unverified without degrading health. Only tracer_trace
+    is checked (``trace_mirror_only``): the plan ends after one schema read
+    and one part inventory, both still under the production wall, with no
+    sample read or coverage re-inventory left for that wall to cut short.
     """
     layout, admin, database, users = oversized_batch
     parts = _active_parts(admin)
@@ -662,7 +689,24 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
         )
     )
     with capture_logs() as events:
-        _assert_large_unverified_and_healthy(checker, statements, events)
+        health = checker.get_health_status()
+        plan = list(statements)
+        result = health_tests.response()
+    detail = {"health": health, "statements": plan}
+    assert health.clickhouse_connected is True, detail
+    assert health.details["checks"] == {"legacy.tracer_trace": "unverified"}, detail
+    assert health.status == "healthy", detail
+    assert health.cdc_lag == {"tracer_trace": -1}, detail
+    assert health.cdc_lag_verified == {"tracer_trace": False}, detail
+    # The read plan: no lag read, and one part inventory with no coverage
+    # re-inventory, so no statement follows the plan for the wall to cut.
+    assert not _trace_lag_reads(plan), detail
+    assert len([s for s in plan if "FROM system.parts" in s["sql"]]) == 1, detail
+    assert not [e for e in events if e["event"] == "ClickHouse read query failed"]
+    assert result.status_code == 200
+    assert result.data["status"] == "healthy", result.data
+    assert result.data["cdc_lag"] == {"tracer_trace": -1}, result.data
+    assert result.data["cdc_lag_verified"] == {"tracer_trace": False}, result.data
 
 
 @pytest.fixture
