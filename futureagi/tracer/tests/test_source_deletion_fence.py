@@ -241,9 +241,9 @@ def test_applying_reconcile_finishes_before_retirement_and_is_swept(
         assert result.created == 1
         pending[0].result(timeout=10)
     # Prove the row was inserted, then soft-deleted, not merely skipped.
-    assert EvalLogger._base_manager.filter(
-        trace=source.trace, deleted=True
-    ).count() == 1
+    assert (
+        EvalLogger._base_manager.filter(trace=source.trace, deleted=True).count() == 1
+    )
     assert_retired(source)
 
 

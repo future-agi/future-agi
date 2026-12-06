@@ -1486,7 +1486,9 @@ def test_an_answer_lands_in_the_answer_table_when_its_entry_finishes(
     assert not InstantEvalAnswer.objects.filter(task_id=task.id).exists()
     # pytest's wrapping transaction never commits; execute its commit callbacks.
     with django_capture_on_commit_callbacks(execute=True):
-        assert mark_terminal(entry, EvalEntryStatus.COMPLETED, config_hash="h", epoch=None)
+        assert mark_terminal(
+            entry, EvalEntryStatus.COMPLETED, config_hash="h", epoch=None
+        )
     answer = InstantEvalAnswer.objects.get(task_id=task.id)
     assert (answer.label, answer.confidence, answer.config_id) == ("No", 0.3, yes_no.id)
     assert answer.row.row_id == ids[0] and answer.time == answer.row.time

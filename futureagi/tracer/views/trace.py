@@ -1219,7 +1219,9 @@ def _soft_delete_trace_tree(traces):
             retire_analysis_sources(
                 project_id=project_id,
                 trace_ids=[trace.id for trace in selected],
-                session_ids=[trace.session_id for trace in selected if trace.session_id],
+                session_ids=[
+                    trace.session_id for trace in selected if trace.session_id
+                ],
             )
 
         now = timezone.now()
