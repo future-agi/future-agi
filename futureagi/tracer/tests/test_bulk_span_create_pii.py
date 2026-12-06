@@ -966,3 +966,91 @@ def test_the_cost_path_logs_and_caches_only_a_hash_of_the_model(
     cached = cache.get(f"custom_model_pricing:v2:{organization_id}:{model_hash}")
     assert cached == {"not_found": True}
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None
+
+
+# --- Adapter keys, the legacy attribute copy and malformed events -------------
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "langfuse.observation.input",
+        "langfuse.observation.output",
+        "langfuse.observation.metadata",
+        "langfuse.trace.input",
+        "traceloop.entity.input",
+        "traceloop.entity.output",
+        "traceloop.association.properties.contact",
+    ],
+)
+def test_adapter_keys_are_redacted_as_on_the_otlp_path(
+    auth_client, project, trace, key
+):
+    """These keys match neither the batch scrubber's exact names nor its
+    substrings; the OTLP path scrubs them by prefix, and so does this one, in
+    span_attributes and in its legacy copy."""
+    _redaction(project, True)
+    attributes = {key: f"Write to {EMAIL}", "llm.model_name": "gpt-4o"}
+    sent = {
+        **_span(project, trace, "bulk-pii-adapter"),
+        "span_attributes": attributes,
+        "eval_attributes": dict(attributes),
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-adapter")
+    expected = {key: f"Write to {EMAIL_TOKEN}", "llm.model_name": "gpt-4o"}
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected
+
+
+def test_a_legacy_attribute_copy_is_never_served_raw(auth_client, project, trace):
+    """Sent without span_attributes, eval_attributes is what the serializer and
+    the attribute accessor serve as the span's attributes."""
+    _redaction(project, True)
+    sent = {
+        "id": "bulk-pii-legacy",
+        "project": str(project.id),
+        "trace": str(trace.id),
+        "name": "legacy",
+        "observation_type": "llm",
+        "eval_attributes": {"input.value": f"My email is {EMAIL}"},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-legacy")
+    expected = {"input.value": f"My email is {EMAIL_TOKEN}"}
+    assert ObservationSpanSerializer().get_span_attributes(span) == expected
+    assert get_span_attributes(span) == expected
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ([f"reply to {EMAIL}"], [f"reply to {EMAIL_TOKEN}"]),
+        (
+            [{"name": "x", "attributes": json.dumps({"note": CARD})}],
+            [{"name": "x", "attributes": json.dumps({"note": CARD_TOKEN})}],
+        ),
+        (
+            [{"name": "exception", "attributes": {}, "message": f"to {EMAIL}"}],
+            [{"name": "exception", "attributes": {}, "message": f"to {EMAIL_TOKEN}"}],
+        ),
+    ],
+)
+def test_malformed_events_and_extra_event_keys_are_redacted(
+    auth_client, project, trace, sent, stored
+):
+    """An event that is text, an event whose attributes are text (here JSON
+    text), and a key of an event beside its attributes."""
+    _redaction(project, True)
+    span = {**_span(project, trace, "bulk-pii-malformed"), "span_events": sent}
+
+    response = _post(auth_client, [span])
+
+    assert response.status_code == 200, response.content
+    assert _stored("bulk-pii-malformed").span_events == stored
