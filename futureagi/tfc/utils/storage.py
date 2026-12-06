@@ -24,7 +24,7 @@ from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
 
 logger = structlog.get_logger(__name__)
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.settings.settings import UPLOAD_BUCKET_NAME  # noqa: E402
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage_client import (
