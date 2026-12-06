@@ -43,7 +43,6 @@ from simulate.services.harness_readiness.report import readiness_report
 from simulate.services.harness_readiness.rules import consequence
 from simulate.services.harness_readiness.selection import selection_report
 from simulate.services.harness_tool_reach import (
-    RunVerdict,
     _version_documents,
     _version_scenarios,
 )
@@ -469,7 +468,7 @@ def _unversioned_readiness_rows(
 def _unversioned_runnable_count(
     environment: HostedHarnessJob,
     *,
-    verdict: RunVerdict,
+    verdict: Mapping[str, Any],
     scenario_keys: list[str] | None,
     hidden: tuple[str, ...],
 ) -> int:
@@ -585,7 +584,7 @@ def build_run_plan_additions(
     environment: HostedHarnessJob,
     pins: ResolvedPins | None,
     *,
-    verdict: RunVerdict,
+    verdict: Mapping[str, Any],
     scenario_keys: list[str] | None,
     hidden: tuple[str, ...] = (),
     trials: int = 1,
@@ -602,7 +601,7 @@ def build_run_plan_additions(
                     {HarnessAgentVersionRuntime.PreflightStatus.FAILED.value}
                 ),
             )
-            if pins.agent_version_id == environment.agent_version_id
+            if pins.agent_version.id == environment.agent_version_id
             else None
         )
         if failed_candidate is not None:
