@@ -97,6 +97,9 @@ def _sync_single_node(ptn, prompt_version) -> None:
         "messages": messages,
         "response_format": configuration.get("response_format"),
         "response_schema": configuration.get("response_schema"),
+        # Extract variables the way the node PATCH does; this sync now runs
+        # after that PATCH's own reconcile and must not undo it.
+        "template_format": configuration.get("template_format"),
     }
 
     with transaction.atomic():

@@ -43,7 +43,9 @@ def capture_prompt_version_old_state(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender="model_hub.PromptVersion")
-def sync_agent_playground_on_prompt_change(sender, instance, created, **kwargs):
+def sync_agent_playground_on_prompt_change(
+    sender, instance, created, using=None, **kwargs
+):
     """
     Auto-sync agent playground nodes when PromptVersion changes.
 
@@ -55,38 +57,52 @@ def sync_agent_playground_on_prompt_change(sender, instance, created, **kwargs):
     - Message content changes (not stored at node level)
     - is_draft or is_default flag changes
     - Metadata or evaluation config changes
+
+    The sync runs after the saving transaction commits (immediately in
+    autocommit), and not at all if it rolls back. Writers lock graph nodes
+    before prompt templates and versions; reconciling ports while the caller
+    still holds its template/version locks would take graph rows in the
+    reverse order.
     """
-    # Skip if this is a new creation (no previous state to compare)
-    if created:
+    try:
+        # Skip creations (no previous state to compare) and irrelevant edits.
+        if created or not _has_relevant_changes(instance):
+            return
+    finally:
         _thread_locals.prompt_version_old_state = None
-        return
 
-    # Check if relevant fields changed
-    if not _has_relevant_changes(instance):
-        _thread_locals.prompt_version_old_state = None
-        return
+    transaction.on_commit(
+        partial(_sync_committed_prompt_version, sender, instance.pk, using),
+        using=using,
+    )
 
+
+def _sync_committed_prompt_version(sender, version_id, using):
     # Import here to avoid circular imports
     from agent_playground.services.prompt_sync import sync_nodes_for_prompt_version
+    from tfc.routers import force_primary
 
     try:
-        sync_nodes_for_prompt_version(instance)
+        # Read the committed row on the primary: the instance may have been
+        # edited again before commit, and a replica may not have the write yet.
+        with force_primary():
+            instance = sender._base_manager.using(using).filter(pk=version_id).first()
+            if instance is None:
+                return
+            sync_nodes_for_prompt_version(instance)
         logger.info(
             "agent_playground_sync_completed",
-            prompt_version_id=str(instance.id),
+            prompt_version_id=str(version_id),
             prompt_template_id=str(instance.original_template_id),
         )
     except Exception as e:
         logger.error(
             "agent_playground_sync_failed",
-            prompt_version_id=str(instance.id),
+            prompt_version_id=str(version_id),
             error=str(e),
             exc_info=True,
         )
-        # Don't raise - allow prompt save to succeed even if sync fails
-    finally:
-        # Clean up thread-local storage
-        _thread_locals.prompt_version_old_state = None
+        # Don't raise - the prompt save has already committed
 
 
 def _has_relevant_changes(prompt_version) -> bool:

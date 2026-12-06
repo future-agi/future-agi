@@ -1,8 +1,9 @@
 """Tests for prompt playground → agent playground synchronization."""
 
 import pytest
+from django.db import transaction
 
-from model_hub.models.run_prompt import PromptVersion
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 pytestmark = pytest.mark.django_db
 
@@ -160,6 +161,116 @@ class TestSyncNodesForPromptVersion:
         # Verify output port schema updated
         output_port.refresh_from_db()
         assert output_port.data_schema["type"] == "object"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("rollback", [False, True], ids=["commit", "rollback"])
+    def test_draft_edit_syncs_ports_only_after_commit(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        draft_prompt_version,
+        rollback,
+    ):
+        """A draft edit holds its template/version locks without graph writes."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=draft_prompt_version,
+        )
+        output_port = Port.no_workspace_objects.create(
+            node=node,
+            key="response",
+            display_name="response",
+            direction=PortDirection.OUTPUT,
+            data_schema={"type": "string"},
+        )
+
+        def input_names():
+            return set(
+                Port.no_workspace_objects.filter(
+                    node=node, direction=PortDirection.INPUT
+                ).values_list("display_name", flat=True)
+            )
+
+        with transaction.atomic():
+            # Same locks as the workbench draft edit: template, then version.
+            PromptTemplate.no_workspace_objects.select_for_update(no_key=True).get(
+                pk=prompt_template.pk
+            )
+            draft = PromptVersion.no_workspace_objects.select_for_update().get(
+                pk=draft_prompt_version.pk
+            )
+            draft.prompt_config_snapshot = {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Hi {{city}}"}],
+                    }
+                ],
+                "configuration": {"response_format": "json"},
+            }
+            draft.variable_names = {"city": []}
+            draft.save(
+                update_fields=["prompt_config_snapshot", "variable_names", "updated_at"]
+            )
+            # No graph rows written while the prompt locks are held.
+            output_port.refresh_from_db()
+            assert output_port.data_schema == {"type": "string"}
+            assert input_names() == set()
+            if rollback:
+                transaction.set_rollback(True)
+
+        output_port.refresh_from_db()
+        if rollback:
+            assert output_port.data_schema == {"type": "string"}
+            assert input_names() == set()
+        else:
+            assert output_port.data_schema == {"type": "object"}
+            assert input_names() == {"city"}
+
+    def test_sync_extracts_variables_with_template_format(
+        self, graph_version, llm_node_template, prompt_template, prompt_version
+    ):
+        """Jinja loop variables are not inputs; the PATCH reconcile agrees."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services.prompt_sync import sync_nodes_for_prompt_version
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+        text = "{% for item in items %}{{ item }}{% endfor %}"
+        prompt_version.prompt_config_snapshot = {
+            "messages": [{"role": "user", "content": [{"type": "text", "text": text}]}],
+            "configuration": {"response_format": "text", "template_format": "jinja"},
+        }
+
+        sync_nodes_for_prompt_version(prompt_version)
+
+        input_names = set(
+            Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.INPUT
+            ).values_list("display_name", flat=True)
+        )
+        assert input_names == {"items"}
 
     def test_sync_handles_multiple_nodes_with_same_prompt_version(
         self, graph_version, prompt_version, prompt_template, llm_node_template

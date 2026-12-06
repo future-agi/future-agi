@@ -294,21 +294,26 @@ def update_node(
     Partially update a node (name, position, prompt_template).
     """
     ptn = None
+    # Only a name sync or prompt edit writes the linked template or the link.
+    writes_prompt = "name" in data or data.get("prompt_template") is not None
     if (
-        "name" in data
+        writes_prompt
         or "ports" in data
-        or data.get("prompt_template") is not None
         or (node.type == NodeType.SUBGRAPH and "input_mappings" in data)
     ):
         # A concurrent PATCH can relink the node. Use the same primary link for
         # lock acquisition, name sync and draft/version selection.
         node = Node.no_workspace_objects.select_for_update(no_key=True).get(pk=node.pk)
         ptn = PromptTemplateNode.no_workspace_objects.filter(node=node).first()
-        template_ids = {ptn.prompt_template_id} if ptn else set()
-        target_id = (data.get("prompt_template") or {}).get("prompt_template_id")
-        if target_id:
-            template_ids.add(target_id)
-        lock_prompt_templates(template_ids, organization, workspace)
+        if writes_prompt:
+            # A ports- or mapping-only PATCH does not touch the template, so it
+            # neither locks nor validates it (an out-of-scope or soft-deleted
+            # link does not block it).
+            template_ids = {ptn.prompt_template_id} if ptn else set()
+            prompt = data.get("prompt_template") or {}
+            if prompt.get("prompt_template_id"):
+                template_ids.add(prompt["prompt_template_id"])
+            lock_prompt_templates(template_ids, organization, workspace)
 
     if "name" in data:
         node.name = data["name"]

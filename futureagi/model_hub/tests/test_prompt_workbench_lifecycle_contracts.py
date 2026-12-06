@@ -1289,6 +1289,85 @@ def test_draft_edit_forks_version_committed_after_lookup(
     assert fork.variable_names == payload["variable_names"]
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_reads_draft_flag_under_version_lock(
+    auth_client, prompt_template, named
+):
+    draft = _create_prompt_version(prompt_template, "v1")
+    snapshot = draft.prompt_config_snapshot
+    config = _prompt_config("Edited {{name}}")
+    payload = {"prompt_config": [config], "variable_names": {"name": ["Grace"]}}
+    if named:
+        _create_prompt_version(prompt_template, "v2")
+        payload["version"] = draft.template_version
+
+    def commit_draft():
+        # A plain commit locks only the version row, not its template.
+        PromptVersion.objects.filter(pk=draft.pk).update(
+            is_draft=False, commit_message="Keep this snapshot"
+        )
+
+    def edit_draft():
+        return auth_client.post(
+            f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+            payload,
+            format="json",
+        )
+
+    # The edit loads v1 as a draft, then waits on the version row. Without the
+    # version lock it would wait on its UPDATE and overwrite the commit.
+    response = _finish_blocked_write(commit_draft, edit_draft)
+
+    assert response.status_code == 200, response.content
+    draft.refresh_from_db()
+    assert not draft.is_draft
+    assert draft.commit_message == "Keep this snapshot"
+    assert draft.prompt_config_snapshot == snapshot
+    assert draft.variable_names == {"name": ["Ada"]}
+    fork_name = "v3" if named else "v2"
+    assert response.json()["result"]["version"] == fork_name
+    fork = PromptVersion.objects.get(
+        original_template=prompt_template, template_version=fork_name
+    )
+    assert fork.is_draft
+    assert fork.prompt_config_snapshot == config
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("named", [True, False], ids=["named-draft", "latest-draft"])
+def test_draft_edit_syncs_graph_after_commit(
+    auth_client, prompt_template, monkeypatch, named
+):
+    draft = _create_prompt_version(prompt_template, "v1")
+    calls = []
+
+    def record_sync(version):
+        # Graph writes here must not run under the edit's prompt locks.
+        calls.append((connection.in_atomic_block, version.pk, version.variable_names))
+
+    monkeypatch.setattr(
+        "agent_playground.services.prompt_sync.sync_nodes_for_prompt_version",
+        record_sync,
+    )
+    variables = {"name": ["Grace"], "city": ["Paris"]}
+    payload = {
+        "prompt_config": [_prompt_config("Hello {{name}} in {{city}}")],
+        "variable_names": variables,
+    }
+    if named:
+        payload["version"] = draft.template_version
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.pk}/run_template/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert calls == [(False, draft.pk, variables)]
+
+
 @pytest.mark.django_db
 def test_run_template_prompt_run_submits_organization_id(
     auth_client, organization, workspace, user, monkeypatch

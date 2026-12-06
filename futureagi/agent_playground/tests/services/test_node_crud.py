@@ -38,6 +38,9 @@ from agent_playground.services.node_crud import (
 )
 from agent_playground.tests.prompt_locks import assert_prompt_locks_before_write
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.tests.test_prompt_workbench_lifecycle_contracts import (
+    _finish_blocked_write,
+)
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
@@ -778,7 +781,6 @@ class TestUpdateNode:
         )
         assert updated.position == {"x": 42, "y": 99}
 
-    @pytest.mark.parametrize("data", [{"name": "Renamed"}, {"ports": []}])
     def test_rejects_other_workspace_prompt_link_before_write(
         self,
         node,
@@ -787,10 +789,12 @@ class TestUpdateNode:
         user,
         organization,
         workspace,
-        data,
     ):
         from accounts.models.workspace import Workspace
 
+        # A name PATCH also renames the linked template, so it checks the link
+        # before replacing any ports.
+        data = {"name": "Renamed", "ports": []}
         other_workspace = Workspace.objects.create(
             name="Other Prompt Workspace",
             organization=organization,
@@ -823,6 +827,73 @@ class TestUpdateNode:
         assert not output_port.deleted
         assert node.name == original_name
         assert foreign_pt.name == "Foreign Workspace Prompt"
+
+    @pytest.mark.parametrize("link", ["other-workspace", "soft-deleted"])
+    @pytest.mark.parametrize("subgraph", [False, True], ids=["ports", "mappings"])
+    def test_graph_only_patch_ignores_prompt_link(
+        self,
+        node,
+        subgraph_node,
+        output_port,
+        user,
+        organization,
+        workspace,
+        link,
+        subgraph,
+    ):
+        from accounts.models.workspace import Workspace
+
+        target = subgraph_node if subgraph else node
+        if link == "other-workspace":
+            other_workspace = Workspace.objects.create(
+                name="Other Prompt Workspace",
+                organization=organization,
+                is_active=True,
+                created_by=user,
+            )
+            pt, pv = _make_prompt_template_with_version(
+                organization, other_workspace, user
+            )
+        else:
+            pt, pv = _make_prompt_template_with_version(organization, workspace, user)
+        PromptTemplateNode.no_workspace_objects.create(
+            node=target, prompt_template=pt, prompt_version=pv
+        )
+        if link == "soft-deleted":
+            # A queryset update skips the save signal that would cascade to the node.
+            PromptTemplate.all_objects.filter(pk=pt.pk).update(deleted=True)
+        if subgraph:
+            input_port = Port.no_workspace_objects.create(
+                node=target,
+                key="custom",
+                display_name="old_input",
+                direction=PortDirection.INPUT,
+                data_schema={"type": "string"},
+            )
+            data = {"input_mappings": [{"key": "question", "value": None}]}
+        else:
+            data = {"ports": []}
+
+        with CaptureQueriesContext(connection) as queries:
+            update_node(target, data, user, organization, workspace)
+
+        # As before template locking: no prompt-template lock or validation.
+        table = connection.ops.quote_name(PromptTemplate._meta.db_table)
+        assert not any(
+            f"FROM {table}" in q["sql"] and "FOR " in q["sql"] for q in queries
+        )
+        if subgraph:
+            input_port.refresh_from_db()
+            assert input_port.deleted
+            new_inputs = Port.no_workspace_objects.filter(
+                node=target, direction=PortDirection.INPUT
+            )
+            assert list(new_inputs.values_list("display_name", flat=True)) == [
+                "question"
+            ]
+        else:
+            output_port.refresh_from_db()
+            assert output_port.deleted
 
     @pytest.mark.parametrize("relink", [False, True], ids=["edit", "relink"])
     def test_patch_locks_templates_before_first_port_write(
@@ -993,6 +1064,74 @@ class TestUpdateNode:
         assert fork.pk != draft.pk and fork.is_draft
         assert fork.original_template_id == template.pk
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
+
+    @pytest.mark.django_db(transaction=True)
+    def test_patch_reads_draft_flag_under_version_lock(
+        self, node, draft_prompt_version, user, organization, workspace
+    ):
+        draft = draft_prompt_version
+        template = draft.original_template
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node, prompt_template=template, prompt_version=draft
+        )
+        snapshot = draft.prompt_config_snapshot
+        data = _base_prompt_data(
+            prompt_template_id=template.pk, prompt_version_id=draft.pk
+        )
+
+        def commit_draft():
+            # A plain commit locks only the version row, not its template.
+            PromptVersion.no_workspace_objects.filter(pk=draft.pk).update(
+                is_draft=False, commit_message="Keep this snapshot"
+            )
+
+        def patch_node():
+            update_node(node, {"prompt_template": data}, user, organization, workspace)
+
+        # The PATCH sees a draft, then waits on the version row. Without the
+        # version lock it would wait on its UPDATE and overwrite the commit.
+        _finish_blocked_write(commit_draft, patch_node)
+
+        draft.refresh_from_db()
+        assert not draft.is_draft
+        assert draft.commit_message == "Keep this snapshot"
+        assert draft.prompt_config_snapshot == snapshot
+        fork = PromptTemplateNode.no_workspace_objects.get(node=node).prompt_version
+        assert fork.pk != draft.pk and fork.is_draft
+        assert fork.prompt_config_snapshot["messages"] == data["messages"]
+
+    def test_post_commit_version_sync_keeps_patch_ports(
+        self,
+        node,
+        draft_prompt_version,
+        user,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+    ):
+        draft = draft_prompt_version
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node, prompt_template=draft.original_template, prompt_version=draft
+        )
+        text = "{% for item in items %}{{ item }}{% endfor %}"
+        content = [{"type": "text", "text": text}]
+        data = _base_prompt_data(
+            messages=[{"id": "msg-0", "role": "user", "content": content}],
+            template_format="jinja",
+            prompt_template_id=draft.original_template_id,
+            prompt_version_id=draft.pk,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            update_node(node, {"prompt_template": data}, user, organization, workspace)
+
+        # The deferred version sync runs after the PATCH's own reconcile and
+        # must extract variables the same (jinja) way.
+        assert callbacks
+        inputs = Port.no_workspace_objects.filter(
+            node=node, direction=PortDirection.INPUT
+        )
+        assert set(inputs.values_list("display_name", flat=True)) == {"items"}
 
     def test_update_prompt_template_rejects_other_workspace_template(
         self,
