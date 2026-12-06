@@ -203,7 +203,7 @@ class HandlerResponse:
 
     # The exception behind ``failure``, kept so the caller can tell a provider
     # rejecting the key apart from other failures. Never part of value_info.
-    error: Optional[BaseException] = field(default=None, repr=False, compare=False)
+    error: BaseException | None = field(default=None, repr=False, compare=False)
 
     @property
     def runtime(self) -> float:
@@ -342,7 +342,7 @@ class BaseModelHandler(ABC):
         start_time: float,
         metadata: Optional[Dict[str, Any]] = None,
         failure: Optional[str] = None,
-        error: Optional[BaseException] = None,
+        error: BaseException | None = None,
     ) -> HandlerResponse:
         """
         Build a standardized HandlerResponse.

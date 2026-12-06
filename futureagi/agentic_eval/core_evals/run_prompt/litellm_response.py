@@ -15,6 +15,13 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 )
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.queries.tts_voices import resolve_voice_id
+from model_hub.services.provider_key_auth import (
+    ProviderKeyRejectedError,
+    is_short_circuited,
+    record_auth_failure,
+    record_auth_success,
+    tracked_key_entry,
+)
 from model_hub.utils import call_websocket
 from django.core.cache import cache
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
@@ -85,13 +92,6 @@ from agentic_eval.core_evals.run_prompt.error_handler import (
     find_provider_auth_error,
     handle_api_error,
     litellm_try_except,
-)
-from model_hub.services.provider_key_auth import (
-    ProviderKeyRejectedError,
-    is_short_circuited,
-    record_auth_failure,
-    record_auth_success,
-    tracked_key_entry,
 )
 
 # New handler imports for refactored implementation

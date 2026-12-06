@@ -53,7 +53,7 @@ def _provider_name(provider):
     return provider if provider in known else "this model's provider"
 
 
-def provider_key_rejected_message(provider):
+def provider_key_rejected_message(provider: str | None) -> str:
     return (
         f"The API key saved for {_provider_name(provider)} was rejected by the "
         "provider. Update it in Settings > AI Providers."
@@ -120,7 +120,7 @@ def record_auth_success(entry):
             auth_error_class=None,
             auth_failure_count=None,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - recording a key's state is best-effort; the provider answer stands
         logger.warning(
             "provider_key_auth_success_not_recorded",
             api_key_id=str(entry.id),
@@ -157,7 +157,7 @@ def record_auth_failure(entry, error_class):
             rows.update(**state)
     except ApiKey.DoesNotExist:
         return  # The key was replaced or removed during the provider call.
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - recording a rejection is best-effort; the provider error is raised
         logger.warning(
             "provider_key_auth_failure_not_recorded",
             api_key_id=str(entry.id),
@@ -281,7 +281,7 @@ def _schedule_admin_email(entry, failed_at, previous_notified_at):
                     previous_notified_at,
                 )
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the admin notice is best-effort; the rejection stays recorded
         logger.warning(
             "provider_key_rejected_notification_failed",
             api_key_id=str(entry.pk),
@@ -313,7 +313,7 @@ def _send_notification(key_id, provider, failed_at, claim, previous_notified_at)
                 recipients,
                 notification_category=INTEGRATION_ERRORS,
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - mail backends raise different errors; the notice is best-effort
         logger.warning(
             "provider_key_rejected_notification_failed",
             api_key_id=str(key_id),
@@ -325,7 +325,7 @@ def _send_notification(key_id, provider, failed_at, claim, previous_notified_at)
             claim.owned_row().update(claimed_at=timezone.now())
         else:
             claim.release(key_id, previous_notified_at)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the claim update is best-effort; it expires on its own
         logger.warning(
             "provider_key_rejected_notification_confirm_failed"
             if reached
