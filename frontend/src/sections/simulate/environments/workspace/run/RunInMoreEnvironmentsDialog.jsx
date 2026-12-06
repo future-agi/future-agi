@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { enqueueSnackbar } from "notistack";
 import { LoadingButton } from "@mui/lab";
 import {
   Alert,
@@ -366,20 +365,7 @@ export default function RunInMoreEnvironmentsDialog({
       );
 
       if (outcome.failedRuns.length > 0) {
-        const failedSummary = outcome.failedRuns
-          .map(
-            (failedRun) => `${failedRun.environmentName}: ${failedRun.message}`,
-          )
-          .join("; ");
         setSubmissionOutcome({ ...outcome, firstRunUrl });
-        enqueueSnackbar(
-          RUN_GROUP_COPY.picker.partialFailureNotice(
-            outcome.startedRuns.length,
-            outcome.totalCount,
-            failedSummary,
-          ),
-          { variant: "warning" },
-        );
         onGroupStarted?.(outcome, firstRunUrl);
         navigate(firstRunUrl, {
           state: {

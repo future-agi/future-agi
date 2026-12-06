@@ -34,7 +34,11 @@ import {
   LIVE_STAGE_TYPE,
 } from "../../stageRegistry.constants";
 import { RoomEvent, Track } from "livekit-client";
-import { LIVE_RUN_STATUS } from "src/api/simulate-environments/liveRun.constants";
+import {
+  LIVE_LISTEN_UNAVAILABLE_REASON,
+  LIVE_RUN_STATUS,
+  LIVE_TRIAL_STATE,
+} from "src/api/simulate-environments/liveRun.constants";
 import {
   CALL_PLAYER_COPY,
   CALL_TIMELINE_LAYOUT,
@@ -806,6 +810,317 @@ describe("CallPlayer Vapi Listen live and containment", () => {
           trial.call_execution_id,
         ),
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an already-connected LiveKit Listen live session active when expires_at passes and stops only on available:false or call end", async () => {
+    vi.useFakeTimers();
+    const baseNow = new Date("2026-12-05T10:00:00.000Z");
+    vi.setSystemTime(baseNow);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun({
+      agent: {
+        type_stage: LIVE_STAGE_TYPE.CALL,
+        connector: LIVE_AGENT_CONNECTOR.LIVEKIT,
+        provider: LIVE_AGENT_CONNECTOR.LIVEKIT,
+        multi_agent: false,
+      },
+    });
+    const trial = createRunningTrial({ call_execution_id: "call-lk-survive" });
+    const soonIso = new Date(baseNow.getTime() + 5000).toISOString();
+    const evidence = {
+      ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+      listen: {
+        available: true,
+        mode: LISTEN_LIVE_MODE.LIVEKIT,
+        livekit_url: "wss://livekit.simulate.example",
+        livekit_token: "livekit-short-lived-token",
+        expires_at: soonIso,
+        reason: null,
+      },
+    };
+
+    try {
+      const { rerender } = render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              evidence,
+              serverNow: baseNow.toISOString(),
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      fireEvent.click(listenButton);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(livekitState.rooms).toHaveLength(1);
+      const room = livekitState.rooms[0];
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(room.disconnect).not.toHaveBeenCalled();
+      expect(listenButton).toBeEnabled();
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      rerender(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              evidence: {
+                ...evidence,
+                listen: {
+                  ...evidence.listen,
+                  available: false,
+                  reason: LIVE_LISTEN_UNAVAILABLE_REASON.CALL_ENDED,
+                },
+              },
+              serverNow: new Date(baseNow.getTime() + 60_000).toISOString(),
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      expect(room.disconnect).toHaveBeenCalledWith(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps an already-connected Vapi WebSocket Listen live session active when expires_at passes", () => {
+    vi.useFakeTimers();
+    const baseNow = new Date("2026-12-05T10:00:00.000Z");
+    vi.setSystemTime(baseNow);
+
+    const sockets = [];
+    class SurviveExpiryWebSocket {
+      constructor(url) {
+        this.url = url;
+        this.close = vi.fn();
+        sockets.push(this);
+      }
+    }
+    vi.stubGlobal("WebSocket", SurviveExpiryWebSocket);
+    vi.stubGlobal("AudioContext", function OkAudioContext() {
+      this.currentTime = 0;
+      this.destination = {};
+      this.createGain = () => ({ gain: { value: 1 }, connect: vi.fn() });
+      this.close = vi.fn();
+    });
+
+    const run = createVapiRun();
+    const trial = createRunningTrial({ call_execution_id: "call-vapi-survive" });
+    const soonIso = new Date(baseNow.getTime() + 5000).toISOString();
+    const evidence = {
+      ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+      listen: {
+        ...LIVE_VIEW_FIXTURES.trialEvidenceLive.listen,
+        expires_at: soonIso,
+      },
+    };
+
+    try {
+      const { rerender } = renderWithTheme(
+        createElement(CallPlayer, {
+          run,
+          trial,
+          evidence,
+          serverNow: baseNow.toISOString(),
+          isLive: true,
+        }),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      fireEvent.click(listenButton);
+      expect(sockets).toHaveLength(1);
+      act(() => {
+        sockets[0].onopen?.();
+      });
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+
+      expect(sockets[0].close).not.toHaveBeenCalled();
+      expect(listenButton).toBeEnabled();
+      expect(listenButton).toHaveTextContent(CALL_PLAYER_COPY.listeningLabel);
+
+      rerender(
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run,
+            trial: { ...trial, state: LIVE_TRIAL_STATE.DONE },
+            evidence: { ...evidence, final: true },
+            serverNow: new Date(baseNow.getTime() + 60_000).toISOString(),
+            isLive: false,
+          }),
+        ),
+      );
+      expect(sockets[0].close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it("offsets listen.expires_at against serverNow so a client clock ahead of the server does not falsely expire or refetch", () => {
+    vi.useFakeTimers();
+    const serverNow = new Date("2026-12-05T10:00:00.000Z");
+    const clientSkewedAhead = new Date("2026-12-05T10:10:00.000Z");
+    vi.setSystemTime(clientSkewedAhead);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun();
+    const trial = createRunningTrial({ call_execution_id: "call-skew-1" });
+    const expiresAt = new Date(serverNow.getTime() + 30_000).toISOString();
+
+    try {
+      render(
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(
+            ThemeProvider,
+            { theme: testTheme },
+            createElement(CallPlayer, {
+              run,
+              trial,
+              serverNow: serverNow.toISOString(),
+              evidence: {
+                ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+                listen: {
+                  available: true,
+                  mode: LISTEN_LIVE_MODE.LIVEKIT,
+                  livekit_url: "wss://livekit.simulate.example",
+                  livekit_token: "livekit-server-skew-token",
+                  expires_at: expiresAt,
+                  reason: null,
+                },
+              },
+              isLive: true,
+            }),
+          ),
+        ),
+      );
+
+      const listenButton = screen.getByTestId("call-listen-live-button");
+      expect(listenButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(29_000);
+      });
+      expect(listenButton).toBeEnabled();
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(listenButton).toBeDisabled();
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rate-limits expired listen refreshes per trial to at most once every 30 seconds", () => {
+    vi.useFakeTimers();
+    const baseNow = new Date("2026-12-05T10:10:00.000Z");
+    vi.setSystemTime(baseNow);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const run = createVapiRun();
+    const trial = createRunningTrial({ call_execution_id: "call-rate-limit" });
+
+    const renderWithExpiresAt = (rerenderFn, expiresAt) => {
+      const element = createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          ThemeProvider,
+          { theme: testTheme },
+          createElement(CallPlayer, {
+            run,
+            trial,
+            evidence: {
+              ...LIVE_VIEW_FIXTURES.trialEvidenceLive,
+              listen: {
+                available: true,
+                mode: LISTEN_LIVE_MODE.LIVEKIT,
+                livekit_url: "wss://livekit.simulate.example",
+                livekit_token: "livekit-skewed-token",
+                expires_at: expiresAt,
+                reason: null,
+              },
+            },
+            isLive: true,
+          }),
+        ),
+      );
+      return rerenderFn ? rerenderFn(element) : render(element);
+    };
+
+    try {
+      const { rerender } = renderWithExpiresAt(
+        null,
+        new Date(baseNow.getTime() - 60_000).toISOString(),
+      );
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      renderWithExpiresAt(
+        rerender,
+        new Date(baseNow.getTime() - 55_000).toISOString(),
+      );
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(25_000);
+      });
+      renderWithExpiresAt(
+        rerender,
+        new Date(baseNow.getTime() - 30_000).toISOString(),
+      );
+      expect(invalidateSpy).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

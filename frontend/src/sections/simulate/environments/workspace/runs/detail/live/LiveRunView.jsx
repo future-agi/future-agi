@@ -373,6 +373,8 @@ export default function LiveRunView({
       evidence={trialEvidence.evidence}
       isLive={isActiveTrialLive}
       isLoading={trialEvidence.isLoading}
+      isFetching={trialEvidence.isFetching}
+      serverNow={serverNow}
       isFallback={resolvedStage.isFallback}
       fallbackNote={resolvedStage.fallbackNote}
     />

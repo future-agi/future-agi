@@ -73,6 +73,9 @@ export const THREAD_VIEW_COPY = Object.freeze({
     const baseLabel = `Handed off from ${fromParticipant} to ${toParticipant}`;
     return reason ? `${baseLabel} · ${reason}` : baseLabel;
   },
+  loadingLabel: "Loading…",
+  loadingTitle: "Loading conversation…",
+  loadingAriaLabel: "Loading conversation transcript",
   emptyLiveTitle: "Waiting for the first message…",
   emptyLiveBody: "Turns and tool calls appear here as the conversation runs.",
   emptySettledTitle: "No messages captured for this conversation.",

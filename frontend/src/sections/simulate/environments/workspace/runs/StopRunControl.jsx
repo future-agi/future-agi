@@ -188,13 +188,11 @@ function StopRunButton({ executionId, label, stopRequested, onStopRequested }) {
           !mountedRef.current ||
           activeExecutionIdRef.current !== submittedExecutionId ||
           requestGenerationRef.current !== requestGeneration;
-        if (isStale) {
-          dismissCancellingToast(submittedExecutionId);
-          return;
-        }
-        submittingRef.current = false;
-        setSubmitted(false);
         dismissCancellingToast(submittedExecutionId);
+        if (!isStale) {
+          submittingRef.current = false;
+          setSubmitted(false);
+        }
         notistack.enqueueSnackbar(
           error?.statusCode === 409
             ? refusalText(error, LIVE_STOP_COPY.stopFallbackError)

@@ -857,4 +857,46 @@ describe("threadView.utils", () => {
       tone: "warning",
     });
   });
+
+  it("renders a loading state instead of 0 turns or 'No messages captured' while trial evidence is pending", () => {
+    const doneTrial = buildTrial({
+      state: LIVE_TRIAL_STATE.DONE,
+      verdict: LIVE_TRIAL_VERDICT.FAILED,
+      persona_label: "Affected customer 4",
+      turn_count: 2,
+    });
+
+    const { rerender } = render(
+      <ThreadView
+        trial={doneTrial}
+        evidence={null}
+        isLive={false}
+        isLoading
+        isFetching
+      />,
+    );
+
+    expect(screen.getByTestId("thread-loading")).toBeInTheDocument();
+    expect(screen.getByText("Loading conversation…")).toBeInTheDocument();
+    expect(screen.queryByText("0 turns")).toBeNull();
+    expect(
+      screen.queryByText("No messages captured for this conversation."),
+    ).toBeNull();
+    expect(screen.queryByTestId("thread-ended-footer")).toBeNull();
+
+    rerender(
+      <ThreadView
+        trial={doneTrial}
+        evidence={buildEvidence({ turns: [], final: true })}
+        isLive={false}
+        isLoading={false}
+        isFetching={false}
+      />,
+    );
+
+    expect(screen.queryByTestId("thread-loading")).toBeNull();
+    expect(
+      screen.getByText("No messages captured for this conversation."),
+    ).toBeInTheDocument();
+  });
 });

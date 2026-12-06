@@ -31,6 +31,10 @@ import {
   LIVE_TRIAL_VERDICT,
   isTerminalLiveRunStatus,
 } from "src/api/simulate-environments/liveRun.constants";
+import {
+  computeEstimatedServerNowMs,
+  parseIsoMs,
+} from "../liveRunTiming";
 import { registerStage } from "../stageFor";
 import {
   LIVE_AGENT_CONNECTOR,
@@ -66,6 +70,7 @@ import { createLivekitListenClient } from "./livekitListenClient";
 const VAPI_PCM_SAMPLE_RATE = 16000;
 const NEAR_BOTTOM_THRESHOLD_PX = 48;
 const MAX_LISTEN_EXPIRY_TIMEOUT_MS = 2147483647;
+const LISTEN_REFRESH_MIN_INTERVAL_MS = 30000;
 const LISTEN_LIVE_EXPIRED_TOOLTIP =
   "Live listen link expired — refreshing availability";
 
@@ -517,6 +522,7 @@ export default function CallPlayer({
   trial = null,
   evidence = null,
   isLive,
+  serverNow = null,
   fallbackNote = null,
   isLoading = false,
   embedded = false,
@@ -567,6 +573,42 @@ export default function CallPlayer({
   const [listenExpiryTick, setListenExpiryTick] = useState(0);
 
   const refreshedExpiredListenRef = useRef(null);
+  const lastExpiredListenRefreshAtRef = useRef(new Map());
+  const clockAnchorRef = useRef({
+    serverNowKey: null,
+    serverMs: null,
+    clientMs: null,
+  });
+
+  if (serverNow == null) {
+    if (clockAnchorRef.current.serverNowKey !== null) {
+      clockAnchorRef.current = {
+        serverNowKey: null,
+        serverMs: null,
+        clientMs: null,
+      };
+    }
+  } else if (serverNow !== clockAnchorRef.current.serverNowKey) {
+    const parsedServerNowMs = parseIsoMs(serverNow);
+    if (parsedServerNowMs != null) {
+      clockAnchorRef.current = {
+        serverNowKey: serverNow,
+        serverMs: parsedServerNowMs,
+        clientMs: Date.now(),
+      };
+    }
+  }
+
+  const getEstimatedServerNowMs = useCallback(
+    () =>
+      computeEstimatedServerNowMs({
+        serverNow,
+        anchorServerMs: clockAnchorRef.current.serverMs,
+        anchorClientMs: clockAnchorRef.current.clientMs,
+        clientNowMs: Date.now(),
+      }),
+    [serverNow],
+  );
   const multitrackRef = useRef(null);
   const wavesurferCleanupRef = useRef(null);
   const listenSocketRef = useRef(null);
@@ -685,18 +727,24 @@ export default function CallPlayer({
       ? LISTEN_LIVE_MODE.VAPI_WS
       : null;
 
+  const isListeningActive =
+    listenStatus === LISTEN_LIVE_STATUS.LISTENING ||
+    listenStatus === LISTEN_LIVE_STATUS.CONNECTING;
+
   const rawListenExpiresAt = listenConfig?.expires_at ?? null;
   const listenExpiresAtMs = parseListenExpiresAtMs(rawListenExpiresAt);
+  const estimatedServerNowMs = getEstimatedServerNowMs();
   const isListenExpired =
-    listenExpiryTick >= 0 && isListenCapabilityExpiredAt(rawListenExpiresAt);
+    listenExpiryTick >= 0 &&
+    isListenCapabilityExpiredAt(rawListenExpiresAt, estimatedServerNowMs);
 
-  const canListenLive = Boolean(
-    isCallLive &&
-      !isRunTerminal &&
-      listenConfig?.available &&
-      !isListenExpired &&
-      activeListenMode !== null,
+  const canKeepListenSession = Boolean(
+    isCallLive && !isRunTerminal && listenConfig?.available,
   );
+  const canStartListenLive = Boolean(
+    canKeepListenSession && !isListenExpired && activeListenMode !== null,
+  );
+  const isListenButtonEnabled = isListeningActive || canStartListenLive;
 
   const requestExpiredListenRefresh = useCallback(
     (expiredMarker) => {
@@ -706,7 +754,16 @@ export default function CallPlayer({
       if (!executionId || !callExecutionId) return;
       const refreshKey = `${trialKey}:${String(expiredMarker ?? "")}`;
       if (refreshedExpiredListenRef.current === refreshKey) return;
+      const nowMs = Date.now();
+      const lastRefreshMs = lastExpiredListenRefreshAtRef.current.get(trialKey);
+      if (
+        lastRefreshMs != null &&
+        nowMs - lastRefreshMs < LISTEN_REFRESH_MIN_INTERVAL_MS
+      ) {
+        return;
+      }
       refreshedExpiredListenRef.current = refreshKey;
+      lastExpiredListenRefreshAtRef.current.set(trialKey, nowMs);
       queryClient.invalidateQueries({
         queryKey: liveTrialEvidenceKey(executionId, callExecutionId),
       });
@@ -722,7 +779,12 @@ export default function CallPlayer({
   );
 
   useEffect(() => {
-    if (!isCallLive || isRunTerminal || !listenConfig?.available) {
+    if (
+      !isCallLive ||
+      isRunTerminal ||
+      !listenConfig?.available ||
+      isListeningActive
+    ) {
       return undefined;
     }
     if (isListenExpired) {
@@ -732,7 +794,7 @@ export default function CallPlayer({
     if (listenExpiresAtMs === null || Number.isNaN(listenExpiresAtMs)) {
       return undefined;
     }
-    const remainingMs = listenExpiresAtMs - Date.now();
+    const remainingMs = listenExpiresAtMs - getEstimatedServerNowMs();
     if (remainingMs <= 0) {
       setListenExpiryTick((tick) => tick + 1);
       requestExpiredListenRefresh(rawListenExpiresAt);
@@ -746,8 +808,10 @@ export default function CallPlayer({
     );
     return () => clearTimeout(timeoutId);
   }, [
+    getEstimatedServerNowMs,
     isCallLive,
     isListenExpired,
+    isListeningActive,
     isRunTerminal,
     listenConfig?.available,
     listenExpiresAtMs,
@@ -757,12 +821,12 @@ export default function CallPlayer({
 
   useEffect(() => {
     if (
-      !canListenLive &&
+      !canKeepListenSession &&
       (listenSocketRef.current || livekitClientRef.current)
     ) {
       stopLiveListen();
     }
-  }, [canListenLive, stopLiveListen]);
+  }, [canKeepListenSession, stopLiveListen]);
 
   const toggleListenMute = useCallback(() => {
     const nextMuted = !listenMutedRef.current;
@@ -782,8 +846,13 @@ export default function CallPlayer({
       stopLiveListen();
       return;
     }
-    if (!canListenLive || !activeListenMode) return;
-    if (isListenCapabilityExpiredAt(rawListenExpiresAt)) {
+    if (!canStartListenLive || !activeListenMode) return;
+    if (
+      isListenCapabilityExpiredAt(
+        rawListenExpiresAt,
+        getEstimatedServerNowMs(),
+      )
+    ) {
       setListenExpiryTick((tick) => tick + 1);
       requestExpiredListenRefresh(rawListenExpiresAt);
       return;
@@ -917,7 +986,8 @@ export default function CallPlayer({
     };
   }, [
     activeListenMode,
-    canListenLive,
+    canStartListenLive,
+    getEstimatedServerNowMs,
     listenStatus,
     rawListenExpiresAt,
     rawListenUrl,
@@ -1283,20 +1353,16 @@ export default function CallPlayer({
     [laneRows],
   );
 
-  const isListeningActive =
-    listenStatus === LISTEN_LIVE_STATUS.LISTENING ||
-    listenStatus === LISTEN_LIVE_STATUS.CONNECTING;
-
   const isListenExpiredReason =
     isListenExpired ||
     listenConfig?.reason === LIVE_LISTEN_UNAVAILABLE_REASON.EXPIRED;
 
-  const listenTooltipTitle = !canListenLive
-    ? isListenExpiredReason
-      ? LISTEN_LIVE_EXPIRED_TOOLTIP
-      : CALL_PLAYER_COPY.listenLiveTooltipUnavailable
-    : isListeningActive
-      ? CALL_PLAYER_COPY.listenLiveTooltipActive
+  const listenTooltipTitle = isListeningActive
+    ? CALL_PLAYER_COPY.listenLiveTooltipActive
+    : !canStartListenLive
+      ? isListenExpiredReason
+        ? LISTEN_LIVE_EXPIRED_TOOLTIP
+        : CALL_PLAYER_COPY.listenLiveTooltipUnavailable
       : CALL_PLAYER_COPY.listenLiveTooltipEnabled;
 
   const listenButtonLabel =
@@ -1372,16 +1438,16 @@ export default function CallPlayer({
                   <Button
                     data-testid="call-listen-live-button"
                     size="small"
-                    variant={canListenLive ? "contained" : "outlined"}
-                    color={canListenLive ? "primary" : "inherit"}
-                    disabled={!canListenLive}
+                    variant={isListenButtonEnabled ? "contained" : "outlined"}
+                    color={isListenButtonEnabled ? "primary" : "inherit"}
+                    disabled={!isListenButtonEnabled}
                     onClick={toggleListenLive}
                     startIcon={
                       <Iconify
                         icon={
                           isListeningActive
                             ? "solar:stop-bold"
-                            : canListenLive
+                            : canStartListenLive
                               ? "solar:headphones-round-sound-bold"
                               : "solar:headphones-round-sound-linear"
                         }
@@ -2098,6 +2164,7 @@ CallPlayer.propTypes = {
   trial: PropTypes.object,
   evidence: PropTypes.object,
   isLive: PropTypes.bool,
+  serverNow: PropTypes.string,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
   isLoading: PropTypes.bool,

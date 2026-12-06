@@ -3222,4 +3222,305 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
     unmount();
   });
+
+  it("replaces stale attempt-1 turns in REST polling fallback mode ([a1-0..a1-3] + REST [a2-0] => [a2-0])", async () => {
+    const attempt1Turns = [0, 1, 2, 3].map((turnIndex) => ({
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+      scenario_key: "cancel-subscription__t1",
+      turn: turnIndex,
+      role: turnIndex % 2 === 0 ? "caller" : "agent",
+      text: `a1-${turnIndex}`,
+    }));
+    const attempt2Turn0 = {
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+      scenario_key: "cancel-subscription__t1",
+      turn: 0,
+      role: "caller",
+      text: "a2-0",
+    };
+
+    let fetchCount = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        fetchCount += 1;
+        return Promise.resolve({
+          data: {
+            ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+            final: false,
+            turns: fetchCount === 1 ? attempt1Turns : [attempt2Turn0],
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, unmount } = renderHook(
+      () =>
+        useLiveTrialEvidence(executionId, runningCallId, {
+          pollFallback: true,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.turns.map((turn) => turn.text)).toEqual([
+        "a1-0",
+        "a1-1",
+        "a1-2",
+        "a1-3",
+      ]);
+    });
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    await waitFor(() => {
+      expect(result.current.turns.map((turn) => turn.text)).toEqual(["a2-0"]);
+    });
+    unmount();
+  });
+
+  it("replaces stale cached turns when snapshot turn_count drops or started_at changes, while still merging live WS turns during normal streaming", async () => {
+    const attempt1Turns = [0, 1, 2, 3].map((turnIndex) => ({
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+      scenario_key: "cancel-subscription__t1",
+      turn: turnIndex,
+      role: turnIndex % 2 === 0 ? "caller" : "agent",
+      text: `a1-${turnIndex}`,
+    }));
+    const attempt2Turn0 = {
+      ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive.turns[0]),
+      scenario_key: "cancel-subscription__t1",
+      turn: 0,
+      role: "caller",
+      text: "a2-0",
+    };
+
+    let fetchCount = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === liveTrialEvidencePath(executionId, runningCallId)) {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return Promise.resolve({
+            data: {
+              ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+              final: false,
+              turns: attempt1Turns,
+            },
+          });
+        }
+        if (fetchCount === 2) {
+          return Promise.resolve({
+            data: {
+              ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+              final: false,
+              turns: attempt1Turns.slice(0, 2),
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            ...clone(LIVE_VIEW_FIXTURES.trialEvidenceLive),
+            final: false,
+            turns: [attempt2Turn0],
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.trials = initialSnapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 4, started_at: "2026-12-04T10:15:00Z" }
+        : trial,
+    );
+    queryClient.setQueryData(liveRunKey(executionId), initialSnapshot);
+
+    const wrapper = createWrapper(queryClient);
+    const { result, unmount } = renderHook(
+      () =>
+        useLiveTrialEvidence(executionId, runningCallId, {
+          pollFallback: false,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.turns.map((turn) => turn.text)).toEqual([
+        "a1-0",
+        "a1-1",
+        "a1-2",
+        "a1-3",
+      ]);
+    });
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => {
+      expect(result.current.turns.map((turn) => turn.text)).toEqual([
+        "a1-0",
+        "a1-1",
+        "a1-2",
+        "a1-3",
+      ]);
+    });
+
+    const retriedSnapshot = clone(initialSnapshot);
+    retriedSnapshot.trials = retriedSnapshot.trials.map((trial) =>
+      trial.call_execution_id === runningCallId
+        ? { ...trial, turn_count: 1, started_at: "2026-12-04T10:16:00Z" }
+        : trial,
+    );
+    queryClient.setQueryData(liveRunKey(executionId), retriedSnapshot);
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => {
+      expect(result.current.turns.map((turn) => turn.text)).toEqual(["a2-0"]);
+    });
+    unmount();
+  });
+
+  it("skips queued requestCatchUp follow-ups when switching executionId across group members", async () => {
+    const executionIdA = executionId;
+    const executionIdB = "88888888-8888-4888-8888-888888888888";
+    const snapshotA = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    snapshotA.run.test_execution_id = executionIdA;
+    snapshotA.cursor = "cur_a_10";
+    const snapshotB = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    snapshotB.run.test_execution_id = executionIdB;
+    snapshotB.cursor = "cur_b_1";
+    snapshotB.trials = snapshotB.trials.map((trial, index) => ({
+      ...trial,
+      call_execution_id: `call-b-${index}`,
+      turn_count: 0,
+    }));
+
+    let resolveEventsA = null;
+    let eventsACallCount = 0;
+    let eventsBCallCount = 0;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionIdA)) {
+        return Promise.resolve({ data: clone(snapshotA) });
+      }
+      if (url === liveRunSnapshotPath(executionIdB)) {
+        return Promise.resolve({ data: clone(snapshotB) });
+      }
+      if (url === liveRunEventsPath(executionIdA)) {
+        eventsACallCount += 1;
+        if (eventsACallCount === 1) {
+          return new Promise((resolve) => {
+            resolveEventsA = () =>
+              resolve({
+                data: { events: [], cursor: "cur_a_10", has_more: false },
+              });
+          });
+        }
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_a_11", has_more: false },
+        });
+      }
+      if (url === liveRunEventsPath(executionIdB)) {
+        eventsBCallCount += 1;
+        return Promise.resolve({
+          data: { events: [], cursor: "cur_b_1", has_more: false },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const wrapper = createWrapper(queryClient);
+
+    const { result, rerender, unmount } = renderHook(
+      ({ activeExecutionId }) => useLiveRun(activeExecutionId),
+      {
+        wrapper,
+        initialProps: { activeExecutionId: executionIdA },
+      },
+    );
+
+    await waitFor(() => {
+      expect(result.current.snapshot?.run.test_execution_id).toBe(executionIdA);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socketA = FakeWebSocket.instances[0];
+    act(() => {
+      socketA.emitOpen();
+    });
+    await waitFor(() => {
+      expect(eventsACallCount).toBe(1);
+      expect(typeof resolveEventsA).toBe("function");
+    });
+
+    act(() => {
+      socketA.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.RESYNC_REQUIRED,
+        cursor: "cur_a_10",
+      });
+    });
+
+    rerender({ activeExecutionId: executionIdB });
+
+    await waitFor(() => {
+      expect(result.current.snapshot?.run.test_execution_id).toBe(executionIdB);
+      expect(FakeWebSocket.instances).toHaveLength(2);
+    });
+
+    const socketB = FakeWebSocket.instances[1];
+    await act(async () => {
+      socketB.emitOpen();
+      resolveEventsA();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(eventsBCallCount).toBe(1);
+    });
+
+    expect(eventsACallCount).toBe(1);
+
+    const runningTrialB = snapshotB.trials.find(
+      (trial) => trial.state === LIVE_TRIAL_STATE.RUNNING,
+    );
+    act(() => {
+      socketB.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 2,
+        event: {
+          seq: 2,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:20:01Z",
+          scenario_key: runningTrialB.scenario_key,
+          payload: {
+            ...LIVE_VIEW_FIXTURES.alkV14Events.scenario_turn,
+            scenario_key: runningTrialB.scenario_key,
+            turn: 0,
+            role: "caller",
+            text: "Run B turn 0",
+          },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      const updatedTrialB = result.current.trials.find(
+        (trial) => trial.call_execution_id === runningTrialB.call_execution_id,
+      );
+      expect(updatedTrialB?.turn_count).toBe(1);
+    });
+    expect(eventsACallCount).toBe(1);
+    unmount();
+  });
 });

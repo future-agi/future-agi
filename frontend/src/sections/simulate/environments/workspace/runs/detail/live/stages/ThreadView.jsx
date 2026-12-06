@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack, Tooltip, Typography } from "@mui/material";
 
 import {
   LIVE_TRIAL_STATE,
@@ -88,6 +88,7 @@ function ThreadHeader({
   flagCount,
   onNextFlag,
   statusBadgeMeta,
+  isLoading = false,
 }) {
   return (
     <Stack
@@ -114,7 +115,9 @@ function ThreadHeader({
           flexShrink: 0,
         }}
       >
-        {THREAD_VIEW_COPY.turnCount(turnCount, toolCount)}
+        {isLoading
+          ? THREAD_VIEW_COPY.loadingLabel
+          : THREAD_VIEW_COPY.turnCount(turnCount, toolCount)}
       </Typography>
       {flagCount > 0 && (
         <StatusBadge
@@ -161,7 +164,33 @@ ThreadHeader.propTypes = {
     role: PropTypes.string.isRequired,
     label: PropTypes.string.isRequired,
   }),
+  isLoading: PropTypes.bool,
 };
+
+function ThreadLoadingState() {
+  return (
+    <Stack
+      role="status"
+      aria-busy="true"
+      aria-label={THREAD_VIEW_COPY.loadingAriaLabel}
+      data-testid="thread-loading"
+      spacing={1.5}
+      sx={{ px: 2.5, py: 2 }}
+    >
+      <Box sx={{ maxWidth: "68%" }}>
+        <Skeleton variant="rounded" height={56} />
+      </Box>
+      <Box sx={{ maxWidth: "68%", alignSelf: "flex-end", width: "62%" }}>
+        <Skeleton variant="rounded" height={72} />
+      </Box>
+      <Typography
+        sx={{ typography: "s3", color: "text.tertiary", textAlign: "center" }}
+      >
+        {THREAD_VIEW_COPY.loadingTitle}
+      </Typography>
+    </Stack>
+  );
+}
 
 function ConversationFooter({ footer }) {
   if (!footer) return null;
@@ -223,6 +252,8 @@ export function ThreadView({
   trial = null,
   evidence = null,
   isLive = undefined,
+  isLoading = false,
+  isFetching = false,
   isFallback = false,
   fallbackNote = null,
   participants = null,
@@ -265,6 +296,9 @@ export function ThreadView({
   const orderedTurns = useMemo(
     () => normalizeOrderedTurns(evidence?.turns),
     [evidence?.turns],
+  );
+  const isEvidencePending = Boolean(
+    (isLoading || isFetching) && !evidence && orderedTurns.length === 0,
   );
   const visibleTurns = useMemo(() => {
     if (!activeParticipantId || !participantsModel.shouldShow) {
@@ -478,6 +512,7 @@ export function ThreadView({
         flagCount={flaggedTurnIndices.length}
         onNextFlag={handleNextFlag}
         statusBadgeMeta={statusBadgeMeta}
+        isLoading={isEvidencePending}
       />
 
       {shouldRenderLocalStrip && (
@@ -545,31 +580,35 @@ export function ThreadView({
         data-testid="thread-scroll-container"
         sx={{ flex: 1, minHeight: 0, overflow: "auto" }}
       >
-        <ChatTranscriptPane
-          turns={transcriptTurns}
-          customerName={leadLabel}
-          participants={[]}
-          hasCustomer
-          variant={CHAT_TRANSCRIPT_VARIANT.THREAD}
-          showFilterBar={false}
-          expandableToolCalls
-          flaggedIndices={flaggedTurnSet}
-          focusRow={focusRow}
-          roleLabels={THREAD_ROLE_LABELS}
-          isMultiAgent={isMultiAgent}
-          streaming={effectiveIsLive}
-          footer={<ConversationFooter footer={endedFooter} />}
-          emptyTitle={
-            effectiveIsLive
-              ? THREAD_VIEW_COPY.emptyLiveTitle
-              : THREAD_VIEW_COPY.emptySettledTitle
-          }
-          emptyBody={
-            effectiveIsLive
-              ? THREAD_VIEW_COPY.emptyLiveBody
-              : THREAD_VIEW_COPY.emptySettledBody
-          }
-        />
+        {isEvidencePending ? (
+          <ThreadLoadingState />
+        ) : (
+          <ChatTranscriptPane
+            turns={transcriptTurns}
+            customerName={leadLabel}
+            participants={[]}
+            hasCustomer
+            variant={CHAT_TRANSCRIPT_VARIANT.THREAD}
+            showFilterBar={false}
+            expandableToolCalls
+            flaggedIndices={flaggedTurnSet}
+            focusRow={focusRow}
+            roleLabels={THREAD_ROLE_LABELS}
+            isMultiAgent={isMultiAgent}
+            streaming={effectiveIsLive}
+            footer={<ConversationFooter footer={endedFooter} />}
+            emptyTitle={
+              effectiveIsLive
+                ? THREAD_VIEW_COPY.emptyLiveTitle
+                : THREAD_VIEW_COPY.emptySettledTitle
+            }
+            emptyBody={
+              effectiveIsLive
+                ? THREAD_VIEW_COPY.emptyLiveBody
+                : THREAD_VIEW_COPY.emptySettledBody
+            }
+          />
+        )}
       </Box>
     </Box>
   );
@@ -626,6 +665,8 @@ ThreadView.propTypes = {
     final: PropTypes.bool,
   }),
   isLive: PropTypes.bool,
+  isLoading: PropTypes.bool,
+  isFetching: PropTypes.bool,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
   participants: PropTypes.arrayOf(PropTypes.object),

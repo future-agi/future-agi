@@ -111,6 +111,8 @@ export default function ToolLog({
   trial = null,
   evidence = null,
   isLive = false,
+  isLoading = false,
+  isFetching = false,
 }) {
   const idPrefix = useId();
   const scrollContainerRef = useRef(null);
@@ -209,8 +211,12 @@ export default function ToolLog({
   const formattedTotalDuration =
     formatLatencyMs(totalLatencyMs) || TOOL_LOG_COPY.zeroDuration;
 
-  const emptyMessage =
-    rows.length === 0
+  const isEvidencePending = Boolean(
+    (isLoading || isFetching) && !evidence && rows.length === 0,
+  );
+  const emptyMessage = isEvidencePending
+    ? TOOL_LOG_COPY.emptyState.loading
+    : rows.length === 0
       ? trialIsLive
         ? TOOL_LOG_COPY.emptyState.live
         : TOOL_LOG_COPY.emptyState.idle
@@ -567,6 +573,8 @@ ToolLog.propTypes = {
     final: PropTypes.bool,
   }),
   isLive: PropTypes.bool,
+  isLoading: PropTypes.bool,
+  isFetching: PropTypes.bool,
   isFallback: PropTypes.bool,
   fallbackNote: PropTypes.string,
 };

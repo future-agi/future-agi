@@ -89,6 +89,8 @@ export const LIVE_RUN_COPY = Object.freeze({
     copyRunIdSuccess: "Run ID copied",
     copyRunIdError: "Couldn't copy run ID",
     stopRunLabel: "Stop run",
+    finishingChipLabel: "Finishing",
+    pausedChipLabel: "Paused",
     interruptedChipLabel: "Interrupted",
     runTitle: (ordinal) => (ordinal != null ? `Run ${ordinal}` : "Live run"),
     doneSummary: (done, total) => `${done}/${total} done`,
