@@ -188,6 +188,10 @@ PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE = (
     "No assistant with this ID was found for this API key. "
     "Please check the assistant ID."
 )
+# Typed code on the 502/504 responses below. Their messages are written here,
+# never copied from the provider, so the web client shows them (errorUtils
+# USER_FACING_ERROR_CODES); other 502/504 bodies still collapse to a fallback.
+PROVIDER_FETCH_ERROR_CODE = "assistant_sync_provider_failed"
 
 
 def _provider_fetch_error_response(gm, exc):
@@ -199,11 +203,15 @@ def _provider_fetch_error_response(gm, exc):
     # ConnectTimeout is both a Timeout and a ConnectionError; check Timeout first.
     if isinstance(exc, requests.exceptions.Timeout):
         return gm.custom_error_response(
-            status.HTTP_504_GATEWAY_TIMEOUT, PROVIDER_TIMEOUT_MESSAGE
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            PROVIDER_TIMEOUT_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
         )
     if isinstance(exc, requests.exceptions.ConnectionError):
         return gm.custom_error_response(
-            status.HTTP_502_BAD_GATEWAY, PROVIDER_UNREACHABLE_MESSAGE
+            status.HTTP_502_BAD_GATEWAY,
+            PROVIDER_UNREACHABLE_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
         )
     if isinstance(exc, VapiApiError):
         if exc.status_code in (401, 403):
@@ -212,7 +220,9 @@ def _provider_fetch_error_response(gm, exc):
             return gm.bad_request(PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE)
         if exc.status_code == 429 or (exc.status_code or 0) >= 500:
             return gm.custom_error_response(
-                status.HTTP_502_BAD_GATEWAY, PROVIDER_UNAVAILABLE_MESSAGE
+                status.HTTP_502_BAD_GATEWAY,
+                PROVIDER_UNAVAILABLE_MESSAGE,
+                code=PROVIDER_FETCH_ERROR_CODE,
             )
     return gm.bad_request(PROVIDER_FETCH_FAILED_MESSAGE)
 

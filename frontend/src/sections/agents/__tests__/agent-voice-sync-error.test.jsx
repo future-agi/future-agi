@@ -111,15 +111,49 @@ beforeEach(() => {
   axios.get.mockResolvedValue({ data: {} });
 });
 
+// Shape the shared axios instance rejects with: the backend error envelope
+// (build_error_envelope) spread out, plus the HTTP status.
+const envelope = (statusCode, message, code) => ({
+  status: false,
+  code,
+  message,
+  detail: message,
+  error: message,
+  result: message,
+  statusCode,
+});
+
+const SYNC_FAILED_CODE = "assistant_sync_provider_failed";
+
 describe("assistant sync error on the create-agent voice step", () => {
   it.each([
-    "The provider did not respond in time. Please try again in a moment.",
-    "The provider rejected this API key. Please check the key and try again.",
-    "No assistant with this ID was found for this API key. Please check the assistant ID.",
-  ])("shows the backend reason: %s", async (message) => {
-    // Shape the shared axios instance rejects with: the error envelope plus
-    // the HTTP status.
-    axios.post.mockRejectedValue({ status: false, message, statusCode: 400 });
+    [
+      400,
+      "invalid",
+      "The provider rejected this API key. Please check the key and try again.",
+    ],
+    [
+      400,
+      "invalid",
+      "No assistant with this ID was found for this API key. Please check the assistant ID.",
+    ],
+    [
+      504,
+      SYNC_FAILED_CODE,
+      "The provider did not respond in time. Please try again in a moment.",
+    ],
+    [
+      502,
+      SYNC_FAILED_CODE,
+      "Could not reach the provider. Please try again in a moment.",
+    ],
+    [
+      502,
+      SYNC_FAILED_CODE,
+      "The provider is temporarily unavailable. Please try again in a moment.",
+    ],
+  ])("shows the backend reason (%i %s): %s", async (statusCode, code, message) => {
+    axios.post.mockRejectedValue(envelope(statusCode, message, code));
 
     await typeAssistantId("asst_1");
 
@@ -131,6 +165,31 @@ describe("assistant sync error on the create-agent voice step", () => {
     });
     expect(screen.queryByText(/Recheck the ID/)).toBeNull();
   });
+
+  it.each([
+    // A 500 envelope whose message carries internal text.
+    [500, "server_error", "Failed to fetch: internal-db-host-7 refused the query"],
+    // A 502/504 without the typed code: a proxy or another layer wrote it.
+    [502, "error", "upstream connect error from internal-proxy-3"],
+    [504, "timeout", "gateway timeout at internal-lb-9"],
+  ])(
+    "hides an untrusted %i body (%s) behind the generic message",
+    async (statusCode, code, internalText) => {
+      axios.post.mockRejectedValue(envelope(statusCode, internalText, code));
+
+      await typeAssistantId("asst_1");
+
+      expect(
+        await screen.findByText(
+          /Syncing with vapi failed, Recheck the ID/,
+          {},
+          WAIT,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(internalText)).toBeNull();
+      expect(screen.queryByText(/internal-/)).toBeNull();
+    },
+  );
 
   it("falls back to the generic message when the error has none", async () => {
     axios.post.mockRejectedValue({ statusCode: 504 });
