@@ -2034,6 +2034,7 @@ import type {
   TracerUserAlertsListParams,
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
+  TracerWhyEventsListParams,
   TracesTabApiResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
@@ -2134,6 +2135,7 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyEventsResponseApi,
   WorkspaceConfigPlansListParams,
   WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
@@ -122414,6 +122416,98 @@ export const tracerV1HealthList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type tracerWhyEventsListResponse200 = {
+  data: WhyEventsResponseApi;
+  status: 200;
+};
+
+export type tracerWhyEventsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerWhyEventsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhyEventsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhyEventsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhyEventsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhyEventsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhyEventsListResponseSuccess =
+  tracerWhyEventsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyEventsListResponseError = (
+  | tracerWhyEventsListResponse400
+  | tracerWhyEventsListResponse402
+  | tracerWhyEventsListResponse403
+  | tracerWhyEventsListResponse404
+  | tracerWhyEventsListResponse503
+  | tracerWhyEventsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerWhyEventsListResponse =
+  | tracerWhyEventsListResponseSuccess
+  | tracerWhyEventsListResponseError;
+
+export const getTracerWhyEventsListUrl = (
+  params: TracerWhyEventsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/why/events/?${stringifiedParams}`
+    : `/tracer/why/events/`;
+};
+
+/**
+ * Prompt and model changes in a window, and which lanes were checked.
+ */
+export const tracerWhyEventsList = async (
+  params: TracerWhyEventsListParams,
+  options?: RequestInit,
+): Promise<tracerWhyEventsListResponse> => {
+  return apiMutator<tracerWhyEventsListResponse>(
+    getTracerWhyEventsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type usageAdminCustomPlanListResponse200 = {

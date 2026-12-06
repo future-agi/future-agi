@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1466,
+  endpointCount: 1467,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1831,6 +1831,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/users/": ["get", "post"],
       "/tracer/users/get_code_example/": ["get"],
       "/tracer/v1/health": ["get"],
+      "/tracer/why/events/": ["get"],
     },
     usage: {
       "/usage/admin/custom-plan/": ["get", "post", "put"],
@@ -3620,6 +3621,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/users/": ["get", "post"],
   "/tracer/users/get_code_example/": ["get"],
   "/tracer/v1/health": ["get"],
+  "/tracer/why/events/": ["get"],
   "/usage/admin/custom-plan/": ["get", "post", "put"],
   "/usage/admin/entitlements/": ["delete", "get", "post"],
   "/usage/admin/invoice/generate/": ["post"],
