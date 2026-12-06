@@ -105,10 +105,15 @@ def generate_oauth_token(
     return encrypted.decode(), expires_at
 
 
+# Workers that accept "mcp_refresh" ignore the scope claim. A distinct wire
+# type makes those workers reject a scoped grant during a rollout or rollback.
+SCOPED_REFRESH_TOKEN_TYPE = "mcp_refresh_scoped"
+
+
 def generate_refresh_token(user_id, org_id, client_id, scope):
     """Generate an encrypted refresh token bound to the original grant."""
     payload = {
-        "type": "mcp_refresh",
+        "type": SCOPED_REFRESH_TOKEN_TYPE,
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
@@ -127,7 +132,7 @@ def decrypt_oauth_token(token):
         decrypted = f.decrypt(token.encode())
         payload = json.loads(decrypted)
 
-        if payload.get("type") not in ("mcp_oauth", "mcp_refresh"):
+        if payload.get("type") not in ("mcp_oauth", SCOPED_REFRESH_TOKEN_TYPE):
             return None
 
         # Check expiry for access tokens

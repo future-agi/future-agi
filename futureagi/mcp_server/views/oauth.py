@@ -18,6 +18,7 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.oauth_utils import (
+    SCOPED_REFRESH_TOKEN_TYPE,
     decrypt_oauth_token,
     generate_authorization_code,
     generate_oauth_token,
@@ -537,12 +538,13 @@ class MCPOAuthTokenView(APIView):
 
         # Decrypt and validate refresh token
         payload = decrypt_oauth_token(refresh_token)
-        if not payload or payload.get("type") != "mcp_refresh":
+        if not payload or payload.get("type") != SCOPED_REFRESH_TOKEN_TYPE:
             return self._invalid_token_response(
                 request,
                 error="invalid_grant",
                 status=400,
                 reason="invalid_refresh_token",
+                error_description="Authorize again to renew this grant",
             )
 
         if payload.get("client_id") != client_id:
@@ -571,8 +573,7 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_connection_not_found",
             )
 
-        # Older refresh tokens do not record consent. Shared dashboard settings
-        # cannot reconstruct that grant, so ask the client to authorize again.
+        # A malformed scope cannot be reconstructed from dashboard settings.
         scope = payload.get("scope")
         if not isinstance(scope, list) or not all(isinstance(s, str) for s in scope):
             return self._invalid_token_response(

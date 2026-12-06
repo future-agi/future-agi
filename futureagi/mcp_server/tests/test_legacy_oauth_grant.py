@@ -6,7 +6,7 @@ import pytest
 from asgiref.sync import async_to_sync
 from rest_framework.test import APIClient
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import decrypt_message, generate_encrypted_message
 from accounts.models.user import OrgApiKey
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.oauth_utils import decrypt_oauth_token, hash_client_secret
@@ -133,16 +133,23 @@ def _refresh(credentials, token):
 @pytest.mark.parametrize("groups", [["context"], []])
 def test_refresh_retains_original_consent(auth_client, client_credentials, groups):
     issued = _approve_and_exchange(auth_client, client_credentials, groups)
+    # Check the wire payload against the previous decoder's exact allowlist,
+    # independently of the new decoder. An old worker must reject this token.
+    wire_type = decrypt_message(issued["refresh_token"])["type"]
+    assert wire_type not in ("mcp_oauth", "mcp_refresh")
     refreshed = _refresh(client_credentials, issued["refresh_token"])
     assert refreshed.status_code == 200
     assert refreshed.data["scope"] == ",".join(groups)
     assert decrypt_oauth_token(refreshed.data["access_token"])["scope"] == groups
 
 
-def test_refresh_without_recorded_consent_requires_reauthorization(
-    client_credentials, mcp_connection
+@pytest.mark.parametrize(
+    "claims", [{}, {"scope": ["context"]}], ids=["unscoped", "scoped"]
+)
+def test_old_refresh_type_requires_reauthorization(
+    client_credentials, mcp_connection, claims
 ):
-    # Match the stored refresh token format from before it carried a scope.
+    # The old type is not accepted, even if the token carries a scope.
     old_token = generate_encrypted_message(
         {
             "type": "mcp_refresh",
@@ -150,11 +157,14 @@ def test_refresh_without_recorded_consent_requires_reauthorization(
             "org_id": str(mcp_connection.organization_id),
             "client_id": client_credentials["client_id"],
             "issued_at": mcp_connection.created_at.isoformat(),
+            **claims,
         }
     )
+    assert decrypt_oauth_token(old_token) is None
     mcp_connection.oauth_refresh_token_encrypted = old_token
     mcp_connection.save(update_fields=["oauth_refresh_token_encrypted"])
     response = _refresh(client_credentials, old_token)
     assert response.status_code == 400
     assert response.data["error"] == "invalid_grant"
+    assert "Authorize again" in response.data["error_description"]
     assert "access_token" not in response.data
