@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 
 import clickhouse_connect
 import pytest
+import structlog
 from clickhouse_connect.driver.client import Client as HttpBaseClient
 from clickhouse_connect.driver.models import SettingDef
 from django.test import override_settings
@@ -43,6 +44,31 @@ def _drop_legacy_ch_spans_mvs():
 @pytest.fixture(autouse=True, scope="session")
 def _ensure_test_score_tenant_column():
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_read_scope():
+    """Start outside any read mode or log context an earlier test left set.
+
+    These are ContextVars of the test thread: an unclosed application read
+    scope (e.g. a suspended generator) would turn every bounded read below
+    into an unlimited one, whatever order the tests run in.
+    """
+    log_context = structlog.contextvars.get_contextvars()
+    structlog.contextvars.clear_contextvars()
+    quiet = client_module._quiet_retained_read.set(False)
+    with application_read_context(False):
+        yield
+    client_module._quiet_retained_read.reset(quiet)
+    structlog.contextvars.clear_contextvars()
+    structlog.contextvars.bind_contextvars(**log_context)
+
+
+def frozen_clock(monkeypatch, *modules):
+    """Freeze the deadline clock: budgets no longer depend on runner speed."""
+    clock = SimpleNamespace(monotonic=lambda: 100.0)
+    for module in modules:
+        monkeypatch.setattr(module, "time", clock)
 
 
 class Socket:
@@ -208,7 +234,8 @@ def test_native_lazy_application_connection_keeps_finite_connect(
 def test_locked_profile_skips_only_retained_read_when_server_cap_is_unavailable(
     monkeypatch,
 ):
-    owner, native, _, _ = native_client(monkeypatch, locked=True)
+    owner, native, _, socket = native_client(monkeypatch, locked=True)
+    frozen_clock(monkeypatch, client_module)
     with pytest.raises(TimeoutError, match="bounded native dispatch"):
         owner.execute_read_with_progress(
             "SELECT 1",
@@ -218,6 +245,8 @@ def test_locked_profile_skips_only_retained_read_when_server_cap_is_unavailable(
     native.execute.assert_not_called()
     owner.execute_read("SELECT 1", timeout_ms=225)
     assert native.execute.call_args.kwargs["settings"] is None
+    # The whole 225 ms budget reached the socket, then the pool value returned.
+    assert socket.timeouts == pytest.approx([0.225, 10])
 
 
 @pytest.mark.parametrize("connect_expires", [False, True])
@@ -344,11 +373,14 @@ def test_stream_captures_application_mode_across_context_exit(
 
 
 def test_diagnostic_stream_created_outside_context_stays_bounded_inside_it(monkeypatch):
+    from tracer.services.clickhouse import native_read_stream
+
     owner, native, connection, socket = native_client(monkeypatch)
+    frozen_clock(monkeypatch, native_read_stream)
     stream = owner.execute_read_block_stream("SELECT 1", timeout_ms=25)
     with application_read_context():
         with stream as blocks:
-            assert 0 < socket.gettimeout() <= 0.025
+            assert socket.gettimeout() == pytest.approx(0.025)
             assert list(blocks) == [[(1,), (2,), (3,)]]
     assert socket.gettimeout() == connection.send_receive_timeout == 10
 
