@@ -393,10 +393,10 @@ checks, its key's Enforce Block checks, or the `fail_open` and `timeout_ms`
 settings those use), the session's next frame in either direction closes with
 WebSocket 1008 and reason `guardrail_unavailable`; reconnect to bind the new
 revision. Changes to anything else, such as another key's policies, leave open
-sessions running. One case ends a session without a config change: with
-`fail_open`, a session admitted while a blocking organization check could not be
-built runs without that check, and it closes the same way once that check builds
-and is serving, so that a reconnect binds it.
+sessions running. One case ends a session without a config change: a session
+bound while one of its checks could not be built runs without that check (for a
+blocking check this happens only with `fail_open`), and it closes the same way
+once that check builds and is serving, so that a reconnect binds it.
 
 | Protocol | Inspectable direction and boundary |
 |---|---|
