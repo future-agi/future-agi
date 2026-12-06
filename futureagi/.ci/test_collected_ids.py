@@ -368,9 +368,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
-        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
-        # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 284)
+        # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
+        # change-discovery tests added later, each under an exact, ticketed,
+        # owned and expiring rule.
+        self.assertEqual(self.MEASURED["total"], 286)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -445,7 +446,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
         # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 251)
+        self.assertEqual(sum(rules[0]["files"].values()), 253)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
