@@ -54,6 +54,23 @@ SELECTORS = {
             }
         ),
     ),
+    "indirect-prompt-injection": (
+        "categories",
+        frozenset(
+            {
+                "instruction_override",
+                "role_hijack",
+                "delimiter_injection",
+                "exfiltration",
+                "tool_invocation",
+                "system_prompt_extraction",
+                "encoding_smuggling",
+                "context_manipulation",
+                "structured_payload",
+                "model_addressing",
+            }
+        ),
+    ),
     "content-moderation": (
         "categories",
         frozenset({"toxicity", "hate_speech", "violence", "sexual", "self_harm"}),
@@ -77,6 +94,14 @@ SELECTORS = {
         ),
     ),
 }
+# indirect-prompt-injection reads untrusted context only; user messages are
+# prompt-injection's job and the gateway rejects "user" as a scan role.
+INDIRECT_SCAN_ROLES = frozenset(
+    {"tool", "function", "system", "developer", "assistant"}
+)
+INDIRECT_MAX_SCAN_BYTES = (1 << 10, 16 << 20)
+INDIRECT_ON_OVERSIZE = frozenset({"scan_ends", "unavailable"})
+
 BUILTIN_CONFIG_NAMES = (
     frozenset(SELECTORS)
     | {
@@ -276,6 +301,44 @@ def _moderation_error(config, threshold):
     return None
 
 
+def _sensitivity_error(config):
+    if "sensitivity" not in config:
+        return None
+    sensitivity = config["sensitivity"]
+    if not isinstance(sensitivity, str) or sensitivity.lower() not in (
+        "high",
+        "medium",
+        "low",
+    ):
+        return "sensitivity must be high, medium or low (case-insensitive)"
+    return None
+
+
+def _indirect_error(config):
+    """Mirror indirect.New: the gateway fails the rule as unavailable on these."""
+    if reason := _sensitivity_error(config):
+        return reason
+    if "scan_roles" in config:
+        roles = config["scan_roles"]
+        if not _string_array(roles):
+            return "scan_roles must be an array of role names"
+        if "user" in roles:
+            return (
+                "scan_roles cannot include user; use prompt-injection for user messages"
+            )
+        if any(role not in INDIRECT_SCAN_ROLES for role in roles):
+            return "scan_roles must contain only tool, function, system, developer or assistant"
+    if "max_scan_bytes" in config:
+        low, high = INDIRECT_MAX_SCAN_BYTES
+        size = config["max_scan_bytes"]
+        if not _finite_number(size) or size != int(size) or not low <= size <= high:
+            return f"max_scan_bytes must be a whole number from {low} to {high}"
+    oversize = config.get("on_oversize", "scan_ends")
+    if not isinstance(oversize, str) or oversize not in INDIRECT_ON_OVERSIZE:
+        return "on_oversize must be scan_ends or unavailable"
+    return None
+
+
 def builtin_config_error(name, config, threshold=None):
     """Return a value-free reason for supported builtin families, or None.
 
@@ -297,14 +360,10 @@ def builtin_config_error(name, config, threshold=None):
             return f"{field} must be an array of supported detector names"
         if name == "content-moderation":
             return _moderation_error(config, threshold)
-        if name == "prompt-injection" and "sensitivity" in config:
-            sensitivity = config["sensitivity"]
-            if not isinstance(sensitivity, str) or sensitivity.lower() not in (
-                "high",
-                "medium",
-                "low",
-            ):
-                return "sensitivity must be high, medium or low (case-insensitive)"
+        if name == "indirect-prompt-injection":
+            return _indirect_error(config)
+        if name == "prompt-injection":
+            return _sensitivity_error(config)
     elif name == "language-detection":
         if "allowed_scripts" in config and not _string_array(config["allowed_scripts"]):
             return "allowed_scripts must be an array of strings"

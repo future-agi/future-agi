@@ -539,6 +539,34 @@ logging:
 #       timeout: 3s                     # Per-rule timeout override
 #       config:                         # Rule-specific config passed to the guardrail
 #         entities: ["email", "phone", "ssn"]
+#     # Opt-in. Pattern-based (heuristic) detection of injection text in tool
+#     # results and other untrusted context. It reduces risk; it does not
+#     # guarantee that a crafted or paraphrased payload is caught. Each message
+#     # is scored on its own: at medium sensitivity one technique scores
+#     # 0.33-0.6, so threshold 0.7 needs two in the same message.
+#     - name: "indirect-prompt-injection"
+#       stage: "pre"
+#       mode: "sync"
+#       action: "block"                     # start with "log" or "warn" to measure false positives
+#       threshold: 0.7
+#       config:
+#         sensitivity: "medium"             # high (one technique blocks), medium, low
+#         # scan_roles: ["tool", "function"]  # default. Add "system"/"developer" if retrieved
+#         #                                   # documents go in the system prompt; "assistant"
+#         #                                   # also reads tool-call arguments. "user" is the
+#         #                                   # prompt-injection guardrail's job and is rejected.
+#         # max_scan_bytes: 262144            # per message; longer text is scanned as its first
+#         #                                   # and last 128 KiB, the middle is not read, and a
+#         #                                   # warning is logged
+#         # on_oversize: "scan_ends"          # default. "unavailable" scores no oversized message:
+#         #                                   # the rule fails as unavailable (blocked unless fail_open)
+#         # categories: ["instruction_override", "role_hijack", "delimiter_injection",
+#         #              "exfiltration", "tool_invocation", "system_prompt_extraction",
+#         #              "encoding_smuggling", "context_manipulation", "structured_payload",
+#         #              "model_addressing"]
+#         # An unknown role, category or value makes the rule fail as unavailable
+#         # (blocked unless fail_open) rather than pass without scanning.
+#         # Realtime sessions carry no tool output, so the rule passes there.
 #     - name: "content-moderation"
 #       stage: "post"
 #       mode: "sync"

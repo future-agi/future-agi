@@ -24,6 +24,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/external"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/futureagi"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/hallucination"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/indirect"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/injection"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/language"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/leakage"
@@ -275,6 +276,9 @@ func main() {
 		guardrailRegistry["system-prompt-protection"] = sysprompt.New(findRuleConfig(cfg.Guardrails.Rules, "system-prompt-protection"))
 		guardrailRegistry["hallucination-detection"] = hallucination.New(findRuleConfig(cfg.Guardrails.Rules, "hallucination-detection"))
 		guardrailRegistry["data-leakage-prevention"] = leakage.New(findRuleConfig(cfg.Guardrails.Rules, "data-leakage-prevention"))
+		if g := newIndirectGuardrail(findRuleConfig(cfg.Guardrails.Rules, "indirect-prompt-injection")); g != nil {
+			guardrailRegistry["indirect-prompt-injection"] = g
+		}
 
 		// Register dynamic guardrails: webhooks and expressions.
 		for _, rule := range cfg.Guardrails.Rules {
@@ -351,6 +355,10 @@ func main() {
 				return hallucination.New(cfg)
 			case "data-leakage-prevention":
 				return leakage.New(cfg)
+			case "indirect-prompt-injection":
+				if g := newIndirectGuardrail(cfg); g != nil {
+					return g
+				}
 			}
 			if futureagi.IsFutureAGIConfig(cfg) {
 				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
@@ -696,6 +704,29 @@ func findRuleConfig(rules []config.GuardrailRuleConfig, name string) map[string]
 		}
 	}
 	return nil
+}
+
+// newIndirectGuardrail builds the indirect-prompt-injection built-in, unless
+// cfg is a custom rule's config: a custom rule that already uses this name
+// keeps its implementation instead of being silently replaced.
+func newIndirectGuardrail(cfg map[string]interface{}) guardrails.Guardrail {
+	if isCustomGuardrailConfig(cfg) {
+		slog.Warn("custom guardrail rule uses the built-in name indirect-prompt-injection; keeping the custom rule")
+		return nil
+	}
+	g := indirect.New(cfg)
+	if err := g.ValidateConfig(); err != nil {
+		slog.Warn("indirect-prompt-injection config is invalid; the rule will fail as unavailable", "error", err)
+	}
+	return g
+}
+
+// isCustomGuardrailConfig reports whether cfg selects one of the config-typed
+// guardrails the dynamic registry builds under any rule name.
+func isCustomGuardrailConfig(cfg map[string]interface{}) bool {
+	return webhook.IsWebhookConfig(cfg) || expression.IsExpressionConfig(cfg) ||
+		futureagi.IsFutureAGIConfig(cfg) || toolperm.IsToolPermConfig(cfg) ||
+		mcpsec.IsMCPSecConfig(cfg) || external.IsExternalProviderConfig(cfg)
 }
 
 func initLogger(level string) {

@@ -11,6 +11,9 @@ import pytest
 
 from accounts.models import Organization
 from agentcc.guardrail_config_validation import (
+    INDIRECT_MAX_SCAN_BYTES,
+    INDIRECT_ON_OVERSIZE,
+    INDIRECT_SCAN_ROLES,
     MODERATION_COUNTS,
     SELECTORS,
     builtin_config_error,
@@ -24,6 +27,7 @@ from agentcc.tests.test_guardrail_config_transport_r3 import SIBLING, _build
 from agentcc.tests.test_guardrail_key_policies_round5 import URL, _key
 
 INJECTION = "prompt-injection"
+INDIRECT = "indirect-prompt-injection"
 MODERATION = "content-moderation"
 
 
@@ -62,6 +66,78 @@ def test_injection_defaults_and_known_options_preserved(config):
     original = copy.deepcopy(config)
     assert builtin_config_error(INJECTION, config, 0.8) is None
     assert config == original
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"categories": ["instruction_override", "not_a_category"]},
+        {"categories": "exfiltration"},
+        {"categories": None},
+        {"sensitivity": " medium "},
+        {"sensitivity": 1},
+        {"scan_roles": ["tools"]},
+        {"scan_roles": ["user"]},
+        {"scan_roles": ["Tool"]},
+        {"scan_roles": "tool"},
+        {"scan_roles": [1]},
+        {"scan_roles": None},
+        {"max_scan_bytes": 10},
+        {"max_scan_bytes": (16 << 20) + 1},
+        {"max_scan_bytes": 4096.5},
+        {"max_scan_bytes": "64k"},
+        {"max_scan_bytes": True},
+        {"max_scan_bytes": float("inf")},
+        {"on_oversize": "scan_all"},
+        {"on_oversize": ["unavailable"]},
+        {"on_oversize": None},
+        None,
+        [],
+    ],
+)
+def test_indirect_injection_config_the_gateway_refuses_is_rejected(config):
+    assert builtin_config_error(INDIRECT, config, 0.7)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"categories": [], "scan_roles": []},
+        {"sensitivity": "HIGH"},
+        {"categories": sorted(SELECTORS[INDIRECT][1])},
+        {"scan_roles": sorted(INDIRECT_SCAN_ROLES)},
+        {"max_scan_bytes": 1 << 10},
+        {"max_scan_bytes": float(16 << 20)},
+        {"on_oversize": "scan_ends"},
+        {"on_oversize": "unavailable", "max_scan_bytes": 65536},
+        {"future_option": {"untouched": [42]}},
+    ],
+)
+def test_indirect_injection_defaults_and_known_options_preserved(config):
+    original = copy.deepcopy(config)
+    assert builtin_config_error(INDIRECT, config, 0.7) is None
+    assert config == original
+
+
+def test_indirect_injection_catalog_matches_the_gateway_leaf():
+    source = (
+        Path(__file__).resolve().parents[3]
+        / "agentcc-gateway/internal/guardrails/indirect/indirect.go"
+    ).read_text()
+    catalog = source.split("\tcatalog = []*detector{", 1)[1].split("\n\t}", 1)[0]
+    assert (
+        set(re.findall(r'category:\s*"([a-z_]+)"', catalog)) == SELECTORS[INDIRECT][1]
+    )
+    roles = source.split("knownScanRoles", 1)[1].split("\n", 1)[0]
+    assert set(re.findall(r'"([a-z]+)":\s*true', roles)) == INDIRECT_SCAN_ROLES
+    assert (
+        set(re.findall(r'oversize\w+\s*=\s*"([a-z_]+)"', source))
+        == INDIRECT_ON_OVERSIZE
+    )
+    low = re.search(r"minMaxScanBytes\s*=\s*1 << (\d+)", source).group(1)
+    high = re.search(r"maxMaxScanBytes\s*=\s*16 << (\d+)", source).group(1)
+    assert INDIRECT_MAX_SCAN_BYTES == (1 << int(low), 16 << int(high))
 
 
 @pytest.mark.parametrize(

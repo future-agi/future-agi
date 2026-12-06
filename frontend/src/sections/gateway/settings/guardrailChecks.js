@@ -47,7 +47,7 @@ export const keywordConfigNeedsJson = (config) => {
 };
 
 // These are the concrete Go leaf catalogs, not the broader reference API IDs.
-// Keep aligned with internal/guardrails/{pii,contentmod,secrets} constructors.
+// Keep aligned with internal/guardrails/{pii,contentmod,secrets,indirect} constructors.
 const SELECTORS = {
   "pii-detection": {
     field: "entities",
@@ -81,6 +81,21 @@ const SELECTORS = {
       "system_prompt_extraction",
       "delimiter_injection",
       "encoding_bypass",
+    ],
+  },
+  "indirect-prompt-injection": {
+    field: "categories",
+    values: [
+      "instruction_override",
+      "role_hijack",
+      "delimiter_injection",
+      "exfiltration",
+      "tool_invocation",
+      "system_prompt_extraction",
+      "encoding_smuggling",
+      "context_manipulation",
+      "structured_payload",
+      "model_addressing",
     ],
   },
   "content-moderation": {
@@ -138,6 +153,8 @@ export const builtinConfigHelp = (name) => {
   const details = {
     "prompt-injection":
       " Sensitivity is high, medium (default) or low, case-insensitive.",
+    "indirect-prompt-injection":
+      " Sensitivity is high, medium (default) or low, case-insensitive. scan_roles lists which messages to read: tool and function (default), plus system, developer or assistant; user is rejected. max_scan_bytes is the bytes read per message, 1024 to 16777216 (default 262144). on_oversize is scan_ends (default, reads the first and last halves of a longer message) or unavailable (fails the check instead).",
     "content-moderation":
       " category_threshold is a positive integer match count (default 3), not confidence. Weights are finite numbers; zero/negative weights use default 1. The maximum weighted score, boosted by any category scoring at least 0.9, must strictly exceed the confidence threshold.",
   };
@@ -274,6 +291,57 @@ const moderationErrors = (config, threshold) => {
   return {};
 };
 
+// indirect-prompt-injection never reads user messages; that is prompt-injection.
+const INDIRECT_SCAN_ROLES = [
+  "tool",
+  "function",
+  "system",
+  "developer",
+  "assistant",
+];
+const INDIRECT_MAX_SCAN_BYTES = [1 << 10, 16 << 20];
+const INDIRECT_ON_OVERSIZE = ["scan_ends", "unavailable"];
+
+const sensitivityError = (config) =>
+  "sensitivity" in config &&
+  (typeof config.sensitivity !== "string" ||
+    !["high", "medium", "low"].includes(config.sensitivity.toLowerCase()))
+    ? "Sensitivity must be high, medium or low (case-insensitive)."
+    : null;
+
+const indirectConfigErrors = (config) => {
+  const errors = {};
+  const sensitivity = sensitivityError(config);
+  if (sensitivity) errors.sensitivity = sensitivity;
+  if ("scan_roles" in config) {
+    const roles = config.scan_roles;
+    if (!isStringArray(roles)) {
+      errors.scan_roles = "scan_roles must be an array of role names.";
+    } else if (roles.includes("user")) {
+      errors.scan_roles =
+        "scan_roles cannot include user. Use Prompt Injection for user messages.";
+    } else if (roles.some((role) => !INDIRECT_SCAN_ROLES.includes(role))) {
+      errors.scan_roles = `scan_roles must contain only ${INDIRECT_SCAN_ROLES.join(", ")}.`;
+    }
+  }
+  const [low, high] = INDIRECT_MAX_SCAN_BYTES;
+  if (
+    "max_scan_bytes" in config &&
+    (!Number.isInteger(config.max_scan_bytes) ||
+      config.max_scan_bytes < low ||
+      config.max_scan_bytes > high)
+  ) {
+    errors.max_scan_bytes = `max_scan_bytes must be a whole number from ${low} to ${high}.`;
+  }
+  if (
+    "on_oversize" in config &&
+    !INDIRECT_ON_OVERSIZE.includes(config.on_oversize)
+  ) {
+    errors.on_oversize = "on_oversize must be scan_ends or unavailable.";
+  }
+  return errors;
+};
+
 export const selectedConfigErrors = (checkName, config, threshold = 0.8) => {
   const name = canonicalCheckName(checkName);
   if (name === "keyword-blocklist") return keywordConfigErrors(config);
@@ -294,14 +362,12 @@ export const selectedConfigErrors = (checkName, config, threshold = 0.8) => {
     if (name === "content-moderation" && !errors[field]) {
       Object.assign(errors, moderationErrors(config, threshold));
     }
-    if (
-      name === "prompt-injection" &&
-      "sensitivity" in config &&
-      (typeof config.sensitivity !== "string" ||
-        !["high", "medium", "low"].includes(config.sensitivity.toLowerCase()))
-    ) {
-      errors.sensitivity =
-        "Sensitivity must be high, medium or low (case-insensitive).";
+    if (name === "prompt-injection" && "sensitivity" in config) {
+      const sensitivity = sensitivityError(config);
+      if (sensitivity) errors.sensitivity = sensitivity;
+    }
+    if (name === "indirect-prompt-injection") {
+      Object.assign(errors, indirectConfigErrors(config));
     }
   } else if (name === "language-detection") {
     if ("allowed_scripts" in config && !isStringArray(config.allowed_scripts)) {
@@ -387,6 +453,11 @@ export const GUARDRAIL_CHECKS = [
   {
     name: "prompt-injection",
     label: "Prompt Injection",
+    icon: "solar:shield-warning-linear",
+  },
+  {
+    name: "indirect-prompt-injection",
+    label: "Indirect Prompt Injection",
     icon: "solar:shield-warning-linear",
   },
   {
