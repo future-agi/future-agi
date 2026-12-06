@@ -390,10 +390,9 @@ def set_agent_observability(
                         return None
                     row = None
                 else:
-                    # Only these columns, so any other column written meanwhile is kept.
-                    row.enabled = enabled
-                    row.save(update_fields=["enabled", "updated_at"])
-                    return row
+                    live_row.save(update_fields=live_row.set_enabled(enabled))
+                    agent_definition.observability_provider = live_row
+                    return live_row
     if not enabled:
         return None
     # Read once: the check and the row's provider word both need it.
@@ -509,6 +508,7 @@ def _reenable_hosted_observability(
         ).get(pk=agent_definition.pk)
         locked_row = (
             ObservabilityProvider.no_workspace_objects.using("default")
+            .select_for_update(of=("self",), no_key=True)
             .select_related("project")
             .filter(pk=locked.observability_provider_id)
             .first()
@@ -541,12 +541,11 @@ def _reenable_hosted_observability(
         )
         now = timezone.now()
         if live_project is not None:
-            locked_row.enabled = True
+            fields = locked_row.set_enabled(True)
             if locked_row.project_id != live_project.id:
                 locked_row.project = live_project
-                locked_row.save(update_fields=["project", "enabled", "updated_at"])
-            else:
-                locked_row.save(update_fields=["enabled", "updated_at"])
+                fields.append("project")
+            locked_row.save(update_fields=fields)
             agent_definition.observability_provider = locked_row
             agent_definition.production_project = live_project
             return locked_row
@@ -575,8 +574,7 @@ def _reenable_hosted_observability(
             agent_definition.observability_provider = None
             return None
 
-        locked_row.enabled = True
-        locked_row.save(update_fields=["enabled", "updated_at"])
+        locked_row.save(update_fields=locked_row.set_enabled(True))
         AgentDefinition.no_workspace_objects.using("default").filter(
             pk=locked.pk
         ).update(production_project_id=locked_row.project_id, updated_at=now)

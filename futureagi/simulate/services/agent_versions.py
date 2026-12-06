@@ -1100,6 +1100,7 @@ def move_version(
                         def_update_fields.append("observability_provider")
                 elif target_id != current_target:
                     obs_row.poll_state = {}
+                    obs_row.mark_poll_start()
                     obs_row.last_fetched_at = None
                     obs_row.save(
                         update_fields=["poll_state", "last_fetched_at", "updated_at"]
