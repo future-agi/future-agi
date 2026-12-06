@@ -3,6 +3,9 @@ name: Skills registered journeys
 # Seven registered Skills journeys each need a whole machine (their own full
 # stack, a 160 GB disk and up to three hours). Each runs on its own ephemeral
 # Blacksmith runner: no cloud credentials, no SSH and nothing to tear down.
+# In a merge group they run only when every queued pull request comes from
+# this repository. Otherwise one hosted job fails and asks for a requeue: no
+# GitHub-hosted runner is qualified for these cases.
 on:
   workflow_call:
     inputs:
@@ -10,15 +13,83 @@ on:
       traceai: {required: true, type: string}
       pair_sha256: {required: true, type: string}
       application_sha256: {required: true, type: string}
-      # JSON list of the journeys this change selects (all seven off pull requests).
+      # JSON list selected by the caller using the PR or merge-group diff.
       journeys: {required: true, type: string}
 
 permissions:
   contents: read
 
 jobs:
+  queue-pool:
+    # Journeys always use the paid label, so every merge group here asks,
+    # whatever BACKEND_QUEUE_RUNNER says. !cancelled(): a root job of a called
+    # workflow inherits the calling job's ancestors, and a skipped one must not
+    # skip this. The check runs from the landed target branch (base_sha can be
+    # an unlanded entry ahead), not from the candidate. A failed or timed-out
+    # step writes no blacksmith answer, and the worker does not start.
+    name: Queue runner pool
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # each queued pull request's head repository
+    outputs:
+      pool: ${{ steps.pool.outputs.pool }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        # A failed checkout leaves no script, and the next step answers hosted.
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.event.merge_group.base_ref }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Paid pool only when no queued pull request comes from a fork
+        id: pool
+        # The script stops itself after 90 s. Killed or failed, it writes no
+        # output, which every consumer reads as hosted. A target branch without
+        # the script answers hosted and holds every group that selects
+        # journeys, including the one that adds this job: land the script in
+        # an earlier merge first (merge-queue README). Keep this fallback.
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .github/scripts/merge_group_forks.py ]]; then
+            python3 -I .github/scripts/merge_group_forks.py
+          else
+            echo "::notice title=Queue runner pool::hosted: the target branch has no fork check yet"
+            echo "pool=hosted" >> "$GITHUB_OUTPUT"
+          fi
+
+  queue-hold:
+    # Fails closed: a merge group that selects journeys but is not confirmed
+    # all-internal gets this failure, never a skipped (passing) matrix. The
+    # caller's receipts job and E2E Tests Pass then fail as well.
+    name: Registered journeys held (requeue needed)
+    needs: queue-pool
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && inputs.journeys != '[]' && (needs.queue-pool.result != 'success' || needs.queue-pool.outputs.pool != 'blacksmith') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report why the selected journeys did not run
+        run: |
+          echo '::error title=Registered Skills journeys held::This merge group selects registered Skills journeys, which run only on the paid runner, and it was not confirmed that every queued pull request comes from this repository (a fork pull request is in the group, the check failed or is missing on the target branch, or this is not the upstream repository; see the Queue runner pool job). No journeys ran and no receipts were issued. If a fork pull request is in the group, split the group: remove that pull request from the queue and requeue the others. Otherwise requeue the group. If the Queue runner pool notice gives the same reason again, split the group instead; a requeue will not help.'
+          exit 1
+
   worker:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: queue-pool
+    # !cancelled(): this job's ancestors include this workflow's queue-pool job
+    # (skipped outside upstream merge groups) and, through the calling job, E2E
+    # CI's queue-pool job (skipped on every run without the merge-queue opt-in).
+    # Other events keep the pull request origin check. A merge group starts the
+    # matrix only on a blacksmith answer from this workflow's queue-pool, so the
+    # paid label never runs a candidate with a fork pull request in it;
+    # queue-hold reports every other merge group that selects journeys.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'merge_group' || (needs.queue-pool.result == 'success' && needs.queue-pool.outputs.pool == 'blacksmith')) }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 185
     permissions:

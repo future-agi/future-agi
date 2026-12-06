@@ -733,6 +733,58 @@ and checks four things: the install stays on the Distributed setup
 run the head commit's `:local` images, the first account still signs in, and the trace is still
 there.
 
+### Merge-queue runners
+
+In `future-agi/future-agi`, `BACKEND_QUEUE_RUNNER=blacksmith` can move merge-group jobs in Backend CI,
+its queue wrapper, E2E CI and Python types to `blacksmith-4vcpu-ubuntu-2404`, including planning,
+collection and the required checks. PR, push, scheduled and manual runs keep their previous runners.
+
+**Jobs moved by this switch stay hosted for fork-origin candidates.** Backend CI, E2E CI and Python
+types each first run a small GitHub-hosted `queue-pool` job (`.github/scripts/merge_group_forks.py`);
+the queue wrapper reads Backend CI's answer through that workflow's `pool` output. The check walks the
+candidate's first-parent merge commits back to where it leaves the target branch, so entries ahead of
+it in a cumulative candidate count too, and maps each commit to its pull request, newest first. Moved
+jobs select the 4-vCPU label only when it answers `blacksmith`: every pull request's head repository is
+this repository. A fork, a deleted head repository, a commit it cannot map, more entries than its cap,
+an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
+script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
+under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
+the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
+caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
+labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
+
+Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
+per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
+A merge group that selects registered Skills journeys makes one more, whatever the variable says (see
+below). Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
+
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
+
+The registered Skills journeys worker follows the same fork check, fail-closed. Its
+`blacksmith-8vcpu-ubuntu-2404` label is not moved by this switch (journeys have no qualified hosted
+runner), so `skills-e2e-journeys.yml` runs its own identical `queue-pool` job for every upstream merge
+group, whatever the variable says. The worker starts only when that job succeeds and answers
+`blacksmith`; any other answer fails a hosted `queue-hold` job instead, and **E2E Tests Pass** fails.
+See [registered Skills journeys](#registered-skills-journeys-on-blacksmith-runners), item 5.
+
+These stay on their hosted labels:
+
+- Fresh migrate and Extended overlay: their checkout references a private token (Extended overlay is
+  also skipped on merge groups).
+- The ordinary E2E shards, the Skills cohorts, the campaign executor and Error Feed: they move Docker's
+  data root before building, and that has not been verified on the 4-vCPU disk layout. They stay hosted
+  until a trusted disk canary passes.
+
+If the 4-vCPU pool is unavailable, an authorized operator can unset the variable, then dequeue and
+re-enqueue affected entries to schedule those jobs on GitHub-hosted runners. Changing the variable does
+not move already queued jobs; do not cancel `merge_group` runs by hand.
+
 ### Shards
 
 `E2E_SHARD=k/N` makes `bin/e2e test` run one of `N` shares of the spec files. CI sets it per matrix
@@ -1203,15 +1255,19 @@ with no topology declared is checked against its own targets API.
 ### Registered Skills journeys on Blacksmith runners
 
 `e2e-ci.yml` calls `skills-e2e-journeys.yml` **in the same Actions run**, after
-both package producers succeed. Each of the seven cases runs on its own
-ephemeral `blacksmith-8vcpu-ubuntu-2404` runner (8 vCPU, 32 GB, 160 GB disk), all
-seven in parallel. On a pull request, only the journeys the change can affect
-run (`journeys` in the `changes` job of `e2e-ci.yml`): a change to shared Skills
-code, the stack or these workflows runs all seven, a journey-only change runs
-that journey, and an unrelated change runs none. Fork PRs run none (no paid runners for untrusted code); the dev push after merge runs all seven. Pushes to dev and main, merge
-groups and nightly runs always run all seven. The runner verifies the pair against the producer digest and
-the exact tested SHA; 063 also verifies the application wheel instead of
-rebuilding it. The aggregate requires a first-attempt receipt for each selected case:
+both package producers succeed. The `changes` job selects journeys from the
+same-repository PR or merge-group diff: shared Skills code, stack or workflow
+changes select all seven; narrower changes select only the affected journeys;
+unrelated changes select none. Fork PRs run none. Pushes to dev and main,
+nightly runs and manual dispatches run all seven.
+
+Selected journeys run in parallel, each on `blacksmith-8vcpu-ubuntu-2404`
+(8 vCPU, 32 GB, 160 GB disk). In a merge group they run only when every
+queued pull request comes from this repository; otherwise one hosted job fails
+and asks for a requeue (item 5 below).
+The worker verifies the pair against the producer digest and the exact tested
+SHA; 063 also verifies the application wheel instead of rebuilding it. The
+aggregate requires a first-attempt receipt for each selected case:
 
 | Case | Stack | Evidence required |
 | --- | --- | --- |
@@ -1223,7 +1279,10 @@ rebuilding it. The aggregate requires a first-attempt receipt for each selected 
 
 How it is kept safe and private:
 
-1. The jobs hold only `contents: read`. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
+1. The journey workers hold only `contents: read`. The separate pool check also has `pull-requests: read` to identify each PR's head repository. There is no cloud identity, SSH key, package credential or personal API key; each case creates its own synthetic actors. Fork PRs never enter the job and cannot satisfy coverage through a skip.
 2. The job log is public, so the worker sends all build, stack and Playwright output to a private file on the runner, which is discarded with it. Only fixed stage names, UTC timestamps, failure locations and the validated result JSON are uploaded as the seven `skills-journey-*` artifacts.
 3. Each result is provenance `environment: blacksmith` with the runner label and this Actions run ID. `skills-coverage.py reconcile --run-id` accepts only this run's results, so an earlier run, another commit or a differently labelled result does not count.
 4. The Blacksmith GitHub app must have access to this repository. Set the required branch/merge-queue check to **E2E Tests Pass**.
+5. **Merge groups: paid runner only for an all-internal group, otherwise a failing hold.** For every upstream merge group, whatever `BACKEND_QUEUE_RUNNER` says, the `queue-pool` job in `skills-e2e-journeys.yml` runs `.github/scripts/merge_group_forks.py` from the landed target branch (`merge_group.base_ref`) on a GitHub-hosted runner. The worker matrix starts only when that job succeeds and answers `pool=blacksmith`, that is, every queued pull request in the group, including entries ahead of it, comes from this repository.
+
+   Any other answer fails closed. A fork pull request in the group, an API error, a timeout, a failed checkout, a target branch without the script, or a merge group outside the upstream repository all give the same result: `queue-hold` fails on `ubuntu-latest` with an error, no worker starts and no receipts are issued, so **Skills E2E receipts** and **E2E Tests Pass** fail too. Selected journeys never run on a hosted runner: the worker, its receipts and the coverage check need the Blacksmith label and its 160 GB disk, and hosted runners are not qualified for them. To recover, remove the fork pull request from the queue and requeue the others (split the group), or requeue when the check failed. If the Queue runner pool notice gives the same reason again, split the group instead; a requeue will not help. A fork pull request whose own diff selects journeys is held in every group, even alone, so neither split nor requeue lands it: after review, a maintainer re-creates the change on a branch in this repository and queues that pull request instead, or the fork pull request stays held. An internal Skills change queued behind a fork pull request is held the same way. A merge group that selects no journeys gets neither the worker nor the hold. Other events are unchanged.

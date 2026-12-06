@@ -1407,13 +1407,21 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       packages: "read",
     });
   }
+  // Its pull request read is for the journeys queue-pool job (each queued pull
+  // request's head repository); the worker itself holds contents: read only.
   assert.deepEqual(workflow.jobs["skills-journeys"].permissions, {
     contents: "read",
+    "pull-requests": "read",
   });
   // The Error Feed stack pulls the same registry images as the ordinary legs.
   assert.deepEqual(workflow.jobs["error-feed"].permissions, {
     contents: "read",
     packages: "read",
+  });
+  // The merge-queue runner pool check reads each queued pull request's head repository.
+  assert.deepEqual(workflow.jobs["queue-pool"].permissions, {
+    contents: "read",
+    "pull-requests": "read",
   });
   assert.deepEqual(
     Object.keys(workflow.jobs)
@@ -1424,6 +1432,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "changes",
       "e2e",
       "error-feed",
+      "queue-pool",
       "report",
       "skills",
       "skills-journeys",
