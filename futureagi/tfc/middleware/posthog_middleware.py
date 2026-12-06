@@ -48,7 +48,9 @@ EXCLUDED_PREFIXES = (
 )
 
 _REGION = re.compile(r"[A-Za-z0-9-]{1,32}")
-_ERROR_CODE = re.compile(r"[a-z0-9_.-]{1,64}")
+# Machine codes in this app are both lower-case (DRF) and upper-case
+# (e.g. FREE_TIER_LIMIT); still a bounded token, never free text.
+_ERROR_CODE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _MAX_ERROR_JSON_BYTES = 16 * 1024
 
 

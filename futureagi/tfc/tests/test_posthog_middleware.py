@@ -1,5 +1,6 @@
 """PostHog API request identity, correlation, and error properties."""
 
+import json
 import uuid
 from contextvars import Context
 from types import SimpleNamespace
@@ -9,10 +10,11 @@ import pytest
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import Client, RequestFactory, override_settings
 from django.urls import path
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.views import exception_handler
 from structlog.contextvars import get_contextvars
 
+from accounts.authentication import custom_exception_handler
 from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.middleware.cors_origin import OriginCheckMiddleware
 from tfc.middleware.posthog_middleware import PostHogMiddleware
@@ -175,11 +177,26 @@ def test_drf_error_detail_yields_only_its_machine_code(tracker):
     assert "exception_class" not in props
 
 
+def test_configured_handler_upper_case_code_is_captured(tracker):
+    # Through the app's configured DRF exception handler and public envelope.
+    class EntitlementDenied(APIException):
+        status_code = 402
+        default_code = "ENTITLEMENT_DENIED"
+        default_detail = _PRIVATE
+
+    response = custom_exception_handler(EntitlementDenied(), {})
+    PostHogMiddleware(lambda r: response)(_authenticated_request())
+    props = _properties(tracker)
+    assert props["error_code"] == "ENTITLEMENT_DENIED"
+    assert _PRIVATE not in json.dumps(props)
+
+
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
         (403, {"code": "permission_denied"}, "permission_denied"),
         (503, {"error_code": "service.unavailable-1"}, "service.unavailable-1"),
+        (402, {"error_code": "FREE_TIER_LIMIT"}, "FREE_TIER_LIMIT"),
         (400, {"code": "not a token", "error_code": "x" * 65}, None),
         (400, {"detail": {"code": _PRIVATE}}, None),
         (200, {"code": "not_an_error"}, None),
