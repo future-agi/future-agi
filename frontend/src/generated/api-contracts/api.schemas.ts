@@ -27781,6 +27781,7 @@ export interface AgentFixIssuePlanApi {
   linked_agent: AgentFixIssueLinkedAgentApi | null;
   agent_editable: boolean;
   diagnosis: AgentFixIssueDiagnosisApi | null;
+  rca_fix: string | null;
   fit_warnings: AgentFixIssueFitWarningApi[];
 }
 
