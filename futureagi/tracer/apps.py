@@ -54,6 +54,17 @@ class SdkConfig(AppConfig):
             weak=False,
         )
 
+        from tracer.utils.pii_settings import invalidate_pii_cache_on_workspace_save
+
+        # Which workspace is the active default one decides the PII setting of
+        # batches and projects without a workspace.
+        post_save.connect(
+            invalidate_pii_cache_on_workspace_save,
+            sender=Workspace,
+            dispatch_uid="tracer.pii_settings_workspace_flags",
+            weak=False,
+        )
+
         from tracer.services.derived_metrics.deletion_protocol import (
             register_deletion_hooks,
         )
