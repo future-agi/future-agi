@@ -25440,6 +25440,18 @@ export const AgentVersionChangeRequestApiKind = {
   upload: "upload",
   credentials: "credentials",
   manual: "manual",
+  move: "move",
+} as const;
+
+export type AgentVersionChangeRequestApiProvider =
+  (typeof AgentVersionChangeRequestApiProvider)[keyof typeof AgentVersionChangeRequestApiProvider];
+
+export const AgentVersionChangeRequestApiProvider = {
+  vapi: "vapi",
+  retell: "retell",
+  retell_chat: "retell_chat",
+  livekit: "livekit",
+  livekit_bridge: "livekit_bridge",
 } as const;
 
 export type AgentVersionChangeRequestApiSecretValues = {
@@ -25469,6 +25481,12 @@ export interface AgentVersionChangeRequestApi {
    */
   prompt?: string;
   settings?: HarnessAgentConfigChangeApi;
+  provider?: AgentVersionChangeRequestApiProvider;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  assistant_id?: string;
   secret_values?: AgentVersionChangeRequestApiSecretValues;
   /** @maxItems 200 */
   remove_names?: string[];
@@ -29263,7 +29281,10 @@ export interface HarnessAgentApi {
 }
 
 export interface HarnessReleaseAgentRequestApi {
-  suite_id: string;
+  /** The ready environment's suite. Optional with environment_id. */
+  suite_id?: string;
+  /** Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before. */
+  environment_id?: string;
   agent_version_id: string;
   agent?: HarnessAgentApi;
   credential_values?: HarnessReleaseAgentRequestApiCredentialValues;
@@ -29842,6 +29863,8 @@ export interface HarnessBenchmarkCatalogEntryApi {
   family: string;
   /** @minLength 1 */
   domain: string;
+  category?: string;
+  runner_kind?: string;
   /** @minLength 1 */
   modality: string;
   /** @minLength 1 */
@@ -30161,6 +30184,8 @@ export interface HarnessBenchmarkImportApi {
   metric_name: string;
   /** @minLength 1 */
   agent_type: string;
+  category?: string;
+  runner_kind?: string;
   determinism: HarnessBenchmarkImportApiDeterminism;
   deterministic_checks: string[];
   llm_judged_checks: string[];
@@ -30670,6 +30695,35 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export type HarnessEnvironmentConnectApiState =
+  (typeof HarnessEnvironmentConnectApiState)[keyof typeof HarnessEnvironmentConnectApiState];
+
+export const HarnessEnvironmentConnectApiState = {
+  checking: "checking",
+  awaiting_approval: "awaiting_approval",
+  building: "building",
+  ready: "ready",
+  failed: "failed",
+} as const;
+
+export interface HarnessEnvironmentConnectAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  version_id: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export type HarnessEnvironmentConnectApiFailure = { [key: string]: unknown };
+
+export interface HarnessEnvironmentConnectApi {
+  job_id: string;
+  state: HarnessEnvironmentConnectApiState;
+  agent: HarnessEnvironmentConnectAgentApi;
+  failure: HarnessEnvironmentConnectApiFailure;
+}
+
 export type HarnessEnvironmentOverviewApiBenchmarkRelease = {
   [key: string]: string;
 };
@@ -30709,6 +30763,7 @@ export interface HarnessEnvironmentOverviewApi {
   evaluations_count: number;
   run: HarnessEnvironmentRunLinkApi;
   agent: HarnessEnvironmentAgentApi;
+  connect: HarnessEnvironmentConnectApi;
 }
 
 export interface HarnessEnvironmentOriginApi {
@@ -39834,6 +39889,8 @@ export interface HarnessBenchmarkVerdictApi {
   outputs_matched?: boolean;
   env_assertions_matched?: boolean;
   nl_assertions_matched?: boolean;
+  fail_to_pass_matched?: boolean;
+  pass_to_pass_matched?: boolean;
   reward_basis?: string[];
   turns_used?: number;
   max_turns?: number;
@@ -59790,6 +59847,245 @@ export interface ActivationResponseApi {
   scope: ActivationResponseApiScope;
 }
 
+export interface WorkspaceRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type ConfigPlanResponseApiOrigin =
+  (typeof ConfigPlanResponseApiOrigin)[keyof typeof ConfigPlanResponseApiOrigin];
+
+export const ConfigPlanResponseApiOrigin = {
+  file: "file",
+  promote: "promote",
+  rollback: "rollback",
+} as const;
+
+export type ConfigPlanResponseApiStatus =
+  (typeof ConfigPlanResponseApiStatus)[keyof typeof ConfigPlanResponseApiStatus];
+
+export const ConfigPlanResponseApiStatus = {
+  pending: "pending",
+  applying: "applying",
+  applied: "applied",
+  partially_applied: "partially_applied",
+  failed: "failed",
+} as const;
+
+export interface PlanSummaryCountsApi {
+  add: number;
+  change: number;
+  remove: number;
+  adopt: number;
+}
+
+export type PlanChangeApiKind =
+  (typeof PlanChangeApiKind)[keyof typeof PlanChangeApiKind];
+
+export const PlanChangeApiKind = {
+  prompts: "prompts",
+} as const;
+
+export type PlanChangeApiOp =
+  (typeof PlanChangeApiOp)[keyof typeof PlanChangeApiOp];
+
+export const PlanChangeApiOp = {
+  add: "add",
+  change: "change",
+  remove: "remove",
+  adopt: "adopt",
+  revert: "revert",
+  restore: "restore",
+  release: "release",
+} as const;
+
+export type PlanChangeApiBeforeSpec = { [key: string]: unknown } | null;
+
+export interface PlanChangeApi {
+  kind: PlanChangeApiKind;
+  /** @minLength 1 */
+  key: string;
+  op: PlanChangeApiOp;
+  /** @minLength 1 */
+  summary: string;
+  object_id: string | null;
+  /** @minLength 1 */
+  base_hash: string;
+  /** @minLength 1 */
+  target_hash: string;
+  before_spec: PlanChangeApiBeforeSpec;
+  before_version_id: string | null;
+  removed_at: string | null;
+  reversible: boolean;
+  /** @minLength 1 */
+  undo_note: string;
+  drift: boolean;
+}
+
+export type ChangeResultApiKind =
+  (typeof ChangeResultApiKind)[keyof typeof ChangeResultApiKind];
+
+export const ChangeResultApiKind = {
+  prompts: "prompts",
+} as const;
+
+export type ChangeResultApiStatus =
+  (typeof ChangeResultApiStatus)[keyof typeof ChangeResultApiStatus];
+
+export const ChangeResultApiStatus = {
+  applied: "applied",
+  failed: "failed",
+  not_started: "not_started",
+} as const;
+
+export interface ChangeResultApi {
+  kind: ChangeResultApiKind;
+  /** @minLength 1 */
+  key: string;
+  status: ChangeResultApiStatus;
+  error_code: string | null;
+  message: string | null;
+  object_id: string | null;
+  after_hash: string | null;
+  new_version_id: string | null;
+  removed_at: string | null;
+}
+
+export interface StaleItemApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface ActorRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface ConfigPlanResponseApi {
+  id: string;
+  /** @minLength 1 */
+  ref: string;
+  workspace: WorkspaceRefApi;
+  origin: ConfigPlanResponseApiOrigin;
+  source_label: string;
+  source_workspace: WorkspaceRefApi | null;
+  source_plan_ref: string | null;
+  status: ConfigPlanResponseApiStatus;
+  summary: PlanSummaryCountsApi;
+  has_irreversible: boolean;
+  can_rollback: boolean;
+  changes: PlanChangeApi[];
+  results: ChangeResultApi[];
+  is_stale: boolean;
+  stale_items: StaleItemApi[];
+  created_by: ActorRefApi | null;
+  created_at: string;
+  applied_by: ActorRefApi | null;
+  applied_at: string | null;
+}
+
+export interface ConfigPlanListResponseApi {
+  count: number;
+  results: ConfigPlanResponseApi[];
+}
+
+export type CreatePlanRequestApiOrigin =
+  (typeof CreatePlanRequestApiOrigin)[keyof typeof CreatePlanRequestApiOrigin];
+
+export const CreatePlanRequestApiOrigin = {
+  file: "file",
+  promote: "promote",
+} as const;
+
+export type CreatePlanRequestApiDocument = { [key: string]: unknown };
+
+export interface CreatePlanRequestApi {
+  origin?: CreatePlanRequestApiOrigin;
+  document?: CreatePlanRequestApiDocument;
+  /** @maxLength 255 */
+  source_label?: string;
+  source_workspace_id?: string | null;
+}
+
+export interface ApplyPlanRequestApi {
+  acknowledge_irreversible?: boolean;
+}
+
+export interface RollbackPlanRequestApi {
+  [key: string]: unknown;
+}
+
+export type ManagedSettingItemApiKind =
+  (typeof ManagedSettingItemApiKind)[keyof typeof ManagedSettingItemApiKind];
+
+export const ManagedSettingItemApiKind = {
+  prompts: "prompts",
+} as const;
+
+export type ManagedSettingItemApiState =
+  (typeof ManagedSettingItemApiState)[keyof typeof ManagedSettingItemApiState];
+
+export const ManagedSettingItemApiState = {
+  in_sync: "in_sync",
+  drift: "drift",
+  missing: "missing",
+} as const;
+
+export interface ManagedSettingItemApi {
+  kind: ManagedSettingItemApiKind;
+  /** @minLength 1 */
+  key: string;
+  object_id: string;
+  state: ManagedSettingItemApiState;
+  last_plan: string | null;
+}
+
+export type PromptSettingMessageApiContent = { [key: string]: unknown };
+
+export type PromptSettingMessageApiToolCallsItem = { [key: string]: unknown };
+
+export interface PromptSettingMessageApi {
+  /** @minLength 1 */
+  role: string;
+  content: PromptSettingMessageApiContent;
+  name?: string;
+  tool_calls?: PromptSettingMessageApiToolCallsItem[];
+  tool_call_id?: string;
+}
+
+export type PromptSettingSpecApiConfiguration = { [key: string]: unknown };
+
+export type PromptSettingSpecApiPlaceholdersItem = { [key: string]: unknown };
+
+export interface PromptSettingSpecApi {
+  description?: string;
+  model?: string;
+  configuration?: PromptSettingSpecApiConfiguration;
+  messages: PromptSettingMessageApi[];
+  placeholders?: PromptSettingSpecApiPlaceholdersItem[];
+}
+
+export type WorkspaceSettingsDocumentApiPrompts = {
+  [key: string]: PromptSettingSpecApi;
+};
+
+export interface WorkspaceSettingsDocumentApi {
+  version: number;
+  prompts?: WorkspaceSettingsDocumentApiPrompts;
+}
+
+export interface WorkspaceConfigStateResponseApi {
+  workspace: WorkspaceRefApi;
+  items: ManagedSettingItemApi[];
+  document: WorkspaceSettingsDocumentApi;
+}
+
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -67117,3 +67413,29 @@ export type UsageWorkspaceUsageSummaryListParams = {
   month?: number;
   year?: number;
 };
+
+export type WorkspaceConfigPlansListParams = {
+  applied?: boolean;
+  status?: WorkspaceConfigPlansListStatus;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type WorkspaceConfigPlansListStatus =
+  (typeof WorkspaceConfigPlansListStatus)[keyof typeof WorkspaceConfigPlansListStatus];
+
+export const WorkspaceConfigPlansListStatus = {
+  pending: "pending",
+  applying: "applying",
+  applied: "applied",
+  partially_applied: "partially_applied",
+  failed: "failed",
+} as const;
