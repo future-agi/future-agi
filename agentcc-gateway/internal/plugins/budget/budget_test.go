@@ -441,10 +441,17 @@ func TestPerOrg_KeyLevelBlocks(t *testing.T) {
 type keySeedRecorder struct {
 	scopeRecorder
 	seeds map[[4]string]float64
+	times map[[4]string]time.Time
 }
 
-func (r *keySeedRecorder) SeedSpendFloorAt(org, level, key, period string, _ time.Time, spend float64, _ map[string]float64) bool {
-	r.seeds[[4]string{org, level, key, period}] = spend
+func newKeySeedRecorder() *keySeedRecorder {
+	return &keySeedRecorder{seeds: make(map[[4]string]float64), times: make(map[[4]string]time.Time)}
+}
+
+func (r *keySeedRecorder) SeedSpendFloorAt(org, level, key, period string, at time.Time, spend float64, _ map[string]float64) bool {
+	scope := [4]string{org, level, key, period}
+	r.seeds[scope] = spend
+	r.times[scope] = at
 	return true
 }
 
@@ -460,7 +467,7 @@ func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
 		},
 	})
 	p := New(nil, testPricing(), true, store)
-	ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+	ledger := newKeySeedRecorder()
 	p.SetRedisBudget(ledger)
 	restore := p.NewStartupRestore()
 	restore.ConfigChanged(orgID)
@@ -520,7 +527,7 @@ func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
 				const orgID, key = "org-1", "build-service"
 				store := tenant.NewStore()
 				p := New(nil, testPricing(), true, store)
-				ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+				ledger := newKeySeedRecorder()
 				p.SetRedisBudget(ledger)
 				restore := p.NewStartupRestore()
 				store.SetOnChange(func(id string) {
@@ -577,6 +584,43 @@ func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
 	}
 }
 
+func TestPerOrg_RestoreSkipsReplacedConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const orgID = "org-1"
+		store := testTenantStore(orgID, &tenant.BudgetsConfig{Enabled: true, OrgLimit: 50, OrgPeriod: "daily"})
+		p := New(nil, nil, false, store)
+		ledger := newKeySeedRecorder()
+		p.SetRedisBudget(ledger)
+		restore := p.NewStartupRestore()
+		now := time.Now().UTC()
+		restore.Restore(&tenant.SpendSummary{
+			Period:      "daily",
+			PeriodStart: budgetpkg.PeriodStart("daily", now).Format(time.RFC3339),
+			Orgs:        map[string]tenant.OrgSpendSummary{orgID: {TotalSpend: 8}},
+		})
+		seed := restore.claim(orgID)
+		if seed == nil {
+			t.Fatal("did not claim current daily snapshot")
+		}
+		store.SetOnChange(func(id string) {
+			p.InvalidateOrg(id)
+			restore.ConfigChanged(id)
+		})
+		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {
+			Budgets: &tenant.BudgetsConfig{Enabled: true, OrgLimit: 50, OrgPeriod: "monthly"},
+		}}, map[string]struct{}{orgID: {}})
+		seed()
+
+		bc := p.getOrgHierarchy(orgID).getOrCreateCounter("org", "")
+		if got, _ := p.getCounterSpend(bc, "monthly", now); got != 0 {
+			t.Errorf("replacement monthly counter = %v, want 0", got)
+		}
+		if len(ledger.seeds) != 0 {
+			t.Errorf("Redis seeded from replaced config: %v", ledger.seeds)
+		}
+	})
+}
+
 func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const orgID = "org-1"
@@ -594,12 +638,17 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 			}
 		}
 		store.SetOnChange(func(id string) {
+			// MergeBulk has published the first config. Model a response before
+			// the gateway's invalidation callback runs; its local charge is lost.
+			rc := makeRC("model", "provider", map[string]string{tenant.MetadataKeyOrgID: id, "cost": "11"})
+			p.ProcessResponse(context.Background(), rc)
+			checkOrgRemaining("39.00")
 			p.InvalidateOrg(id)
 			restore.Restore(&tenant.SpendSummary{
 				Period:      "monthly",
 				PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
 				Orgs: map[string]tenant.OrgSpendSummary{
-					id: {TotalSpend: 25, PerUser: map[string]float64{"alice": 10}},
+					id: {TotalSpend: 8, PerUser: map[string]float64{"alice": 8}},
 				},
 			})
 			checkOrgRemaining("50.00") // not claimed until the callback signals readiness
@@ -610,10 +659,10 @@ func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
 			DefaultPeriod: "monthly",
 			OrgLimit:      50,
 			HardLimit:     true,
-			Users:         map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10}},
+			Users:         map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 8}},
 		}
 		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
-		checkOrgRemaining("25.00")
+		checkOrgRemaining("42.00") // snapshot of 8, not the discarded live balance of 11
 		rc := makeRC("model", "provider", map[string]string{
 			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
 		})
@@ -695,7 +744,7 @@ func TestPerOrg_RestartOrgAndUserWindows(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					store := tenant.NewStore()
 					p := New(nil, testPricing(), true, store)
-					ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+					ledger := newKeySeedRecorder()
 					p.SetRedisBudget(ledger)
 					restore := p.NewStartupRestore()
 					store.SetOnChange(func(id string) {
@@ -745,6 +794,45 @@ func TestPerOrg_RestartOrgAndUserWindows(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPerOrg_RedisSeedsUseAcceptedWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const orgID = "org-1"
+		store := testTenantStore(orgID, &tenant.BudgetsConfig{
+			Enabled:  true,
+			OrgLimit: 50,
+			Users:    map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10}},
+			Keys:     map[string]*tenant.BudgetLevelConfig{"build-service": {Limit: 10}},
+		})
+		p := New(nil, nil, false, store)
+		ledger := newKeySeedRecorder()
+		p.SetRedisBudget(ledger)
+		restore := p.NewStartupRestore()
+		start := budgetpkg.PeriodStart("monthly", time.Now().UTC())
+		midnight := start.AddDate(0, 1, 0)
+		time.Sleep(time.Until(midnight.Add(-time.Second)))
+		accepted := time.Now().UTC()
+		restore.Restore(&tenant.SpendSummary{
+			Period:      "monthly",
+			PeriodStart: start.Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{orgID: {
+				TotalSpend: 8, PerUser: map[string]float64{"alice": 6}, PerKey: map[string]float64{"build-service": 4},
+			}},
+		})
+		seed := restore.claim(orgID)
+		if seed == nil {
+			t.Fatal("did not claim current monthly snapshot")
+		}
+		time.Sleep(time.Until(midnight))
+		seed()
+
+		for level, key := range map[string]string{"org": "", "user": "alice", "key": "build-service"} {
+			if got := ledger.times[[4]string{orgID, level, key, "monthly"}]; !got.Equal(accepted) {
+				t.Errorf("%s Redis seed time = %v, want %v", level, got, accepted)
+			}
+		}
+	})
 }
 
 func TestPerOrg_LocalSnapshotFloor(t *testing.T) {

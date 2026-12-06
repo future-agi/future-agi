@@ -48,39 +48,41 @@ func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 // ConfigChanged is called after invalidating the old local counters. The two
 // arrival paths claim a pending org under the same lock, then seed outside it.
 func (r *StartupRestore) ConfigChanged(orgID string) {
+	if seed := r.claim(orgID); seed != nil {
+		seed()
+	}
+}
+
+func (r *StartupRestore) claim(orgID string) func() {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.ready != nil {
 		if r.plugin.tenantStore.Get(orgID) != nil {
 			r.ready[orgID] = true
 		} else {
 			delete(r.ready, orgID)
 		}
-		r.mu.Unlock()
-		return
+		return nil
 	}
 	snapshot := r.pending
 	if snapshot == nil {
-		r.mu.Unlock()
-		return
+		return nil
 	}
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
-		r.mu.Unlock()
-		return
+		return nil
 	}
 	spend, ok := snapshot.Orgs[orgID]
 	orgCfg := r.plugin.tenantStore.Get(orgID)
 	if !ok || orgCfg == nil {
-		r.mu.Unlock()
-		return
+		return nil
 	}
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
-	r.mu.Unlock()
-	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend)
+	return func() { r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend) }
 }
 
 func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
@@ -90,6 +92,11 @@ func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPer
 	}
 
 	hc := p.getOrgHierarchy(orgID)
+	// Pin the hierarchy before checking the config used for period selection.
+	// An earlier replacement fails this check; a later invalidation detaches hc.
+	if p.tenantStore.Get(orgID) != orgCfg {
+		return
+	}
 	seeder, _ := p.redisBudget.(spendSeeder)
 	// Use the time validated by CurrentAt for both ledgers, even if the
 	// window rolls over between checking the period and writing the floor.
