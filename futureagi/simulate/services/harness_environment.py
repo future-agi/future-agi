@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
-    BooleanField,
     Case,
     Count,
     Exists,
@@ -36,7 +35,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.fields.json import KT, KeyTransform
+from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
@@ -76,7 +75,12 @@ from simulate.selectors.environment_documents import (
     row_stage_output,
     version_contract,
 )
-from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
+from simulate.selectors.runs import (
+    execution_not_deleted,
+    user_environment_runs,
+    user_executions,
+    user_runs,
+)
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
@@ -170,7 +174,10 @@ def annotate_for_list(
     )
     runs = (
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id=OuterRef("pk"), deleted=False
+            user_runs(),
+            execution_not_deleted(),
+            environment_id=OuterRef("pk"),
+            deleted=False,
         )
         .order_by()
         .values("environment_id")
@@ -302,33 +309,49 @@ def filter_for_list(
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
-        if "version_contract" not in queryset.query.annotations:
-            queryset = with_version_contract(queryset)
-        queryset = (
-            queryset.annotate(
-                list_connector=Coalesce(
-                    Lower(Trim(KT("payload__agent__connector"))),
-                    Value(""),
-                    output_field=TextField(),
-                ),
-                list_version_modality=Lower(Trim(KT("version_contract__modality"))),
-            )
-            .annotate(
-                list_is_voice=Case(
-                    When(_voice_q(), then=Value(True)),
-                    default=Value(False),
-                    output_field=BooleanField(),
-                )
-            )
-            .filter(list_is_voice=agent_type == AGENT_TYPE_VOICE)
-        )
-        if agent_type == AGENT_TYPE_CHAT:
-            # A design whose builder has not decided yet shows no type, so it is not chat.
-            queryset = queryset.filter(
-                Q(payload__metadata__design__isnull=True)
-                | Q(payload__metadata__design__modality=AGENT_TYPE_CHAT)
-            )
+        # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
+        # ``list_name`` above, since its declared return type does not carry it.
+        queryset = _with_agent_type(queryset).filter(Q(list_agent_type=agent_type))
     return queryset
+
+
+def _with_agent_type(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Project the same nullable type as ``agent_type`` without fetching documents."""
+    if "version_contract" not in queryset.query.annotations:
+        queryset = with_version_contract(queryset)
+    return queryset.alias(
+        list_design_modality=KT("payload__metadata__design__modality"),
+        list_connector=Coalesce(
+            Lower(Trim(KT("payload__agent__connector"))),
+            Value(""),
+            output_field=TextField(),
+        ),
+        list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+        list_legacy_modality=Lower(
+            Func(
+                KeyTextTransform("modality", _live_output("contract")),
+                Value(r"^\s+|\s+$"),
+                Value(""),
+                Value("g"),
+                function="REGEXP_REPLACE",
+                output_field=TextField(),
+            )
+        ),
+    ).annotate(
+        list_agent_type=Case(
+            When(
+                list_design_modality__in=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+                then=F("list_design_modality"),
+            ),
+            # Any design object, even an empty one, owns its modality.
+            When(payload__metadata__design__contains={}, then=Value(None)),
+            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            default=Value(AGENT_TYPE_CHAT),
+            output_field=TextField(),
+        )
+    )
 
 
 def _blank_as_null(expression: Any) -> NullIf:
@@ -434,22 +457,15 @@ def _voice_q() -> Q:
     voice_contract = contracts.annotate(
         modality=Lower(Trim(KT("data__modality")))
     ).filter(modality=AGENT_TYPE_VOICE)
-    legacy_voice_contract = Q(
-        stage_outputs__contains=[
-            {"kind": "contract", "data": {"modality": AGENT_TYPE_VOICE}}
-        ]
-    )
     snapshot_says_voice = Exists(voice_contract) | (
-        ~Exists(contracts) & legacy_voice_contract
+        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
     )
     has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return (
-        Q(payload__metadata__design__modality=AGENT_TYPE_VOICE)
-        | Q(list_connector__in=_VOICE_CONNECTORS)
-        | (Q(list_connector__in=("", "auto")) & contract_says_voice)
+    return Q(list_connector__in=_VOICE_CONNECTORS) | (
+        Q(list_connector__in=("", "auto")) & contract_says_voice
     )
 
 
@@ -552,14 +568,34 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
     )
 
 
-def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
-    """What a menu of environments shows of ``job``: the list row's id, name and agent
-    type, from jobs ``with_version_contract`` annotated."""
-    return {
-        "id": str(job.id),
-        "name": environment_name(job),
-        "agent_type": agent_type(job, _listed_contract(job)),
-    }
+def environment_menu(queryset: QuerySet[HostedHarnessJob]) -> list[dict[str, Any]]:
+    """What a menu of environments shows of each job in ``queryset``, in its order: the
+    list row's id, name and agent type. One query of a few keys: a job's payload and
+    build snapshots can be large, and a menu lists every environment."""
+    rows = (
+        _with_agent_type(queryset)
+        .annotate(
+            ref_agent_name=KT("payload__metadata__agent_name"),
+            ref_name=KT("payload__metadata__name"),
+            ref_repository=KT("payload__source__repository"),
+        )
+        .values_list(
+            "id",
+            "name",
+            "ref_agent_name",
+            "ref_name",
+            "ref_repository",
+            "list_agent_type",
+        )
+    )
+    return [
+        {
+            "id": str(job_id),
+            "name": _environment_name(job_id, name, agent_name, meta_name, repository),
+            "agent_type": row_type,
+        }
+        for job_id, name, agent_name, meta_name, repository, row_type in rows
+    ]
 
 
 def environment_row(
@@ -685,7 +721,7 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
     """Visible child runs per environment on this page; absent groups have no runs."""
     return dict(
         HostedHarnessJob.no_workspace_objects.filter(
-            user_runs(), environment_id__in=ids, deleted=False
+            user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
         )
         .order_by()
         .values("environment_id")
@@ -862,18 +898,35 @@ def environment_name(job: HostedHarnessJob) -> str:
     """
     renamed = str(job.name or "").strip()
     if renamed:
+        # Before the payload, which a narrowed read of the job may have left out.
         return renamed[:255]
     payload = job.payload or {}
     metadata = payload.get("metadata") or {}
-    for key in ("agent_name", "name"):
-        value = str(metadata.get(key) or "").strip()
+    source = payload.get("source") or {}
+    return _environment_name(
+        job.id,
+        renamed,
+        metadata.get("agent_name"),
+        metadata.get("name"),
+        source.get("repository"),
+    )
+
+
+def _environment_name(
+    job_id: Any, renamed: Any, agent_name: Any, name: Any, repository: Any
+) -> str:
+    """``environment_name`` from the values it reads."""
+    shown = str(renamed or "").strip()
+    if shown:
+        return shown[:255]
+    for value in (agent_name, name):
+        value = str(value or "").strip()
         if value:
             return value[:255]
-    source = payload.get("source") or {}
-    repository = str(source.get("repository") or "").strip()
-    if repository:
-        return repository.rsplit("/", 1)[-1] or repository
-    return f"simulation-{str(job.id)[:8]}"
+    repo = str(repository or "").strip()
+    if repo:
+        return repo.rsplit("/", 1)[-1] or repo
+    return f"simulation-{str(job_id)[:8]}"
 
 
 def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) -> str:

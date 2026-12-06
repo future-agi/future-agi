@@ -101,10 +101,9 @@ from simulate.services.agent_fix_agents import (
     pickable_kind,
 )
 from simulate.services.harness_environment import (
+    environment_menu,
     environment_name,
-    environment_ref,
     filter_for_list,
-    with_version_contract,
 )
 from simulate.services.harness_evals import (
     runnable_eval_config_ids,
@@ -2039,13 +2038,9 @@ def epoch_environments(
             base_agent_version__agent_definition_id=agent_definition_id
         )
     with_epochs = Exists(epoch_filter)
-    return [
-        environment_ref(job)
-        for job in with_version_contract(environments.filter(with_epochs))
-        # What ``environment_ref`` reads, so a list call skips the rest of each row.
-        .only("id", "name", "payload", "stage_outputs")
-        .order_by("-created_at", "-id")
-    ]
+    return environment_menu(
+        environments.filter(with_epochs).order_by("-created_at", "-id")
+    )
 
 
 def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
