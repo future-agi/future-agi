@@ -28,10 +28,10 @@ interface ProviderStatus {
 }
 interface StatusEnvelope { result: { providers: ProviderStatus[] } }
 
-test('SET-E2E-006: a saved provider key the provider rejected shows a banner on AI Providers until the key is replaced', {
+test('SET-E2E-008: a saved provider key the provider rejected shows a banner on AI Providers until the key is replaced', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SET-E2E-006', area: 'settings',
+    id: 'SET-E2E-008', area: 'settings',
     userGoal: 'Learn on AI Providers that the provider rejected my saved TypeSafe key, replace the key, and see the warning go away',
     steps: [
       'save a TypeSafe API key through POST /model-hub/api-keys/',
