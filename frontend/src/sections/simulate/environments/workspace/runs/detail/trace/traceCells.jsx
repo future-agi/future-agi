@@ -169,7 +169,11 @@ export function UnscoredEval({ result, callLive, callStatus }) {
   const status = result?.status;
   const reason = result?.reason;
   if (status === SCORING_STATUS.FAILED || status === SCORING_STATUS.ERROR) {
-    const tip = reason ? `Evaluation failed: ${reason}` : "Evaluation failed";
+    const tip = reason
+      ? /^evaluation failed\b/i.test(reason)
+        ? reason
+        : `Evaluation failed: ${reason}`
+      : "Evaluation failed";
     return (
       <EndedUnscored
         state={SCORING_STATUS.FAILED}

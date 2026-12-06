@@ -6,6 +6,7 @@ from accounts.views.aws_marketplace import (
     aws_marketplace_signup,
     aws_marketplace_verify_token,
 )
+from accounts.views.clients import ClientLibrariesView
 from accounts.views.config import public_config
 from accounts.views.gcp_marketplace import (
     gcp_marketplace_signup,
@@ -266,6 +267,7 @@ workspace_member_urls = [
 
 keys_urls = [
     path("keys/", GetKeysView.as_view(), name="user-api-keys"),
+    path("clients/", ClientLibrariesView.as_view(), name="client-libraries"),
 ]
 # Organization selection URLs
 organization_urls = [

@@ -1079,6 +1079,62 @@
             },
             "parameters": []
         },
+        "/accounts/clients/": {
+            "get": {
+                "operationId": "accounts_clients_list",
+                "description": "List API client libraries seen in the caller's workspace over the last 30 days.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ClientLibrariesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/config/": {
             "get": {
                 "operationId": "accounts_config_list",
@@ -79340,6 +79396,15 @@
                             "train",
                             "test"
                         ]
+                    },
+                    {
+                        "name": "trials",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "maximum": 20,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -79403,6 +79468,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/HarnessRunCreateResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunLimitRefusal"
                         }
                     },
                     "default": {
@@ -81970,6 +82041,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/HarnessRunCreateResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunLimitRefusal"
                         }
                     },
                     "default": {
@@ -85360,6 +85437,89 @@
                 }
             ]
         },
+        "/simulate/api/run-policy/": {
+            "get": {
+                "operationId": "simulate_api_run-policy_list",
+                "description": "Return the current workspace's per-run simulation credit ceiling.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunPolicy"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "simulate_api_run-policy_update",
+                "description": "Set or clear the current workspace's per-run simulation credit ceiling.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunPolicyWrite"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SimulationRunPolicy"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunLimitRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/run-tests/": {
             "get": {
                 "operationId": "simulate_api_run-tests_list",
@@ -87544,6 +87704,12 @@
                             "$ref": "#/definitions/RunTestErrorResponse"
                         }
                     },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunLimitRefusal"
+                        }
+                    },
                     "500": {
                         "description": "",
                         "schema": {
@@ -89610,7 +89776,13 @@
                     "409": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ErrorResponse"
+                            "$ref": "#/definitions/RunLimitRefusal"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunLimitRefusal"
                         }
                     },
                     "500": {
@@ -115689,6 +115861,338 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AWSMarketplaceSignupResult"
+                }
+            }
+        },
+        "ClientReplacement": {
+            "required": [
+                "id",
+                "name",
+                "package"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "ClientLibraryItem": {
+            "required": [
+                "id",
+                "name",
+                "package",
+                "language",
+                "version",
+                "status",
+                "unsupported_from",
+                "removed_in",
+                "replacement",
+                "guide_url",
+                "last_seen_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string"
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "typescript",
+                        "go"
+                    ],
+                    "x-nullable": true
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "current",
+                        "maintained",
+                        "deprecated",
+                        "unsupported",
+                        "removed",
+                        "unidentified"
+                    ]
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "replacement": {
+                    "$ref": "#/definitions/ClientReplacement"
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "last_seen_at": {
+                    "title": "Last seen at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "ClientMigrationRow": {
+            "required": [
+                "label",
+                "old",
+                "new"
+            ],
+            "type": "object",
+            "properties": {
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "old": {
+                    "title": "Old",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "new": {
+                    "title": "New",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ClientNotice": {
+            "required": [
+                "client_id",
+                "client_name",
+                "package",
+                "replacement",
+                "status",
+                "unsupported_from",
+                "removed_in",
+                "guide_url",
+                "import_notice",
+                "migration",
+                "rollback_pin"
+            ],
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "title": "Client id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "client_name": {
+                    "title": "Client name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "replacement": {
+                    "$ref": "#/definitions/ClientReplacement"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "deprecated",
+                        "unsupported",
+                        "removed"
+                    ]
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "import_notice": {
+                    "title": "Import notice",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "migration": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientMigrationRow"
+                    }
+                },
+                "rollback_pin": {
+                    "title": "Rollback pin",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "ClientRegistryEntry": {
+            "required": [
+                "id",
+                "name",
+                "package",
+                "language",
+                "status",
+                "import_patterns",
+                "unsupported_from",
+                "removed_in",
+                "guide_url",
+                "replacement_id"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "package": {
+                    "title": "Package",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "typescript",
+                        "go"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "current",
+                        "maintained",
+                        "deprecated",
+                        "unsupported",
+                        "removed"
+                    ]
+                },
+                "import_patterns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unsupported_from": {
+                    "title": "Unsupported from",
+                    "type": "string",
+                    "format": "date",
+                    "x-nullable": true
+                },
+                "removed_in": {
+                    "title": "Removed in",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "guide_url": {
+                    "title": "Guide url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "replacement_id": {
+                    "title": "Replacement id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ClientLibrariesResponse": {
+            "required": [
+                "window_days",
+                "clients",
+                "notice",
+                "registry"
+            ],
+            "type": "object",
+            "properties": {
+                "window_days": {
+                    "title": "Window days",
+                    "type": "integer"
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientLibraryItem"
+                    }
+                },
+                "notice": {
+                    "$ref": "#/definitions/ClientNotice"
+                },
+                "registry": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ClientRegistryEntry"
+                    }
                 }
             }
         },
@@ -185764,6 +186268,30 @@
                         "$ref": "#/definitions/AgentBuildPreflightCheck"
                     },
                     "readOnly": true
+                },
+                "invalid": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "missing": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "credential_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 }
             }
         },
@@ -186387,6 +186915,20 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "invalid": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true
@@ -186601,6 +187143,46 @@
                 }
             }
         },
+        "SecretReference": {
+            "required": [
+                "manager",
+                "key",
+                "purpose"
+            ],
+            "type": "object",
+            "properties": {
+                "manager": {
+                    "title": "Manager",
+                    "type": "string",
+                    "enum": [
+                        "platform-vault",
+                        "platform-config"
+                    ]
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "enum": [
+                        "target_provider",
+                        "simulator_provider",
+                        "source_checkout"
+                    ]
+                }
+            }
+        },
         "AgentVersionChangeRequest": {
             "required": [
                 "kind"
@@ -186667,6 +187249,14 @@
                         "minLength": 1
                     },
                     "maxItems": 200
+                },
+                "files": {
+                    "description": "Credential files staged through secret-files/, by their refs.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SecretReference"
+                    },
+                    "maxItems": 10
                 }
             }
         },
@@ -196705,46 +197295,6 @@
                 }
             }
         },
-        "SecretReference": {
-            "required": [
-                "manager",
-                "key",
-                "purpose"
-            ],
-            "type": "object",
-            "properties": {
-                "manager": {
-                    "title": "Manager",
-                    "type": "string",
-                    "enum": [
-                        "platform-vault",
-                        "platform-config"
-                    ]
-                },
-                "key": {
-                    "title": "Key",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1,
-                    "x-nullable": true
-                },
-                "purpose": {
-                    "title": "Purpose",
-                    "type": "string",
-                    "enum": [
-                        "target_provider",
-                        "simulator_provider",
-                        "source_checkout"
-                    ]
-                }
-            }
-        },
         "HarnessAgent": {
             "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
             "required": [
@@ -197694,6 +198244,199 @@
             },
             "x-nullable": true
         },
+        "RunCostByAction": {
+            "required": [
+                "action",
+                "quantity",
+                "unit",
+                "rate_credits",
+                "credits"
+            ],
+            "type": "object",
+            "properties": {
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "simulation",
+                        "evaluations"
+                    ]
+                },
+                "quantity": {
+                    "title": "Quantity",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "enum": [
+                        "tokens",
+                        "minutes"
+                    ],
+                    "x-nullable": true
+                },
+                "rate_credits": {
+                    "title": "Rate credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "minimum": 0
+                }
+            }
+        },
+        "RunCostNotInTotal": {
+            "required": [
+                "item",
+                "count"
+            ],
+            "type": "object",
+            "properties": {
+                "item": {
+                    "title": "Item",
+                    "type": "string",
+                    "enum": [
+                        "not_started",
+                        "platform_failure"
+                    ]
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "RunCostDetail": {
+            "required": [
+                "credits",
+                "basis",
+                "state",
+                "max_credits",
+                "limit_reached_at",
+                "stopped_by",
+                "not_started",
+                "final_credits",
+                "cost_final_at",
+                "cost_adjusted_at",
+                "late_usage_credits",
+                "by_action",
+                "not_in_total",
+                "uncounted"
+            ],
+            "type": "object",
+            "properties": {
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "enum": [
+                        "list_rate"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "provisional",
+                        "final"
+                    ]
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "limit_reached_at": {
+                    "title": "Limit reached at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "stopped_by": {
+                    "title": "Stopped by",
+                    "type": "string",
+                    "enum": [
+                        "run_limit",
+                        "org_limit"
+                    ],
+                    "x-nullable": true
+                },
+                "not_started": {
+                    "title": "Not started",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "final_credits": {
+                    "title": "Final credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "cost_final_at": {
+                    "title": "Cost final at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "cost_adjusted_at": {
+                    "title": "Cost adjusted at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "late_usage_credits": {
+                    "title": "Late usage credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "billing_off",
+                        "pricing_unavailable"
+                    ],
+                    "x-nullable": true
+                },
+                "by_action": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunCostByAction"
+                    }
+                },
+                "not_in_total": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunCostNotInTotal"
+                    }
+                },
+                "uncounted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "error_localizer",
+                            "eval_only_reruns"
+                        ]
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessVersioningFlags": {
             "required": [
                 "enabled",
@@ -197767,6 +198510,9 @@
                 },
                 "consumption": {
                     "$ref": "#/definitions/HarnessConsumption"
+                },
+                "cost": {
+                    "$ref": "#/definitions/RunCostDetail"
                 },
                 "usage_limit": {
                     "title": "Usage limit",
@@ -208992,6 +209738,106 @@
             },
             "x-nullable": true
         },
+        "RunCostSummary": {
+            "required": [
+                "credits",
+                "basis",
+                "state",
+                "max_credits",
+                "limit_reached_at",
+                "stopped_by",
+                "not_started",
+                "final_credits",
+                "cost_final_at",
+                "cost_adjusted_at",
+                "late_usage_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "credits": {
+                    "title": "Credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis": {
+                    "title": "Basis",
+                    "type": "string",
+                    "enum": [
+                        "list_rate"
+                    ]
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "provisional",
+                        "final"
+                    ]
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "limit_reached_at": {
+                    "title": "Limit reached at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "stopped_by": {
+                    "title": "Stopped by",
+                    "type": "string",
+                    "enum": [
+                        "run_limit",
+                        "org_limit"
+                    ],
+                    "x-nullable": true
+                },
+                "not_started": {
+                    "title": "Not started",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "final_credits": {
+                    "title": "Final credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "cost_final_at": {
+                    "title": "Cost final at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "cost_adjusted_at": {
+                    "title": "Cost adjusted at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "late_usage_credits": {
+                    "title": "Late usage credits",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "billing_off",
+                        "pricing_unavailable"
+                    ],
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "RunExecution": {
             "required": [
                 "id",
@@ -209143,6 +209989,9 @@
                 },
                 "regrade_available": {
                     "$ref": "#/definitions/RunRegradeAvailable"
+                },
+                "cost": {
+                    "$ref": "#/definitions/RunCostSummary"
                 }
             }
         },
@@ -211600,6 +212449,35 @@
             },
             "x-nullable": true
         },
+        "HarnessKeptAsWrittenScenario": {
+            "description": "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+            "required": [
+                "key",
+                "warning",
+                "warning_text"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "description": "Scenario key kept as written.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "warning": {
+                    "title": "Warning",
+                    "description": "Warning code explaining why validation kept this scenario as written.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "warning_text": {
+                    "title": "Warning text",
+                    "description": "Human-readable warning shown before saving the validated version.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "HarnessDraftValidation": {
             "required": [
                 "state"
@@ -211645,6 +212523,13 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    }
+                },
+                "kept_as_written_scenarios": {
+                    "description": "Scenarios kept as written with a validation warning (such as a judged rule conflict).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessKeptAsWrittenScenario"
                     }
                 }
             },
@@ -215043,6 +215928,78 @@
                 }
             }
         },
+        "HarnessRunCostEstimate": {
+            "required": [
+                "available",
+                "reason",
+                "low",
+                "high",
+                "per_call_low",
+                "per_call_high",
+                "basis_runs",
+                "assumptions",
+                "max_allowed"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "no_history",
+                        "no_price",
+                        "billing_off"
+                    ],
+                    "x-nullable": true
+                },
+                "low": {
+                    "title": "Low",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "high": {
+                    "title": "High",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "per_call_low": {
+                    "title": "Per call low",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "per_call_high": {
+                    "title": "Per call high",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis_runs": {
+                    "title": "Basis runs",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "assumptions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "max_allowed": {
+                    "title": "Max allowed",
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "HarnessRunPlan": {
             "required": [
                 "versions",
@@ -215051,7 +216008,8 @@
                 "blocked_tools",
                 "runnable",
                 "blocked_code",
-                "held_back"
+                "held_back",
+                "cost"
             ],
             "type": "object",
             "properties": {
@@ -215079,7 +216037,7 @@
                 },
                 "runnable": {
                     "title": "Runnable",
-                    "description": "False when every selected scenario needs a blocked tool: the run would be refused.",
+                    "description": "False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused.",
                     "type": "boolean"
                 },
                 "blocked_code": {
@@ -215087,13 +216045,14 @@
                     "description": "Why the run would be refused; null when it is runnable.",
                     "type": "string",
                     "enum": [
-                        "production_only"
+                        "production_only",
+                        "all_cases_blocked"
                     ],
                     "x-nullable": true
                 },
                 "held_back": {
                     "title": "Held back",
-                    "description": "Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+                    "description": "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -215104,6 +216063,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "cost": {
+                    "$ref": "#/definitions/HarnessRunCostEstimate"
                 }
             }
         },
@@ -215170,6 +216132,14 @@
                     "title": "Suite version id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
                     "x-nullable": true
                 }
             }
@@ -215243,6 +216213,12 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "max_credits": {
+                    "title": "Max credits",
+                    "description": "Resolved per-run credit limit at list rates; null when unlimited.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
                 "versions": {
                     "$ref": "#/definitions/HarnessRunPinnedVersions"
                 },
@@ -215254,6 +216230,40 @@
                 },
                 "selection": {
                     "$ref": "#/definitions/HarnessRunReadinessSelection"
+                }
+            }
+        },
+        "RunLimitRefusal": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean",
+                    "default": false
+                },
+                "max_allowed": {
+                    "title": "Max allowed",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "current_usage": {
+                    "title": "Current usage",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
@@ -218627,7 +219637,9 @@
                 "parallelism_enabled",
                 "effective_parallelism",
                 "resource_profile",
-                "snapshot"
+                "snapshot",
+                "rejected",
+                "credential_files"
             ],
             "type": "object",
             "properties": {
@@ -218668,6 +219680,25 @@
                 "snapshot": {
                     "title": "Snapshot",
                     "type": "object"
+                },
+                "rejected": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "credential_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -224280,6 +225311,53 @@
                 }
             }
         },
+        "SimulationRunPolicy": {
+            "required": [
+                "max_run_credits",
+                "updated_at",
+                "can_edit",
+                "billing_active"
+            ],
+            "type": "object",
+            "properties": {
+                "max_run_credits": {
+                    "title": "Max run credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "can_edit": {
+                    "title": "Can edit",
+                    "type": "boolean"
+                },
+                "billing_active": {
+                    "title": "Billing active",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SimulationRunPolicyWrite": {
+            "required": [
+                "max_run_credits"
+            ],
+            "type": "object",
+            "properties": {
+                "max_run_credits": {
+                    "title": "Max run credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "RunTestResponse": {
             "type": "object",
             "properties": {
@@ -227442,6 +228520,13 @@
                     "title": "Select all",
                     "type": "boolean",
                     "default": false
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -227489,6 +228574,12 @@
                         "format": "uuid"
                     },
                     "readOnly": true
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -230672,6 +231763,13 @@
                     "description": "Resume an interrupted run: re-run only the calls that did not finish, as a new attempt of the same run. Takes no call ids and no select_all.",
                     "type": "boolean",
                     "default": false
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "x-nullable": true
                 },
                 "environment_values": {
                     "title": "Environment values",
