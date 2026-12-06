@@ -366,6 +366,83 @@ class TestSameNamedProjects:
             )
             assert settings["support"] is True
 
+    @pytest.mark.parametrize(
+        "where", ["other_workspace", "inactive_default", "other_organization"]
+    )
+    def test_a_project_without_a_workspace_reads_only_its_default_workspace(
+        self, organization, workspace, other_workspace, user, where
+    ):
+        from accounts.models import Organization
+        from accounts.models.workspace import Workspace
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        if where == "other_workspace":
+            # A non-default workspace of the same organization never decides.
+            _project(organization, other_workspace, "experiment", True, newer=False)
+        elif where == "inactive_default":
+            # A default workspace that is not active never decides.
+            _project(organization, workspace, "experiment", True, newer=False)
+            Workspace.objects.filter(pk=workspace.pk).update(is_active=False)
+        else:
+            # Another organization's projects never decide, wherever they are.
+            other_org = Organization.objects.create(name="Other Organization")
+            other_default = Workspace.objects.create(
+                name="Other Default",
+                organization=other_org,
+                created_by=user,
+                is_default=True,
+            )
+            # One without a workspace (moved out first, so the two live rows of
+            # the same name and type never share a workspace) and one in the
+            # other organization's default workspace.
+            moved = _project(other_org, other_default, "experiment", True, newer=False)
+            Project.no_workspace_objects.filter(pk=moved.pk).update(workspace=None)
+            _project(other_org, other_default, "experiment", True, newer=False)
+        settings = get_pii_settings_for_projects(
+            {("support", "observe")}, str(organization.id), project_workspace(legacy)
+        )
+        assert settings["support"] is False
+
+    def test_a_default_workspace_update_clears_the_no_workspace_entry(
+        self, organization, workspace, other_workspace
+    ):
+        from tracer.models.project import Project
+        from tracer.utils.pii_settings import (
+            get_pii_settings_for_projects,
+            project_workspace,
+        )
+        from tracer.views.project import ProjectView
+
+        legacy = _project(organization, other_workspace, "observe", False, newer=True)
+        Project.no_workspace_objects.filter(pk=legacy.pk).update(workspace=None)
+        legacy = Project.no_workspace_objects.get(pk=legacy.pk)
+        project = _project(organization, workspace, "experiment", False, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+
+        def redacts():
+            settings = get_pii_settings_for_projects(
+                batch, org_id, project_workspace(legacy)
+            )
+            return settings["support"]
+
+        assert redacts() is False  # now cached for the projects without one
+        project.metadata = {"pii_redaction_enabled": True}
+        project.save()
+        serializer = mock.Mock(validated_data={})
+        serializer.save.return_value = project
+        ProjectView().perform_update(serializer)
+
+        # The save in the default workspace clears the no-workspace entry too.
+        assert redacts() is True
+
     def test_disabled_only_name_stays_disabled(
         self, organization, workspace, other_workspace
     ):

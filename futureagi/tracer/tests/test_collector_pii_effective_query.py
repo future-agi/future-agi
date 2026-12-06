@@ -300,16 +300,24 @@ def test_a_project_without_a_workspace_redacts_at_least_as_the_collector(
     # on its own row; a project with the name is on, either without a workspace
     # too or in the default workspace.
     assert workspace.is_default
-    subject = make_project(organization, workspace, PII_OFF)
-    other = make_project(
-        organization, workspace, PII_ON, name=subject.name, trace_type=other_type
-    )
-    moved = [subject, other] if other_has_no_workspace else [subject]
-    for project in moved:
+
+    def clear_workspace(project):
         execute_one(
             "UPDATE tracer_project SET workspace_id = NULL WHERE id = %s",
             [project.id],
         )
+
+    subject = make_project(organization, workspace, PII_OFF)
+    # Move the subject out of the default workspace before a project of the same
+    # name and type is created there: two live rows with the same name, type and
+    # workspace would break the unique constraint. Rows without a workspace never
+    # collide in it.
+    clear_workspace(subject)
+    other = make_project(
+        organization, workspace, PII_ON, name=subject.name, trace_type=other_type
+    )
+    if other_has_no_workspace:
+        clear_workspace(other)
     subject = Project.no_workspace_objects.get(pk=subject.pk)
     assert subject.workspace_id is None
 
