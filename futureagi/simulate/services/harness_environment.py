@@ -394,11 +394,25 @@ def _status_q(status: str) -> Q:
         payload__metadata__adaptation__mode="review",
     )
     from simulate.services.harness_design_review import AWAITING_STAGE, READING
+    from simulate.services.harness_designs import (
+        AWAITING_REVIEW,
+        DESIGN_JOBS,
+        PENDING_DISPATCH,
+        _proposals,
+    )
 
     sources_reading = Q(Exists(_sources_reading())) & Q(
         state=HostedHarnessJob.State.RECEIVED
     )
-    waits = Q(current_stage=AWAITING_STAGE) & ~sources_reading
+    # An unfinished design waits on the person while its sources are in review or its
+    # proposal is open, as `design_phase` reads it for the row.
+    reviewing = Q(current_stage=AWAITING_REVIEW)
+    dispatching = Q(current_stage=PENDING_DISPATCH)
+    proposal_open = Q(Exists(_proposals(OuterRef("pk"))))
+    design_waits = DESIGN_JOBS & (reviewing | (proposal_open & ~dispatching))
+    # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
+    design_asks = Q(Case(When(design_waits, then=True), default=False))
+    waits = (Q(current_stage=AWAITING_STAGE) & ~sources_reading) | design_asks
     if status == STATUS_AWAITING_APPROVAL:
         return Q(state=parked) | (~Q(state__in=known) & (awaiting | waits))
     if status == STATUS_COMPLETED:
@@ -1535,18 +1549,31 @@ def _scenarios(
     from simulate.services.harness_actor_labels import resolved_scenario_actors
     from simulate.services.harness_tool_reach import door_problem
 
+    # A registration pairs with the document holding its exact key first (a document's
+    # own key before another's name), then by the slug, which two keys can share.
+    listed = [
+        doc for doc in (docs if isinstance(docs, list) else []) if isinstance(doc, dict)
+    ]
+    exact: dict[str, dict[str, Any]] = {}
     by_key: dict[str, dict[str, Any]] = {}
-    for doc in docs if isinstance(docs, list) else []:
-        if isinstance(doc, dict):
-            for key in (doc.get("scenario_key"), doc.get("name")):
-                normalized = registration_key(key)
-                if normalized:
-                    by_key.setdefault(normalized, doc)
+    for field in ("scenario_key", "name"):
+        for doc in listed:
+            if doc.get(field):
+                exact.setdefault(str(doc[field]), doc)
+    for doc in listed:
+        for key in (doc.get("scenario_key"), doc.get("name")):
+            normalized = registration_key(key)
+            if normalized:
+                by_key.setdefault(normalized, doc)
     goals = _catalogue_index(catalogue)
     scenarios: list[dict[str, Any]] = []
     for reg in registrations:
         platform_name = getattr(reg.scenario, "name", "") or ""
-        doc = by_key.get(registration_key(reg.scenario_key)) or {}
+        doc = (
+            exact.get(str(reg.scenario_key or ""))
+            or by_key.get(registration_key(reg.scenario_key))
+            or {}
+        )
         cells = rows.get(str(reg.dataset_row_id), {}) if reg.dataset_row_id else {}
         fixture = doc.get("fixture")
         steps = doc.get("steps")
