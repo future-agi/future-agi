@@ -208,6 +208,24 @@ describe("NodeOutputDetail - Node execution duration", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("refetches the node detail every 2s only while the node is running", () => {
+    render(
+      <NodeOutputDetail executionId="exec-1" nodeExecutionId="node-exec-1" />,
+    );
+    const [executionId, nodeExecutionId, options] =
+      useGetNodeExecutionDetail.mock.calls[0];
+    expect([executionId, nodeExecutionId]).toEqual(["exec-1", "node-exec-1"]);
+    const interval = (status) => {
+      const result = { status };
+      return options.refetchInterval({ state: { data: { data: { result } } } });
+    };
+    expect(interval("running")).toBe(2000);
+    expect(interval("RUNNING")).toBe(2000);
+    expect(interval("pending")).toBeFalsy();
+    expect(interval("success")).toBeFalsy();
+    expect(options.refetchInterval({ state: {} })).toBeFalsy();
+  });
+
   it("does not show duration if duration_seconds is null or undefined", () => {
     useGetNodeExecutionDetail.mockReturnValue({
       data: {
