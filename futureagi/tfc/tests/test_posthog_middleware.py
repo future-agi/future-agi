@@ -14,7 +14,9 @@ from rest_framework.views import exception_handler
 from structlog.contextvars import get_contextvars
 
 from tfc.logging.middleware import CallbackRequestMiddleware
+from tfc.middleware.cors_origin import OriginCheckMiddleware
 from tfc.middleware.posthog_middleware import PostHogMiddleware
+from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 from tfc.telemetry.middleware import OTelContextMiddleware
 
 _PRIVATE = "private-message-sentinel"
@@ -110,8 +112,8 @@ def test_same_request_id_across_middleware(tracker, inbound):
         seen.append((get_contextvars()["request_id"], req.headers["X-Request-ID"]))
         return HttpResponse(headers={"x-agentcc-request-id": "other-gateway-id"})
 
-    middleware = OTelContextMiddleware(
-        CallbackRequestMiddleware(PostHogMiddleware(view))
+    middleware = OriginCheckMiddleware(
+        OTelContextMiddleware(CallbackRequestMiddleware(PostHogMiddleware(view)))
     )
     context = Context()
     response = context.run(middleware, request)
@@ -143,6 +145,25 @@ def test_uncaptured_requests_still_get_correlation(tracker, skip):
     response = context.run(PostHogMiddleware(view), request)
     assert seen == [response["X-Request-ID"]]
     assert "request_id" not in context.run(get_contextvars)
+    tracker.capture.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("inbound", ["Req_01.2-ab", None])
+@override_settings(MIDDLEWARE=DEPLOYED_MIDDLEWARE, STARTUP_SCHEMA_GUARD_ENABLED=False)
+def test_health_slash_redirect_preserves_request_id(tracker, inbound):
+    headers = {"X-Request-ID": inbound} if inbound is not None else {}
+    response = Client().get("/health", headers=headers, follow=False)
+
+    assert response.status_code == 301
+    assert response["Location"] == "/health/"
+    request_id = response["X-Request-ID"]
+    assert request_id == response.wsgi_request.headers["X-Request-ID"]
+    if inbound is not None:
+        assert request_id == inbound
+    else:
+        generated = uuid.UUID(request_id)
+        assert generated.version == 4 and generated.hex == request_id
     tracker.capture.assert_not_called()
 
 
