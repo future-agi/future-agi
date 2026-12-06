@@ -148,6 +148,30 @@ func TestErrorsWithoutACodeOmitIt(t *testing.T) {
 	}
 }
 
+// A credential from the gateway's own provider config never reaches the
+// caller, in a response body or a stream's error event.
+func TestErrorMessagesOmitConfiguredCredential(t *testing.T) {
+	configKey := "anthropicfmt-config-credential-" + strings.Repeat("5", 16)
+	models.AddConfigSecrets(configKey)
+	apiErr := &models.APIError{
+		Status:  http.StatusUnauthorized,
+		Type:    models.ErrTypeAuthentication,
+		Code:    "provider_401",
+		Message: "upstream error (HTTP 401): invalid key " + configKey,
+	}
+	rec := httptest.NewRecorder()
+	WriteAPIError(rec, apiErr)
+	for name, data := range map[string][]byte{
+		"response":     rec.Body.Bytes(),
+		"stream event": streamEventData(t, StreamErrorEvent(apiErr)),
+	} {
+		body := decodeError(t, data)
+		if body.Error.Message != "upstream error (HTTP 401): invalid key REDACTED" {
+			t.Errorf("%s: error.message = %q", name, strings.ReplaceAll(body.Error.Message, configKey, "<config>"))
+		}
+	}
+}
+
 func TestErrorMessagesAreStillRedacted(t *testing.T) {
 	apiErr := &models.APIError{
 		Status:  http.StatusGatewayTimeout,

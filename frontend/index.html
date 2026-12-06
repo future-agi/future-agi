@@ -327,15 +327,47 @@
       const global = globalThis;
     </script>
     <!-- Handle Vite dynamic import errors (e.g. after a new deployment when old chunks are removed) -->
-    <script>
-      window.addEventListener('vite:preloadError', (event) => {
+    <script id="vite-preload-recovery">
+      window.addEventListener('vite:preloadError', function (event) {
         // A hover preload failing (routes/preload.js) must not reload the
         // page; the real import on click retries and recovers on its own.
         if (window.__fagiHoverPreloads > 0) return;
+        // A reload of this document is already under way.
+        if (window.__RELOADING_FOR_VITE_PRELOAD_ERROR) {
+          event.preventDefault();
+          return;
+        }
+        // Reload at most once per entrypoint + URL. The guard (key, value and
+        // scope) is shared with src/utils/lazyWithRetry.js, so the two never
+        // reload the same page twice. Without a reload, Vite rethrows and the
+        // importer's own recovery or the error boundary handles it.
+        try {
+          var key = 'chunk_reload_attempted';
+          var entry = document.querySelector('script[type="module"][src]');
+          var scope = ((entry && entry.src) || 'app') + '|' + window.location.pathname + window.location.search;
+          var raw = window.sessionStorage.getItem(key);
+          if (raw === '1') return;
+          if (raw) {
+            var attempt = null;
+            try { attempt = JSON.parse(raw); } catch (parseError) { attempt = null; }
+            if (attempt && attempt.scope === scope) return;
+          }
+          window.sessionStorage.setItem(key, JSON.stringify({ scope: scope, attemptedAt: Date.now() }));
+        } catch (storageError) {
+          // Without storage a reload cannot be bounded; let the error surface.
+          return;
+        }
         event.preventDefault();
         // Allow reload to proceed without beforeunload confirmation (e.g. from ReplayDrawer)
         window.__RELOADING_FOR_VITE_PRELOAD_ERROR = true;
         window.location.reload();
+        // If this document is still here later (a leave-page prompt kept it),
+        // the reload did not happen; clear the flag so later failures surface.
+        if (typeof window.setTimeout === 'function') {
+          window.setTimeout(function () {
+            window.__RELOADING_FOR_VITE_PRELOAD_ERROR = false;
+          }, 5000);
+        }
       });
     </script>
     <script type="module" src="/src/entry.js"></script>
