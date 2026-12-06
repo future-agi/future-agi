@@ -236,6 +236,7 @@ def _contract_facts(document: Any) -> Func:
             "THEN jsonb_build_object("
             "'one_liner', doc -> 'one_liner', "
             "'modality', doc -> 'modality', "
+            "'environment_needs', doc -> 'environment_needs', "
             "'tools', CASE WHEN jsonb_typeof(doc -> 'tools') = 'array' "
             "THEN jsonb_array_length(doc -> 'tools') END, "
             "'empty', doc = '{}'::jsonb"
@@ -610,6 +611,7 @@ def _listed_version_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
     return {
         "one_liner": facts.get("one_liner"),
         "modality": facts.get("modality"),
+        "environment_needs": facts.get("environment_needs"),
     }
 
 
@@ -637,6 +639,7 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
         contract = {
             "one_liner": version_facts.get("one_liner"),
             "modality": version_facts.get("modality"),
+            "environment_needs": version_facts.get("environment_needs"),
         }
         tools = version_facts.get("tools")
     elif hasattr(job, "listed_live_contract"):
@@ -650,6 +653,7 @@ def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
             contract = {
                 "one_liner": facts.get("one_liner"),
                 "modality": facts.get("modality"),
+                "environment_needs": facts.get("environment_needs"),
             }
             tools = facts.get("tools")
         else:
@@ -1337,7 +1341,9 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
     composition = composition_of(job)
     if composition is None:
         return None
-    binding = composition["binding"]
+    # A copy made for RL "train my whole agent" has no agent of ours bound: the trainer's agent is
+    # outside. It still has its releases and tasks to show.
+    binding = composition.get("binding") or {}
     suite = _visible(
         HarnessSuiteRelease, job.organization, composition["suite"]["digest"]
     )
@@ -1349,12 +1355,13 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
         composition["environment"][-1]["digest"],
     )
     scored = profile.get("scored_agent_rules") or {}
+    agent = binding.get("agent") or {}
     version = (
-        AgentVersion.no_workspace_objects.filter(
-            id=binding["agent"]["agent_version_id"]
-        )
+        AgentVersion.no_workspace_objects.filter(id=agent["agent_version_id"])
         .select_related("agent_definition")
         .first()
+        if agent.get("agent_version_id")
+        else None
     )
     proof = composition.get("binding_proof")
     return {
@@ -1384,15 +1391,19 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
                 for entry in manifest.get("scenarios") or []
             ],
         },
-        "binding": {
-            "digest": binding["digest"],
-            "mode": binding["mode"],
-            "agent_tools": binding.get("agent_tools") or [],
-            "tools": binding.get("tools") or [],
-        },
+        "binding": (
+            {
+                "digest": binding["digest"],
+                "mode": binding["mode"],
+                "agent_tools": binding.get("agent_tools") or [],
+                "tools": binding.get("tools") or [],
+            }
+            if binding
+            else None
+        ),
         "agent": {
             **{
-                key: binding["agent"][key]
+                key: agent.get(key)
                 for key in ("agent_definition_id", "agent_version_id", "connector")
             },
             "name": (

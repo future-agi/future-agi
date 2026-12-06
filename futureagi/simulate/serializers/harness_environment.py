@@ -2320,6 +2320,49 @@ class HarnessLockPreviewSerializer(serializers.Serializer):
     test_target = serializers.IntegerField(allow_null=True)
 
 
+class HarnessSplitBoardTaskSerializer(serializers.Serializer):
+    scenario_id = serializers.UUIDField()
+    key = serializers.CharField()
+    name = serializers.CharField(allow_blank=True)
+    category = serializers.CharField(allow_blank=True)
+    split = serializers.ChoiceField(choices=["train", "test"])
+
+    def get_fields(self) -> dict[str, serializers.Field]:
+        # `source` is also an attribute every Field has, so the field is added here, not declared.
+        return {
+            **super().get_fields(),
+            "source": serializers.ChoiceField(
+                choices=["fixed", "chosen", "planned"],
+                help_text=(
+                    "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it;"
+                    " planned: the lock's own pick, still movable."
+                ),
+            ),
+        }
+
+
+class HarnessSplitBoardSerializer(serializers.Serializer):
+    """The default pair's tasks with the split each has or would get at lock."""
+
+    locked_version = serializers.CharField(
+        allow_null=True, help_text="The lock label once this pair is locked."
+    )
+    tasks = HarnessSplitBoardTaskSerializer(many=True)
+    preview = HarnessLockPreviewSerializer()
+
+
+class HarnessChooseSplitSerializer(StrictInputSerializer):
+    scenario_id = serializers.UUIDField()
+    split = serializers.ChoiceField(
+        choices=["train", "test"],
+        allow_null=True,
+        help_text="null gives the task back to the lock's own pick.",
+    )
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+
 class HarnessVersionsSerializer(serializers.Serializer):
     """Every version of an environment's three pieces, newest first."""
 
@@ -2468,6 +2511,16 @@ class HarnessValidationErrorSerializer(serializers.Serializer):
     )
 
 
+class HarnessKeptAsWrittenScenarioSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="Scenario key kept as written.")
+    warning = serializers.CharField(
+        help_text="Warning code explaining why validation kept this scenario as written."
+    )
+    warning_text = serializers.CharField(
+        help_text="Human-readable warning shown before saving the validated version."
+    )
+
+
 class HarnessDraftValidationSerializer(serializers.Serializer):
     """Where the validation of the reviewed changes stands."""
 
@@ -2501,6 +2554,11 @@ class HarnessDraftValidationSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="Scenarios certifying left out of the suite.",
+    )
+    kept_as_written_scenarios = HarnessKeptAsWrittenScenarioSerializer(
+        many=True,
+        required=False,
+        help_text="Scenarios kept as written with a validation warning (such as a judged rule conflict).",
     )
 
 
@@ -3551,16 +3609,22 @@ class HarnessRunPlanSerializer(serializers.Serializer):
         "scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused.",
     )
     runnable = serializers.BooleanField(
-        help_text="False when every selected scenario needs a blocked tool: the run would be refused."
+        help_text=(
+            "False when every selected scenario is blocked by a production-only tool"
+            " or readiness gate: the run would be refused."
+        )
     )
     blocked_code = serializers.ChoiceField(
-        choices=("production_only",),
+        choices=("production_only", "all_cases_blocked"),
         allow_null=True,
         help_text="Why the run would be refused; null when it is runnable.",
     )
     held_back = serializers.IntegerField(
         min_value=0,
-        help_text="Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.",
+        help_text=(
+            "Selected scenarios held back by blocked tools or readiness when the"
+            " run would be refused; 0 when it runs."
+        ),
     )
     scenario_keys = serializers.ListField(
         child=serializers.CharField(),

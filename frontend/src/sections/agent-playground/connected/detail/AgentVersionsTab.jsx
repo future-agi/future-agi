@@ -359,8 +359,10 @@ export default function AgentVersionsTab() {
                       <Pill>Draft</Pill>
                     )}
                     {checkLabel(v) && <Pill>{checkLabel(v)}</Pill>}
-                    {environmentsLabel(v.environmentsCount) && (
-                      <Pill>{environmentsLabel(v.environmentsCount)}</Pill>
+                    {environmentsLabel(v.environmentsCount, v.check) && (
+                      <Pill>
+                        {environmentsLabel(v.environmentsCount, v.check)}
+                      </Pill>
                     )}
                   </Stack>
                   {v.commitMessage && (

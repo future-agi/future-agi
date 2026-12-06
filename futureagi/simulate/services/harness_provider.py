@@ -1234,8 +1234,8 @@ _SOURCE_FIX_HINTS = {
 }
 
 
-def _check(check_id, label, status, detail, *, missing=(), fix=None):
-    return {
+def _check(check_id, label, status, detail, *, missing=(), fix=None, reason_code=""):
+    item = {
         "id": check_id,
         "label": label,
         "status": status,
@@ -1243,6 +1243,9 @@ def _check(check_id, label, status, detail, *, missing=(), fix=None):
         "missing": list(missing),
         "fix": fix,
     }
+    if reason_code:
+        item["reason_code"] = reason_code
+    return item
 
 
 def _probe_check(check_id, label, results, skipped_detail, fix_template):
@@ -1262,6 +1265,18 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
             for alias in item.get("aliases") or []
         }
     )
+    non_retryable = [item for item in failed if not item.get("retryable")]
+    ordered_failed = non_retryable or failed
+    reason_code = next(
+        (
+            str(item.get("reason_code") or "")
+            for item in ordered_failed
+            if item.get("reason_code")
+        ),
+        "",
+    )
+    if not reason_code and not non_retryable:
+        reason_code = "unreachable"
     return _check(
         check_id,
         label,
@@ -1269,6 +1284,7 @@ def _probe_check(check_id, label, results, skipped_detail, fix_template):
         "; ".join(str(item.get("message") or "") for item in failed),
         missing=refused,
         fix=fix_template.format(aliases=", ".join(aliases)),
+        reason_code=reason_code,
     )
 
 
@@ -3217,6 +3233,7 @@ class HostedHarnessProvider:
             VersionPicks,
             create_selected_harness_run,
             fail_unscheduled_run,
+            requeue_unscheduled_run,
         )
         from simulate.services.hosted_harness_ingress import _public_base_url
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -3301,54 +3318,10 @@ class HostedHarnessProvider:
                 apply_policy=True,
             )
             retry_dispatch = False
-            if (
-                not created
-                and child.state == HostedHarnessJob.State.FAILED
-                and (child.failure or {}).get("code") == "scheduler_unavailable"
-            ):
-                with transaction.atomic():
-                    child = (
-                        HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                            id=child.id
-                        )
-                    )
-                    if (
-                        child.state == HostedHarnessJob.State.FAILED
-                        and (child.failure or {}).get("code") == "scheduler_unavailable"
-                    ):
-                        now = timezone.now()
-                        child.state = HostedHarnessJob.State.QUEUED
-                        child.current_stage = "queued"
-                        child.completed_count = 0
-                        child.failed_count = 0
-                        child.uploaded_artifact_bytes = 0
-                        child.terminal_at = None
-                        child.failure = None
-                        child.content_updated_at = now
-                        child.save(
-                            update_fields=[
-                                "state",
-                                "current_stage",
-                                "completed_count",
-                                "failed_count",
-                                "uploaded_artifact_bytes",
-                                "terminal_at",
-                                "failure",
-                                "content_updated_at",
-                                "updated_at",
-                            ]
-                        )
-                        TestExecution.no_workspace_objects.filter(
-                            id=child.test_execution_id
-                        ).update(
-                            status=TestExecution.ExecutionStatus.PENDING,
-                            started_at=now,
-                            completed_at=None,
-                            completed_calls=0,
-                            failed_calls=0,
-                            error_reason=None,
-                        )
-                        retry_dispatch = True
+            if not created:
+                requeued = requeue_unscheduled_run(child)
+                if requeued is not None:
+                    child, retry_dispatch = requeued, True
 
             if created or retry_dispatch:
                 retry_cfg = child.payload["retry"]

@@ -123,6 +123,7 @@ from simulate.serializers.harness_environment import (
     HarnessCapabilitySelectionReportSerializer,
     HarnessCapabilitySelectionSerializer,
     HarnessCertifiedPairingPageSerializer,
+    HarnessChooseSplitSerializer,
     HarnessDefaultMoveSerializer,
     HarnessDefaultMoveValidatingSerializer,
     HarnessDraftReviewSerializer,
@@ -186,6 +187,7 @@ from simulate.serializers.harness_environment import (
     HarnessSourcePrepareSerializer,
     HarnessSourceSummarySerializer,
     HarnessSourceUploadPrepareSerializer,
+    HarnessSplitBoardSerializer,
     HarnessSuiteMemberPageSerializer,
     HarnessSuiteMemberSerializer,
     HarnessSuiteMembersQuerySerializer,
@@ -609,6 +611,57 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(lock_preview(job))
+
+    @validated_request(responses={200: HarnessSplitBoardSerializer})
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="versions/lock-split",
+        url_name="lock_split",
+    )
+    def lock_split(self, request, pk=None):
+        """The default pair's tasks and the split each has or would get at lock: fixed
+        by an earlier lock, picked by a user, or the lock's own pick."""
+        from simulate.services.harness_versioning.locked_versions import split_board
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(split_board(job))
+
+    @viewer_denied("move a task between train and test")
+    @validated_request(
+        request_serializer=HarnessChooseSplitSerializer,
+        responses={
+            200: HarnessSplitBoardSerializer,
+            409: HarnessLockRefusalSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="versions/lock-split/choose",
+        url_name="lock_split_choose",
+    )
+    def lock_split_choose(self, request, pk=None):
+        """Move one task to train or test before the pair is locked (split null gives it
+        back to the lock's pick). A task an earlier lock fixed never moves."""
+        from simulate.services.harness_versioning.locked_versions import choose_split
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            choose_split(
+                job,
+                request.validated_data["scenario_id"],
+                request.validated_data["split"],
+                user=request.user,
+            )
+        )
 
     @validated_request(
         query_serializer=HarnessVersionDiffQuerySerializer,
