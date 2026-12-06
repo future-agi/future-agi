@@ -80925,6 +80925,94 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/versions/lock-split/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_versions_lock_split",
+                "description": "The default pair's tasks and the split each has or would get at lock: fixed\nby an earlier lock, picked by a user, or the lock's own pick.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSplitBoard"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/versions/lock-split/choose/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_versions_lock-split_lock_split_choose",
+                "description": "Move one task to train or test before the pair is locked (split null gives it\nback to the lock's pick). A task an earlier lock fixed never moves.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessChooseSplit"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSplitBoard"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessLockRefusal"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/versions/lock/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_versions_lock_version",
@@ -85493,6 +85581,81 @@
             "parameters": [
                 {
                     "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/rl/v1/runs/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_runs_create",
+                "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlRunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRun"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
+            "get": {
+                "operationId": "simulate_api_rl_v1_runs_episodes_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRunEpisodes"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -117177,7 +117340,8 @@
                     "type": "string",
                     "enum": [
                         "user",
-                        "coding_agent"
+                        "coding_agent",
+                        "rl_trainer"
                     ],
                     "default": "user"
                 },
@@ -219632,6 +219796,106 @@
                 }
             }
         },
+        "HarnessSplitBoardTask": {
+            "required": [
+                "scenario_id",
+                "key",
+                "name",
+                "category",
+                "split",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string"
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ]
+                },
+                "source": {
+                    "title": "Source",
+                    "description": "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.",
+                    "type": "string",
+                    "enum": [
+                        "fixed",
+                        "chosen",
+                        "planned"
+                    ]
+                }
+            }
+        },
+        "HarnessSplitBoard": {
+            "required": [
+                "locked_version",
+                "tasks",
+                "preview"
+            ],
+            "type": "object",
+            "properties": {
+                "locked_version": {
+                    "title": "Locked version",
+                    "description": "The lock label once this pair is locked.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSplitBoardTask"
+                    }
+                },
+                "preview": {
+                    "$ref": "#/definitions/HarnessLockPreview"
+                }
+            }
+        },
+        "HarnessChooseSplit": {
+            "required": [
+                "scenario_id",
+                "split"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "split": {
+                    "title": "Split",
+                    "description": "null gives the task back to the lock's own pick.",
+                    "type": "string",
+                    "enum": [
+                        "train",
+                        "test"
+                    ],
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false
+        },
         "HarnessLockVersion": {
             "required": [
                 "environment_version_id",
@@ -223676,6 +223940,17 @@
                     "title": "Duplicate commits",
                     "type": "integer",
                     "minimum": 0
+                },
+                "policy_calls": {
+                    "title": "Policy calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "reward_definition": {
+                    "title": "Reward definition",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
                 }
             },
             "x-nullable": true
@@ -226264,6 +226539,355 @@
                     "title": "Regional mix choices",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "RlPolicy": {
+            "required": [
+                "base_url",
+                "api_key"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlRunRequest": {
+            "required": [
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicy"
+                }
+            }
+        },
+        "RlPolicyView": {
+            "required": [
+                "base_url"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlRun": {
+            "required": [
+                "run_id",
+                "env_name",
+                "split",
+                "task_specs",
+                "trials",
+                "episodes",
+                "policy",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer"
+                },
+                "episodes": {
+                    "title": "Episodes",
+                    "type": "integer"
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicyView"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlReleaseRef": {
+            "required": [
+                "name",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlProvenance": {
+            "required": [
+                "environment",
+                "suite",
+                "task",
+                "split"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/RlReleaseRef"
+                },
+                "suite": {
+                    "$ref": "#/definitions/RlReleaseRef"
+                },
+                "task": {
+                    "title": "Task",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlObservations": {
+            "required": [
+                "sub_goals"
+            ],
+            "type": "object",
+            "properties": {
+                "sub_goals": {
+                    "title": "Sub goals",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean",
+                        "x-nullable": true
+                    }
+                }
+            }
+        },
+        "RlEpisodeGrading": {
+            "required": [
+                "graded",
+                "status",
+                "code",
+                "detail",
+                "reward_definition",
+                "provenance",
+                "observations"
+            ],
+            "type": "object",
+            "properties": {
+                "graded": {
+                    "title": "Graded",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reward_definition": {
+                    "title": "Reward definition",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provenance": {
+                    "$ref": "#/definitions/RlProvenance"
+                },
+                "observations": {
+                    "$ref": "#/definitions/RlObservations"
+                }
+            },
+            "x-nullable": true
+        },
+        "RlTranscriptLine": {
+            "required": [
+                "role",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "RlEpisode": {
+            "required": [
+                "episode_id",
+                "task_spec",
+                "trial_index",
+                "finished",
+                "reward",
+                "grading",
+                "transcript",
+                "policy_calls"
+            ],
+            "type": "object",
+            "properties": {
+                "episode_id": {
+                    "title": "Episode id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "task_spec": {
+                    "title": "Task spec",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trial_index": {
+                    "title": "Trial index",
+                    "type": "integer"
+                },
+                "finished": {
+                    "title": "Finished",
+                    "type": "boolean"
+                },
+                "reward": {
+                    "title": "Reward",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "grading": {
+                    "$ref": "#/definitions/RlEpisodeGrading"
+                },
+                "transcript": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlTranscriptLine"
+                    },
+                    "x-nullable": true
+                },
+                "policy_calls": {
+                    "title": "Policy calls",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RlRunEpisodes": {
+            "required": [
+                "run_id",
+                "env_name",
+                "split",
+                "task_specs",
+                "trials",
+                "episodes",
+                "policy",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer"
+                },
+                "episodes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlEpisode"
+                    }
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicyView"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

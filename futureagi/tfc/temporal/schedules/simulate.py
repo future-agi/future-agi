@@ -73,6 +73,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="End Fix my agent runs whose workflow is gone or that outlived their deadline",
     ),
     ScheduleConfig(
+        schedule_id="sweep-rl-sessions",
+        activity_name="sweep_rl_sessions",
+        interval_seconds=60,
+        queue="default",
+        description="Expire idle outside-trainer sessions and delete the sandboxes of ended ones",
+    ),
+    ScheduleConfig(
         schedule_id="sweep-stale-design-readings",
         activity_name="sweep_stale_design_readings",
         interval_seconds=300,

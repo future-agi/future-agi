@@ -13,4 +13,5 @@ from .harness_agent_versions import *  # noqa: F403
 from .harness_nudges import *  # noqa: F403
 from .hosted_harness_conversation import *  # noqa: F403
 from .hosted_harness_submit import *  # noqa: F403
+from .rl_sessions import *  # noqa: F403
 from .scenario_tasks import *  # noqa: F403

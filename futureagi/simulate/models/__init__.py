@@ -56,6 +56,7 @@ from .harness_versioning import (
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HarnessTaskSplit,
+    HarnessTaskSplitChoice,
     TaskSplit,
 )
 from .hosted_harness import (
@@ -81,6 +82,7 @@ from .hosted_harness import (
 from .persona import Persona
 from .prompt_trial import PromptTrial
 from .readiness_fix import ReadinessFixRun
+from .rl_session import RlSession
 from .run_group import SimulationRunGroup, SimulationRunGroupMember
 from .run_policy import SimulationRunPolicy
 from .run_share_link import SimulationRunShareLink
@@ -153,9 +155,11 @@ __all__ = [
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
+    "HarnessTaskSplitChoice",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
+    "RlSession",
     "SimulationRunGroup",
     "SimulationRunGroupMember",
     "RunTest",

@@ -533,7 +533,7 @@ export const AccountsKeyGenerateSecretKeyBody = zod.object({
       "Optional expiry. Omit or send null for a key that never expires.",
     ),
   type: zod
-    .enum(["user", "coding_agent"])
+    .enum(["user", "coding_agent", "rl_trainer"])
     .default(accountsKeyGenerateSecretKeyBodyTypeDefault),
   simulation_environment_id: zod.string().uuid().optional(),
 });
@@ -89546,6 +89546,117 @@ export const SimulateApiHarnessEnvironmentsVersionsLockPreviewResponse =
   });
 
 /**
+ * The default pair's tasks and the split each has or would get at lock: fixed
+by an earlier lock, picked by a user, or the lock's own pick.
+ */
+export const SimulateApiHarnessEnvironmentsVersionsLockSplitParams = zod.object(
+  {
+    id: zod.string(),
+  },
+);
+
+export const SimulateApiHarnessEnvironmentsVersionsLockSplitResponse =
+  zod.object({
+    locked_version: zod
+      .string()
+      .min(1)
+      .describe("The lock label once this pair is locked."),
+    tasks: zod.array(
+      zod.object({
+        scenario_id: zod.string().uuid(),
+        key: zod.string().min(1),
+        name: zod.string(),
+        category: zod.string(),
+        split: zod.enum(["train", "test"]),
+        source: zod
+          .enum(["fixed", "chosen", "planned"])
+          .describe(
+            "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.",
+          ),
+      }),
+    ),
+    preview: zod.object({
+      environment_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      suite_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      proved: zod
+        .boolean()
+        .describe(
+          "The suite version passed its proofs against this environment version.",
+        ),
+      can_lock: zod.boolean(),
+      refusal: zod.union([
+        zod.object({
+          code: zod.string().min(1),
+          message: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      train: zod.union([zod.number(), zod.null()]),
+      test: zod.union([zod.number(), zod.null()]),
+      test_target: zod.union([zod.number(), zod.null()]),
+    }),
+  });
+
+/**
+ * Move one task to train or test before the pair is locked (split null gives it
+back to the lock's pick). A task an earlier lock fixed never moves.
+ */
+export const SimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseBody =
+  zod.object({
+    scenario_id: zod.string().uuid(),
+    split: zod
+      .enum(["train", "test"])
+      .describe("null gives the task back to the lock's own pick."),
+  });
+
+export const SimulateApiHarnessEnvironmentsVersionsLockSplitLockSplitChooseResponse =
+  zod.object({
+    locked_version: zod
+      .string()
+      .min(1)
+      .describe("The lock label once this pair is locked."),
+    tasks: zod.array(
+      zod.object({
+        scenario_id: zod.string().uuid(),
+        key: zod.string().min(1),
+        name: zod.string(),
+        category: zod.string(),
+        split: zod.enum(["train", "test"]),
+        source: zod
+          .enum(["fixed", "chosen", "planned"])
+          .describe(
+            "fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.",
+          ),
+      }),
+    ),
+    preview: zod.object({
+      environment_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      suite_version_id: zod.union([zod.string().uuid(), zod.null()]),
+      proved: zod
+        .boolean()
+        .describe(
+          "The suite version passed its proofs against this environment version.",
+        ),
+      can_lock: zod.boolean(),
+      refusal: zod.union([
+        zod.object({
+          code: zod.string().min(1),
+          message: zod.string().min(1),
+        }),
+        zod.null(),
+      ]),
+      train: zod.union([zod.number(), zod.null()]),
+      test: zod.union([zod.number(), zod.null()]),
+      test_target: zod.union([zod.number(), zod.null()]),
+    }),
+  });
+
+/**
  * Lock the default environment and suite versions with train and test splits;
 returns every version and the locked-version history: every locked one plus
 the newest unlocked ones.
@@ -95545,6 +95656,10 @@ export const simulateApiHarnessAttemptsResultsBodyCallTargetMetricsProviderEndRe
 
 export const simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin = 0;
 
+export const simulateApiHarnessAttemptsResultsBodyCallPolicyCallsMin = 0;
+
+export const simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax = 128;
+
 export const simulateApiHarnessAttemptsResultsBodyFailureStageMax = 64;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
@@ -95742,6 +95857,15 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
     duplicate_commits: zod
       .number()
       .min(simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin)
+      .optional(),
+    policy_calls: zod
+      .number()
+      .min(simulateApiHarnessAttemptsResultsBodyCallPolicyCallsMin)
+      .optional(),
+    reward_definition: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax)
       .optional(),
   }),
   failure: zod.object({
@@ -98217,6 +98341,89 @@ export const simulateApiPersonasDuplicateBodyNameMax = 255;
 
 export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
+});
+
+/**
+ * Start a train-split run whose agent calls the trainer's model; the split is not a field.
+ */
+
+export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
+
+export const SimulateApiRlV1RunsCreateBody = zod.object({
+  env_name: zod.string().optional(),
+  task_specs: zod.array(zod.string().min(1)).optional(),
+  trials: zod.number().default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  policy: zod.object({
+    base_url: zod.string().min(1),
+    api_key: zod.string().min(1),
+  }),
+});
+
+export const SimulateApiRlV1RunsCreateResponse = zod.object({
+  run_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  split: zod.string().min(1),
+  task_specs: zod.array(zod.string().min(1)),
+  trials: zod.number(),
+  episodes: zod.number(),
+  policy: zod.object({
+    base_url: zod.string().min(1),
+  }),
+  state: zod.string().min(1),
+});
+
+export const SimulateApiRlV1RunsEpisodesListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
+  run_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  split: zod.string().min(1),
+  task_specs: zod.array(zod.string().min(1)),
+  trials: zod.number(),
+  episodes: zod.array(
+    zod.object({
+      episode_id: zod.string().uuid(),
+      task_spec: zod.string().min(1),
+      trial_index: zod.number(),
+      finished: zod.boolean(),
+      reward: zod.number(),
+      grading: zod.object({
+        graded: zod.boolean(),
+        status: zod.string().min(1),
+        code: zod.string().min(1),
+        detail: zod.string().min(1),
+        reward_definition: zod.string().min(1),
+        provenance: zod.object({
+          environment: zod.object({
+            name: zod.string().min(1),
+            digest: zod.string().min(1),
+          }),
+          suite: zod.object({
+            name: zod.string().min(1),
+            digest: zod.string().min(1),
+          }),
+          task: zod.string().min(1),
+          split: zod.string().min(1),
+        }),
+        observations: zod.object({
+          sub_goals: zod.record(zod.string(), zod.boolean()),
+        }),
+      }),
+      transcript: zod.array(
+        zod.object({
+          role: zod.string().min(1),
+          content: zod.string(),
+        }),
+      ),
+      policy_calls: zod.number(),
+    }),
+  ),
+  policy: zod.object({
+    base_url: zod.string().min(1),
+  }),
+  state: zod.string().min(1),
 });
 
 export const simulateApiRunGroupsCreateBodyEnvironmentIdsMax = 20;

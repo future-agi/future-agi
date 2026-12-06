@@ -601,7 +601,10 @@ def build_run_plan_additions(
                     {HarnessAgentVersionRuntime.PreflightStatus.FAILED.value}
                 ),
             )
-            if pins.agent_version.id == environment.agent_version_id
+            if (
+                pins.agent_version is not None
+                and pins.agent_version.id == environment.agent_version_id
+            )
             else None
         )
         if failed_candidate is not None:

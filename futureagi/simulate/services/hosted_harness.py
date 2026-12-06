@@ -432,6 +432,7 @@ def create_selected_harness_run(
     split: str | None = None,
     before_create_lock: Callable[[], None] | None = None,
     on_child_created: Callable[[HostedHarnessJob], None] | None = None,
+    extra_metadata: Mapping[str, Any] | None = None,
     max_credits: int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
@@ -445,7 +446,8 @@ def create_selected_harness_run(
     in it is refused as an unknown one. ``seed`` and ``parallelism`` replace the
     environment's; each defaults to what it has. A ``split`` runs that split of the
     locked version of the pinned versions, the given scenarios or else all of it, and
-    the Run records that locked version.
+    the Run records that locked version. ``extra_metadata`` is written into the Run's
+    metadata as it is made (an RL path-B run's trainer endpoint).
     """
 
     if environment.environment_id is not None:
@@ -823,6 +825,7 @@ def create_selected_harness_run(
         # A legacy unpinned replay still compares its original payload digest.
         if existing is None:
             child_metadata["run_request"] = request
+        child_metadata.update(extra_metadata or {})
         child_metadata.update(
             {
                 "environment_job_id": str(environment.id),
@@ -2376,6 +2379,16 @@ def rerun_calls_in_run(
             status_code=409,
         )
     job_id, saved_payload = saved
+    if HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, payload__metadata__has_key="policy_endpoint"
+    ).exists():
+        # An outside trainer's run (RL path B): its model is the trainer's, whose key is
+        # deleted once the run ends, and its episodes are the trainer's to read as they were.
+        raise HostedHarnessError(
+            "run_not_rerunnable",
+            "this run's agent called an outside trainer's model; start a new run instead",
+            status_code=409,
+        )
     # Paused platform telephony refuses the re-run before any call row is reset, with
     # `auto` resolved from the credential names as the launch resolves it.
     _refuse_if_saved_telephony_paused(saved_payload or {})
@@ -2920,6 +2933,61 @@ def fail_unscheduled_run(run: HostedHarnessJob) -> bool:
 
             invalidate_live_run_snapshot(run.test_execution_id)
     return bool(failed)
+
+
+def requeue_unscheduled_run(
+    run: HostedHarnessJob, *, metadata: Mapping[str, Any] | None = None
+) -> HostedHarnessJob | None:
+    """Put a Run the scheduler never took back in the queue, so a repeat of its request can
+    dispatch it again. ``metadata`` is merged into its payload's metadata. Returns the
+    requeued Run, or None when ``run`` is anything but a ``scheduler_unavailable`` failure."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=run.id
+        )
+        if (
+            locked.state != HostedHarnessJob.State.FAILED
+            or (locked.failure or {}).get("code") != "scheduler_unavailable"
+        ):
+            return None
+        now = timezone.now()
+        locked.state = HostedHarnessJob.State.QUEUED
+        locked.current_stage = "queued"
+        locked.completed_count = 0
+        locked.failed_count = 0
+        locked.uploaded_artifact_bytes = 0
+        locked.terminal_at = None
+        locked.failure = None
+        locked.content_updated_at = now
+        update_fields = [
+            "state",
+            "current_stage",
+            "completed_count",
+            "failed_count",
+            "uploaded_artifact_bytes",
+            "terminal_at",
+            "failure",
+            "content_updated_at",
+            "updated_at",
+        ]
+        if metadata:
+            payload = dict(locked.payload or {})
+            payload["metadata"] = {**(payload.get("metadata") or {}), **metadata}
+            locked.payload = payload
+            update_fields.append("payload")
+        locked.save(update_fields=update_fields)
+        if locked.test_execution_id is not None:
+            TestExecution.no_workspace_objects.filter(
+                id=locked.test_execution_id
+            ).update(
+                status=TestExecution.ExecutionStatus.PENDING,
+                started_at=now,
+                completed_at=None,
+                completed_calls=0,
+                failed_calls=0,
+                error_reason=None,
+            )
+    return locked
 
 
 # The failures the platform records when it loses an attempt: the sandbox went away or
@@ -3504,6 +3572,8 @@ _TERMINAL_STATES = frozenset(
         HostedHarnessJob.State.CANCELED,
     }
 )
+# The states a job never leaves, for other modules to read.
+TERMINAL_JOB_STATES = _TERMINAL_STATES
 
 
 DELETE_CANCEL_REASON = "environment_deleted"
@@ -3511,6 +3581,10 @@ DELETE_CANCEL_REASON = "environment_deleted"
 # move replaced the one it was checking for, or it ran past its deadline.
 SUPERSEDED_MOVE_CANCEL_REASON = "superseded_move"
 CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
+# How an RL "train my model" run stops when its API key is disabled or deleted, or its
+# environment is unlocked: its episodes are cancelled and not scored.
+RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
+RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
 
 
 def delete_environment(
@@ -3668,6 +3742,8 @@ def validate_cancellation_reason(reason: str) -> None:
         "fix_ended",
         SUPERSEDED_MOVE_CANCEL_REASON,
         CHECK_TIMED_OUT_CANCEL_REASON,
+        RL_KEY_REVOKED_CANCEL_REASON,
+        RL_UNLOCKED_CANCEL_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(
