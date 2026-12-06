@@ -1451,47 +1451,37 @@ class EmbeddingManager:
             workspace_id=workspace_id,
         )
 
-    def delete_chunks(
+    def soft_delete_file_chunks(
         self, file_id: str, kb_id: str, table_name: str, organization_id: str
     ) -> None:
         """
-        Deletes chunks from the knowledge base based on eval_id and source.
+        Soft-delete (``deleted = 1``) the chunks of one knowledge-base file.
+
+        Knowledge-base file removal must never hard delete. A missing table is
+        a logged no-op. Errors propagate so the caller can mark the removal
+        failed instead of reporting a removal that did not happen.
 
         Args:
-            file_id (str): The file identifier of the chunks to delete
-            kb_id (str): The knowledge base ID associated with the chunks
-            table_name (str): The name of the table to delete from
-            organization_id (str): The organization ID to associate with the chunks
+            file_id (str): The file identifier of the chunks to tombstone
+            kb_id (str): The knowledge base ID (``eval_id``) of the chunks
+            table_name (str): The name of the table holding the chunks
+            organization_id (str): The organization that owns the chunks
         """
-        try:
-            # Check if table exists
-            check_query = f"EXISTS TABLE {table_name}"
-            table_exists = self.db_client.client.execute(check_query)[0][0]
-
-            if not table_exists:
-                logger.warning(
-                    f"Table {table_name} does not exist. Skipping delete operation."
-                )
-                return
-
-            # Construct and execute delete query using metadata.key and metadata.value
-            delete_query = f"""
-            ALTER TABLE {table_name}
-            DELETE WHERE eval_id = '{kb_id}'
-            AND arrayExists(x -> x = 'file_id', metadata.key)
-            AND arrayElement(metadata.value, indexOf(metadata.key, 'file_id')) = '{file_id}'
-            AND arrayExists(x -> x = 'organization_id', metadata.key)
-            AND arrayElement(metadata.value, indexOf(metadata.key, 'organization_id')) = '{organization_id}'
-            """
-
-            self.db_client.client.execute(delete_query)
-            logger.info(
-                f"Successfully deleted chunks with eval_id {kb_id} and file_id {file_id} from table {table_name}"
+        table_exists = self.db_client.client.execute(f"EXISTS TABLE {table_name}")[
+            0
+        ][0]
+        if not table_exists:
+            logger.warning(
+                f"Table {table_name} does not exist. Skipping soft delete operation."
             )
+            return
 
-        except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error deleting chunks: {e}")
+        self.db_client.mark_file_chunks_deleted(
+            table_name, kb_id, file_id, organization_id
+        )
+        logger.info(
+            f"Soft-deleted chunks with eval_id {kb_id} and file_id {file_id} from table {table_name}"
+        )
 
     def retrieve_rag_cells(
         self,
