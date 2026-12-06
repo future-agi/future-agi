@@ -3737,9 +3737,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         """
         try:
             template = self.get_object()
-            api_url = (
-                f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
-            )
+            api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             latest_version = (
                 PromptVersion.objects.filter(
                     original_template=template,
