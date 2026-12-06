@@ -211,7 +211,6 @@ class TestUserAdminDoesNotDelete:
         assert "delete_selected" not in user_admin.get_actions(request)
 
 
-
 @pytest.mark.django_db
 class TestOrganizationAdminDoesNotDelete:
     def _request(self):
@@ -233,6 +232,7 @@ class TestOrganizationAdminDoesNotDelete:
         org_admin = OrganizationAdmin(Organization, AdminSite())
 
         assert "delete_selected" not in org_admin.get_actions(request)
+
 
 class TestMigration:
     def test_accounts_migrations_have_one_leaf(self):
