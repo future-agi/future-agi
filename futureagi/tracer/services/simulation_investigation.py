@@ -74,10 +74,16 @@ def _run_project(execution: TestExecution) -> Project | None:
     there, so of the projects that carry the run's id, deleted or not, the one
     holding the most usable reads is the run's; on a tie, the oldest.
     """
+    workspace_id = execution.run_test.workspace_id
+    workspace_filter = (
+        Q(workspace_id__isnull=True)
+        if workspace_id is None
+        else Q(workspace_id=workspace_id)
+    )
     projects = list(
         Project.all_objects.filter(
+            workspace_filter,
             organization_id=execution.run_test.organization_id,
-            workspace_id=execution.run_test.workspace_id,
             trace_type="experiment",
             source=ProjectSourceChoices.SIMULATOR.value,
             metadata__simulation_test_execution_id=str(execution.id),
