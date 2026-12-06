@@ -3040,6 +3040,36 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None:
+    """Merge fields set during launch without writing back the rest of its snapshot."""
+    changes: dict[str, dict[str, Any]] = {}
+    for section in ("source", "agent", "metadata"):
+        before = job.payload.get(section) or {}
+        after = payload.get(section) or {}
+        if after is before:
+            continue
+        edits = {
+            key: value
+            for key, value in after.items()
+            if key not in before or value != before[key]
+        }
+        if edits:
+            changes[section] = edits
+    if not changes:
+        return
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        for section, edits in changes.items():
+            locked.payload[section] = {**(locked.payload.get(section) or {}), **edits}
+        locked.save(update_fields=["payload", "updated_at"])
+    # Finish staging from the same inputs used to acquire source and prepare the launch.
+    job.payload = payload
+    job.updated_at = locked.updated_at
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -3088,9 +3118,7 @@ class HostedHarnessGateway:
         if source["kind"] == "github":
             source["commit_sha"] = commit_sha
             payload["source"] = source
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         stamp_built_commit(job, commit_sha)
@@ -3448,9 +3476,7 @@ class HostedHarnessGateway:
         if authoring_archive is None:
             _read_connected_profile(job)
         seed_profile = _seed_profile_for(job) if seed_contract is not None else None
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         # An environment's build pins the versions naming only its branch to this commit.
