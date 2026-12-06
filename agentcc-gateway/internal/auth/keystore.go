@@ -519,35 +519,42 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // Keys loaded from config.yaml (Source="config") are preserved. Keys from a
 // previous sync that are no longer present in the incoming set are removed,
 // ensuring revoked keys in Django don't persist in the Go gateway forever.
-// Returns the number of keys loaded from the incoming set.
+// An empty input leaves both indexes untouched. Returns the number of keys loaded.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout.
 	if len(keys) == 0 {
-		ks.mu.RLock()
-		hasSynced := false
-		for _, key := range ks.byHash {
-			if key.Source == "sync" {
-				hasSynced = true
-				break
+		hasSyncedKey := func(index map[string]*APIKey) bool {
+			for _, key := range index {
+				if key.Source == "sync" {
+					return true
+				}
 			}
+			return false
 		}
+		ks.mu.RLock()
+		hasSynced := hasSyncedKey(ks.byHash) || hasSyncedKey(ks.byID)
 		ks.mu.RUnlock()
 		if hasSynced {
 			slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
-			return 0
 		}
+		return 0
 	}
 
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	// Remove all previously synced keys (not from config).
+	// Remove all previously synced keys (not from config). Clean each index
+	// independently because duplicate hashes can leave an older ID only in byID.
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" {
 			delete(ks.byHash, hash)
-			delete(ks.byID, key.ID)
+		}
+	}
+	for id, key := range ks.byID {
+		if key.Source == "sync" {
+			delete(ks.byID, id)
 		}
 	}
 

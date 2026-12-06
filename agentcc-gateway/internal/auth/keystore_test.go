@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"math"
 	"strings"
 	"sync"
@@ -698,6 +700,85 @@ func TestSyncFromHashes_RestoresIDsAndCreateAvoidsThem(t *testing.T) {
 	}
 }
 
+func TestSyncFromHashes_ReusesIDShadowedByDuplicateHash(t *testing.T) {
+	ks := syncKeyStore()
+	oldHash, newHash := HashKey("old-synthetic"), HashKey("new-synthetic")
+	ks.SyncFromHashes([]SyncedKey{{ID: "id1", KeyHash: oldHash}, {ID: "id2", KeyHash: oldHash}})
+	if winner := ks.Lookup("old-synthetic"); winner == nil || winner.ID != "id2" || winner != ks.Get("id2") {
+		t.Fatal("the last entry must win the duplicate hash in the first snapshot")
+	}
+
+	if n := ks.SyncFromHashes([]SyncedKey{{ID: "id1", KeyHash: newHash}}); n != 1 {
+		t.Errorf("replacement snapshot loaded %d keys, want 1", n)
+	}
+	if k := ks.Get("id1"); k == nil || k.KeyHash != newHash || k != ks.Authenticate("new-synthetic") {
+		t.Error("the reused ID and the new hash must resolve to the same replacement key")
+	}
+	if ks.Lookup("old-synthetic") != nil || ks.Get("id2") != nil || ks.Count() != 1 {
+		t.Error("the replacement snapshot retained the old hash or an obsolete ID")
+	}
+}
+
+func TestSyncFromHashes_EmptyInputPreservesIndexes(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	const warning = "key sync: received empty set but store has synced keys, skipping destructive sync"
+	ks := syncKeyStore()
+	if n := ks.SyncFromHashes(nil); n != 0 || len(ks.byHash) != 0 || len(ks.byID) != 0 {
+		t.Fatal("empty input must leave an empty store unchanged")
+	}
+	if logs.Len() != 0 {
+		t.Fatal("empty store must not emit a sync warning")
+	}
+
+	const id = "sync-id"
+	const raw = "synthetic-original"
+	ks.SyncFromHashes([]SyncedKey{{ID: id, KeyHash: HashKey(raw)}})
+	original := ks.Get(id)
+	if original == nil || original.Source != "sync" {
+		t.Fatal("missing original synced key")
+	}
+	if n := ks.SyncFromHashes(nil); n != 0 || ks.Get(id) != original || ks.Lookup(raw) != original {
+		t.Fatal("empty input must preserve an ordinary synced key in both indexes")
+	}
+	if strings.Count(logs.String(), warning) != 1 || !strings.Contains(logs.String(), `"level":"WARN"`) {
+		t.Fatal("ordinary synced key must produce one warning on empty input")
+	}
+	logs.Reset()
+
+	// Model an old sync entry left only in the ID index.
+	delete(ks.byHash, original.KeyHash)
+	if n := ks.SyncFromHashes([]SyncedKey{}); n != 0 || ks.Get(id) != original || len(ks.byHash) != 0 {
+		t.Fatal("empty input must neither remove the ID-only object nor recreate its hash entry")
+	}
+	if strings.Count(logs.String(), warning) != 1 || !strings.Contains(logs.String(), `"level":"WARN"`) {
+		t.Fatal("ID-only synced key must produce one warning on empty input")
+	}
+
+	const replacement = "synthetic-replacement"
+	if n := ks.SyncFromHashes([]SyncedKey{{ID: id, KeyHash: HashKey(replacement)}}); n != 1 {
+		t.Fatalf("nonempty sync loaded %d keys, want 1", n)
+	}
+	if k := ks.Get(id); k == nil || k == original || k != ks.Lookup(replacement) || ks.Lookup(raw) != nil {
+		t.Fatal("nonempty sync must replace the orphan and index the new key")
+	}
+}
+
+func TestLoadFromHashes_PreservesUnrelatedSyncedKey(t *testing.T) {
+	ks := syncKeyStore()
+	ks.SyncFromHashes([]SyncedKey{{ID: "first", KeyHash: HashKey("first-synthetic")}})
+	if n := ks.LoadFromHashes([]SyncedKey{{ID: "second", KeyHash: HashKey("second-synthetic")}}); n != 1 {
+		t.Fatalf("additive load added %d keys, want 1", n)
+	}
+	for _, id := range []string{"first", "second"} {
+		if k := ks.Get(id); k == nil || k.ID != id || k != ks.Authenticate(id+"-synthetic") {
+			t.Errorf("both indexes must still resolve %q after additive load", id)
+		}
+	}
+}
+
 // A synced key whose ID belongs to a different key is skipped, not loaded over
 // it: the displaced key would vanish from the admin API, and revoking the
 // synced ID would revoke the wrong key.
@@ -712,6 +793,7 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 			ks := NewKeyStore(cfg) // the config key is key_1
 			loaded := load(ks, []SyncedKey{
 				{ID: "key_1", Name: "clashing", KeyHash: HashKey("sk-agentcc-clashing")},
+				{ID: "hash-alias", Name: "same hash", KeyHash: HashKey("sk-agentcc-config-key")},
 				{ID: "key_9", Name: "fine", KeyHash: HashKey("sk-agentcc-fine")},
 				{ID: "key_9", Name: "dup-in-set", KeyHash: HashKey("sk-agentcc-dup")},
 			})
@@ -719,8 +801,11 @@ func TestSync_SkipsKeyWhoseIDBelongsToAnotherKey(t *testing.T) {
 			if loaded != 1 {
 				t.Errorf("loaded = %d, want 1", loaded)
 			}
-			if k := ks.Get("key_1"); k == nil || k.Name != "config-key" {
-				t.Errorf("key_1 = %+v, want the config key untouched", k)
+			if k := ks.Get("key_1"); k == nil || k.Name != "config-key" || k != ks.Authenticate("sk-agentcc-config-key") {
+				t.Error("the config key must remain accessible by both ID and hash")
+			}
+			if ks.Get("hash-alias") != nil {
+				t.Error("a synced alias was installed for a config hash")
 			}
 			if ks.Authenticate("sk-agentcc-clashing") != nil || ks.Authenticate("sk-agentcc-dup") != nil {
 				t.Error("a key with a clashing ID was loaded")
