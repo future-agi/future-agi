@@ -1320,6 +1320,8 @@ import type {
   QueueProgressResponseApi,
   QueueReleaseReservationResponseApi,
   QueueRemoveLabelResponseApi,
+  QueueRemoveMemberRequestApi,
+  QueueRemoveMemberResponseApi,
   QueueReviewItemResponseApi,
   QueueStatusRequestApi,
   QueueStatusResponseApi,
@@ -25097,6 +25099,93 @@ export const modelHubAnnotationQueuesRemoveLabel = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(queueLabelRequestApi),
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse200 = {
+  data: QueueRemoveMemberResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponseSuccess =
+  modelHubAnnotationQueuesRemoveMemberResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesRemoveMemberResponseError = (
+  | modelHubAnnotationQueuesRemoveMemberResponse400
+  | modelHubAnnotationQueuesRemoveMemberResponse403
+  | modelHubAnnotationQueuesRemoveMemberResponse404
+  | modelHubAnnotationQueuesRemoveMemberResponse409
+  | modelHubAnnotationQueuesRemoveMemberResponse500
+  | modelHubAnnotationQueuesRemoveMemberResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesRemoveMemberResponse =
+  | modelHubAnnotationQueuesRemoveMemberResponseSuccess
+  | modelHubAnnotationQueuesRemoveMemberResponseError;
+
+export const getModelHubAnnotationQueuesRemoveMemberUrl = (id: string) => {
+  return `/model-hub/annotation-queues/${id}/remove-member/`;
+};
+
+/**
+ * Works on active and archived queues: the queue is resolved through
+``all_objects`` scoped to the request's workspace and organization,
+not ``get_object()`` (which only sees active queues). Queue managers
+(including org/workspace admins) may remove any member; any member
+may remove their own membership.
+
+The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
+assignments to the removed user are left as they are. Score writes,
+get-or-create-default and item assignment on a default queue add the
+writer back as a manager.
+ * @summary Remove one queue membership by its exact id.
+ */
+export const modelHubAnnotationQueuesRemoveMember = async (
+  id: string,
+  queueRemoveMemberRequestApi: QueueRemoveMemberRequestApi,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesRemoveMemberResponse> => {
+  return apiMutator<modelHubAnnotationQueuesRemoveMemberResponse>(
+    getModelHubAnnotationQueuesRemoveMemberUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(queueRemoveMemberRequestApi),
     },
   );
 };

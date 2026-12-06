@@ -11,7 +11,7 @@ from functools import wraps
 
 import structlog
 from django.conf import settings
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, connection, connections, transaction
 from django.db.models import (
     Count,
     Exists,
@@ -113,6 +113,8 @@ from model_hub.serializers.annotation_queues import (
     QueueProgressResponseSerializer,
     QueueReleaseReservationResponseSerializer,
     QueueRemoveLabelResponseSerializer,
+    QueueRemoveMemberRequestSerializer,
+    QueueRemoveMemberResponseSerializer,
     QueueReviewItemResponseSerializer,
     QueueStatusRequestSerializer,
     QueueStatusResponseSerializer,
@@ -151,6 +153,7 @@ from model_hub.utils.utils import send_message_to_channel
 from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
+from tfc.routers import primary_required
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -1037,11 +1040,14 @@ def _run_annotation_discussion_notification_after_commit(
             callback()
             return
 
-        threading.Thread(
-            target=callback,
-            name=name,
-            daemon=True,
-        ).start()
+        def run_in_thread():
+            try:
+                callback()
+            finally:
+                # Delivery can query current membership outside the request.
+                connections.close_all()
+
+        threading.Thread(target=run_in_thread, name=name, daemon=True).start()
 
     transaction.on_commit(_send)
 
@@ -1083,20 +1089,33 @@ def _broadcast_annotation_discussion_update(item, comment, thread=None):
     )
 
 
+@primary_required
+def _discussion_recipient_emails(queue, recipient_ids):
+    """Thread history selects candidates, not permission to receive new replies."""
+    membership = AnnotationQueueAnnotator.objects.filter(
+        annotation_queue_role_q(*FULL_ACCESS_QUEUE_ROLES),
+        queue=queue,
+        user_id=OuterRef("pk"),
+        deleted=False,
+    )
+    candidates = (
+        User.objects.filter(pk__in=recipient_ids, is_active=True, email__isnull=False)
+        .exclude(email="")
+        .only("email", "is_active", "organization_id", "organization_role")
+        .annotate(is_queue_member=Exists(membership))
+    )
+    return [
+        user.email
+        for user in candidates
+        if user.is_queue_member or user_has_annotation_queue_admin_access(queue, user)
+    ]
+
+
 def _notify_annotation_discussion(item, comment, thread=None):
     thread = thread or comment.thread
     _broadcast_annotation_discussion_update(item, comment, thread)
     recipient_ids = _discussion_notification_recipient_ids(item, comment, thread)
     if not recipient_ids:
-        return
-    recipient_emails = list(
-        User.objects.filter(id__in=recipient_ids, is_active=True)
-        .exclude(email__isnull=True)
-        .exclude(email="")
-        .values_list("email", flat=True)
-        .distinct()
-    )
-    if not recipient_emails:
         return
 
     logger.info(
@@ -1104,7 +1123,7 @@ def _notify_annotation_discussion(item, comment, thread=None):
         queue_id=str(item.queue_id),
         item_id=str(item.id),
         comment_id=str(comment.id),
-        recipient_count=len(recipient_emails),
+        candidate_count=len(recipient_ids),
         async_delivery=_discussion_notifications_are_async(),
     )
     _run_annotation_discussion_notification_after_commit(
@@ -1112,7 +1131,7 @@ def _notify_annotation_discussion(item, comment, thread=None):
             item=item,
             comment=comment,
             thread=thread,
-            recipient_emails=recipient_emails,
+            recipient_emails=_discussion_recipient_emails(item.queue, recipient_ids),
         ),
         name=f"annotation-discussion-email-{comment.id}",
     )
@@ -3071,37 +3090,49 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     queryset = AnnotationQueue.objects.all()
     _gm = GeneralMethods()
 
+    def _scope_all_objects_to_request(self, queryset):
+        """Scope an ``AnnotationQueue.all_objects`` queryset to the request's
+        workspace and organization.
+
+        ``all_objects`` only applies the workspace filter when the workspace
+        context var is set, so actions that must reach archived queues apply
+        the request scope here (the same scope ``list?archived=true`` uses).
+        """
+        request = getattr(self, "request", None)
+        workspace = getattr(request, "workspace", None)
+        if workspace:
+            if getattr(workspace, "is_default", False):
+                queryset = queryset.filter(
+                    Q(workspace=workspace)
+                    | Q(
+                        workspace__is_default=True,
+                        workspace__organization=workspace.organization,
+                    )
+                    | Q(
+                        workspace__isnull=True,
+                        organization=workspace.organization,
+                    )
+                )
+            else:
+                queryset = queryset.filter(workspace=workspace)
+
+        org = getattr(request, "organization", None) or getattr(
+            getattr(request, "user", None),
+            "organization",
+            None,
+        )
+        if org:
+            queryset = queryset.filter(organization=org)
+        return queryset
+
     def get_queryset(self):
         is_list_action = getattr(self, "action", None) == "list"
         query_params = getattr(self, "_validated_queue_list_query", {})
         archived = bool(query_params.get("archived")) if is_list_action else False
         if archived:
-            queryset = AnnotationQueue.all_objects.filter(deleted=True)
-            request = getattr(self, "request", None)
-            workspace = getattr(request, "workspace", None)
-            if workspace:
-                if getattr(workspace, "is_default", False):
-                    queryset = queryset.filter(
-                        Q(workspace=workspace)
-                        | Q(
-                            workspace__is_default=True,
-                            workspace__organization=workspace.organization,
-                        )
-                        | Q(
-                            workspace__isnull=True,
-                            organization=workspace.organization,
-                        )
-                    )
-                else:
-                    queryset = queryset.filter(workspace=workspace)
-
-            org = getattr(request, "organization", None) or getattr(
-                getattr(request, "user", None),
-                "organization",
-                None,
+            queryset = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
             )
-            if org:
-                queryset = queryset.filter(organization=org)
         else:
             queryset = super().get_queryset()
 
@@ -4281,6 +4312,75 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             return self._gm.not_found("Label not found in this queue.")
 
         return self._gm.success_response({"removed": True})
+
+    @validated_request(
+        request_serializer=QueueRemoveMemberRequestSerializer,
+        responses={200: QueueRemoveMemberResponseSerializer, **ERROR_RESPONSES},
+    )
+    @action(detail=True, methods=["post"], url_path="remove-member")
+    @primary_required
+    @transaction.atomic
+    def remove_member(self, request, pk=None):
+        """Remove one queue membership by its exact id.
+
+        Works on active and archived queues: the queue is resolved through
+        ``all_objects`` scoped to the request's workspace and organization,
+        not ``get_object()`` (which only sees active queues). Queue managers
+        (including org/workspace admins) may remove any member; any member
+        may remove their own membership.
+
+        The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
+        assignments to the removed user are left as they are. Score writes,
+        get-or-create-default and item assignment on a default queue add the
+        writer back as a manager.
+        """
+        try:
+            queue_pk = uuid.UUID(str(pk))
+        except (TypeError, ValueError):
+            return self._gm.not_found("Queue not found.")
+
+        organization = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if not organization:
+            return self._gm.not_found("Queue not found.")
+
+        # Lock the common parent before reading either membership: a competing
+        # removal may revoke this caller's manager role while it waits.
+        queue = (
+            self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(
+                    pk=queue_pk, organization=organization
+                )
+            )
+            .select_related("organization", "workspace")
+            .select_for_update(of=("self",))
+            .first()
+        )
+        if queue is None:
+            return self._gm.not_found("Queue not found.")
+
+        member_id = request.validated_data["member_id"]
+        member = AnnotationQueueAnnotator.objects.filter(
+            pk=member_id, queue=queue, deleted=False
+        ).first()
+        if member is None:
+            return self._gm.not_found("Member not found in this queue.")
+
+        if member.user_id != request.user.id and not _is_queue_manager(
+            queue, request.user
+        ):
+            return self._gm.forbidden_response(
+                "Only queue managers can remove other members."
+            )
+
+        removed_count = AnnotationQueueAnnotator.objects.filter(
+            pk=member.pk, queue=queue, deleted=False
+        ).update(deleted=True, deleted_at=timezone.now())
+        if removed_count == 0:
+            return self._gm.not_found("Member not found in this queue.")
+
+        return self._gm.success_response({"removed": True, "member_id": str(member.pk)})
 
     @validated_request(
         query_serializer=QueueForSourceQuerySerializer,

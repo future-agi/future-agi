@@ -19795,6 +19795,82 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{id}/remove-member/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_remove_member",
+                "summary": "Remove one queue membership by its exact id.",
+                "description": "Works on active and archived queues: the queue is resolved through\n``all_objects`` scoped to the request's workspace and organization,\nnot ``get_object()`` (which only sees active queues). Queue managers\n(including org/workspace admins) may remove any member; any member\nmay remove their own membership.\n\nThe membership is soft-deleted (``deleted`` + ``deleted_at``). Item\nassignments to the removed user are left as they are. Score writes,\nget-or-create-default and item assignment on a default queue add the\nwriter back as a manager.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{id}/restore/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_restore",
@@ -141589,6 +141665,53 @@
                 },
                 "result": {
                     "$ref": "#/definitions/QueueRemoveLabelResult"
+                }
+            }
+        },
+        "QueueRemoveMemberRequest": {
+            "required": [
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResult": {
+            "required": [
+                "removed",
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean"
+                },
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueRemoveMemberResult"
                 }
             }
         },

@@ -1451,6 +1451,43 @@ class TestArchiveAndRestoreQueue:
         resp = auth_client.post(queue_restore_url(uuid.uuid4()))
         assert resp.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_remove_member_from_active_queue(
+        self, auth_client, organization, workspace
+    ):
+        create_queue(auth_client, name="Remove Member Active")
+        queue_id = get_queue_id(auth_client, "Remove Member Active")
+        member = create_workspace_member_user(organization, workspace)
+        membership = AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=member,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
+        remove_url = f"{QUEUE_URL}{queue_id}/remove-member/"
+
+        # The membership id is required; a user id is not a membership id.
+        resp = auth_client.post(
+            remove_url, {"member_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+        resp = auth_client.post(
+            remove_url, {"member_id": str(membership.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["removed"] is True
+        assert resp.data["result"]["member_id"] == str(membership.id)
+
+        membership = AnnotationQueueAnnotator.all_objects.get(pk=membership.pk)
+        assert membership.deleted is True
+        assert membership.deleted_at is not None
+
+        detail = auth_client.get(queue_detail_url(queue_id))
+        assert detail.status_code == status.HTTP_200_OK
+        assert str(member.id) not in [
+            str(a["user_id"]) for a in detail.data["annotators"]
+        ]
+
 
 # ---------------------------------------------------------------------------
 # 1.6 – Status Transitions
