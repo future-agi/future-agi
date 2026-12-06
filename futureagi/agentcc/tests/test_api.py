@@ -386,9 +386,14 @@ class TestAgentccGatewayAPI:
         mock_client.get_batch.return_value = {"batch_id": "batch-owner-1"}
         mock_client.cancel_batch.return_value = {"batch_id": "batch-owner-1"}
         mock_get_client.return_value = mock_client
-        with patch.object(
-            AgentccGatewayViewSet, "_current_org_id", return_value="org-owner-1"
-        ), patch("agentcc.views.gateway.cache") as mock_cache:
+        with (
+            patch.object(
+                AgentccGatewayViewSet,
+                "_current_org_id",
+                return_value="org-owner-1",
+            ),
+            patch("agentcc.views.gateway.cache") as mock_cache,
+        ):
             mock_cache.get.return_value = "org-owner-1"
             submit = auth_client.post(
                 f"/agentcc/gateways/{gateway_id}/submit-batch/",

@@ -1788,7 +1788,7 @@ class AgentccGatewayViewSet(ViewSet):
             if batch_id:
                 try:
                     cache.set(f"agentcc_batch:{batch_id}", org_id, timeout=86400)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - cache errors vary by backend
                     # The gateway has the batch; a cache failure must not turn its
                     # answer into an error. No key or body goes into the log.
                     logger.warning(
