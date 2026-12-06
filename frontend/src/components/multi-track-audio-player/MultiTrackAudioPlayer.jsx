@@ -170,7 +170,12 @@ const MultiTrackAudioPlayer = ({
     // teardown — so `cancelled` is checked in every handler this chain can
     // still reach, not just here.
     multitrack.on("canplay", () => {
-      if (cancelled) return;
+      // A load that finishes after teardown has just built fresh wavesurfers
+      // into containers nobody owns any more; destroy() now reaches them.
+      if (cancelled) {
+        multitrack.destroy();
+        return;
+      }
       playable.forEach((_, index) => {
         const currentWave = multitrack.wavesurfers?.[index];
         currentWave?.on("ready", () => {
@@ -192,6 +197,14 @@ const MultiTrackAudioPlayer = ({
         media.removeEventListener("pause", onMediaPause);
       });
       multitrack.destroy();
+      // destroy() only reaches the media once the load has finished; mid-load
+      // the elements keep downloading, and their metadata later resumes the
+      // multitrack's init chain. Abort them here so that chain never resolves.
+      medias.forEach((media) => {
+        media.pause();
+        media.removeAttribute("src");
+        media.load();
+      });
       mtRef.current = null;
     };
     // `attempt` is the retry lever: bumping it tears the tracks down and

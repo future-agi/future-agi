@@ -496,3 +496,51 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
     expect(setTime).not.toHaveBeenCalled();
   });
 });
+
+describe("MultiTrackAudioPlayer — teardown while the recording is still loading", () => {
+  let pause;
+  let load;
+
+  beforeEach(() => {
+    // jsdom does not implement media playback; stub the two calls teardown makes.
+    pause = vi
+      .spyOn(HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => {});
+    load = vi
+      .spyOn(HTMLMediaElement.prototype, "load")
+      .mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    pause.mockRestore();
+    load.mockRestore();
+  });
+
+  it("stops every owned media element from loading, so the load cannot resume", () => {
+    const { unmount } = renderPlayer();
+    // The multitrack points each element at its recording.
+    medias.forEach((media, index) =>
+      media.setAttribute("src", `https://example.test/track-${index}.wav`),
+    );
+
+    unmount();
+
+    medias.forEach((media) => expect(media.getAttribute("src")).toBeNull());
+    expect(load.mock.contexts).toEqual(expect.arrayContaining(medias));
+    expect(pause.mock.contexts).toEqual(expect.arrayContaining(medias));
+  });
+
+  it("destroys the wavesurfers a load builds after teardown", () => {
+    const { unmount } = renderPlayer();
+    const stale = latest();
+    const destroy = vi.spyOn(stale, "destroy");
+
+    unmount();
+    expect(destroy).toHaveBeenCalledTimes(1);
+
+    // The library's load chain cannot be cancelled: it still builds the
+    // wavesurfers and reports canplay after teardown.
+    act(() => stale.arrive());
+    expect(destroy).toHaveBeenCalledTimes(2);
+  });
+});
