@@ -298,6 +298,122 @@ export interface AWSMarketplaceSignupResponseApi {
   result: AWSMarketplaceSignupResultApi;
 }
 
+export type ClientLibraryItemApiStatus =
+  (typeof ClientLibraryItemApiStatus)[keyof typeof ClientLibraryItemApiStatus];
+
+export const ClientLibraryItemApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+  unidentified: "unidentified",
+} as const;
+
+export interface ClientReplacementApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+}
+
+export interface ClientLibraryItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  package: string;
+  language: "python" | "typescript" | "go" | null;
+  version: string;
+  status: ClientLibraryItemApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  replacement: ClientReplacementApi | null;
+  guide_url: string | null;
+  last_seen_at: string;
+}
+
+export type ClientNoticeApiStatus =
+  (typeof ClientNoticeApiStatus)[keyof typeof ClientNoticeApiStatus];
+
+export const ClientNoticeApiStatus = {
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientMigrationRowApi {
+  /** @minLength 1 */
+  label: string;
+  /** @minLength 1 */
+  old: string;
+  /** @minLength 1 */
+  new: string;
+}
+
+export interface ClientNoticeApi {
+  /** @minLength 1 */
+  client_id: string;
+  /** @minLength 1 */
+  client_name: string;
+  /** @minLength 1 */
+  package: string;
+  replacement: ClientReplacementApi | null;
+  status: ClientNoticeApiStatus;
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  /** @minLength 1 */
+  import_notice: string;
+  migration: ClientMigrationRowApi[];
+  rollback_pin: string | null;
+}
+
+export type ClientRegistryEntryApiLanguage =
+  (typeof ClientRegistryEntryApiLanguage)[keyof typeof ClientRegistryEntryApiLanguage];
+
+export const ClientRegistryEntryApiLanguage = {
+  python: "python",
+  typescript: "typescript",
+  go: "go",
+} as const;
+
+export type ClientRegistryEntryApiStatus =
+  (typeof ClientRegistryEntryApiStatus)[keyof typeof ClientRegistryEntryApiStatus];
+
+export const ClientRegistryEntryApiStatus = {
+  current: "current",
+  maintained: "maintained",
+  deprecated: "deprecated",
+  unsupported: "unsupported",
+  removed: "removed",
+} as const;
+
+export interface ClientRegistryEntryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  package: string;
+  language: ClientRegistryEntryApiLanguage;
+  status: ClientRegistryEntryApiStatus;
+  import_patterns: string[];
+  unsupported_from: string | null;
+  removed_in: string | null;
+  guide_url: string | null;
+  replacement_id: string | null;
+}
+
+export interface ClientLibrariesResponseApi {
+  window_days: number;
+  clients: ClientLibraryItemApi[];
+  notice: ClientNoticeApi | null;
+  registry: ClientRegistryEntryApi[];
+}
+
 export interface PublicRegionConfigApi {
   /** @minLength 1 */
   code: string;
@@ -389,6 +505,7 @@ export type CreateSecretKeyApiType =
 export const CreateSecretKeyApiType = {
   user: "user",
   coding_agent: "coding_agent",
+  rl_trainer: "rl_trainer",
 } as const;
 
 export interface CreateSecretKeyApi {
@@ -35636,6 +35753,27 @@ export interface HarnessValidationErrorApi {
   failed_actions: HarnessValidationErrorApiFailedActionsItem[];
 }
 
+/**
+ * Scenarios kept as written with a validation warning (such as a judged rule conflict).
+ */
+export interface HarnessKeptAsWrittenScenarioApi {
+  /**
+   * Scenario key kept as written.
+   * @minLength 1
+   */
+  key: string;
+  /**
+   * Warning code explaining why validation kept this scenario as written.
+   * @minLength 1
+   */
+  warning: string;
+  /**
+   * Human-readable warning shown before saving the validated version.
+   * @minLength 1
+   */
+  warning_text: string;
+}
+
 export interface HarnessDraftValidationApi {
   /** ready: certified, Save may go ahead; check_unavailable: the check failed on our side for a cause that repeats, so Save may go ahead uncertified, as a run may; failed: the agent failed the check; outdated: the changes or their decisions moved since they were validated, so Validate again. */
   state: HarnessDraftValidationApiState;
@@ -35649,6 +35787,8 @@ export interface HarnessDraftValidationApi {
   affected_scenarios?: string[];
   /** Scenarios certifying left out of the suite. */
   dropped_scenarios?: string[];
+  /** Scenarios kept as written with a validation warning (such as a judged rule conflict). */
+  kept_as_written_scenarios?: HarnessKeptAsWrittenScenarioApi[];
 }
 
 /**
@@ -37218,6 +37358,7 @@ export type HarnessRunPlanApiBlockedCode =
 
 export const HarnessRunPlanApiBlockedCode = {
   production_only: "production_only",
+  all_cases_blocked: "all_cases_blocked",
 } as const;
 
 /**
@@ -37295,12 +37436,12 @@ export interface HarnessRunPlanApi {
   bundle_cached: boolean | null;
   /** Tools blocked in this controlled test because they reach production, each with the selected scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused. */
   blocked_tools: HarnessBlockedToolApi[];
-  /** False when every selected scenario needs a blocked tool: the run would be refused. */
+  /** False when every selected scenario is blocked by a production-only tool or readiness gate: the run would be refused. */
   runnable: boolean;
   /** Why the run would be refused; null when it is runnable. */
   blocked_code: HarnessRunPlanApiBlockedCode;
   /**
-   * Selected scenarios that need a blocked tool, when the run would be refused; 0 when it runs.
+   * Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.
    * @minimum 0
    */
   held_back: number;
@@ -38429,6 +38570,64 @@ export interface HarnessLockPreviewApi {
   train: number | null;
   test: number | null;
   test_target: number | null;
+}
+
+export type HarnessSplitBoardTaskApiSplit =
+  (typeof HarnessSplitBoardTaskApiSplit)[keyof typeof HarnessSplitBoardTaskApiSplit];
+
+export const HarnessSplitBoardTaskApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+/**
+ * fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable.
+ */
+export type HarnessSplitBoardTaskApiSource =
+  (typeof HarnessSplitBoardTaskApiSource)[keyof typeof HarnessSplitBoardTaskApiSource];
+
+export const HarnessSplitBoardTaskApiSource = {
+  fixed: "fixed",
+  chosen: "chosen",
+  planned: "planned",
+} as const;
+
+export interface HarnessSplitBoardTaskApi {
+  scenario_id: string;
+  /** @minLength 1 */
+  key: string;
+  name: string;
+  category: string;
+  split: HarnessSplitBoardTaskApiSplit;
+  /** fixed: an earlier lock fixed it, it can't move; chosen: a user picked it; planned: the lock's own pick, still movable. */
+  source: HarnessSplitBoardTaskApiSource;
+}
+
+export interface HarnessSplitBoardApi {
+  /**
+   * The lock label once this pair is locked.
+   * @minLength 1
+   */
+  locked_version: string;
+  tasks: HarnessSplitBoardTaskApi[];
+  preview: HarnessLockPreviewApi;
+}
+
+/**
+ * null gives the task back to the lock's own pick.
+ */
+export type HarnessChooseSplitApiSplit =
+  (typeof HarnessChooseSplitApiSplit)[keyof typeof HarnessChooseSplitApiSplit];
+
+export const HarnessChooseSplitApiSplit = {
+  train: "train",
+  test: "test",
+} as const;
+
+export interface HarnessChooseSplitApi {
+  scenario_id: string;
+  /** null gives the task back to the lock's own pick. */
+  split: HarnessChooseSplitApiSplit;
 }
 
 export interface HarnessLockVersionApi {
@@ -40222,6 +40421,13 @@ export interface HarnessCallApi {
   target_metrics?: HarnessTargetMetricsApi;
   /** @minimum 0 */
   duplicate_commits?: number;
+  /** @minimum 0 */
+  policy_calls?: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  reward_definition?: string;
 }
 
 export type HarnessFailureApiDomain =
@@ -41564,6 +41770,107 @@ export interface PersonaFieldOptionsApi {
   readonly slang_usage_choices?: string;
   readonly typos_frequency_choices?: string;
   readonly regional_mix_choices?: string;
+}
+
+export interface RlPolicyApi {
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+}
+
+export interface RlRunRequestApi {
+  env_name?: string;
+  task_specs?: string[];
+  trials?: number;
+  policy: RlPolicyApi;
+}
+
+export interface RlPolicyViewApi {
+  /** @minLength 1 */
+  base_url: string;
+}
+
+export interface RlRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: number;
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
+}
+
+export interface RlReleaseRefApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface RlProvenanceApi {
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
+  /** @minLength 1 */
+  task: string;
+  /** @minLength 1 */
+  split: string;
+}
+
+export type RlObservationsApiSubGoals = { [key: string]: boolean };
+
+export interface RlObservationsApi {
+  sub_goals: RlObservationsApiSubGoals;
+}
+
+export interface RlEpisodeGradingApi {
+  graded: boolean;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  detail: string;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlProvenanceApi;
+  observations: RlObservationsApi;
+}
+
+export interface RlTranscriptLineApi {
+  /** @minLength 1 */
+  role: string;
+  content: string;
+}
+
+export interface RlEpisodeApi {
+  episode_id: string;
+  /** @minLength 1 */
+  task_spec: string;
+  trial_index: number;
+  finished: boolean;
+  reward: number;
+  grading: RlEpisodeGradingApi;
+  transcript: RlTranscriptLineApi[];
+  policy_calls: number;
+}
+
+export interface RlRunEpisodesApi {
+  run_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  split: string;
+  task_specs: string[];
+  trials: number;
+  episodes: RlEpisodeApi[];
+  policy: RlPolicyViewApi;
+  /** @minLength 1 */
+  state: string;
 }
 
 export interface SimulationRunPolicyApi {

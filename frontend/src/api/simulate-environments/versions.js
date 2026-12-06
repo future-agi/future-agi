@@ -271,13 +271,22 @@ export const getSuiteMembersPage = async (
     })
   ).data;
 
-// No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
+/**
+ * No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
 export const getRunPlan = async (
   envId,
   picks,
   scenarioKeys,
   split = null,
   excludeKeys = null,
+  trials = null,
 ) =>
   (
     await axios.get(runPlanPath(envId), {
@@ -288,6 +297,7 @@ export const getRunPlan = async (
           ? { exclude_scenario_keys: excludeKeys.join(",") }
           : {}),
         ...(split ? { split } : {}),
+        ...(trials != null && trials > 1 ? { trials } : {}),
       },
     })
   ).data;
@@ -505,12 +515,21 @@ export const draftsKey = (envId) => [
 export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
+/**
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
 export const runPlanKey = (
   envId,
   picks = {},
   scenarioKeys = null,
   split = null,
   excludeKeys = null,
+  trials = null,
 ) => [
   ...environmentVersionsKey(envId),
   "run-plan",
@@ -518,6 +537,7 @@ export const runPlanKey = (
   scenarioKeys,
   split,
   ...(excludeKeys?.length ? [excludeKeys] : []),
+  ...(trials != null && trials > 1 ? [trials] : []),
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -810,14 +830,23 @@ export function useRunPlan(
     scenarioKeys = null,
     excludeKeys = null,
     split = null,
+    trials = null,
     keepPrevious = false,
   } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys, split, excludeKeys),
+    queryKey: runPlanKey(
+      envId,
+      picks,
+      scenarioKeys,
+      split,
+      excludeKeys,
+      trials,
+    ),
     // As useReadiness: the last plan stays while a changed pick of scenarios is read.
     placeholderData: keepPrevious ? keepPreviousData : undefined,
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split, excludeKeys),
+    queryFn: () =>
+      getRunPlan(envId, picks, scenarioKeys, split, excludeKeys, trials),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },
@@ -1154,6 +1183,14 @@ export const toDrafts = (data = {}) => {
       ? {
           state: data.validation.state,
           affectedScenarios: data.validation.affected_scenarios ?? [],
+          droppedScenarios: data.validation.dropped_scenarios ?? [],
+          keptAsWrittenScenarios: (
+            data.validation.kept_as_written_scenarios ?? []
+          ).map((one) => ({
+            key: one.key,
+            warning: one.warning,
+            warningText: one.warning_text,
+          })),
           // Why it failed, when the server says.
           reason: data.validation.error?.message,
         }
