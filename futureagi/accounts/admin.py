@@ -48,6 +48,16 @@ class OrganizationAdmin(admin.ModelAdmin):
 
     member_count.short_description = "Members"
 
+    # Organizations are not deleted from the admin: deleting the row clears the
+    # original organization of every account that started in it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
     def workspace_count(self, obj):
         return obj.workspaces.count()
 

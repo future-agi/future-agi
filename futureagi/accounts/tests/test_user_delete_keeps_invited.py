@@ -3,7 +3,8 @@
 ``invited_by`` on User, OrganizationMembership and WorkspaceMembership, and
 the legacy ``User.organization``, are cleared when the row they point at goes
 away; the accounts and memberships that pointed at it stay. The Django admin
-does not delete accounts at all: staff untick "active" instead.
+does not delete accounts at all: staff untick "active" instead. Nor does it
+delete organizations.
 """
 
 import uuid
@@ -14,7 +15,7 @@ from django.db import models
 from django.db.migrations.loader import MigrationLoader
 from django.test import RequestFactory
 
-from accounts.admin import CustomUserAdmin
+from accounts.admin import CustomUserAdmin, OrganizationAdmin
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -209,6 +210,29 @@ class TestUserAdminDoesNotDelete:
 
         assert "delete_selected" not in user_admin.get_actions(request)
 
+
+
+@pytest.mark.django_db
+class TestOrganizationAdminDoesNotDelete:
+    def _request(self):
+        staff = _account("org-root", is_staff=True, is_superuser=True)
+        request = RequestFactory().get("/admin/accounts/organization/")
+        request.user = staff
+        return request
+
+    def test_delete_permission_is_off(self):
+        request = self._request()
+        org_admin = OrganizationAdmin(Organization, AdminSite())
+        organization = Organization.objects.create(name=f"kept-{uuid.uuid4().hex[:8]}")
+
+        assert org_admin.has_delete_permission(request) is False
+        assert org_admin.has_delete_permission(request, organization) is False
+
+    def test_bulk_delete_action_is_gone(self):
+        request = self._request()
+        org_admin = OrganizationAdmin(Organization, AdminSite())
+
+        assert "delete_selected" not in org_admin.get_actions(request)
 
 class TestMigration:
     def test_accounts_migrations_have_one_leaf(self):
