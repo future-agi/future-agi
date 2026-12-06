@@ -655,6 +655,15 @@ jobs:
         run: python3 -m pip install 'PyYAML==6.0.2'
       - name: Check the producer and package verification controls
         run: python3 -I -m unittest discover -s e2e/stack -p 'test_skill_*.py'
+      - name: Check the mock sign-in providers
+        # The providers' self-tests need PyJWT and cryptography, pinned as in
+        # futureagi/requirements.txt (the mock runs on the backend image). They
+        # go into a throwaway environment, so the SDK build below sees the same
+        # Python as before. A failed self-test fails this job.
+        run: |
+          uv venv --python 3.11 "$RUNNER_TEMP/mock-providers"
+          uv pip install --python "$RUNNER_TEMP/mock-providers/bin/python" 'PyJWT==2.15.1' 'cryptography==46.0.5'
+          "$RUNNER_TEMP/mock-providers/bin/python3" -I -m unittest discover -s e2e/stack/mock-google -p 'test_*.py'
       - name: Regenerate the SDK and build and verify the five Skills packages
         id: build
         env:
