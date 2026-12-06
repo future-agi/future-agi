@@ -16,6 +16,7 @@ from django.db import transaction
 from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from tracer.models.observation_span import ObservationSpan
+from tracer.models.project import PROJECT_TYPES
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
@@ -27,7 +28,11 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import convert_otel_span_to_observation_span
-from tracer.utils.pii_scrubber import scrub_pii_in_span_batch, scrub_pii_in_value
+from tracer.utils.pii_scrubber import (
+    PIIScrubError,
+    scrub_pii_in_span_batch,
+    scrub_pii_in_value,
+)
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
@@ -151,6 +156,100 @@ def scrub_pii_in_otel_spans(
             _scrub_adapter_content(view)
     for span, view in zip(span_dicts, views, strict=True):
         _write_back(span, view)
+
+
+# Span fields stored whole as content: the Langfuse upsert scrubs the same three,
+# and this path's metadata is scrubbed too (``_ADAPTER_CONTENT_KEY_PREFIXES``).
+_SPAN_ROW_CONTENT_FIELDS = ("input", "output", "metadata")
+# Span fields read by the batch scrubber, under the key it reads each one from,
+# with the type it scrubs. A value of another type is scrubbed whole instead.
+_SPAN_ROW_BATCH_FIELDS = (
+    ("span_attributes", "attributes", dict),
+    ("resource_attributes", "resource_attributes", dict),
+    ("span_events", "events", list),
+)
+
+
+def project_pii_redaction_enabled(project) -> bool:
+    """Whether spans stored in *project* are redacted before they are stored.
+
+    Ingestion decides by project name: ``get_pii_settings_for_projects`` is asked
+    for the project's name under every project type, in its organization and
+    workspace, so the name is redacted if any project of that name has redaction
+    on. The project's own flag also turns it on, and a flag that cannot be read or
+    a lookup that fails redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    name = str(project.name)
+    try:
+        settings = get_pii_settings_for_projects(
+            {(name, trace_type) for trace_type, _label in PROJECT_TYPES},
+            str(project.organization_id),
+            project.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning("pii_settings_lookup_failed", error_type=type(exc).__name__)
+        return True
+    return bool(settings.get(name, True))
+
+
+def scrub_pii_in_span_rows(rows: list[dict]) -> None:
+    """Redact PII in place in ``ObservationSpan`` field dicts before they are stored.
+
+    Each row's ``project`` is the resolved ``Project``; rows of a project that
+    redacts (``project_pii_redaction_enabled``) are scrubbed, strictly:
+
+    * ``span_attributes``, ``resource_attributes`` and ``span_events`` through the
+      batch ingestion scrubber (content keys of the attributes, every attribute
+      value of each event), as the OTLP paths scrub them;
+    * ``input``, ``output`` and ``metadata`` whole, as the Langfuse upsert does.
+
+    Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
+    scrubbed; the caller must then store none of the rows. The error never carries
+    a value.
+    """
+    decisions: dict = {}
+    targets: list[dict] = []
+    for row in rows:
+        project = row["project"]
+        if project.pk not in decisions:
+            decisions[project.pk] = project_pii_redaction_enabled(project)
+        if decisions[project.pk]:
+            targets.append(row)
+    if not targets:
+        return
+    try:
+        # The batch scrubber groups by project name; the project id stands in for
+        # it, so each project keeps its own results.
+        views = []
+        for row in targets:
+            view = {key: row.get(name) for name, key, _ in _SPAN_ROW_BATCH_FIELDS}
+            view["project_name"] = str(row["project"].pk)
+            views.append(view)
+        scrub_pii_in_span_batch(views, {view["project_name"]: True for view in views})
+        for row, view in zip(targets, views, strict=True):
+            for field, key, kind in _SPAN_ROW_BATCH_FIELDS:
+                value = row.get(field)
+                if value is None:
+                    continue
+                if isinstance(value, kind):
+                    row[field] = view[key]
+                else:
+                    row[field] = scrub_pii_in_value(value, strict=True)
+            for field in _SPAN_ROW_CONTENT_FIELDS:
+                if row.get(field) is not None:
+                    row[field] = scrub_pii_in_value(row[field], strict=True)
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+        # `from None`: the original exception's text can quote the value.
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
 
 
 def _trace_by_id(trace_id) -> Trace | None:

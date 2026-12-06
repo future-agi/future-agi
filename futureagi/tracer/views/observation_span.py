@@ -209,6 +209,7 @@ from tracer.utils.bounded_csv import (
 from tracer.utils.create_otel_span import (
     create_single_otel_span,
     scrub_pii_in_otel_spans,
+    scrub_pii_in_span_rows,
 )
 from tracer.utils.eval import (
     evaluate_observation_span,
@@ -1839,10 +1840,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                 observation_span["cost"] = cost
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_span_rows(observation_span_data)
             spans = [ObservationSpan(**req) for req in observation_span_data]
             added_observation_spans = ObservationSpan.objects.bulk_create(spans)
             ids = [span.id for span in added_observation_spans]
             return self._gm.success_response({"Observation Span IDs": ids})
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error_type=type(e).__name__)
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation spans in bulk: {str(e)}")
             return self._gm.bad_request(
