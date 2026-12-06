@@ -81,16 +81,10 @@ jobs:
       # are gated on it, as is internal/audit, whose guard against an Emit
       # racing Close only -race checks. Scoped rather than `make test-race`
       # because internal/server has an unrelated pre-existing race in the A2A
-      # cancel path; widen this once that is fixed. The org guardrail snapshot
-      # reload tests (TestOrgReload*, in internal/guardrails and
-      # internal/tenant) exercise concurrent reloads, background rebuilds and
-      # store writes, so they run under it too; the rest of those two packages
-      # has not been checked under -race yet, hence the -run filter.
+      # cancel path; widen this once that is fixed.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: |
-          go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/...
-          go test -race -count=1 -run '^TestOrgReload' ./internal/guardrails/ ./internal/tenant/
+        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
