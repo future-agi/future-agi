@@ -675,9 +675,9 @@ services:
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
-    # On Docker Desktop and Colima, host.docker.internal forwards to the host,
-    # where Temporal and the data stores listen on loopback. Point the name at
-    # the container itself so evaluation code cannot use it to reach them.
+    # On Docker Desktop and Colima these names resolve to the host. Pointing
+    # them at the container only stops the names resolving to the host; it does
+    # not block the host's address. See INSTALLATION.md (code-executor network).
     extra_hosts:
       - "host.docker.internal:127.0.0.1"
       - "gateway.docker.internal:127.0.0.1"

@@ -424,9 +424,20 @@ still fetch URLs, and reach whatever is published on the host's interfaces
 (the UI, API and gateway ports) as any other client would. On Linux Docker
 Engine the loopback-only ports (Temporal and the data stores) are not
 reachable from containers. On Docker Desktop and Colima the host can be
-reached from containers; `code-executor` maps `host.docker.internal` and
-`gateway.docker.internal` to itself, but run production on Linux Docker
-Engine, where the loopback ports stay host-only. A service you add
+reached from containers. `code-executor` maps `host.docker.internal` and
+`gateway.docker.internal` to itself, which only stops those names resolving
+to the host; it does not block the host's address, so Docker Desktop and
+Colima installs are not isolated this way. Run production on Linux Docker
+Engine, where the loopback ports stay host-only.
+
+Outbound access from code evals is not restricted: they can reach cloud
+metadata endpoints, listeners the host publishes on all interfaces
+(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
+host or network level if your environment needs it.
+
+Upgrade note: code evals that called `host.docker.internal` (for example a
+model server on the host) now reach the `code-executor` container itself and
+fail; give them the host's address explicitly if they need it. A service you add
 in `docker-compose.override.yml` that sends code evals to `code-executor` must
 list `networks: [default, executor]`.
 
