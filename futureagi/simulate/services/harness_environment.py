@@ -1204,7 +1204,9 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
     composition = composition_of(job)
     if composition is None:
         return None
-    binding = composition["binding"]
+    # A copy made for RL "train my whole agent" has no agent of ours bound: the trainer's agent is
+    # outside. It still has its releases and tasks to show.
+    binding = composition.get("binding") or {}
     suite = _visible(
         HarnessSuiteRelease, job.organization, composition["suite"]["digest"]
     )
@@ -1216,12 +1218,13 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
         composition["environment"][-1]["digest"],
     )
     scored = profile.get("scored_agent_rules") or {}
+    agent = binding.get("agent") or {}
     version = (
-        AgentVersion.no_workspace_objects.filter(
-            id=binding["agent"]["agent_version_id"]
-        )
+        AgentVersion.no_workspace_objects.filter(id=agent["agent_version_id"])
         .select_related("agent_definition")
         .first()
+        if agent.get("agent_version_id")
+        else None
     )
     proof = composition.get("binding_proof")
     return {
@@ -1251,15 +1254,19 @@ def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
                 for entry in manifest.get("scenarios") or []
             ],
         },
-        "binding": {
-            "digest": binding["digest"],
-            "mode": binding["mode"],
-            "agent_tools": binding.get("agent_tools") or [],
-            "tools": binding.get("tools") or [],
-        },
+        "binding": (
+            {
+                "digest": binding["digest"],
+                "mode": binding["mode"],
+                "agent_tools": binding.get("agent_tools") or [],
+                "tools": binding.get("tools") or [],
+            }
+            if binding
+            else None
+        ),
         "agent": {
             **{
-                key: binding["agent"][key]
+                key: agent.get(key)
                 for key in ("agent_definition_id", "agent_version_id", "connector")
             },
             "name": (

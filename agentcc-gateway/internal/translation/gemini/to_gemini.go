@@ -112,7 +112,7 @@ func (t *Translator) ErrorFromCanonical(err *models.APIError) (statusCode int, b
 	resp := geminiErrorResponse{
 		Error: geminiErrorDetail{
 			Code:    statusCode,
-			Message: err.Message,
+			Message: models.RedactForCaller(err.Message),
 			Status:  mapErrorTypeToGeminiStatus(err.Type),
 		},
 	}
