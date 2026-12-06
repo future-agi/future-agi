@@ -78,3 +78,23 @@ def test_sweep_budget_counts_from_activity_start_not_thread_start():
     cancelled.cancel()
     assert cancelled.run(_activity_cancelled) is True
     assert _activity_cancelled() is False
+
+
+def test_sweep_budget_ignores_a_pinned_evaluation_clock(monkeypatch):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from temporalio.testing import ActivityEnvironment
+
+    from tracer.services.feed_escalation import _activity_seconds_left
+
+    env = ActivityEnvironment()
+    env.info = replace(
+        env.info,
+        start_to_close_timeout=timedelta(seconds=120),
+        started_time=datetime.now(UTC),
+    )
+    # A sweep evaluated at a later boundary still has its real time left.
+    pinned = datetime.now(UTC) + timedelta(minutes=55)
+    monkeypatch.setattr("django.utils.timezone.now", lambda: pinned)
+    assert 110 <= env.run(_activity_seconds_left, 999) <= 120

@@ -1,7 +1,7 @@
 """Durable issue evaluator shared by publication wakes and the five-minute sweep."""
 
 import copy
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import UUID
 
@@ -453,13 +453,17 @@ SWEEP_TIMEOUT_MARGIN_SECONDS = 45
 
 def _activity_seconds_left(default: float) -> float:
     """Seconds left of this attempt's start-to-close, counted from when the
-    activity started, not from when its thread did; ``default`` outside one."""
+    activity started, not from when its thread did; ``default`` outside one.
+
+    Temporal enforces the timeout on the wall clock, so elapsed time is read
+    from the system clock, not from ``timezone.now``, which callers may pin
+    to a fixed evaluation boundary."""
     if not activity.in_activity():
         return default
     info = activity.info()
     if info.start_to_close_timeout is None:
         return default
-    elapsed = (timezone.now() - info.started_time).total_seconds()
+    elapsed = (datetime.now(UTC) - info.started_time).total_seconds()
     return info.start_to_close_timeout.total_seconds() - elapsed
 
 
