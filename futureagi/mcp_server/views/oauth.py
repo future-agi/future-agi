@@ -476,6 +476,7 @@ class MCPOAuthTokenView(APIView):
             user_id=auth_code.user.id,
             org_id=auth_code.organization.id,
             client_id=client_id,
+            scope=auth_code.scope,
         )
 
         # Store tokens on MCPConnection
@@ -499,12 +500,9 @@ class MCPOAuthTokenView(APIView):
             ]
         )
 
-        # Set enabled tool groups from consent scope
-        config, _ = MCPToolGroupConfig.no_workspace_objects.get_or_create(
-            connection=connection,
-        )
-        config.enabled_groups = auth_code.scope
-        config.save(update_fields=["enabled_groups"])
+        # Initialize dashboard defaults if needed. Consent belongs to this grant,
+        # not to the connection shared with other clients.
+        MCPToolGroupConfig.no_workspace_objects.get_or_create(connection=connection)
 
         logger.info(
             "oauth_token_issued",
@@ -558,7 +556,7 @@ class MCPOAuthTokenView(APIView):
         user_id = payload["user_id"]
         org_id = payload["org_id"]
 
-        # Find the connection to get workspace and scope
+        # Find the connection holding this refresh token and its workspace.
         try:
             connection = MCPConnection.no_workspace_objects.get(
                 user_id=user_id,
@@ -573,14 +571,18 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_connection_not_found",
             )
 
+        # Older refresh tokens do not record consent. Shared dashboard settings
+        # cannot reconstruct that grant, so ask the client to authorize again.
+        scope = payload.get("scope")
+        if not isinstance(scope, list) or not all(isinstance(s, str) for s in scope):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_grant_scope_missing",
+                error_description="Authorize again to renew this grant",
+            )
         clear_invalid_token_attempts(request)
-
-        # Get current scope from tool config
-        try:
-            config = connection.tool_config
-            scope = config.enabled_groups
-        except MCPToolGroupConfig.DoesNotExist:
-            scope = []
 
         # Generate new access token
         access_token, expires_at = generate_oauth_token(

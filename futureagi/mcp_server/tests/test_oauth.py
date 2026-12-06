@@ -66,6 +66,7 @@ class TestOAuthTokenRoundTrip:
             user_id="user-123",
             org_id="org-456",
             client_id="client-abc",
+            scope=["datasets"],
         )
         assert isinstance(token, str)
 
@@ -75,6 +76,7 @@ class TestOAuthTokenRoundTrip:
         assert payload["user_id"] == "user-123"
         assert payload["org_id"] == "org-456"
         assert payload["client_id"] == "client-abc"
+        assert payload["scope"] == ["datasets"]
 
 
 class TestExpiredToken:
@@ -105,6 +107,7 @@ class TestExpiredToken:
                 user_id="u1",
                 org_id="o1",
                 client_id="c1",
+                scope=[],
             )
 
         # Refresh tokens have no expiry check

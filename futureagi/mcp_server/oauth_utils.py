@@ -105,13 +105,14 @@ def generate_oauth_token(
     return encrypted.decode(), expires_at
 
 
-def generate_refresh_token(user_id, org_id, client_id):
-    """Generate encrypted refresh token (no expiry)."""
+def generate_refresh_token(user_id, org_id, client_id, scope):
+    """Generate an encrypted refresh token bound to the original grant."""
     payload = {
         "type": "mcp_refresh",
         "user_id": str(user_id),
         "org_id": str(org_id),
         "client_id": client_id,
+        "scope": scope,
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
     f = _get_fernet()
