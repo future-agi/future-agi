@@ -17,8 +17,12 @@ every workflow under .github/workflows and every action under .github/actions:
   5. What cannot be read is a failure: driver-opts with an expression in it,
      in folded (>) style, or in any shape but a `|` block or a one-line value
      (an anchor, alias or tag, or a plain value that runs onto more lines), a
-     flow-style `with:` or step, or a setup-buildx reference outside a step's
-     `uses:`.
+     flow-style `with:` or step, a setup-buildx reference outside a step's
+     `uses:`, or a `- *name` step that no earlier `- &name` step anchors.
+
+A `- *name` step is the step anchored `- &name`, so rule 2 applies where the
+alias stands too; the anchored step itself is checked, and counted, once.
+The driver-opts key is matched in any case, as action inputs are.
 
 Setup-buildx steps that set no image (the runner's default BuildKit, or a
 remote endpoint) are not checked. Stdlib only, and line-based: it reads the
@@ -86,6 +90,8 @@ class Step:
     def __init__(self, start, end, column):
         self.start, self.end, self.column = start, end, column  # lines [start, end)
         self.keys = {}  # key -> (line index, raw value)
+        self.anchor = self.alias = None  # `- &name` / `- *name`
+        self.image = False  # a setup-buildx step that sets image=
 
 
 def step_lists(lines, text_lines):
@@ -126,6 +132,15 @@ def read_keys(lines, text_lines, step):
         text = line[step.column:] if j == step.start else line
         if j != step.start and indent(line) != step.column:
             continue
+        node = None
+        if j == step.start and text.strip()[:1] in {"&", "*"}:
+            node = re.fullmatch(r"([&*])(\S+)", scalar(text))
+        if node:  # `- &name` anchors the step; `- *name` is the step so anchored
+            if node[1] == "&":
+                step.anchor = node[2]
+            else:
+                step.alias = node[2]
+            continue
         match = KEY.match(text.strip())
         key = scalar(match["key"]) if match else None
         step.keys[key] = (j, match["value"] if match else text.strip())
@@ -150,7 +165,7 @@ def driver_opts(lines, text_lines, step):
         if indent(line) != child:
             continue
         match = KEY.match(line.strip())
-        if not match or scalar(match["key"]) != "driver-opts":
+        if not match or scalar(match["key"]).lower() != "driver-opts":
             continue
         value = match["value"] or ""
         if value.startswith(">"):
@@ -180,14 +195,30 @@ def driver_opts(lines, text_lines, step):
     return None
 
 
+def uses_of(step, anchors):
+    """The step's `uses:`, read through a `- *name` step to the step it names."""
+    step = anchors.get(step.alias, step) if step.alias else step
+    return scalar(step.keys["uses"][1]) if "uses" in step.keys else ""
+
+
 def check_text(text, name):
     """(problems, setup-buildx steps, of them those that set image=)."""
     lines = text.split("\n")
     text_lines = block_lines(lines)
-    problems, buildx, images = [], 0, 0
+    problems, buildx, images, anchors = [], 0, 0, {}
     for steps in step_lists(lines, text_lines):
         for k, step in enumerate(steps):
-            uses = scalar(step.keys["uses"][1]) if "uses" in step.keys else ""
+            if step.anchor:
+                anchors[step.anchor] = step
+            before_uses = uses_of(steps[k - 1], anchors) if k else ""
+            if step.alias:
+                target = anchors.get(step.alias)
+                if target is None:
+                    problems.append(f"{name}:{step.start + 1}: *{step.alias} names no step anchored before it; the step cannot be read")
+                elif target.image and before_uses != PULL_ACTION:
+                    problems.append(f"{name}:{step.start + 1}: the step before this setup-buildx step must use {PULL_ACTION}")
+                continue
+            uses = uses_of(step, anchors)
             if None in step.keys and not step.keys.keys() - {None}:
                 at, raw = step.keys[None]
                 if BUILDX_ANYWHERE.search(raw):
@@ -209,11 +240,10 @@ def check_text(text, name):
             if not set_image:
                 continue
             images += 1
+            step.image = True
             for entry in set_image:
                 if entry != f"image={LOCAL_TAG}":
                     problems.append(f"{name}:{at + 1}: driver-opts sets {entry}; use image={LOCAL_TAG}")
-            before = steps[k - 1] if k else None
-            before_uses = scalar(before.keys["uses"][1]) if before and "uses" in before.keys else ""
             if before_uses != PULL_ACTION:
                 problems.append(f"{name}:{step.start + 1}: the step before this setup-buildx step must use {PULL_ACTION}")
     raw = sum(1 for line in lines if not is_comment(line) and BUILDX_ANYWHERE.search(line))

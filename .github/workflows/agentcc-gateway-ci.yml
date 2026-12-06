@@ -10,6 +10,7 @@ on:
       - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
       - "scripts/generate-agentcc-gateway-contracts.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   push:
     branches: [main, develop, dev]
     paths:
@@ -19,6 +20,7 @@ on:
       - "futureagi/agentcc/tests/fixtures/gateway_org_config.full.json"
       - "scripts/generate-agentcc-gateway-contracts.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
 
 permissions:
