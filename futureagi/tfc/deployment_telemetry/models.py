@@ -4,6 +4,8 @@ import uuid
 
 from django.db import models
 
+from tfc.deployment_telemetry.fields import FixedCharField
+
 
 class DeploymentTelemetryState(models.Model):
     class RegistrationKind(models.TextChoices):
@@ -60,3 +62,54 @@ class DeploymentTelemetryState(models.Model):
 
     def __str__(self) -> str:
         return str(self.instance_id)
+
+
+class DeploymentAnalyticsState(models.Model):
+    singleton_key = models.IntegerField(primary_key=True, default=1)
+    analytics_instance_id = models.UUIDField(null=True, blank=True)
+    minted_at = models.DateTimeField(null=True, blank=True)
+    registered_at = models.DateTimeField(null=True, blank=True)
+    notice_id = FixedCharField(max_length=64, null=True, blank=True)
+    notice_effective_at = models.DateTimeField(null=True, blank=True)
+    on_since = models.DateTimeField(null=True, blank=True)
+    last_cycle_state = models.CharField(max_length=8, null=True, blank=True)
+    credential = FixedCharField(max_length=64, null=True, blank=True)
+    key_version = models.IntegerField(null=True, blank=True)
+    suppressed_at = models.DateTimeField(null=True, blank=True)
+    suppression_id = models.CharField(max_length=64, null=True, blank=True)
+    suppression_kind = models.CharField(max_length=16, null=True, blank=True)
+    unknown_credential_since = models.DateTimeField(null=True, blank=True)
+    unknown_credential_count = models.IntegerField(null=True, blank=True)
+    last_window_end = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "deployment_analytics_state"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(singleton_key=1), name="analytics_singleton"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(last_cycle_state__in=("on", "off")),
+                name="analytics_cycle_state",
+            ),
+        ]
+
+
+RETIRED_REASONS = ("reset", "lost_registration", "unknown_credential", "erased")
+
+
+class DeploymentAnalyticsRetiredId(models.Model):
+    instance_id = models.UUIDField(primary_key=True)
+    credential = FixedCharField(max_length=64, null=True, blank=True)
+    key_version = models.IntegerField(null=True, blank=True)
+    retired_at = models.DateTimeField()
+    reason = models.CharField(max_length=32)
+
+    class Meta:
+        db_table = "deployment_analytics_retired_id"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(reason__in=RETIRED_REASONS),
+                name="analytics_retired_reason",
+            )
+        ]
