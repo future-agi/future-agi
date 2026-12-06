@@ -5,6 +5,11 @@ import localWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import openjpegWasmUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 import openjpegFallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
 import { safePdfDocumentOptions } from "../pdf-document-options.mjs";
+import {
+  REPLAY_BLOCK_ATTRIBUTE,
+  REPLAY_BLOCK_LINKS_ATTRIBUTE,
+  REPLAY_BLOCK_LINKS_SELECTOR,
+} from "src/utils/replay-block";
 
 const { viewer, worker, preview, page } = vi.hoisted(() => ({
   viewer: { props: null, onItemClick: null },
@@ -43,6 +48,7 @@ vi.mock("src/utils/CommonStores/pdfPreviewStore", () => ({
             url: preview.url,
             name: "ordinary.pdf",
             type: preview.type,
+            isPublic: preview.isPublic,
           }
         : null,
       closePreview: () => {},
@@ -67,6 +73,7 @@ beforeEach(() => {
   preview.url = "blob:https://example.invalid/owned-document";
   preview.open = true;
   preview.type = "pdf";
+  preview.isPublic = undefined;
   viewer.props = null;
   viewer.onItemClick = null;
   page.props = null;
@@ -347,6 +354,38 @@ describe("PDF preview rendering", () => {
         ],
       }),
     ).toEqual([link]);
+  });
+
+  describe("Session Replay", () => {
+    // Synthetic signed document URL.
+    const signed = "https://files.example.test/doc/report?sig=docsig5b2e8c1a";
+
+    it("marks the PDF preview so Replay blocks the links PDF.js writes into it", () => {
+      render(<PdfPreviewDrawer />);
+      act(() => viewer.props.onLoadSuccess({ numPages: 1 }));
+      const scroller = screen.getByTestId("pdf-rendered").parentElement;
+      expect(scroller).toHaveAttribute(REPLAY_BLOCK_LINKS_ATTRIBUTE);
+      // A link as the link layer writes it, inside the preview.
+      const link = document.createElement("a");
+      link.setAttribute("href", signed);
+      const internal = document.createElement("a");
+      internal.setAttribute("href", "#");
+      screen.getByText("Rendered page 1").append(link, internal);
+      expect(link.matches(REPLAY_BLOCK_LINKS_SELECTOR)).toBe(true);
+      expect(internal.matches(REPLAY_BLOCK_LINKS_SELECTOR)).toBe(false);
+    });
+
+    it("blocks the Office viewer frame, whose address holds the document URL", () => {
+      preview.url = signed;
+      preview.type = "docx";
+      preview.isPublic = true;
+      render(<PdfPreviewDrawer />);
+      // The drawer renders in a portal, outside the render container.
+      const frame = document.querySelector("iframe");
+      expect(frame).not.toBeNull();
+      expect(frame.getAttribute("src")).toContain(encodeURIComponent(signed));
+      expect(frame).toHaveAttribute(REPLAY_BLOCK_ATTRIBUTE);
+    });
   });
 
   it("reports unreadable documents without rendering a stale page", () => {

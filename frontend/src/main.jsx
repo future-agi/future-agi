@@ -22,11 +22,20 @@ import {
 } from "./config-global";
 import * as Sentry from "@sentry/react";
 import {
+  hasSeparateApiOrigin,
   samlUrlPrivacyIntegration,
   scrubSamlBreadcrumb,
   scrubSamlSpan,
   scrubSamlTelemetryEvent,
+  setTelemetryOwnOrigins,
 } from "./utils/saml-telemetry-urls";
+import {
+  deferReplayStart,
+  installReplayHistoryGuard,
+  installReplayPopStateGuard,
+  isCredentialLocation,
+  useReplayRouteGuard,
+} from "./utils/replay-route-guard";
 import logger from "./utils/logger";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
 import { initPostHog } from "./utils/PostHog";
@@ -92,6 +101,15 @@ const SENTRY_IGNORE_ERRORS = [
   "has already been declared",
 ];
 
+// Before Sentry.init: on a popstate into a credential URL, stops Replay ahead
+// of Sentry's own listeners (see replay-route-guard.js).
+installReplayPopStateGuard();
+
+// Telemetry keeps the path of URLs on the page's origin and the API host
+// (exact origins); URLs on any other origin keep only their origin
+// (TELEMETRY_OWN_ORIGINS in saml-telemetry-urls.js).
+setTelemetryOwnOrigins({ api: HOST_API });
+
 Sentry.init({
   dsn: SENTRY_DSN,
   // Do not attach IP/user PII automatically; user context is set explicitly
@@ -116,7 +134,13 @@ Sentry.init({
   tracesSampleRate: sentryTracesSampleRate,
   replaysSessionSampleRate: 0.1,
   replaysOnErrorSampleRate: 1.0,
-  enabled: CURRENT_ENVIRONMENT !== "local",
+  // Off when HOST_API is relative ("/api"), or absolute on the page origin
+  // itself (compared as parsed origins): the API is then on the page origin,
+  // and the telemetry URL rules tell API requests from pages by origin. A
+  // disabled
+  // client sets up no integrations, and Replay starts only on an enabled one
+  // (AfterFirstPaint below).
+  enabled: CURRENT_ENVIRONMENT !== "local" && hasSeparateApiOrigin(HOST_API),
   ignoreErrors: SENTRY_IGNORE_ERRORS,
   // Ignore noise injected by browser extensions / third-party scripts.
   denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
@@ -152,6 +176,11 @@ Sentry.init({
     return scrubSamlTelemetryEvent(event);
   },
 });
+
+// After Sentry.init, before Replay is added: wraps history.pushState and
+// replaceState outside Sentry's wrapper, so Replay is stopped before a move
+// to a credential URL is recorded or applied (see replay-route-guard.js).
+installReplayHistoryGuard();
 
 // Initialize PostHog (autocapture, session replay, web vitals)
 initPostHog();
@@ -234,6 +263,13 @@ if (CURRENT_ENVIRONMENT !== "local" && "serviceWorker" in navigator) {
 
 // ----------------------------------------------------------------------
 
+// Inside the router: stops Replay while a credential page is shown and
+// restarts it in the same mode afterwards (see replay-route-guard.js).
+function ReplayRouteGuard() {
+  useReplayRouteGuard();
+  return null;
+}
+
 // Schedule from a committed React tree, then yield the animation frame to paint.
 // Replay only buffers from this point; earlier errors still reach Sentry but
 // cannot include a replay of the interval before the integration was added.
@@ -250,19 +286,41 @@ function AfterFirstPaint() {
           client?.getTransport() &&
           client.getOptions().enabled !== false &&
           !client.getIntegrationByName("Replay");
-        if (!canStartReplay()) return;
-        import("./utils/sentry-replay")
-          .then(({ createSentryReplay }) => {
-            // Recheck after loading: the client may have been disabled or closed.
-            if (canStartReplay()) Sentry.addIntegration(createSentryReplay());
-          })
-          .catch((error) =>
-            logger.warn("Failed to load Sentry Replay:", error),
-          );
+        // Never start on a page whose URL (path, query or fragment) carries a
+        // credential, a user name or password (read from the parsed href),
+        // free text in the query (the Skills ?search=), or another URL,
+        // written as it is or encoded (?file=<URL>): Replay's Meta
+        // event records the full page URL and bypasses the recording hook
+        // (isCredentialLocation). Such a page defers the start to the first
+        // move to an ordinary page, where the route guard calls it once;
+        // Replay then starts in its configured sampling.
+        const startReplay = () => {
+          if (!canStartReplay()) return;
+          if (isCredentialLocation(window.location)) {
+            deferReplayStart(startReplay);
+            return;
+          }
+          import("./utils/sentry-replay")
+            .then(({ createSentryReplay }) => {
+              // Recheck after loading: the client may have been disabled or
+              // closed, or the app may have moved to a credential page.
+              if (!canStartReplay()) return;
+              if (isCredentialLocation(window.location)) {
+                deferReplayStart(startReplay);
+                return;
+              }
+              Sentry.addIntegration(createSentryReplay());
+            })
+            .catch((error) =>
+              logger.warn("Failed to load Sentry Replay:", error),
+            );
+        };
+        startReplay();
       }, 0);
     });
     return () => {
       cancelled = true;
+      deferReplayStart(undefined);
       cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
@@ -278,6 +336,7 @@ root.render(
   <HelmetProvider>
     <AfterFirstPaint />
     <BrowserRouter>
+      <ReplayRouteGuard />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>
           <App />

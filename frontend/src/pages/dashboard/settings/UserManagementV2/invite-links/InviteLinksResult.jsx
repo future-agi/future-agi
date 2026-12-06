@@ -10,6 +10,7 @@ import {
   IconButton,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { REPLAY_BLOCK_PROPS } from "src/utils/replay-block";
 import CopyLinkButton from "./CopyLinkButton";
 import { formatInvitesForCopy } from "./formatInvites";
 
@@ -102,7 +103,13 @@ export default function InviteLinksResult({
                 {invite.email}
               </Typography>
               {invite.inviteLink ? (
-                <Stack direction="row" spacing={1} alignItems="center">
+                // The invite link is a credential: kept out of Session Replay.
+                <Stack
+                  {...REPLAY_BLOCK_PROPS}
+                  direction="row"
+                  spacing={1}
+                  alignItems="center"
+                >
                   <TextField
                     value={invite.inviteLink}
                     size="small"

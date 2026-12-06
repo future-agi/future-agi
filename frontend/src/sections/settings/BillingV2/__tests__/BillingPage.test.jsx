@@ -181,6 +181,16 @@ describe("BillingPageV2", () => {
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
+  it("blocks the invoice PDF download control in Session Replay", async () => {
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    const download = await screen.findByTitle("Download PDF");
+    // Still a working link to the PDF.
+    expect(download).toHaveAttribute("href", "https://stripe.com/pdf/inv-001");
+    expect(download).toHaveAttribute("data-sentry-block");
+  });
+
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);

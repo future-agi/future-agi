@@ -31,6 +31,7 @@ import axios, { endpoints } from "src/utils/axios";
 import SessionHistory from "src/sections/projects/TracesDrawer/SessionHistory";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 import { canonicalKeys, formatMs } from "src/utils/utils";
+import { replayBlockPropsForUrl } from "src/utils/replay-block";
 import SpanTreeTimeline from "src/components/traceDetail/SpanTreeTimeline";
 import SpanDetailPane from "src/components/traceDetail/SpanDetailPane";
 import LeftPanelSplit from "src/components/traceDetail/TraceLeftPanel";
@@ -991,6 +992,7 @@ function DocumentValue({ value }) {
     return (
       <Box
         component="iframe"
+        {...replayBlockPropsForUrl(src)}
         src={src}
         title={name}
         sandbox="allow-same-origin"
@@ -1005,12 +1007,14 @@ function DocumentValue({ value }) {
     );
   }
 
-  // Other documents — download link
+  // Other documents — download link. The document URL (possibly signed) is
+  // not recorded by Session Replay unless it is a same-origin app link.
   return (
     <Stack direction="row" spacing={1} alignItems="center">
       <Iconify icon="solar:document-text-linear" width={20} />
       <Typography
         component="a"
+        {...replayBlockPropsForUrl(src)}
         href={src}
         target="_blank"
         rel="noopener noreferrer"

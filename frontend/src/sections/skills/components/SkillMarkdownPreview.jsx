@@ -4,6 +4,7 @@ import { Box, Link } from '@mui/material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseDocument } from 'yaml';
+import { replayBlockPropsForUrl, withoutUrlUserinfo } from 'src/utils/replay-block';
 import { LIMITS } from '../constants';
 import { resolveRelativePath } from '../utils/paths';
 import FrontmatterTable from './FrontmatterTable';
@@ -23,7 +24,9 @@ function splitFrontmatter(content) {
 
 function SkillLink({ href, children, currentPath, onOpenPath }) {
   if (/^(https?:|mailto:)/i.test(href || '')) {
-    return <Link href={href} target="_blank" rel="noopener noreferrer" sx={{ color: 'text.link', overflowWrap: 'anywhere', '&:hover, &:focus-visible': { textDecoration: 'underline' } }}>{children}</Link>;
+    // Blocked in Session Replay unless it is a same-origin app link without
+    // a credential (needsReplayBlock); written without a user name or password.
+    return <Link {...replayBlockPropsForUrl(href)} href={withoutUrlUserinfo(href)} target="_blank" rel="noopener noreferrer" sx={{ color: 'text.link', overflowWrap: 'anywhere', '&:hover, &:focus-visible': { textDecoration: 'underline' } }}>{children}</Link>;
   }
   const path = resolveRelativePath(currentPath, href);
   if (!path) return <span>{children}</span>;

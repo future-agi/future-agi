@@ -121,6 +121,13 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/%73hared/token-1",
     "https://app.example.test//shared/token-1",
     "https://app.example.test/auth/jwt/%76erify/uuid-1/token-1",
+    // The OpenID token, and any marketplace sign-up name (onboarding_*), in
+    // the query or the fragment.
+    "https://app.example.test/dashboard?id_token=a",
+    "https://app.example.test/auth/jwt/login#id_token=a",
+    "https://app.example.test/auth/jwt/register?onboarding_azure_token=a",
+    "https://app.example.test/auth/jwt/register?ONBOARDING_AWS_TOKEN=a",
+    "https://app.example.test/auth/jwt/register#onboarding_azure_token=a",
   ])("does not load Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([]);
   });
@@ -130,6 +137,7 @@ describe("index.html third-party requests", () => {
     "https://app.example.test/auth/jwt/verify",
     "https://app.example.test/dashboard/develop?utm_source=x",
     "https://app.example.test/sosx",
+    "https://app.example.test/auth/jwt/register?onboarding=1",
   ])("loads Tag Manager on %s", (url) => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" }, url)).toEqual([
       "https://www.googletagmanager.com/gtm.js?id=GTM-TEST",

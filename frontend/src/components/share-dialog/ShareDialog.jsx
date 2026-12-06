@@ -22,6 +22,7 @@ import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
 import useCopyLink from "./useCopyLink";
+import { REPLAY_BLOCK_PROPS } from "src/utils/replay-block";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -312,6 +313,8 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               </Typography>
             ) : (
               <Typography
+                // The share link is a credential: kept out of Session Replay.
+                {...REPLAY_BLOCK_PROPS}
                 noWrap
                 title={shareUrl}
                 sx={{

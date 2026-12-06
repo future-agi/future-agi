@@ -32,6 +32,9 @@ describe("analyticsUrl", () => {
     "oauth_code",
     "onboarding_token",
     "onboarding_gcp_token",
+    // Any onboarding_* name, and the OpenID token.
+    "onboarding_azure_token",
+    "id_token",
     "code_challenge",
     "SAMLResponse",
     "SAMLRequest",
@@ -79,10 +82,43 @@ describe("analyticsUrl", () => {
   });
 
   it.each([
+    "/mcp/oauth/approve-info/",
+    "/mcp/oauth/authorize/",
+    "/mcp/oauth/approve/",
+    "/mcp/oauth/consent/",
+    "/mcp/oauth/token/",
+  ])(
+    "removes request_id, code and state from the API route %s under a path prefix",
+    (route) => {
+      for (const base of [
+        "https://api.example.test",
+        "https://api.example.test/api",
+        "/backend/v1",
+      ]) {
+        expect(
+          analyticsUrl(
+            `${base}${route}?request_id=${CODE}&code=${CODE}&state=${CODE}&lang=en`,
+          ),
+        ).toBe(`${base}${route}?lang=en`);
+      }
+    },
+  );
+
+  it("keeps request_id on other routes that end in similar words", () => {
+    for (const href of [
+      "/mcp/authorize-help?request_id=req-1",
+      "/dashboard/mcp/oauth/settings?request_id=req-1",
+    ]) {
+      expect(analyticsUrl(href)).toBe(href);
+    }
+  });
+
+  it.each([
     "https://app.example.test/dashboard/gateway/logs?request_id=req-synthetic-01&page=2",
     "/dashboard/gateway/logs?request_id=req-synthetic-01",
     "https://app.example.test/dashboard/develop?code=python&state=open",
     "https://app.example.test/dashboard/settings?access=read&refresh=daily",
+    "https://app.example.test/auth/jwt/register?onboarding=1",
   ])("sends the ordinary page address %s unchanged", (href) => {
     expect(analyticsUrl(href)).toBe(href);
   });

@@ -1,6 +1,10 @@
 import React from "react";
 import { Typography, Link } from "@mui/material";
 import PropTypes from "prop-types";
+import {
+  replayBlockPropsForUrl,
+  withoutUrlUserinfo,
+} from "src/utils/replay-block";
 
 const LinkifiedTypography = ({ text, ...typographyProps }) => {
   const urlRegex = /(https?:\/\/[^\s]+)/g;
@@ -17,9 +21,12 @@ const LinkifiedTypography = ({ text, ...typographyProps }) => {
 
           return (
             <React.Fragment key={index}>
+              {/* Not recorded by Session Replay unless a same-origin app
+                  link; written without a user name or password. */}
               <Link
+                {...replayBlockPropsForUrl(cleanUrl)}
                 color="inherit"
-                href={cleanUrl}
+                href={withoutUrlUserinfo(cleanUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
               >

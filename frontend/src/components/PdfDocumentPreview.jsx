@@ -8,6 +8,7 @@ import openjpegWasmUrl from "pdfjs-dist/wasm/openjpeg.wasm?url";
 // unavailable; vite.config.js emits both decoder files there unhashed.
 import "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
 import { safePdfDocumentOptions } from "./pdf-document-options.mjs";
+import { REPLAY_BLOCK_LINKS_PROPS } from "src/utils/replay-block";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 
@@ -118,8 +119,14 @@ export default function PdfDocumentPreview({ fileUrl, onLoad, onError }) {
     return () => observer.disconnect();
   }, []);
 
+  // PDF.js writes the document's links into the annotation layer: Session
+  // Replay blocks each one that leaves the page (REPLAY_BLOCK_LINKS_PROPS).
   return (
-    <Box ref={container} sx={{ height: "100%", overflow: "auto" }}>
+    <Box
+      ref={container}
+      {...REPLAY_BLOCK_LINKS_PROPS}
+      sx={{ height: "100%", overflow: "auto" }}
+    >
       <Document
         file={fileUrl}
         options={documentOptions}
