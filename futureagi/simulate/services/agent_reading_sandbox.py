@@ -634,7 +634,10 @@ def hosted_reading_agent(
         connector = str(source.get("provider") or runtime.source_kind)
     key = "assistant_id" if connector == "vapi" else "agent_id"
     config[key] = str(
-        config.get(key) or config.get("assistant_id") or source.get("assistant_id") or ""
+        config.get(key)
+        or config.get("assistant_id")
+        or source.get("assistant_id")
+        or ""
     )
     return {
         **agent,

@@ -202,7 +202,7 @@ def runtime_connection(runtime, agent, *, hosted=False):
 _OWN_FIELDS = {"livekit": "agent_name", "phone": "phone_number"}
 
 
-def _with_stored_fields(runtime, agent) -> dict[str, Any]:
+def _with_stored_fields(runtime, agent: dict[str, Any]) -> dict[str, Any]:
     """``agent`` with the fields it lacks taken from its version's stored settings,
     only those of the version's own connector."""
     kind = _runtime_kind(runtime, agent)
@@ -263,10 +263,16 @@ def stored_job_agent(job) -> dict[str, Any] | None:
     if runtime is not None:
         # As a new build of the version reads it, an older block without a mode
         # included, and with what the version stores before its description.
-        return runtime_connection(runtime, _with_stored_fields(runtime, agent))
+        stored: dict[str, Any] = runtime_connection(
+            runtime, _with_stored_fields(runtime, agent)
+        )
+        return stored
     if (
         agent.get("connector") not in CONFIGURED_CONNECTORS
         or agent.get("mode") != "connect_only"
     ):
         return agent
-    return complete_connection(agent, version=version, source={}, named=True)
+    completed: dict[str, Any] = complete_connection(
+        agent, version=version, source={}, named=True
+    )
+    return completed

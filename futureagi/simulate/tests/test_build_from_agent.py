@@ -1485,7 +1485,9 @@ def test_a_build_naming_a_version_it_cannot_read_builds_no_other(
     assert _agent_count(user.organization) == 1
 
 
-@pytest.mark.parametrize("selection", ["unknown", "malformed", "other-agent", "deleted"])
+@pytest.mark.parametrize(
+    "selection", ["unknown", "malformed", "other-agent", "deleted"]
+)
 def test_a_build_naming_no_version_of_the_agent_is_refused_before_any_job(
     client, user, workspace, gates, settings, selection
 ):
@@ -1680,9 +1682,9 @@ def test_a_same_key_replay_naming_a_reused_agents_discarded_version_gets_its_job
     named = manual_version(definition, settings={"target_speaks_first": False})
     with patch(NUDGE):
         _preflight(named)
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_version=named
-    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=named).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
     # A LiveKit build naming no agent, but a version of the one it reuses.
     request = _livekit()
     request["metadata"] = {
@@ -1692,9 +1694,9 @@ def test_a_same_key_replay_naming_a_reused_agents_discarded_version_gets_its_job
     first = _job(_post(client, workspace, copy.deepcopy(request), key="same-request"))
     assert first.agent_version_id == named.id
     # The version is discarded since, so a new build of it is refused.
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_version=named
-    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=named).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.DISCARDED
+    )
     fresh = _post(client, workspace, copy.deepcopy(request))
     assert fresh.status_code == status.HTTP_409_CONFLICT, fresh.content
 
@@ -1867,9 +1869,7 @@ def test_a_version_named_with_a_reused_agent_is_the_one_reviewed_and_built(
     # Naming no version, the build reuses production, which is not the named one.
     assert reused.agent_version_id == production.id
     checked = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=named)
-    assert (
-        checked.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
-    )
+    assert checked.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
     # A LiveKit build naming no agent, but a version of the one it reuses.
     request = _livekit()
     request["metadata"] = {
