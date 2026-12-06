@@ -48,19 +48,15 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       throw new Error("Duplicate read query parameter.");
     data[key] = value;
   }
-  // Older backends expose these picker reads through GET only. Mark only
-  // the POST attempt; the fallback GET reports its own final outcome.
-  const postConfig = {
-    ...config,
-    _readQueryGetOn405: [
-      "/tracer/dashboard/metrics/",
-      "/tracer/dashboard/filter_values/",
-    ].includes(template),
-  };
-  return axiosInstance.post(path, data, postConfig).catch((error) => {
-    if (error.statusCode !== 405 || !postConfig._readQueryGetOn405) {
-      throw error;
-    }
+  // Older backends expose these picker reads through GET only.
+  const supportsLegacyGet = [
+    "/tracer/dashboard/metrics/",
+    "/tracer/dashboard/filter_values/",
+  ].includes(template);
+  if (!supportsLegacyGet) {
+    return axiosInstance.post(path, data, config);
+  }
+  const getOn405 = (postError) => {
     // Keep the legacy picker's wire URL and its length check in sync. Axios
     // 1.5 left brackets literal (including the [] on repeated parameters).
     const getConfig = {
@@ -81,11 +77,16 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
     ) {
+      reportApiError(postError);
       throw new Error(
         "This picker request is too large for legacy GET compatibility. Upgrade the backend or reduce the selected projects and filters.",
       );
     }
     return axiosInstance.get(path, getConfig);
+  };
+  return axiosInstance.post(path, data, {
+    ...config,
+    _readQueryGetOn405: getOn405,
   });
 };
 
@@ -353,6 +354,13 @@ axiosInstance.interceptors.response.use(
       window.location.href = "/auth/jwt/login";
     }
 
+    if (
+      status === 405 &&
+      typeof originalRequest?._readQueryGetOn405 === "function"
+    ) {
+      return originalRequest._readQueryGetOn405(error);
+    }
+
     const errData = (error.response && error.response.data) || {
       // Request interceptors (including the development OpenAPI guard) fail
       // before Axios has a response. Preserve their actual explanation rather
@@ -378,9 +386,7 @@ axiosInstance.interceptors.response.use(
       }),
     };
 
-    if (status !== 405 || !originalRequest?._readQueryGetOn405) {
-      reportApiError(error);
-    }
+    reportApiError(error);
     return Promise.reject(customError);
   },
 );

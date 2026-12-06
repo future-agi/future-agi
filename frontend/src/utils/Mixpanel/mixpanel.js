@@ -6,10 +6,7 @@ import { Events } from "./EventNames";
 import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { scrubAnalyticsProperties } from "src/utils/analytics-scrub";
 import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
-import {
-  apiRouteTemplate,
-  currentApiErrorPageTemplate,
-} from "src/utils/apiErrorTemplates";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
 
 export { pageViewPath };
 
@@ -101,63 +98,6 @@ const customModelEventProperties = (properties) => ({
     ? properties.model_provider
     : "other",
   operation: properties?.operation === "edit" ? "edit" : "create",
-});
-
-// API error events (src/utils/apiErrorEvent.js) use a fixed property set.
-// Each value is checked here too: templates contain only path words and
-// {id}, codes are bounded, numbers are integers. Anything else is replaced.
-const API_ERROR_TEMPLATE = /^(?:\/|(?:\/(?:[\w.~-]+|\{id\}))+\/?)$/;
-const API_ERROR_METHODS = new Set([
-  "get",
-  "post",
-  "put",
-  "patch",
-  "delete",
-  "other",
-]);
-const API_ERROR_TRANSPORT_CODES = new Set([
-  "ERR_NETWORK",
-  "ECONNABORTED",
-  "ETIMEDOUT",
-  "none",
-]);
-const API_ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
-
-// A template must round-trip through its own declarations unchanged. Even a
-// literal used elsewhere in the catalogue cannot stand in for {id} here.
-const apiErrorTemplate = (value, templateFor) =>
-  typeof value === "string" &&
-  API_ERROR_TEMPLATE.test(value) &&
-  templateFor(value) === value
-    ? value
-    : "unmatched";
-
-const apiErrorInteger = (value, max) =>
-  Number.isInteger(value) && value >= 0 && value <= max ? value : 0;
-
-const apiErrorCode = (value) => {
-  if (value === "none" || value === "other") return value;
-  return typeof value === "string" && API_ERROR_CODE.test(value)
-    ? value
-    : "other";
-};
-
-const apiErrorEventProperties = (properties) => ({
-  route: apiErrorTemplate(properties?.route, apiRouteTemplate),
-  method: API_ERROR_METHODS.has(properties?.method)
-    ? properties.method
-    : "other",
-  status_code: apiErrorInteger(properties?.status_code, 599),
-  transport_code: API_ERROR_TRANSPORT_CODES.has(properties?.transport_code)
-    ? properties.transport_code
-    : "none",
-  error_code: apiErrorCode(properties?.error_code),
-  duration_ms: apiErrorInteger(
-    properties?.duration_ms,
-    Number.MAX_SAFE_INTEGER,
-  ),
-  page: apiErrorTemplate(properties?.page, currentApiErrorPageTemplate),
-  sample_rate: properties?.sample_rate === 0.25 ? 0.25 : 1,
 });
 
 // Events listed here send only the properties their function returns; every

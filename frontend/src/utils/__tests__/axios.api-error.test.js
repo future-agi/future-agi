@@ -358,7 +358,7 @@ describe("api_error and the readQuery GET fallback", () => {
   const rejectWith = (status) => (config) =>
     Promise.reject(httpError(config, status));
 
-  it.each([200, 500])(
+  it.each([200, 405, 500])(
     "reports only the final outcome when the GET returns %i",
     async (status) => {
       // A prematurely reported POST 405 would be sampled in.
@@ -380,6 +380,26 @@ describe("api_error and the readQuery GET fallback", () => {
         "post",
         "get",
       ]);
+    },
+  );
+
+  it.each([0.2499, 0.25])(
+    "samples the POST 405 once when the GET URL is too long (draw %f)",
+    async (draw) => {
+      Math.random.mockReturnValue(draw);
+      const adapter = vi.fn(rejectWith(405));
+      await expect(
+        readQuery(url, { adapter, params: { cursor: "x".repeat(8192) } }),
+      ).rejects.toThrow(/too large for legacy GET compatibility/);
+      expect(adapter.mock.calls.map(([config]) => config.method)).toEqual(["post"]);
+      expect(Math.random).toHaveBeenCalledTimes(1);
+      const postFailure = expect.objectContaining({
+        route: url,
+        method: "post",
+        status_code: 405,
+        sample_rate: 0.25,
+      });
+      expect(events()).toEqual(draw < 0.25 ? [postFailure] : []);
     },
   );
 
@@ -587,7 +607,13 @@ describe("api_error error_code", () => {
   it.each([
     [{ error_code: "SERVICE_UNAVAILABLE" }, "SERVICE_UNAVAILABLE"],
     // The backend envelope for errors raised with an explicit code.
-    [{ status: false, result: { error_code: "LOGIN_UNAVAILABLE" } }, "LOGIN_UNAVAILABLE"],
+    [
+      { status: false, result: { error_code: "LOGIN_SERVICE_UNAVAILABLE" } },
+      "LOGIN_SERVICE_UNAVAILABLE",
+    ],
+    [{ error_code: "UNDECLARED_CODE_123" }, "other"],
+    [{ result: { error_code: "UNDECLARED_CODE_123" } }, "other"],
+    [{ error_code: "none" }, "other"],
     [{ code: "NOT_THE_ERROR_CODE", detail: "x" }, "none"],
     [{ error_code: null }, "none"],
     [{ error_code: "lowercase" }, "other"],
@@ -604,14 +630,14 @@ describe("api_error error_code", () => {
     await settle(
       onError(
         httpError(request("/data-connector/connection/42/"), 503, {
-          error_code: "CONNECTOR_UNAVAILABLE",
+          error_code: "SERVICE_UNAVAILABLE",
         }),
       ),
     );
     expect(events()).toEqual([
       expect.objectContaining({
         route: "unmatched",
-        error_code: "CONNECTOR_UNAVAILABLE",
+        error_code: "SERVICE_UNAVAILABLE",
       }),
     ]);
   });
@@ -756,7 +782,7 @@ describe("api_error reads", () => {
               status: 503,
               headers: { "x-private": "synthetic" },
               data: recorded(
-                { error_code: "SERVICE_DOWN", detail: "synthetic detail" },
+                { error_code: "LOGIN_SERVICE_UNAVAILABLE", detail: "synthetic detail" },
                 bodyReads,
               ),
             },
@@ -768,7 +794,10 @@ describe("api_error reads", () => {
     );
 
     expect(events()).toEqual([
-      expect.objectContaining({ error_code: "SERVICE_DOWN", route: "/tracer/project/{id}/" }),
+      expect.objectContaining({
+        error_code: "LOGIN_SERVICE_UNAVAILABLE",
+        route: "/tracer/project/{id}/",
+      }),
     ]);
     expect(new Set(configReads)).toEqual(
       new Set(["url", "baseURL", "method", "_apiErrorStartedAt"]),
@@ -812,12 +841,9 @@ describe("api_error reads", () => {
       {
         route: "unmatched",
         method: "other",
-        status_code: 0,
-        transport_code: "none",
+        transport_code: "other",
         error_code: "other",
-        duration_ms: 0,
         page: "unmatched",
-        sample_rate: 1,
       },
     ]);
   });

@@ -1,6 +1,7 @@
 import { HOST_API, POSTHOG_HOST } from "src/config-global";
 import { Events } from "./Mixpanel/EventNames";
 import { trackEvent } from "./Mixpanel/mixpanel";
+import { declaredApiErrorCode } from "./apiErrorProperties";
 import {
   apiRouteTemplate,
   currentApiErrorPageTemplate,
@@ -30,7 +31,6 @@ const UNMATCHED = "unmatched";
 const DEFAULT_COLLECTOR = "https://us.i.posthog.com";
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 const TRANSPORT_CODES = new Set(["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"]);
-const ERROR_CODE = /^[A-Z0-9_]{1,64}$/;
 const CLIENT_ERROR_SAMPLE_RATE = 0.25;
 
 // Set on the request config by the request interceptor (a plain key, so axios
@@ -122,7 +122,7 @@ function backendErrorCode(response) {
     code = data.result.error_code;
   }
   if (code === undefined || code === null) return "none";
-  return typeof code === "string" && ERROR_CODE.test(code) ? code : "other";
+  return declaredApiErrorCode(code);
 }
 
 // ----------------------------------------------------------------------

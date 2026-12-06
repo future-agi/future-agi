@@ -48,7 +48,12 @@ vi.mock("src/utils/logger", () => ({
 
 import { trackEvent } from "src/utils/Mixpanel/mixpanel";
 import { setApiErrorPageRoutes } from "src/utils/apiErrorTemplates";
-import { filterApiErrorPayload, initPostHog, posthog } from "../posthog";
+import {
+  filterApiErrorPayload,
+  initPostHog,
+  posthog,
+  trackPostHogEvent,
+} from "../posthog";
 
 const API_ERROR = {
   route: "/tracer/shared/{id}/",
@@ -66,18 +71,27 @@ const sent = [];
 const lastSent = (name) => sent.filter(({ event }) => event === name).at(-1);
 
 let withdrawRoutes;
+let anonymousError;
 beforeAll(() => {
   withdrawRoutes = setApiErrorPageRoutes([{ path: "/shared/:token" }]);
   initPostHog();
-  posthog.group("organization", "fixture-org");
   posthog.on("eventCaptured", (event) =>
     sent.push(JSON.parse(JSON.stringify(event))),
   );
+  trackPostHogEvent("api_error", { ...API_ERROR });
+  anonymousError = lastSent("api_error");
+  posthog.group("organization", "fixture-org");
 });
 afterAll(() => withdrawRoutes());
 
 describe("api_error in the PostHog SDK payload", () => {
+  it("preserves the SDK's false person-processing flag on an anonymous capture", () => {
+    expect(anonymousError.properties.$groups ?? {}).toEqual({});
+    expect(anonymousError.properties.$process_person_profile).toBe(false);
+  });
+
   it("sends only the error schema and attribution, not URLs or campaign values", () => {
+    const control = posthog.capture("synthetic_grouped_control").properties;
     trackEvent("api_error", API_ERROR);
     const event = lastSent("api_error");
 
@@ -90,6 +104,9 @@ describe("api_error in the PostHog SDK payload", () => {
         token: "phc_synthetic_test_project",
         distinct_id: posthog.get_distinct_id(),
         $groups: { organization: "fixture-org" },
+        ...(Object.hasOwn(control, "$process_person_profile") && {
+          $process_person_profile: control.$process_person_profile,
+        }),
         $lib: "web",
         $lib_version: "1.360.2",
         $insert_id: expect.any(String),
@@ -104,6 +121,31 @@ describe("api_error in the PostHog SDK payload", () => {
     for (const value of [mark, ...Object.values(campaign)]) {
       expect(payload).not.toContain(value);
     }
+  });
+
+  it("validates all eight application fields even on direct capture", () => {
+    trackPostHogEvent("api_error", {
+      route: `/tracer/shared/${mark}/`,
+      method: "TRACE",
+      status_code: "503",
+      transport_code: mark,
+      error_code: "UNDECLARED_CODE_123",
+      duration_ms: -1,
+      page: `/shared/${mark}`,
+      sample_rate: 0.5,
+    });
+    const { properties } = lastSent("api_error");
+    expect(properties).toMatchObject({
+      route: "unmatched",
+      method: "other",
+      transport_code: "other",
+      error_code: "other",
+      page: "unmatched",
+    });
+    for (const key of ["status_code", "duration_ms", "sample_rate"]) {
+      expect(properties).not.toHaveProperty(key);
+    }
+    expect(JSON.stringify(properties)).not.toContain(mark);
   });
 
   it("leaves campaign, address and person fields on other events untouched", () => {
@@ -129,6 +171,8 @@ describe("api_error in the PostHog SDK payload", () => {
     });
   });
 
+  // If api_error is first, the SDK has already marked initial properties as sent
+  // before before_send strips $set_once. Later captures may lack that attribution.
   it("drops person updates at both levels, including non-address fields", () => {
     const updates = { $set: { plan: "free" }, $set_once: { cohort: "alpha" } };
     const event = posthog.capture("api_error", { ...API_ERROR, ...updates }, updates);

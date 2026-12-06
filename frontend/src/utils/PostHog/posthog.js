@@ -7,6 +7,7 @@ import {
 } from "src/config-global";
 import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
 import { Events } from "src/utils/Mixpanel/EventNames";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -15,16 +16,7 @@ import {
 
 let initialized = false;
 
-const API_ERROR_PROPERTIES = [
-  // The eight application fields validated by trackEvent.
-  "route",
-  "method",
-  "status_code",
-  "transport_code",
-  "error_code",
-  "duration_ms",
-  "page",
-  "sample_rate",
+const API_ERROR_SDK_PROPERTIES = [
   // PostHog project routing and actor/group attribution.
   "token",
   "distinct_id",
@@ -42,14 +34,17 @@ const API_ERROR_PROPERTIES = [
 
 export const filterApiErrorPayload = (event) => {
   if (event?.event !== Events.apiError) return event;
-  const properties = {};
-  for (const key of API_ERROR_PROPERTIES) {
-    if (Object.hasOwn(event.properties, key)) {
-      properties[key] = event.properties[key];
-    }
+  const source = event.properties ?? {};
+  const properties = apiErrorEventProperties(source);
+  for (const key of API_ERROR_SDK_PROPERTIES) {
+    if (Object.hasOwn(source, key)) properties[key] = source[key];
   }
-  // posthog-js 1.360.2 envelopes the named event with its UUID (deduplication)
-  // and timestamp (batch timing). Do not forward person updates or other extras.
+  const processPersonProfile = source.$process_person_profile;
+  if (typeof processPersonProfile === "boolean") {
+    properties.$process_person_profile = processPersonProfile;
+  }
+  // Keep person updates off api_error. The SDK marks initial properties as sent
+  // before this hook, so dropping $set_once on the first event can lose attribution.
   return {
     event: event.event,
     uuid: event.uuid,
