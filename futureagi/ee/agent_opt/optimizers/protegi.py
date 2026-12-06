@@ -82,7 +82,8 @@ class ProTeGi(BaseOptimizer):
         self.prompts_per_gradient = prompts_per_gradient
         self.beam_size = beam_size
         logging.info("--- ProTeGi Optimizer Initialized ---")
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
 
     def optimize(
         self,
@@ -299,7 +300,7 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
@@ -336,7 +337,7 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 

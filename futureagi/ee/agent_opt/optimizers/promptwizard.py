@@ -92,7 +92,8 @@ class PromptWizardOptimizer(BaseOptimizer):
             f"Initialized with: mutate_rounds={mutate_rounds}, "
             f"refine_iterations={refine_iterations}, beam_size={beam_size}"
         )
-        self.api_key = None
+        # This optimizer passes the key straight to LiteLLM, which takes a string.
+        self.api_key: str | None = None
 
     def optimize(
         self,
@@ -315,7 +316,9 @@ class PromptWizardOptimizer(BaseOptimizer):
                 prompt_instruction=base_instruction,
             )
 
-            generate_kwargs = {"response_format": {"type": "json_object"}}
+            generate_kwargs: Dict[str, Any] = {
+                "response_format": {"type": "json_object"},
+            }
             if self.api_key:
                 generate_kwargs["api_key"] = self.api_key
 
@@ -339,7 +342,7 @@ class PromptWizardOptimizer(BaseOptimizer):
         logger.debug("Generating critique...")
         critique_prompt = CRITIQUE_PROMPT.format(instruction=prompt, examples=error_str)
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
@@ -361,7 +364,7 @@ class PromptWizardOptimizer(BaseOptimizer):
             steps_per_sample=1,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: Dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
 
