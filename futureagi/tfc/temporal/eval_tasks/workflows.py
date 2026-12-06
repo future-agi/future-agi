@@ -196,6 +196,12 @@ _CONTINUOUS_IDLE_REAP_PATCH = "continuous-eval-idle-reap-v1"
 # timed-out thread is refused by the claim-epoch fence.
 _CONTINUOUS_PERIODIC_REAP_PATCH = "continuous-eval-periodic-reap-v1"
 _PERIODIC_REAP_INTERVAL = timedelta(seconds=ReapInput.older_than_seconds)
+
+
+def _periodic_reap_due(now: datetime, last_reap: datetime) -> bool:
+    return now - last_reap >= _PERIODIC_REAP_INTERVAL
+
+
 _CONTINUOUS_DATABASE_BACKOFF_PATCH = "continuous-eval-database-backoff-v1"
 _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # A historical claim whose reply was lost after its SQL was submitted
@@ -829,6 +835,7 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
         self._paused = self._paused or state.pause_requested
         labelled = marked_running = reconciled = reaped = False
         polls = 0
+        # When this run last reaped between batches (or started).
         last_reap = workflow.now()
         while True:
             wait = False
@@ -860,7 +867,7 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                         wait = True
                     else:
                         periodic = (
-                            workflow.now() - last_reap >= _PERIODIC_REAP_INTERVAL
+                            _periodic_reap_due(workflow.now(), last_reap)
                             and workflow.patched(_CONTINUOUS_PERIODIC_REAP_PATCH)
                         )
                         if not reaped or periodic:
@@ -870,7 +877,11 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                                 no_dispatch_in_flight=periodic,
                             )
                             reaped = True
-                            last_reap = workflow.now()
+                            # Only the periodic reap restarts the interval:
+                            # an idle poll's floor reap every poll must not
+                            # keep pushing it back.
+                            if periodic:
+                                last_reap = workflow.now()
                         batch = await _claim(state.task_id, state.batch_size)
                         entry_ids = batch["entry_ids"]
                         if entry_ids:

@@ -680,3 +680,15 @@ async def test_the_reap_activity_passes_no_dispatch_in_flight_through(monkeypatc
         ReapInput(task_id="task-id", no_dispatch_in_flight=True)
     )
     assert seen == {"confirmed": False, "no_dispatch_in_flight": True}
+
+
+def test_the_periodic_reap_is_due_once_its_interval_has_passed():
+    from datetime import UTC, datetime
+
+    from tfc.temporal.eval_tasks import workflows
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    interval = workflows._PERIODIC_REAP_INTERVAL
+    assert interval == timedelta(seconds=600)
+    assert not workflows._periodic_reap_due(start + interval / 2, start)
+    assert workflows._periodic_reap_due(start + interval, start)
