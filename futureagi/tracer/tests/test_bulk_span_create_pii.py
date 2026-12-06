@@ -6,6 +6,7 @@ real over stand-in engines that recognise only the planted email and card
 number, so a test can tell a redacted value from an untouched one.
 """
 
+import copy
 import hashlib
 import json
 import re
@@ -530,6 +531,64 @@ def test_an_id_with_a_found_value_is_not_stored_as_sent(auth_client, project, tr
     stored_id = f"span_{_id_token(project, 'PHONE_NUMBER', PHONE)}"
     assert _stored(stored_id).id == stored_id
     assert not ObservationSpan.all_objects.filter(id=span_id).exists()
+
+
+# A span id of decimal digits only, which the stand-in engines read as a card
+# number in the test below, a trace id of decimal digits holding it twice, and a
+# span id written as OTel writes ids, with a letter.
+DECIMAL_SPAN_ID = "4111111111111111"
+DECIMAL_TRACE_ID = DECIMAL_SPAN_ID * 2
+HEX_SPAN_ID = "00f067aa0ba902b7"
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_a_link_names_a_span_of_decimal_digits_by_the_id_it_is_stored_under(
+    auth_client, project, trace, monkeypatch, redaction
+):
+    """Links sent under ``fi.otel.links``, as the OTLP paths store them: in a
+    redacting project a link's span id gets the rule of the span's own id, so a
+    link to a span whose id became a keyed token holds the same token and the
+    digits are stored nowhere else, and an id written as OTel writes one is
+    kept. A link's trace id is kept as sent, as the span's trace id is, even one
+    of decimal digits holding a card number. Another project stores every id as
+    sent."""
+    monkeypatch.setitem(PLANTED, DECIMAL_SPAN_ID, "CREDIT_CARD")
+    _redaction(project, redaction)
+    attributes = {
+        "fi.otel.links": [
+            {"trace_id": trace.id.hex, "span_id": DECIMAL_SPAN_ID, "attributes": {}},
+            {"trace_id": uuid.uuid4().hex, "span_id": HEX_SPAN_ID, "attributes": {}},
+            {"trace_id": DECIMAL_TRACE_ID, "span_id": HEX_SPAN_ID, "attributes": {}},
+        ]
+    }
+    target = _span(project, trace, DECIMAL_SPAN_ID)
+    source = {
+        **_span(project, trace, "bulk-pii-link-source"),
+        "span_attributes": attributes,
+        "eval_attributes": copy.deepcopy(attributes),
+    }
+
+    response = _post(auth_client, [target, source])
+
+    assert response.status_code == 200, response.content
+    token = _id_token(project, "CREDIT_CARD", DECIMAL_SPAN_ID)
+    target_id = token if redaction else DECIMAL_SPAN_ID
+    linked = _stored(target_id)
+    span = _stored("bulk-pii-link-source")
+    links = span.span_attributes["fi.otel.links"]
+    assert span.eval_attributes["fi.otel.links"] == links
+    to_target, to_hex, in_decimal_trace = links
+    assert to_target["span_id"] == target_id
+    assert to_target["trace_id"] == trace.id.hex
+    assert to_hex["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["trace_id"] == DECIMAL_TRACE_ID
+    if redaction:
+        stored = [linked.id, span.span_attributes, span.eval_attributes]
+        # The kept trace id is the one copy of the digits.
+        text = json.dumps(stored, default=str).replace(DECIMAL_TRACE_ID, "")
+        assert DECIMAL_SPAN_ID not in text
+        assert not ObservationSpan.all_objects.filter(id=DECIMAL_SPAN_ID).exists()
 
 
 @pytest.mark.parametrize(

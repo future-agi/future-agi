@@ -1066,8 +1066,9 @@ def bulk_create_observation_span_task(
             )
             if not parsed_data_list:
                 return
-            # The fields conversion fills from other attributes, the ids and the
-            # end user's ids, before the end user's id is derived from them.
+            # The fields conversion fills from other attributes, the ids, the
+            # end user's ids and the span ids of the links it stores, before the
+            # end user's id is derived from them.
             scrub_converted_otel_spans(
                 otel_data_list, parsed_data_list, pii_settings, pii_caches
             )

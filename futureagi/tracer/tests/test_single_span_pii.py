@@ -1185,6 +1185,62 @@ def test_link_attributes_get_the_span_attribute_rule_only_when_redacting(
     }
 
 
+# A span id written as OTel writes one, with a letter among its hex digits.
+HEX_SPAN_ID = "00f067aa0ba902b7"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_a_link_names_a_span_of_decimal_digits_by_the_id_it_is_stored_under(
+    organization, user, workspace, engines, redaction
+):
+    """A span id of decimal digits only could be a card number, so a redacting
+    project stores it as a keyed token, and a link to that span from another
+    span holds the same token: the link still names it, and the digits are
+    stored nowhere else. A link's trace id is kept as sent, as the span's trace
+    id is, even one of decimal digits holding a card number. A linked id
+    written as OTel writes one is kept. Another project stores every id as
+    sent."""
+    pii_scrubber._analyzer.analyze.side_effect = _find_card_too
+    project = _project(organization, workspace, redaction=redaction)
+    target = _span(project)
+    target["span_id"] = CARD_DIGITS
+    source = _span(project)
+    source["links"] = [
+        {"trace_id": target["trace_id"], "span_id": CARD_DIGITS, "attributes": {}},
+        {"trace_id": uuid.uuid4().hex, "span_id": HEX_SPAN_ID, "attributes": {}},
+        {"trace_id": CARD_DIGITS * 2, "span_id": HEX_SPAN_ID, "attributes": {}},
+    ]
+
+    linked = create_single_otel_span(target, *_args(organization, user, workspace))
+    span = create_single_otel_span(source, *_args(organization, user, workspace))
+    linked.refresh_from_db()
+    span.refresh_from_db()
+
+    links = span.span_attributes["fi.otel.links"]
+    assert span.eval_attributes["fi.otel.links"] == links
+    to_target, to_hex, in_decimal_trace = links
+    assert to_target["span_id"] == linked.id
+    assert to_target["trace_id"] == target["trace_id"]
+    assert to_hex["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["trace_id"] == CARD_DIGITS * 2
+    if redaction:
+        assert re.fullmatch(r"<CREDIT_CARD:[0-9a-f]{12}>", linked.id)
+        stored = [
+            linked.id,
+            linked.span_attributes,
+            linked.eval_attributes,
+            span.span_attributes,
+            span.eval_attributes,
+        ]
+        # The kept trace id is the one copy of the digits.
+        text = json.dumps(stored, default=str).replace(CARD_DIGITS * 2, "")
+        assert CARD_DIGITS not in text
+    else:
+        assert linked.id == CARD_DIGITS
+
+
 # A content key nested in an attribute's value, with this many dicts on the way;
 # the last is past the walk's bound, where the whole value is scrubbed.
 NESTED_DEPTHS = [(1, False), (3, False), (12, True)]

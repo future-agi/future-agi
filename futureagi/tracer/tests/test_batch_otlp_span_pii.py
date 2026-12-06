@@ -513,6 +513,75 @@ def test_the_single_span_and_batch_paths_store_the_same_ids(
     assert stored.trace_id == uuid.UUID(span["trace_id"])
 
 
+# A span id written as OTel writes one, with a letter among its hex digits.
+HEX_SPAN_ID = "00f067aa0ba902b7"
+# Stored fields of a converted span that can hold a copy of an id.
+ID_COPY_FIELDS = (
+    "id",
+    "parent_span_id",
+    "span_attributes",
+    "eval_attributes",
+    "resource_attributes",
+    "span_events",
+)
+
+
+def _bare_link(trace_id, span_id):
+    """A link, as the request parser returns it, to *span_id* in *trace_id*."""
+    return {
+        "trace_id": trace_id,
+        "span_id": span_id,
+        "attributes": {},
+        "dropped_attributes_count": 0,
+    }
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_a_link_names_a_span_of_decimal_digits_by_the_id_it_is_stored_under(
+    organization, workspace, redaction
+):
+    """As on the single-span path: a span id of decimal digits only becomes the
+    project's keyed token in a redacting project, and a link to that span from
+    another span of the batch holds the same token, so the digits are stored
+    nowhere else. A link's trace id is kept as sent, as the span's trace id is,
+    even one of decimal digits holding a card number. A linked id written as
+    OTel writes one is kept. Another project stores every id as sent."""
+    pii_scrubber._analyzer.analyze.side_effect = _find_card_too
+    project = _project(organization, workspace, redaction=redaction)
+    target = _batch_span(project)
+    target["span_id"] = CARD_DIGITS
+    source = _batch_span(project)
+    source["links"] = [
+        _bare_link(target["trace_id"], CARD_DIGITS),
+        _bare_link(uuid.uuid4().hex, HEX_SPAN_ID),
+        _bare_link(CARD_DIGITS * 2, HEX_SPAN_ID),
+    ]
+
+    linked, linking = _converted([target, source], organization, workspace)
+
+    target_row = linked["observation_span"]
+    row = linking["observation_span"]
+    links = row["span_attributes"]["fi.otel.links"]
+    assert row["eval_attributes"]["fi.otel.links"] == links
+    to_target, to_hex, in_decimal_trace = links
+    assert to_target["span_id"] == target_row["id"]
+    assert to_target["trace_id"] == target["trace_id"]
+    assert to_hex["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["span_id"] == HEX_SPAN_ID
+    assert in_decimal_trace["trace_id"] == CARD_DIGITS * 2
+    if redaction:
+        assert re.fullmatch(r"<CREDIT_CARD:[0-9a-f]{12}>", target_row["id"])
+        stored = [
+            {field: stored_row.get(field) for field in ID_COPY_FIELDS}
+            for stored_row in (target_row, row)
+        ]
+        # The kept trace id is the one copy of the digits.
+        text = json.dumps(stored, default=str).replace(CARD_DIGITS * 2, "")
+        assert CARD_DIGITS not in text
+    else:
+        assert target_row["id"] == CARD_DIGITS
+
+
 def test_the_batch_scans_identical_text_of_a_project_once(organization, workspace):
     """The whole-value scrubs after the attribute scrub (the name, and the
     columns conversion fills) take the batch's results by project, so identical

@@ -218,10 +218,14 @@ def scrub_otel_span_fields(
 
 def _scrub_link(link: object, cache: ScrubCache | None = None) -> object:
     """*link* with its attributes scrubbed by the content-key rule bulk create
-    applies to span attributes. Its ids are kept: conversion keeps a link only
-    when both ids are hex. A link that is not a dict, or whose attributes are
-    not, is left as sent: conversion then keeps none of its attributes or refuses
-    the span."""
+    applies to span attributes. Its ids are left for after conversion, which
+    keeps a link only when both ids are hex digits and would drop one holding a
+    token, and which resolves the project the keyed tokens need: the linked
+    span's id then gets the rule of a span's own id (``_scrub_stored_links``),
+    so an id of decimal digits only is scanned there; the trace id is kept, as
+    a span's trace id is. A link that is not a dict,
+    or whose attributes are not, is left as sent: conversion then keeps none of
+    its attributes or refuses the span."""
     if not isinstance(link, dict) or not isinstance(link.get("attributes"), dict):
         return link
     attributes = scrub_span_attributes(link["attributes"], strict=True, cache=cache)
@@ -298,8 +302,8 @@ def scrub_pii_in_otel_spans(
     status message and metadata are scrubbed whole, as bulk create scrubs those
     columns (the batch scrubber scrubs the metadata attributes whole), and each
     link's attributes get the content-key rule. The fields conversion fills from
-    the ids, the end user's ids and other attributes are scrubbed after it
-    (``scrub_converted_otel_span``).
+    the ids, the end user's ids, the span ids of the links and other
+    attributes are scrubbed after it (``scrub_converted_otel_span``).
     Raises ``SpanFieldValueError``, before anything is scrubbed, when the status
     of a span of such a project is not one of its choices, ``PIIScrubError`` when
     such a span cannot be scrubbed, and ``ValueError`` when its resource
@@ -370,8 +374,10 @@ def scrub_pii_in_otel_spans(
 #                                  | conversion reads model, provider,
 #                                  | operation_name, model_parameters and tags
 #                                  | from, whole (batch rule), of
-#                                  | adapter keys, and the end user's ids with
-#                                  | keyed tokens (as the OTLP paths)
+#                                  | adapter keys, and the end user's ids and the
+#                                  | span id of each link (``fi.otel.links``, by
+#                                  | the rule for ``id``; its trace id is kept)
+#                                  | with keyed tokens (as the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
 #   eval_attributes                | scrubbed: as span_attributes (reads fall back
 #                                  | to it when span_attributes is empty)
@@ -625,14 +631,15 @@ def _scrub_row_field(
             return [_scrub_event(entry) for entry in view[key]]
         if field == "span_attributes":
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
-            # and the end user's ids, as the OTLP paths scrub them.
-            return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
+            # and the end user's ids and the links' span ids, as the OTLP paths
+            # scrub them.
+            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_end_user_ids(scrubbed, sign)
+        return _scrub_keyed_ids(scrubbed, sign)
     return _scrub_whole(field, value, cache)
 
 
@@ -658,6 +665,61 @@ def _scrub_end_user_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
         if scrubbed.get(key) is not None:
             scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
     return scrubbed
+
+
+# The attribute conversion stores a span's links under (``store_details``): a
+# list of dicts, each naming the linked span by ``span_id`` and its trace by
+# ``trace_id``. Bulk create stores the attribute as sent.
+_LINKS_ATTRIBUTE = "fi.otel.links"
+# The ids of a stored link scrubbed by the rule for a span's own id, so a link
+# names a span by the id that span is stored under. The link's ``trace_id`` is
+# kept as sent, by the rule for a span's trace id: every path stores a span's
+# trace id as sent (the trace's row keeps its digits), so a token in the link's
+# copy alone would hide nothing and would stop the link matching its trace.
+_LINK_ID_KEYS = ("span_id",)
+
+
+def _scrub_link_id(value: object, sign: Callable[[str], str]) -> object:
+    """*value*, a span id of a stored link, by the rule for a span's own id
+    (``_scrub_row_field``): kept when written as OTel writes one
+    (``_is_otel_hex_id``), else with each detected value swapped for the keyed
+    token of *sign*'s project (``_scrub_id``), the token the span's own id gets.
+    A value nothing was found in is kept as it is, with its type."""
+    if _is_otel_hex_id("id", value):
+        return value
+    scrubbed = _scrub_id("id", value, sign)
+    return value if scrubbed == str(value) else scrubbed
+
+
+def _scrub_link_ids(link: object, sign: Callable[[str], str]) -> object:
+    """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
+    (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
+    is left as it is."""
+    if not isinstance(link, dict):
+        return link
+    scrubbed = dict(link)
+    for key in _LINK_ID_KEYS:
+        if scrubbed.get(key) is not None:
+            scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
+    return scrubbed
+
+
+def _scrub_stored_links(attributes: dict, sign: Callable[[str], str]) -> dict:
+    """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
+    (``_scrub_link_ids``); neither the dict nor the list is edited. A value
+    there that is not a list is left as it is."""
+    links: object = attributes.get(_LINKS_ATTRIBUTE)
+    if not isinstance(links, list):
+        return attributes
+    scrubbed: list = [_scrub_link_ids(link, sign) for link in links]
+    return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
+
+
+def _scrub_keyed_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
+    """*attributes* with the end user's ids (``_scrub_end_user_ids``) and the
+    span ids of the stored links (``_scrub_stored_links``) given the keyed tokens
+    of *sign*'s project; the dict is not edited."""
+    return _scrub_stored_links(_scrub_end_user_ids(attributes, sign), sign)
 
 
 def redact_end_user_id(value: object, project_pk: object) -> object:
@@ -711,6 +773,10 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     * the adapter keys of ``span_attributes`` (``_ADAPTER_CONTENT_KEY_PREFIXES``),
       as the OTLP path scrubs them;
     * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
+    * the end user's ids in those attributes, and the span id of each link
+      stored there under ``fi.otel.links`` by the rule for ``id`` below, with
+      the keyed tokens the OTLP paths give them (``_scrub_keyed_ids``); a
+      link's trace id is kept, as a span's trace id is;
     * the ids (``_SPAN_ROW_ID_FIELDS``) with keyed tokens: each detected value
       becomes ``<ENTITY:digest>``, an HMAC keyed by the project, so the same id
       gets the same token across requests and different ids different tokens;
@@ -791,21 +857,24 @@ _END_USER_ID_FIELDS = (
 )
 
 
-def _scrub_converted_end_user(parsed: dict, sign: Callable[[str], str]) -> None:
-    """Scrub the end user's ids where conversion stored them: in the span's
-    attributes (and their legacy copy) and in the end user it built, whose id is
-    derived from its ``user_id``. Its metadata was scrubbed before conversion
+def _scrub_converted_keyed_ids(parsed: dict, sign: Callable[[str], str]) -> None:
+    """Give the keyed tokens of *sign*'s project to the end user's ids where
+    conversion stored them, in the span's attributes (and their legacy copy) and
+    in the end user it built, whose id is derived from its ``user_id``, and to
+    the span id of each link conversion stored in those attributes
+    (``_scrub_keyed_ids``), so a link names a span whose own id holds a token by
+    that token. The end user's metadata was scrubbed before conversion
     (``user.metadata``)."""
     row = parsed["observation_span"]
     attributes = row.get("span_attributes")
     if isinstance(attributes, dict):
-        scrubbed = _scrub_end_user_ids(attributes, sign)
+        scrubbed = _scrub_keyed_ids(attributes, sign)
         legacy = row.get("eval_attributes")
         row["span_attributes"] = scrubbed
         if legacy is attributes:
             row["eval_attributes"] = scrubbed
         elif isinstance(legacy, dict):
-            row["eval_attributes"] = _scrub_end_user_ids(legacy, sign)
+            row["eval_attributes"] = _scrub_keyed_ids(legacy, sign)
     end_user = parsed.get("end_user")
     if not isinstance(end_user, dict):
         return
@@ -824,7 +893,8 @@ def _is_otel_hex_id(field: str, value: object) -> bool:
     digits. Such an id is stored as sent on the single-span, batch and bulk paths
     alike: it holds no text, and the analyser could only read its digits as a
     number (a card number that passes the checksum). An id of decimal digits
-    only could be a card number, so it is scanned like any other id."""
+    only could be a card number, so it is scanned like any other id. A link's
+    span id is checked as an ``id`` (``_scrub_link_id``)."""
     return (
         field in _CONVERTED_ID_FIELDS
         and isinstance(value, str)
@@ -871,11 +941,13 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     one (``_is_otel_hex_id``) is kept as sent. Each text of
     ``_CONVERTED_TEXT_FIELDS`` is then cut to its column's length
     (``_cut_converted_text``), and the attributes those fields are read from are
-    scrubbed whole again (``_scrub_converted_attributes``). The end user's ids
-    get keyed tokens of the same project (``_scrub_converted_end_user``).
-    *parsed* is the converter's result; the single-span and batch paths both call
-    this, so the same span is stored the same way by either. Whole-value results
-    are kept in *cache* when one is given.
+    scrubbed whole again (``_scrub_converted_attributes``). The end user's ids,
+    and the span id of each link stored under ``fi.otel.links`` by the rule for
+    ``id``, get keyed tokens of the same project
+    (``_scrub_converted_keyed_ids``), so a link to a span whose id holds a token
+    names it by that token. *parsed* is the converter's result; the single-span
+    and batch paths both call this, so the same span is stored the same way by
+    either. Whole-value results are kept in *cache* when one is given.
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
@@ -890,7 +962,7 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
                 row[field] = _scrub_row_field(field, value, {}, sign, cache)
         _cut_converted_text(row)
         _scrub_converted_attributes(row, cache)
-        _scrub_converted_end_user(parsed, sign)
+        _scrub_converted_keyed_ids(parsed, sign)
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
