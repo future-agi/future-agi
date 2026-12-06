@@ -41,7 +41,19 @@ import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
-import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
+import {
+  CONTAINER_IMAGE_ITEM,
+  FROM_CODE_ITEM,
+  SCRATCH_ITEM,
+  worldItem,
+  worldWayOf,
+} from "./starts/startItems";
+
+const activeStartItems = () =>
+  resolveContainerImageWorldsEnabled()
+    ? [SCRATCH_ITEM, FROM_CODE_ITEM, CONTAINER_IMAGE_ITEM]
+    : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
 const DRAWER_WIDTH = 960;
 
@@ -96,6 +108,7 @@ export default function BuildEnvironmentDrawer({
   onClose,
   way = null,
   onWayChange,
+  initialContainerImage = null,
 }) {
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
   // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
@@ -234,8 +247,9 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
+    const startItems = activeStartItems();
     const item =
-      way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
+      way && [...startItems, ...CATALOG_ITEMS].find((it) => it.id === way);
     if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way);
@@ -245,7 +259,7 @@ export default function BuildEnvironmentDrawer({
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    if (!picked && (item === SCRATCH_ITEM || availableItems.includes(item)))
+    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
       push({ kind: "setup", item });
   }, [
     open,
@@ -435,6 +449,13 @@ export default function BuildEnvironmentDrawer({
       return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
+    const containerImageProps =
+      layer.item.setup.panel === "containerImage" && initialContainerImage
+        ? {
+            initialWorldName: initialContainerImage.worldName,
+            initialRuntime: initialContainerImage.runtime,
+          }
+        : {};
     const form = (
       <Form
         item={layer.item}
@@ -444,6 +465,7 @@ export default function BuildEnvironmentDrawer({
           back();
           setView("worlds");
         }}
+        {...containerImageProps}
       />
     );
     return layer.connect ? (
@@ -568,4 +590,8 @@ BuildEnvironmentDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
   onWayChange: PropTypes.func,
+  initialContainerImage: PropTypes.shape({
+    worldName: PropTypes.string,
+    runtime: PropTypes.string,
+  }),
 };
