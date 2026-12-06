@@ -37,6 +37,7 @@ from simulate.services.agent_definition import (
     is_masked,
     refuse_moved_secrets,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -518,9 +519,13 @@ class LiveCallListenerTokenView(APIView):
         from simulate.models.test_execution import CallExecution
 
         try:
+            # Only calls whose run belongs to the caller's active workspace.
             call = CallExecution.objects.select_related(
                 "test_execution__run_test__agent_definition"
-            ).get(id=call_id)
+            ).get(
+                run_test_workspace_filter(request, "test_execution__run_test"),
+                id=call_id,
+            )
         except CallExecution.DoesNotExist:
             return self.gm.not_found("Call not found")
 
