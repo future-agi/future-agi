@@ -12,7 +12,7 @@ then retries it a bounded number of times.
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -313,6 +313,50 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
             ) from None
         logger.warning("pii_scrub_string_failed", exc_info=True)
         return text
+
+
+def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
+    """*text*, an identifier, with each value redaction would replace swapped for
+    a keyed token ``<ENTITY:digest>``, where ``sign(value)`` is the digest.
+
+    The generic tokens make different values look the same, so two redacted ids
+    could collide. A keyed token is the same for the same value and differs for
+    different ones, so redacted ids stay distinct and keep matching each other.
+
+    Strict, like ``scrub_pii_in_string(strict=True)``: text that can never be
+    scanned (too long, undecodable) becomes one keyed token for the whole text,
+    and any other failure raises ``PIIScrubError``, as do unavailable engines.
+    Neither the log nor the error ever carries the value.
+    """
+    if not text:
+        return text
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
+    try:
+        results = _analyzer.analyze(
+            text=text,
+            language="en",
+            entities=list(_ENTITY_OPERATORS.keys()),
+        )
+        hits = [(r.entity_type, r.start, r.end, r.score) for r in results]
+    except Exception as exc:
+        reason = _unscannable_reason(exc)
+        if reason is None:
+            # `from None`: the original exception's text can quote the value.
+            raise PIIScrubError(
+                f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+            ) from None
+        logger.warning("pii_scrub_value_masked", reason=reason)
+        return f"<UNSCANNABLE:{sign(text)}>"
+    # Replaced from the end, so the earlier findings' offsets still hold.
+    for finding in reversed(_without_overlaps(text, hits)):
+        name = finding.replacement.strip("<>")
+        token = f"<{name}:{sign(finding.value)}>"
+        text = text[: finding.start] + token + text[finding.end :]
+    return text
 
 
 # Names and places are personal data once a conversation becomes test text,

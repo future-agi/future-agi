@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import uuid
@@ -1808,6 +1809,12 @@ def calculate_cost(
     return value
 
 
+def _model_name_hash(model: Any) -> str:
+    """A short sha256 of *model*'s text, to name it without storing it."""
+    text = str(model).encode("utf-8", "surrogatepass")
+    return hashlib.sha256(text).hexdigest()[:16]
+
+
 def calculate_cost_from_tokens(
     prompt_tokens: Optional[int],
     completion_tokens: Optional[int],
@@ -1835,7 +1842,10 @@ def calculate_cost_from_tokens(
             cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
         else:
             if organization_id is not None:
-                cache_key = f"custom_model_pricing:{organization_id}:{model}"
+                # The model name is text the sender chose and can hold personal
+                # data: only its hash reaches the cache key and the log.
+                model_hash = _model_name_hash(model)
+                cache_key = f"custom_model_pricing:v2:{organization_id}:{model_hash}"
                 custom_pricing = cache.get(cache_key)
                 if custom_pricing is None:
                     try:
@@ -1867,7 +1877,9 @@ def calculate_cost_from_tokens(
                         cache.set(cache_key, custom_pricing, 86400)  # 24 hours
                     except CustomAIModel.DoesNotExist:
                         logger.warning(
-                            f"Custom model pricing not found for org_id={organization_id}, model={model}"
+                            "custom_model_pricing_not_found",
+                            organization_id=str(organization_id),
+                            model_hash=model_hash,
                         )
                         cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
                         cost = 0

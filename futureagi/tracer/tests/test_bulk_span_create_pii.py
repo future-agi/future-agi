@@ -6,17 +6,23 @@ real over stand-in engines that recognise only the planted email and card
 number, so a test can tell a redacted value from an untouched one.
 """
 
+import hashlib
 import json
+import re
+import uuid
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.core.cache import cache
 from django.db import models
+from django.utils.crypto import salted_hmac
 from structlog.testing import capture_logs
 
 from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
+from tracer.serializers.observation_span import ObservationSpanSerializer
 from tracer.utils import create_otel_span, pii_scrubber
 from tracer.utils.attribute_accessor import get_span_attributes
 from tracer.utils.pii_scrubber import PIIScrubError
@@ -26,9 +32,22 @@ pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 BULK_URL = "/tracer/observation-span/bulk_create/"
 OTEL_URL = "/tracer/observation-span/create_otel_span/"
 EMAIL = "synthetic.person@example.test"
+EMAIL_2 = "other.person@example.test"
 CARD = "4111 1111 1111 1111"
+# A planted value that, unlike the emails, can sit in a URL path segment.
+PHONE = "555-0100-7788"
 EMAIL_TOKEN = "<EMAIL_ADDRESS>"
 CARD_TOKEN = "<CREDIT_CARD>"
+PHONE_TOKEN = "<PHONE_NUMBER>"
+# What the stand-in engines recognise, and the entity each value is.
+PLANTED = {
+    EMAIL: "EMAIL_ADDRESS",
+    EMAIL_2: "EMAIL_ADDRESS",
+    CARD: "CREDIT_CARD",
+    PHONE: "PHONE_NUMBER",
+}
+# The key behind the keyed id tokens is derived with this purpose and the project.
+ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 # A value the stand-in analyzer fails on, as a broken engine would.
 FAIL_MARKER = "zq7-scrub-fails"
 # An inline image: a whole base64 data URI keeps its payload as sent.
@@ -49,19 +68,25 @@ def _reset_engines():
 
 
 @pytest.fixture(autouse=True)
-def _engines(monkeypatch):
-    """Ready stand-in engines that recognise exactly ``EMAIL`` and ``CARD``. A
-    text holding ``FAIL_MARKER`` makes the analyzer raise."""
+def _engines(monkeypatch, _reset_engines):
+    """Ready stand-in engines that recognise exactly the ``PLANTED`` values, each
+    where it occurs, and replace each with its entity's token. A text holding
+    ``FAIL_MARKER`` makes the analyzer raise. Installed after the reset, which it
+    depends on, so the reset can never clear them."""
 
     def find(*, text, **_kwargs):
         if FAIL_MARKER in text:
             raise RuntimeError("analyzer failure")
-        return [object()] if EMAIL in text or CARD in text else []
+        return [
+            SimpleNamespace(entity_type=entity, start=m.start(), end=m.end(), score=1)
+            for value, entity in PLANTED.items()
+            for m in re.finditer(re.escape(value), text)
+        ]
 
     def anonymize(*, text, **_kwargs):
-        return SimpleNamespace(
-            text=text.replace(EMAIL, EMAIL_TOKEN).replace(CARD, CARD_TOKEN)
-        )
+        for value, entity in PLANTED.items():
+            text = text.replace(value, f"<{entity}>")
+        return SimpleNamespace(text=text)
 
     analyzer = mock.Mock()
     analyzer.analyze = mock.Mock(side_effect=find)
@@ -163,16 +188,27 @@ def _free_text_fields() -> dict:
     }
 
 
-def _redacted_free_text_fields() -> dict:
-    """``_free_text_fields`` as redaction stores them."""
+def _redacted_free_text_fields(project) -> dict:
+    """``_free_text_fields`` as redaction stores them in *project*: the ids hold
+    keyed tokens, the other fields generic ones."""
+    token = _id_token(project, "EMAIL_ADDRESS", EMAIL)
     return {
         "model": f"model for {EMAIL_TOKEN}",
         "provider": f"provider for {EMAIL_TOKEN}",
         "operation_name": f"operation for {EMAIL_TOKEN}",
         "semconv_source": f"source {EMAIL_TOKEN}",
-        "eval_id": f"eval-{EMAIL_TOKEN}",
-        "parent_span_id": f"parent-{EMAIL_TOKEN}",
+        "eval_id": f"eval-{token}",
+        "parent_span_id": f"parent-{token}",
     }
+
+
+def _id_token(project, entity: str, value: str) -> str:
+    """The keyed token that replaces *value* in an id of *project*'s spans,
+    worked out independently: HMAC-SHA256 with a key derived from SECRET_KEY,
+    the purpose label and the project, cut to 12 hex digits."""
+    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
+    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
+    return f"<{entity}:{digest[:12]}>"
 
 
 def _scanned_texts() -> list[str]:
@@ -411,15 +447,15 @@ def test_free_text_columns_are_redacted(auth_client, project, trace):
 
     assert response.status_code == 200, response.content
     span = _stored("bulk-pii-free")
-    for field, expected in _redacted_free_text_fields().items():
+    for field, expected in _redacted_free_text_fields(project).items():
         assert getattr(span, field) == expected, field
 
 
 def test_an_id_holding_pii_is_stored_redacted_and_the_parent_link_holds(
     auth_client, project, trace
 ):
-    """Ids are free-form text, so they are scrubbed: the stored id differs from
-    the one sent, and a child names its parent by the same redacted id."""
+    """Ids are free-form text, so they are scrubbed: the stored id holds a keyed
+    token, and a child names its parent by the same redacted id."""
     _redaction(project, True)
     parent = _span(project, trace, f"span-{EMAIL}")
     child = {**_span(project, trace, "bulk-pii-child"), "parent_span_id": parent["id"]}
@@ -427,7 +463,8 @@ def test_an_id_holding_pii_is_stored_redacted_and_the_parent_link_holds(
     response = _post(auth_client, [parent, child])
 
     assert response.status_code == 200, response.content
-    redacted_id = f"span-{EMAIL_TOKEN}"
+    redacted_id = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
+    assert re.fullmatch(r"span-<EMAIL_ADDRESS:[0-9a-f]{12}>", redacted_id)
     assert redacted_id in json.dumps(response.json())
     assert EMAIL not in json.dumps(response.json())
     assert _stored(redacted_id).parent_span_id is None
@@ -444,13 +481,30 @@ def test_an_id_holding_pii_is_stored_redacted_and_the_parent_link_holds(
         "api_journey_bulk_span_k3x9",
     ],
 )
-def test_ordinary_ids_are_stored_as_sent(auth_client, project, trace, span_id):
+def test_ordinary_ids_are_scanned_and_stored_as_sent(
+    auth_client, project, trace, span_id
+):
+    """Each id is scanned; one with nothing found is stored exactly as sent. The
+    control below shows the same path does replace a value it finds."""
     _redaction(project, True)
 
     response = _post(auth_client, [_span(project, trace, span_id)])
 
     assert response.status_code == 200, response.content
+    assert span_id in _scanned_texts()
     assert _stored(span_id).id == span_id
+
+
+def test_an_id_with_a_found_value_is_not_stored_as_sent(auth_client, project, trace):
+    _redaction(project, True)
+    span_id = f"span_{PHONE}"
+
+    response = _post(auth_client, [_span(project, trace, span_id)])
+
+    assert response.status_code == 200, response.content
+    stored_id = f"span_{_id_token(project, 'PHONE_NUMBER', PHONE)}"
+    assert _stored(stored_id).id == stored_id
+    assert not ObservationSpan.all_objects.filter(id=span_id).exists()
 
 
 @pytest.mark.parametrize(
@@ -601,6 +655,7 @@ def test_every_model_field_is_classified():
     content = {
         *(name for name, _key, _kind in create_otel_span._SPAN_ROW_BATCH_FIELDS),
         *create_otel_span._SPAN_ROW_ATTRIBUTE_FIELDS,
+        *create_otel_span._SPAN_ROW_ID_FIELDS,
         *create_otel_span._SPAN_ROW_CONTENT_FIELDS,
     }
     fields = ObservationSpan._meta.concrete_fields
@@ -743,3 +798,171 @@ def test_a_failed_settings_lookup_redacts_and_logs_no_value(monkeypatch):
     assert len(failed) == 1
     assert failed[0]["error_type"] == "RuntimeError"
     assert EMAIL not in json.dumps(logs, default=str)
+
+
+# --- Keyed id tokens, id collisions and the cost path -------------------------
+
+
+def _stored_id(project_pk: str, span_id: str) -> str:
+    """The id a redacting project with this key would store for *span_id*."""
+    row = {
+        "project": SimpleNamespace(
+            pk=project_pk, metadata={"pii_redaction_enabled": True}
+        ),
+        "id": span_id,
+    }
+    create_otel_span.scrub_pii_in_span_rows([row])
+    return row["id"]
+
+
+def test_id_tokens_differ_by_value_and_project_and_repeat_for_the_same_value():
+    first = _stored_id("project-a", f"span-{EMAIL}")
+
+    assert EMAIL not in first
+    assert first == _stored_id("project-a", f"span-{EMAIL}")
+    assert first != _stored_id("project-a", f"span-{EMAIL_2}")
+    assert first != _stored_id("project-b", f"span-{EMAIL}")
+
+
+def test_an_id_that_cannot_be_scanned_becomes_one_keyed_token():
+    pii_scrubber._analyzer.analyze.side_effect = UnicodeError("undecodable")
+    sign = create_otel_span._id_signer("project-a")
+
+    first = pii_scrubber.scrub_pii_in_id(f"span-{EMAIL}", sign)
+    second = pii_scrubber.scrub_pii_in_id(f"span-{EMAIL_2}", sign)
+
+    assert re.fullmatch(r"<UNSCANNABLE:[0-9a-f]{12}>", first)
+    assert first != second
+
+
+def test_two_ids_of_a_request_that_would_be_stored_as_one_are_refused(
+    auth_client, project, trace
+):
+    """One span is sent with the token another span's id becomes, so two
+    different ids would be stored as the same one."""
+    _redaction(project, True)
+    token_id = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
+    spans = [_span(project, trace, f"span-{EMAIL}"), _span(project, trace, token_id)]
+
+    with capture_logs() as logs:
+        response = _post(auth_client, spans)
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert EMAIL not in body
+    assert token_id not in body
+    assert not ObservationSpan.all_objects.filter(id=token_id).exists()
+    rejected = [e for e in logs if e["event"] == "span_field_value_rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["error_type"] == "SpanIdCollisionError"
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+def test_an_id_already_stored_is_refused_without_its_value(
+    auth_client, project, trace
+):
+    _redaction(project, True)
+    taken = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
+    ObservationSpan.objects.create(
+        id=taken, project=project, trace=trace, name="stored", observation_type="llm"
+    )
+    spans = [
+        _span(project, trace, "bulk-pii-beside"),
+        _span(project, trace, f"span-{EMAIL}"),
+    ]
+
+    with capture_logs() as logs:
+        response = _post(auth_client, spans)
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert EMAIL not in body
+    assert taken not in body
+    assert not ObservationSpan.all_objects.filter(id="bulk-pii-beside").exists()
+    assert _stored(taken).name == "stored"
+    conflicts = [e for e in logs if e["event"] == "bulk_span_conflict_rejected"]
+    assert len(conflicts) == 1
+    assert conflicts[0]["error_type"] == "IntegrityError"
+    assert not any(entry.get("exc_info") for entry in logs)
+    text = json.dumps(logs, default=str)
+    assert EMAIL not in text
+    assert taken not in text
+
+
+def test_parents_and_children_sent_in_separate_requests_stay_linked(
+    auth_client, project, trace
+):
+    """Two parents whose ids differ only in the address, then their children in
+    a later request: each child names its own parent."""
+    _redaction(project, True)
+    parents = [
+        _span(project, trace, f"span-{EMAIL}"),
+        _span(project, trace, f"span-{EMAIL_2}"),
+    ]
+    children = [
+        {**_span(project, trace, "child-1"), "parent_span_id": f"span-{EMAIL}"},
+        {**_span(project, trace, "child-2"), "parent_span_id": f"span-{EMAIL_2}"},
+    ]
+
+    first = _post(auth_client, parents)
+    second = _post(auth_client, children)
+
+    assert first.status_code == 200, first.content
+    assert second.status_code == 200, second.content
+    parent_1 = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
+    parent_2 = f"span-{_id_token(project, 'EMAIL_ADDRESS', EMAIL_2)}"
+    assert parent_1 != parent_2
+    assert _stored("child-1").parent_span_id == _stored(parent_1).id
+    assert _stored("child-2").parent_span_id == _stored(parent_2).id
+
+
+def test_redaction_off_keeps_ids_free_text_and_choice_values_as_sent(
+    auth_client, project, trace
+):
+    """The id tokens, the free-text scrub and the choice check apply only to a
+    project that redacts."""
+    _redaction(project, False)
+    kept = {
+        **_free_text_fields(),
+        "status": "DONE",
+        "eval_status": "finished",
+        "observation_type": "custom",
+    }
+    sent = {**_span(project, trace, f"span-{EMAIL}"), **kept}
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored(f"span-{EMAIL}")
+    for field, value in kept.items():
+        assert getattr(span, field) == value, field
+    assert _scanned_texts() == []
+
+
+def test_the_cost_path_logs_and_caches_only_a_hash_of_the_model(
+    auth_client, project, trace
+):
+    _redaction(project, True)
+    # Unique, so no earlier test's cached price can skip the lookup.
+    model = f"model-{uuid.uuid4().hex} for {EMAIL}"
+    sent = {
+        **_span(project, trace, "bulk-pii-cost"),
+        "model": model,
+        "prompt_tokens": 10,
+    }
+
+    with capture_logs() as logs:
+        response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    text = json.dumps(logs, default=str)
+    assert model not in text
+    assert EMAIL not in text
+    misses = [e for e in logs if e["event"] == "custom_model_pricing_not_found"]
+    assert len(misses) == 1
+    model_hash = hashlib.sha256(model.encode()).hexdigest()[:16]
+    assert misses[0]["model_hash"] == model_hash
+    organization_id = misses[0]["organization_id"]
+    cached = cache.get(f"custom_model_pricing:v2:{organization_id}:{model_hash}")
+    assert cached == {"not_found": True}
+    assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None

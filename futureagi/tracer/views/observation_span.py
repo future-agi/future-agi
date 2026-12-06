@@ -13,7 +13,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache as django_cache
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import close_old_connections
+from django.db import IntegrityError, close_old_connections, transaction
 from django.db.models import (
     Avg,
     Case,
@@ -1845,7 +1845,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # stores none of them.
             scrub_pii_in_span_rows(observation_span_data)
             spans = [ObservationSpan(**req) for req in observation_span_data]
-            added_observation_spans = ObservationSpan.objects.bulk_create(spans)
+            # Its own block, so a refused insert rolls back cleanly and the
+            # request's connection stays usable.
+            with transaction.atomic(using="default"):
+                added_observation_spans = ObservationSpan.objects.bulk_create(spans)
             ids = [span.id for span in added_observation_spans]
             return self._gm.success_response({"Observation Span IDs": ids})
         except PIIScrubError as e:
@@ -1859,6 +1862,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Nothing was stored. The message names the field, never its value.
             logger.warning("span_field_value_rejected", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
+        except IntegrityError as e:
+            # Nothing was stored: a span id already in use, or another conflict.
+            # The database's message quotes the value, so only the class is logged.
+            logger.warning("bulk_span_conflict_rejected", error_type=type(e).__name__)
+            return self._gm.bad_request(
+                "Error creating bulk observation spans: a span conflicts with one "
+                "already stored."
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation spans in bulk: {str(e)}")
             return self._gm.bad_request(

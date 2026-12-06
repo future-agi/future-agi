@@ -7,12 +7,14 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import structlog
 from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
+from django.utils.crypto import salted_hmac
 
 from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
@@ -31,6 +33,7 @@ from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.otel import convert_otel_span_to_observation_span
 from tracer.utils.pii_scrubber import (
     PIIScrubError,
+    scrub_pii_in_id,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
     scrub_span_attributes,
@@ -92,16 +95,22 @@ def _unscannable(view: dict, pii_settings: dict[str, bool]) -> bool:
     return enabled and bool(value) and not isinstance(value, dict)
 
 
+def _scrub_adapter_keys(attributes: dict) -> dict:
+    """*attributes* with the values of the keys named by
+    ``_ADAPTER_CONTENT_KEY_PREFIXES`` scrubbed strictly; the dict is not edited."""
+    scrubbed = {}
+    for key, value in attributes.items():
+        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
+        scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
+    return scrubbed
+
+
 def _scrub_adapter_content(view: dict) -> None:
     """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
     attributes = view["attributes"]
     if not isinstance(attributes, dict):
         return
-    scrubbed = {}
-    for key, value in attributes.items():
-        redact = isinstance(key, str) and key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
-        scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
-    view["attributes"] = scrubbed
+    view["attributes"] = _scrub_adapter_keys(attributes)
 
 
 def _write_back(span: dict, view: dict) -> None:
@@ -185,14 +194,19 @@ def scrub_pii_in_otel_spans(
 #   deleted, deleted_at            |
 #   observation_type, status,      | kept once checked: a value outside the
 #   eval_status                    | field's choices refuses the request
-#   id, pk, parent_span_id,        | scrubbed whole: ids are free-form text, so a
-#   eval_id                        | stored id can differ from the one sent
+#   id, pk, parent_span_id,        | scrubbed with keyed tokens: each detected
+#   eval_id                        | value becomes <ENTITY:digest>, the same for
+#                                  | the same value in the project and different
+#                                  | for different ones; two different ids that
+#                                  | would be stored as one refuse the request
 #   model, provider,               | scrubbed whole (semconv_source has no fixed
 #   operation_name, semconv_source,| set of values)
 #   name                           |
-#   span_attributes,               | scrubbed: values of content keys (batch rule)
-#   resource_attributes            |
-#   eval_attributes                | scrubbed: values of content keys (same rule)
+#   span_attributes                | scrubbed: values of content keys (batch rule)
+#                                  | and of adapter keys (as the OTLP path)
+#   resource_attributes            | scrubbed: values of content keys (batch rule)
+#   eval_attributes                | scrubbed: as span_attributes (reads fall back
+#                                  | to it when span_attributes is empty)
 #   span_events                    | scrubbed: every value of an event, keys kept;
 #                                  | an entry that is not an event is scrubbed whole
 #   input, output, metadata,       | scrubbed whole
@@ -248,13 +262,16 @@ _SPAN_ROW_BATCH_FIELDS = (
 # Attribute dicts the batch scrubber has no slot for, scrubbed by its content-key
 # rule. A value that is not a dict is scrubbed whole instead.
 _SPAN_ROW_ATTRIBUTE_FIELDS = frozenset({"eval_attributes"})
+# Id fields: each detected value becomes a keyed token, so different ids stay
+# different and the same id keeps matching across requests.
+_SPAN_ROW_ID_FIELDS = ("id", "pk", "parent_span_id", "eval_id")
+# The purpose label of the key behind those tokens. With the project id it scopes
+# the key derived from SECRET_KEY, so a value gets different tokens in different
+# projects.
+_ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 # Fields scrubbed whole. Any key not named above is scrubbed the same way; this
 # list documents the known ones.
 _SPAN_ROW_CONTENT_FIELDS = (
-    "id",
-    "pk",
-    "parent_span_id",
-    "eval_id",
     "model",
     "provider",
     "operation_name",
@@ -276,6 +293,11 @@ class SpanFieldValueError(ValueError):
 
     The message names the field, never the value, so the caller can answer with it.
     """
+
+
+class SpanIdCollisionError(SpanFieldValueError):
+    """Two different ids of a request would be stored as the same value. Like its
+    base, it names the field and never carries a value."""
 
 
 def _check_choice_fields(row: dict) -> None:
@@ -309,6 +331,55 @@ def _scrub_whole(field: str, value: object) -> object:
     return scrubbed if limit is None else scrubbed[:limit]
 
 
+def _id_signer(project_pk: object) -> Callable[[str], str]:
+    """The digest of a value redacted from an id of *project_pk*'s spans: an HMAC
+    keyed from SECRET_KEY, ``_ID_TOKEN_PURPOSE`` and the project, cut to 12 hex
+    digits. Neither the key nor the value is ever logged."""
+    salt = f"{_ID_TOKEN_PURPOSE}:{project_pk}"
+
+    def sign(value: str) -> str:
+        data = value.encode("utf-8", "surrogatepass")
+        return salted_hmac(salt, data, algorithm="sha256").hexdigest()[:12]
+
+    return sign
+
+
+def _scrub_id(field: str, value: object, sign: Callable[[str], str]) -> object:
+    """*value* of an id field with each detected value swapped for a keyed token
+    (``scrub_pii_in_id``). An integer id is scrubbed as its text; a value of any
+    other type is scrubbed whole. Text that scrubbing changed is cut to the
+    column's length."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str):
+        return _scrub_whole(field, value)
+    scrubbed = scrub_pii_in_id(value, sign)
+    limit = _column_length(field)
+    return scrubbed if limit is None or scrubbed == value else scrubbed[:limit]
+
+
+def _sent_ids(row: dict) -> dict:
+    """The id fields of *row* as they were sent, as text."""
+    return {
+        field: str(row[field])
+        for field in _SPAN_ROW_ID_FIELDS
+        if row.get(field) is not None
+    }
+
+
+def _check_id_collisions(rows: list[dict], sent: list[dict]) -> None:
+    """Raise ``SpanIdCollisionError`` when two different ids sent in *rows* (as
+    *sent* records them) are now stored as the same value, in any id field."""
+    sent_by_stored: dict[str, str] = {}
+    for row, ids in zip(rows, sent, strict=True):
+        for field, raw in ids.items():
+            first = sent_by_stored.setdefault(str(row.get(field)), raw)
+            if first != raw:
+                raise SpanIdCollisionError(
+                    f"{field}: two different ids would be stored as the same value"
+                )
+
+
 def _is_event(entry: object) -> bool:
     """Whether the batch scrubber scrubbed *entry* as an event."""
     return isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
@@ -329,24 +400,34 @@ def _scrub_event(entry: object) -> object:
     }
 
 
-def _scrub_row_field(field: str, value: object, view: dict) -> object:
-    """The value of *field* to store, given the batch scrubber's *view* of the row.
+def _scrub_row_field(
+    field: str, value: object, view: dict, sign: Callable[[str], str]
+) -> object:
+    """The value of *field* to store, given the batch scrubber's *view* of the row
+    and the *sign* of its project's id tokens.
 
     Called only after the batch scrubber has confirmed the engines are ready, and
     after ``_check_choice_fields`` has checked the row.
     """
     if field in _SPAN_ROW_STRUCTURAL_FIELDS or field in _SPAN_ROW_CHOICE_FIELDS:
         return value
+    if field in _SPAN_ROW_ID_FIELDS:
+        return _scrub_id(field, value, sign)
     for name, key, kind in _SPAN_ROW_BATCH_FIELDS:
         if field != name:
             continue
         if not isinstance(value, kind):
             return scrub_pii_in_value(value, strict=True)
-        if field != "span_events":
-            return view[key]
-        return [_scrub_event(entry) for entry in view[key]]
+        if field == "span_events":
+            return [_scrub_event(entry) for entry in view[key]]
+        if field == "span_attributes":
+            # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``).
+            return _scrub_adapter_keys(view[key])
+        return view[key]
     if field in _SPAN_ROW_ATTRIBUTE_FIELDS and isinstance(value, dict):
-        return scrub_span_attributes(value, strict=True)
+        # The legacy copy of the attributes, which reads fall back to: the same
+        # content-key and adapter-key rules as span_attributes.
+        return _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
     return _scrub_whole(field, value)
 
 
@@ -391,20 +472,25 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
       value of each event), as the OTLP paths scrub them; the other values of
       each event are scrubbed too, and an entry of ``span_events`` that is not an
       event is scrubbed whole;
-    * ``eval_attributes`` by the same content-key rule;
+    * the adapter keys of ``span_attributes`` (``_ADAPTER_CONTENT_KEY_PREFIXES``),
+      as the OTLP path scrubs them;
+    * ``eval_attributes``, the legacy copy reads fall back to, by both rules;
+    * the ids (``_SPAN_ROW_ID_FIELDS``) with keyed tokens: each detected value
+      becomes ``<ENTITY:digest>``, an HMAC keyed by the project, so the same id
+      gets the same token across requests and different ids different tokens;
     * every other field whole, as the Langfuse upsert scrubs input, output and
-      metadata, including the ids, the model and provider names and a field this
-      module does not name. Text that scrubbing changed is cut to its column's
-      length.
+      metadata, including the model and provider names and a field this module
+      does not name. Text that scrubbing changed is cut to its column's length.
 
     A string that is wholly one base64 data URI of media (an inline image) keeps
     its payload; only its type and parameters are scanned.
 
     Raises ``SpanFieldValueError``, before anything is scrubbed, when a choice
-    field of such a row holds a value outside its choices. Raises
-    ``PIIScrubError`` when the engines are unavailable or a value cannot be
-    scrubbed. In both cases the caller must store none of the rows; neither error
-    ever carries a value.
+    field of such a row holds a value outside its choices, and its subclass
+    ``SpanIdCollisionError`` when two different ids of *rows* would be stored as
+    the same value. Raises ``PIIScrubError`` when the engines are unavailable or
+    a value cannot be scrubbed. In each case the caller must store none of the
+    rows; no error ever carries a value.
     """
     decisions: dict = {}
     targets: list[dict] = []
@@ -418,6 +504,7 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         return
     for row in targets:
         _check_choice_fields(row)
+    sent = [_sent_ids(row) for row in rows]
     try:
         # The batch scrubber groups by project name; the project id stands in for
         # it, so each project keeps its own results.
@@ -430,9 +517,10 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         # scrubbed: the single-value scrubbers would return it unchanged.
         scrub_pii_in_span_batch(views, {view["project_name"]: True for view in views})
         for row, view in zip(targets, views, strict=True):
+            sign = _id_signer(row["project"].pk)
             for field, value in list(row.items()):
                 if value is not None:
-                    row[field] = _scrub_row_field(field, value, view)
+                    row[field] = _scrub_row_field(field, value, view, sign)
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
@@ -440,6 +528,7 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
         raise PIIScrubError(
             f"PII redaction failed ({type(exc).__name__}); the value is not stored."
         ) from None
+    _check_id_collisions(rows, sent)
 
 
 def _trace_by_id(trace_id) -> Trace | None:
