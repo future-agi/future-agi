@@ -408,6 +408,13 @@ class TestThePrivateSuite:
             source_run.environment_version_id,
         )
         assert version.documents["variations"] == dict.fromkeys(names, PARENT)
+        # The private suite copies member snapshots, not the identities of existing cases.
+        inherited = HarnessSuiteMember.no_workspace_objects.filter(
+            scenario_key__in=KEYS
+        ).values_list("scenario_key", "scenario_id")
+        assert set(inherited.filter(suite_version=version)) == set(
+            inherited.filter(suite_version_id=source_run.suite_version_id)
+        )
         members = dict(
             HarnessSuiteMember.no_workspace_objects.filter(
                 suite_version=version

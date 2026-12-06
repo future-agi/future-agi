@@ -8,6 +8,7 @@ from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
@@ -754,6 +755,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            HELD_BACK_METADATA_KEY,
+            FULL_SCOPE_READ_AT,
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",

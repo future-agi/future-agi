@@ -44,6 +44,7 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     CallExecution,
     HostedHarnessAttempt,
@@ -7314,6 +7315,8 @@ def _provider_import_authoring_material(
 
 # Builder-chat state the server keeps on the job; ALK rejects its basis ``token``.
 _SERVER_ONLY_METADATA = (
+    FULL_SCOPE_READ_AT,
+    HELD_BACK_METADATA_KEY,
     "test_focus",
     "conversation_checkpoints",
     "draft_saves",

@@ -42,6 +42,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.permissions import RefusesMcpKey
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -1456,6 +1457,9 @@ class InstantEvalRowsView(_InstantEvalSelectionView):
 
 
 class InstantEvalExportView(_InstantEvalSelectionView):
+    # Streams traced inputs and outputs, which can be simulation transcripts.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
+
     @validated_request(
         read_post=True,
         query_serializer=InstantEvalExportQuerySerializer,

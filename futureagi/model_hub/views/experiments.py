@@ -23,6 +23,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesMcpKey
 from agentic_eval.core.utils.functions import normalize_val
 from model_hub.models.choices import (
     CellStatus,
@@ -3818,7 +3819,8 @@ class ExperimentRerunView(APIView):
 
 class DownloadExperimentsView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    # A file response of the experiment's dataset cells and outputs.
+    permission_classes = [IsAuthenticated, RefusesMcpKey]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     @swagger_auto_schema(

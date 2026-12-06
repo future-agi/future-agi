@@ -599,7 +599,14 @@ def _public_metadata(value):
 
 
 def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
+    from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
+
     metadata = _public_metadata(job.payload.get("metadata", {}))
+    if isinstance(metadata, dict):
+        metadata.pop(FULL_SCOPE_READ_AT, None)
+        held = metadata.get(HELD_BACK_METADATA_KEY)
+        if isinstance(held, dict):
+            held.pop("full_scope_read", None)  # Never publish an old key receipt either.
     if (
         isinstance(metadata, dict)
         and metadata.get("source_review_id")

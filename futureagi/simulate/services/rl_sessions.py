@@ -1508,6 +1508,9 @@ def relay(
         _chunks(upstream, event_stream=event_stream, on_done=on_done),
         status=upstream.status_code,
     )
+    # A response replaced or dropped before its body is iterated still releases the
+    # upstream connection when Django closes it; closing twice is harmless.
+    response._resource_closers.append(upstream.close)
     for name, value in upstream.headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value

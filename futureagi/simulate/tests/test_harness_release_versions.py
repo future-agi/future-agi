@@ -237,11 +237,12 @@ class TestRelease:
         child = HarnessSuiteVersion.no_workspace_objects.get(job=copy, hash=digest)
         assert child.parent_id == parent.id
         assert (child.version_number, child.scenario_count) == (2, 15)
-        assert sorted(
-            HarnessSuiteMember.no_workspace_objects.filter(
-                suite_version=child
-            ).values_list("scenario_key", flat=True)
-        ) == sorted(KEYS[:15])
+        identities = HarnessSuiteMember.no_workspace_objects.values_list(
+            "scenario_key", "scenario_id"
+        )
+        kept = dict(identities.filter(suite_version=child))
+        assert set(kept) == set(KEYS[:15])
+        assert kept.items() <= dict(identities.filter(suite_version=parent)).items()
         assert default_pair(copy).suite.id == child.id
         # One environment release: a change touches only the suite.
         assert len(_versions(copy)[0]) == 1

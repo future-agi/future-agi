@@ -12,23 +12,29 @@ from __future__ import annotations
 import json
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db.models import Max
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 from structlog.testing import capture_logs
 
 from model_hub.models.ai_model import AIModel
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
     HarnessSuiteMember,
+    HarnessSuiteVersion,
     HostedHarnessConversation,
     HostedHarnessConversationEvent,
     HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
+    HostedHarnessJob,
+    HostedHarnessScenario,
 )
 from simulate.services import evidence_drafts
 from simulate.services.evidence_import import (
@@ -37,6 +43,7 @@ from simulate.services.evidence_import import (
     create_transcript_import,
     discard_evidence_import,
 )
+from simulate.services.harness_verify import _unread_selection, mark_full_scope_read
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_conversation import (
@@ -47,6 +54,7 @@ from simulate.services.hosted_harness_conversation import (
 )
 from simulate.services.hosted_harness_gateway import with_authoring_basis
 from simulate.tests.test_harness_amend_archive import NAMES
+from simulate.tests.test_harness_verify import _hold
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
@@ -511,7 +519,230 @@ def _other_edit(environment, user):
     return drafts.draft_refs(environment)
 
 
+def _later_suite_moving(environment, member, folder):
+    """A later default suite with the same registrations, ``member``'s in ``folder``."""
+    later = HarnessSuiteVersion.no_workspace_objects.get(
+        pk=environment.suite_version_id
+    )
+    parent_id = later.pk
+    top = HarnessSuiteVersion.no_workspace_objects.filter(job=environment).aggregate(
+        top=Max("version_number")
+    )["top"]
+    later.pk = None
+    later._state.adding = True
+    later.parent_id = parent_id
+    later.version_number = (top or 0) + 1
+    later.hash = "sha256:" + uuid.uuid4().hex * 2
+    later.save()
+    members = HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=parent_id)
+    for row in members:
+        content = row.content
+        if row.pk == member.pk:
+            content = {**content, "folder": folder}
+        HarnessSuiteMember.no_workspace_objects.create(
+            suite_version=later,
+            scenario_id=row.scenario_id,
+            scenario_key=row.scenario_key,
+            number=row.number,
+            content=content,
+        )
+    HostedHarnessJob.no_workspace_objects.filter(pk=environment.pk).update(
+        suite_version=later
+    )
+    environment.refresh_from_db()
+
+
+def _added_late(environment, drafted, user):
+    """``drafted`` added after a full-access read, then the case and its scenario row
+    dated an hour past the stamp: a re-import made well beyond the margin."""
+    with _certifies():
+        assert add_to_suite(
+            drafted.evidence_import,
+            [str(drafted.id)],
+            expected={},
+            idempotency_key=f"late-{drafted.id}",
+            user=user,
+        )
+    environment.refresh_from_db()
+    stamp = datetime.fromisoformat(environment.payload["metadata"][FULL_SCOPE_READ_AT])
+    row = HarnessSuiteMember.no_workspace_objects.get(
+        suite_version=environment.suite_version,
+        content__folder=f"scenarios/{drafted.scenario_key}",
+    )
+    late = stamp + timedelta(hours=1)
+    EvidenceImportCase._base_manager.filter(pk=drafted.pk).update(created_at=late)
+    HostedHarnessScenario.no_workspace_objects.filter(pk=row.scenario_id).update(
+        created_at=late
+    )
+    return row, stamp
+
+
+def _origin(environment, drafted, stamp, *, status, link, import_deleted=False):
+    """A case of another import of the environment, dated before the read stamp, sharing
+    ``drafted``'s source (``source``), its conversation digest (``digest``) or
+    neither (``none``)."""
+    source = drafted.evidence_import
+    earlier = EvidenceImport.objects.create(
+        organization=source.organization,
+        workspace=source.workspace,
+        environment=environment,
+        project=source.project,
+        source_kind=source.source_kind,
+    )
+    case = EvidenceImportCase.objects.create(
+        evidence_import=earlier,
+        position=0,
+        source_id=drafted.source_id if link == "source" else str(uuid.uuid4()),
+        digest="d" * 64,
+        content_digest="c" * 64 if link == "digest" else "",
+        status=status,
+        scenario_key=f"earlier-{uuid.uuid4().hex[:8]}",
+        parts={},
+    )
+    EvidenceImportCase._base_manager.filter(pk=case.pk).update(
+        created_at=stamp - timedelta(hours=1)
+    )
+    if import_deleted:
+        EvidenceImport._base_manager.filter(pk=earlier.pk).update(deleted=True)
+    return case
+
+
 class TestAddToSuite:
+    @pytest.mark.parametrize("different_key", [False, True])
+    def test_added_case_retains_exposure_of_its_draft(
+        self, environment, cases, storage, user, different_key
+    ):
+        drafted, _ = _landed(environment, cases, storage)
+        mark_full_scope_read(environment.organization_id)
+        if different_key:
+            # Pairing can take an indexed row with a different registration key.
+            HostedHarnessScenario.no_workspace_objects.create(
+                job=environment, scenario_key=drafted.scenario_key.replace("-", "_")
+            )
+        with _certifies():
+            assert add_to_suite(
+                drafted.evidence_import,
+                [str(drafted.id)],
+                expected={},
+                idempotency_key="add-after-read",
+                user=user,
+            )
+        environment.refresh_from_db()
+        stamp = datetime.fromisoformat(
+            environment.payload["metadata"][FULL_SCOPE_READ_AT]
+        )
+        row = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version=environment.suite_version,
+            content__folder=f"scenarios/{drafted.scenario_key}",
+        )
+        assert (row.scenario_key != drafted.scenario_key) == different_key
+        HostedHarnessScenario.no_workspace_objects.filter(pk=row.scenario_id).update(
+            created_at=stamp + timedelta(hours=1)
+        )
+        _hold(environment, [row.scenario_key])
+        with pytest.raises(HostedHarnessError, match="session with full access"):
+            _unread_selection(environment)
+
+    def test_exposure_follows_the_registration_into_a_later_suite_with_another_folder(
+        self, environment, cases, storage, user
+    ):
+        drafted, _ = _landed(environment, cases, storage)
+        mark_full_scope_read(environment.organization_id)
+        # Pairing takes a row under another key, so the same-key check can't match.
+        HostedHarnessScenario.no_workspace_objects.create(
+            job=environment, scenario_key=drafted.scenario_key.replace("-", "_")
+        )
+        with _certifies():
+            assert add_to_suite(
+                drafted.evidence_import,
+                [str(drafted.id)],
+                expected={},
+                idempotency_key="add-then-move",
+                user=user,
+            )
+        environment.refresh_from_db()
+        stamp = datetime.fromisoformat(
+            environment.payload["metadata"][FULL_SCOPE_READ_AT]
+        )
+        added = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version=environment.suite_version,
+            content__folder=f"scenarios/{drafted.scenario_key}",
+        )
+        assert added.scenario_key != drafted.scenario_key
+        _later_suite_moving(environment, added, "scenarios/renamed_case")
+        moved = HarnessSuiteMember.no_workspace_objects.get(
+            suite_version_id=environment.suite_version_id,
+            scenario_id=added.scenario_id,
+        )
+        # The current member keeps the registration but no longer names the proposal.
+        assert moved.content["folder"] == "scenarios/renamed_case"
+        assert moved.scenario_key == added.scenario_key
+        HostedHarnessScenario.no_workspace_objects.filter(pk=added.scenario_id).update(
+            created_at=stamp + timedelta(hours=1)
+        )
+        _hold(environment, [moved.scenario_key])
+        with pytest.raises(HostedHarnessError, match="session with full access"):
+            _unread_selection(environment)
+
+    @pytest.mark.parametrize("link", ["source", "digest"])
+    @pytest.mark.parametrize(
+        "origin_status, origin_import_deleted",
+        [
+            # Drafted, then discarded; its import may since have been deleted.
+            (EvidenceImportCase.Status.DISCARDED, False),
+            (EvidenceImportCase.Status.DISCARDED, True),
+            (EvidenceImportCase.Status.DUPLICATE, False),
+            # Added once, then left the suite.
+            (EvidenceImportCase.Status.ADDED, False),
+        ],
+    )
+    def test_a_late_reimport_of_an_exposed_case_stays_exposed(
+        self,
+        environment,
+        cases,
+        storage,
+        user,
+        link,
+        origin_status,
+        origin_import_deleted,
+    ):
+        drafted, _ = _landed(environment, cases, storage)
+        mark_full_scope_read(environment.organization_id)
+        row, stamp = _added_late(environment, drafted, user)
+        _origin(
+            environment,
+            drafted,
+            stamp,
+            status=origin_status,
+            link=link,
+            import_deleted=origin_import_deleted,
+        )
+        if link == "digest":
+            EvidenceImportCase._base_manager.filter(pk=drafted.pk).update(
+                content_digest="c" * 64
+            )
+        _hold(environment, [row.scenario_key])
+        with pytest.raises(HostedHarnessError, match="session with full access"):
+            _unread_selection(environment)
+
+    def test_a_late_case_of_an_unrelated_source_is_not_exposed(
+        self, environment, cases, storage, user
+    ):
+        drafted, _ = _landed(environment, cases, storage)
+        mark_full_scope_read(environment.organization_id)
+        row, stamp = _added_late(environment, drafted, user)
+        # Another source of the same project, and both conversation digests blank.
+        _origin(
+            environment,
+            drafted,
+            stamp,
+            status=EvidenceImportCase.Status.DISCARDED,
+            link="none",
+        )
+        assert EvidenceImportCase._base_manager.get(pk=drafted.pk).content_digest == ""
+        _hold(environment, [row.scenario_key])
+        assert _unread_selection(environment)[1] == [row.scenario_key]
+
     def test_with_no_other_edits_the_suite_is_saved(
         self, environment, cases, storage, user
     ):
