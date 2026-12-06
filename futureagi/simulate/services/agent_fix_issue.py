@@ -702,7 +702,10 @@ def advance_issue_job(job_id: str) -> bool:
         )
         .first()
     )
-    tree_check = check_tree(run_tree(completed.baseline_run)) if completed else None
+    if completed is None or completed.baseline_run is None:
+        tree_check = None
+    else:
+        tree_check = check_tree(run_tree(completed.baseline_run))
     with transaction.atomic():
         job = (
             AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
