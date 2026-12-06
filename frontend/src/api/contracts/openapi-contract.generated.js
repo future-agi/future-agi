@@ -28609,9 +28609,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: {
-          $ref: "#/definitions/SkillsContextRevision",
+          $ref: "#/definitions/SkillsHubEmptyRequest",
         },
-        queryParameters: {},
+        queryParameters: {
+          revision: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+        },
         responses: {
           400: {
             $ref: "#/definitions/SkillsError",
