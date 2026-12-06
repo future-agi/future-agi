@@ -63,7 +63,9 @@ class TestWSVariableNamesPersistence:
             await sync_to_async(busy.release)()
 
     async def test_socket_heartbeat_keeps_client_handoff_busy(
-        self, monkeypatch, age_prompt_cache
+        self,
+        monkeypatch,
+        age_prompt_cache,  # noqa: F811 - pytest fixture
     ):
         from model_hub.utils import prompt_run_lease as leases
         from sockets.prompt_stream_consumer import PromptStreamConsumer

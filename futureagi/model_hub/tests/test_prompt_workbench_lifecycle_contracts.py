@@ -1857,7 +1857,9 @@ def receipt_clock(monkeypatch):
 
 @pytest.mark.parametrize("superseded", [False, True], ids=["latest", "superseded"])
 def test_ownerless_heartbeat_only_refreshes_its_own_latest_key(
-    receipt_clock, age_prompt_cache, superseded
+    receipt_clock,
+    age_prompt_cache,  # noqa: F811 - pytest fixture
+    superseded,
 ):
     def advance(seconds):
         age_prompt_cache(seconds)
@@ -2029,7 +2031,11 @@ def test_busy_compare_submits_nothing_and_returns_other_leases(
 
 
 @pytest.fixture(params=["locmem", pytest.param("redis", marks=pytest.mark.integration)])
-def lease_backend(request, settings, isolated_prompt_runs):
+def lease_backend(
+    request,
+    settings,
+    isolated_prompt_runs,  # noqa: F811 - pytest fixture
+):
     if request.param == "redis":
         if not (url := os.environ.get("REDIS_URL")):
             pytest.skip("Redis test service not configured")
