@@ -55,9 +55,7 @@ def test_a_timeout_the_caller_gives_wins(probe, given):
     env = ActivityEnvironment()
 
     def call():
-        env.run(
-            lambda: probe.apply_async(args=("x",), dispatch_timeout_seconds=given)
-        )
+        env.run(lambda: probe.apply_async(args=("x",), dispatch_timeout_seconds=given))
 
     assert _timeout_passed(call) == given
 

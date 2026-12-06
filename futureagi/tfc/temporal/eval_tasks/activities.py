@@ -10,6 +10,7 @@ context propagation, mirroring ``tfc/temporal/evaluations/activities.py``.
 import asyncio
 import time
 from contextlib import nullcontext
+from typing import Any
 
 import structlog
 from django.db import close_old_connections, connection, transaction
@@ -829,7 +830,7 @@ async def requeue_lost_eval_entry_activity(input: RunEntryInput) -> RunEntryOutp
 @activity.defn
 @database_control_activity()
 async def reap_stale_running_activity(input: CheckedReapInput) -> ReapOutput:
-    guard = (
+    guard: dict[str, Any] = (
         {"require_running": True} if getattr(input, "require_running", False) else {}
     )
     if getattr(input, "no_dispatch_in_flight", False):
