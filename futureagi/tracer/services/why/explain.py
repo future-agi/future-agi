@@ -201,10 +201,10 @@ def _gap(cmp: dict | None) -> float | None:
     elif cmp.get("effect") is not None:
         gap = float(cmp["effect"])
     else:
-        values = [side.get("value") for side in _sides(cmp)]
-        if None in values:
+        with_value, without_value = (side.get("value") for side in _sides(cmp))
+        if with_value is None or without_value is None:
             return None
-        gap = float(values[0] - values[1])
+        gap = float(with_value - without_value)
     return gap if math.isfinite(gap) else None
 
 
@@ -247,9 +247,10 @@ def _pair_odds(cmp: dict) -> dict | None:
     """The comparison's p as a bucket, plus the likely range and each side's
     half-width when both sides carry one."""
     cis = [side.get("ci") for side in _sides(cmp)]
+    with_ci, without_ci = cis
     extra: dict = {}
-    if all(isinstance(ci, int | float) for ci in cis):
-        extra["range"] = math.hypot(*cis)
+    if isinstance(with_ci, int | float) and isinstance(without_ci, int | float):
+        extra["range"] = math.hypot(with_ci, without_ci)
         extra["half_widths"] = dict(zip(SIDES, cis, strict=True))
     return _chance(float(cmp["p"]), **extra)
 
@@ -627,7 +628,8 @@ def explain(
         for lane in lanes.LANES
         if by_lane.get(lane, {}).get("state") != lanes.CONNECTED
     ]
-    onset, segments = change.get("onset"), change.get("segments") or []
+    onset: dict = change.get("onset") or {}
+    segments = change.get("segments") or []
     # The change-point test decides whether anything moved; with no break the
     # last point is only read against the normal band.
     noise = bool(change.get("is_noise")) or not (onset and onset.get("delta"))
