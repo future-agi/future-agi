@@ -345,23 +345,20 @@ def _lock_and_reread_target(
     """Lock the target's rows after the account rows and read them again.
 
     Order, as on every member-changing path: the account rows (already held),
-    then the target's pending invites in pk order (only for an organization
-    level change by an actor below org Admin, whose levels are checked
-    against them), then the target's membership row. Refuses a membership
-    removed, or deactivated with no pending invite, after the checks made
-    before the transaction. Returns invite id -> level for the locked invites.
+    then the target's pending invites in pk order (for an organization level
+    change, which rewrites them), then the target's membership row. Refuses
+    a membership removed, or deactivated with no pending invite, after the
+    checks made before the transaction. Returns invite id -> level for the
+    locked invites.
     """
     checked_invite_levels: dict[UUID, int] = {}
     if lock_invites:
-        actor_membership = get_org_membership(actor)
-        actor_level = actor_membership.level_or_legacy if actor_membership else 0
-        if actor_level < Level.ADMIN:
-            checked_invite_levels = dict(
-                _pending_invites(organization, target_user_id)
-                .select_for_update()
-                .order_by("pk")
-                .values_list("id", "level")
-            )
+        checked_invite_levels = dict(
+            _pending_invites(organization, target_user_id)
+            .select_for_update()
+            .order_by("pk")
+            .values_list("id", "level")
+        )
     locked = (
         OrganizationMembership.all_objects.select_for_update(no_key=True)
         .filter(pk=target_membership.pk)
@@ -453,10 +450,9 @@ def _apply_org_level_change(
             target_email__iexact=target_user.email,
             status=InviteStatus.PENDING,
         )
-        if below_admin:
-            # Only the invites locked and checked above; one created since
-            # keeps the level and access its creator wrote.
-            pending_invites = pending_invites.filter(id__in=list(checked_invite_levels))
+        # Only the invites locked above; one created since keeps the level
+        # and access its creator wrote.
+        pending_invites = pending_invites.filter(id__in=list(checked_invite_levels))
         # Also persist the authoritative workspace_access: OrganizationInvite.accept()
         # grants memberships from invite.workspace_access, so a stale value would
         # re-grant the workspaces this update just revoked once the invite is

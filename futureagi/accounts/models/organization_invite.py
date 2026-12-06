@@ -115,8 +115,6 @@ class OrganizationInvite(BaseModel):
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
-        if self.is_expired:
-            raise ValueError("This invite has expired.")
 
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -131,10 +129,18 @@ class OrganizationInvite(BaseModel):
             user.lock_row()
             type(self).objects.select_for_update().filter(pk=self.pk).first()
             self.refresh_from_db(
-                fields=["status", "level", "workspace_access", "invited_by"]
+                fields=[
+                    "status",
+                    "level",
+                    "workspace_access",
+                    "invited_by",
+                    "created_at",
+                ]
             )
             if self.status != InviteStatus.PENDING:
                 raise ValueError("This invite is no longer pending.")
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
 
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
