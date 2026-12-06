@@ -94,6 +94,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
+            # Push runs a non-empty checks list and ignores rules beside it. A
+            # list alone never writes the editor's policy, so rules beside it
+            # must not either: the policy would hold checks that never ran.
+            if isinstance(raw_checks, list) and raw_checks:
+                raw_rules = None
 
             with transaction.atomic():
                 policy = None
@@ -268,10 +273,26 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             validate_org_config(instance)
 
             with transaction.atomic():
+                candidates = AgentccOrgConfig.no_workspace_objects.using(
+                    transaction.get_connection().alias
+                ).filter(organization=org, is_active=True, deleted=False)
+                active = candidates.select_for_update().first()
+                # Same relock as create: a lock wait can skip a replacement.
+                while active is None and candidates.exists():
+                    active = candidates.select_for_update().first()
+                # Compare with what runs now. The version is pushed as stored,
+                # so a selection that only works once rewritten is refused.
+                previous = active.guardrails if active else {}
+                selected = instance.guardrails or {}
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(selected),
+                    rewrite=False,
+                )
+                prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+
                 # Deactivate current active config
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                candidates.update(is_active=False)
 
                 # Activate the selected version
                 instance.is_active = True
@@ -287,6 +308,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("org_config_activate_error", error=str(e))
             return self._gm.bad_request(str(e))

@@ -1,4 +1,9 @@
+import copy
+from typing import Any
+
+from django import forms
 from django.contrib import admin
+from django.core.exceptions import ValidationError
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -6,12 +11,18 @@ from agentcc.models import (
     AgentccCustomPropertySchema,
     AgentccGuardrailFeedback,
     AgentccGuardrailPolicy,
+    AgentccOrgConfig,
     AgentccProject,
     AgentccRequestLog,
     AgentccRoutingPolicy,
     AgentccSession,
     AgentccWebhook,
     AgentccWebhookEvent,
+)
+from agentcc.serializers.org_config import (
+    MissingEvalId,
+    prepare_global_policy_eval_ids,
+    prepare_key_policy_eval_ids,
 )
 
 
@@ -45,8 +56,57 @@ class AgentccRequestLogAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+class AgentccGuardrailPolicyForm(forms.ModelForm):
+    class Meta:
+        model = AgentccGuardrailPolicy
+        fields = "__all__"
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean()
+        if data.get("organization") is None or any(
+            field in self.errors for field in ("name", "priority", "checks")
+        ):
+            return data
+        # ``self.instance`` still holds the row as saved; preview the edit on
+        # a copy. Admin saves neither sync nor push: the next push runs it.
+        before = None if self.instance._state.adding else self.instance
+        after = copy.copy(self.instance)
+        after.organization_id = data["organization"].pk
+        for field in (
+            "name",
+            "scope",
+            "checks",
+            "is_active",
+            "priority",
+            "runs_on_gateway",
+            "deleted",
+        ):
+            if field in data:
+                setattr(after, field, data[field])
+        global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
+        orgs = {
+            policy.organization_id
+            for policy in (before, after)
+            if policy is not None and policy.scope == global_
+        }
+        try:
+            prepare_key_policy_eval_ids(after, before)
+            for org_id in orgs:
+                # The next sync replaces what the active config runs now.
+                config = AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id, is_active=True, deleted=False
+                ).first()
+                running = config.guardrails if config else {}
+                prepare_global_policy_eval_ids(org_id, after, running)
+        except MissingEvalId as exc:
+            message = f"{exc.field}: {exc.default_detail}"
+            self.add_error(None, ValidationError(message, code=exc.default_code))
+        return data
+
+
 @admin.register(AgentccGuardrailPolicy)
 class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
+    form = AgentccGuardrailPolicyForm
     list_display = ("name", "scope", "mode", "is_active", "priority", "created_at")
     list_filter = ("scope", "mode", "is_active")
     search_fields = ("name", "description")
