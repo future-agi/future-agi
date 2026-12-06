@@ -1701,7 +1701,7 @@ class AgentccGatewayViewSet(ViewSet):
             if e.status_code == 503:
                 return self._gm.bad_request(BATCH_NOT_CONFIRMED)
             return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - request boundary: answered and logged by type
             logger.warning("submit_batch_error", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
 
