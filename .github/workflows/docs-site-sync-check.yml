@@ -1,0 +1,98 @@
+# Docs site sync check: the self-hosting pages of docs.futureagi.com
+# (configuration reference, telemetry, images) are rendered from data files in
+# this repository by scripts/docs_site.py. Nothing else keeps the published
+# pages in step with those files, so this job renders them into a read-only
+# checkout of future-agi/docs (main) and:
+#   - uploads the resulting diff as the artifact docs-site-sync-diff, so a docs
+#     PR can be opened from it by hand;
+#   - warns (never fails) on pull requests and main pushes: a data-file change
+#     differs from the published docs until its docs PR merges, which follows
+#     the release, so main must stay green meanwhile;
+#   - fails only on manual runs (workflow_dispatch), as an explicit check.
+# Read-only: no token can write to either repository. No schedule.
+name: Docs site sync check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/env-reference.toml"
+      - "deploy/images.toml"
+      - "futureagi/tfc/deployment_telemetry/wire_reference.toml"
+      - "scripts/image_size_budget.json"
+      - "scripts/docs_site.py"
+      - ".github/workflows/docs-site-sync-check.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "deploy/env-reference.toml"
+      - "deploy/images.toml"
+      - "futureagi/tfc/deployment_telemetry/wire_reference.toml"
+      - "scripts/image_size_budget.json"
+      - "scripts/docs_site.py"
+      - ".github/workflows/docs-site-sync-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-sync-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync-check:
+    name: Docs site sync check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out future-agi/docs (main, read-only)
+        uses: actions/checkout@v4
+        with:
+          repository: future-agi/docs
+          ref: main
+          path: .docs-checkout
+          persist-credentials: false
+      - name: Render the docs pages into the docs checkout
+        run: |
+          python3 --version
+          rc=0
+          python3 scripts/docs_site.py sync .docs-checkout || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::scripts/docs_site.py sync exited $rc (for example a generated block marker is missing in the docs checkout)."
+              exit "$rc"
+            fi
+            echo "::warning::scripts/docs_site.py sync exited $rc (for example a generated block marker is missing in the docs checkout)."
+          fi
+      - name: Write the diff
+        id: diff
+        run: |
+          # sync can create a page that is missing; staging everything and diffing the index includes new files.
+          git -C .docs-checkout add -A
+          git -C .docs-checkout diff --cached > docs-site-sync.diff
+          git -C .docs-checkout diff --cached --stat
+          if [ -s docs-site-sync.diff ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload the diff
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: docs-site-sync-diff
+          path: docs-site-sync.diff
+          retention-days: 14
+      - name: Warn when the published docs are out of date
+        if: steps.diff.outputs.changed == 'true' && github.event_name != 'workflow_dispatch'
+        run: |
+          echo "::warning::The docs site pages differ from this repository. Open a future-agi/docs PR from the docs-site-sync-diff artifact once this change is released."
+      - name: Fail when the published docs are out of date (manual runs only)
+        if: steps.diff.outputs.changed == 'true' && github.event_name == 'workflow_dispatch'
+        run: |
+          echo "::error::The docs site pages are out of date with this repository. Open a future-agi/docs PR from the docs-site-sync-diff artifact."
+          exit 1
