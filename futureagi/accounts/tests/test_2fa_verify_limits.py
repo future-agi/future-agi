@@ -238,6 +238,12 @@ def test_a_reset_whose_challenge_mark_cannot_be_written_changes_nothing(
     uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
     chosen: str = "Reset-Synthetic-Pass-7513!"
     old_hash: str = user.password
+    session = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.REFRESH.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
 
     with patch(
         "accounts.views.signup.invalidate_challenges",
@@ -253,8 +259,11 @@ def test_a_reset_whose_challenge_mark_cannot_be_written_changes_nothing(
     mark.assert_called_once()
     user.refresh_from_db()
     reset_row.refresh_from_db()
+    session.refresh_from_db()
     assert user.password == old_hash
     assert reset_row.is_active is True
+    assert session.is_active is True
+    assert cache.get(two_factor_challenge._invalid_before_key(user.id)) is None
 
 
 @pytest.mark.django_db
