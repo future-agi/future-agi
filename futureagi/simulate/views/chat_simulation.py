@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.db import DatabaseError
@@ -741,7 +742,7 @@ class ChatSendMessageView(APIView):
                     call_execution.status == CallExecution.CallStatus.FAILED
                     and call_execution.completed_at is None
                 )
-                claim = {"started_at": claimed_at}
+                claim: dict[str, Any] = {"started_at": claimed_at}
                 if moved:
                     claim["status"] = CallExecution.CallStatus.PENDING
                 claimed = CallExecution.objects.filter(

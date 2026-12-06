@@ -586,8 +586,7 @@ class TestCallExecutionActionScope:
         adapter.generate_response.side_effect = RuntimeError("adapter down")
 
         with patch(
-            "simulate.services.prompt_based_agent_adapter."
-            "create_adapter_from_run_test",
+            "simulate.services.prompt_based_agent_adapter.create_adapter_from_run_test",
             return_value=adapter,
         ):
             completed = run_prompt_based_conversation(
@@ -623,8 +622,7 @@ class TestCallExecutionActionScope:
         adapter.generate_response.side_effect = RuntimeError("adapter down")
 
         with patch(
-            "simulate.services.prompt_based_agent_adapter."
-            "create_adapter_from_run_test",
+            "simulate.services.prompt_based_agent_adapter.create_adapter_from_run_test",
             return_value=adapter,
         ):
             completed = run_prompt_based_conversation(
@@ -712,8 +710,7 @@ class TestCallExecutionActionScope:
         adapter.generate_response.side_effect = retry_takes_over_then_fail
 
         with patch(
-            "simulate.services.prompt_based_agent_adapter."
-            "create_adapter_from_run_test",
+            "simulate.services.prompt_based_agent_adapter.create_adapter_from_run_test",
             return_value=adapter,
         ):
             completed = run_prompt_based_conversation(
@@ -1235,9 +1232,9 @@ class TestCallExecutionActionScope:
             failed_ended_at = text_call_execution.ended_at
             retried = _post_initiate(auth_client, text_call_execution)
 
-        assert (
-            failed.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        ), failed.content
+        assert failed.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, (
+            failed.content
+        )
         assert failed_status == CallExecution.CallStatus.FAILED
         assert failed_start is None
         assert "provider down" in (failed_reason or "")
