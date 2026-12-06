@@ -37,6 +37,7 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
@@ -456,6 +457,11 @@ class APIKeyAuthentication(BaseAuthentication):
 
             # Set workspace context after API key authentication
             self._set_workspace_context(request, user)
+            record_client_seen(
+                getattr(request, "workspace", None),
+                request.headers.get("User-Agent"),
+                api_key_type=org_api_key.type,
+            )
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e

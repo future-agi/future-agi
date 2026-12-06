@@ -14,6 +14,7 @@ from simulate.models.hosted_harness import (
     MAX_SEED,
     HostedHarnessJob,
 )
+from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.harness_source_selection import (
     HarnessDesignSourceSelectionSerializer,
 )
@@ -768,6 +769,9 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "design",
             "design_result",
             "release_composition",
+            "benchmark_release",
+            "benchmark_job",
+            "benchmark_job_result",
             "run_manifest",
             "source_review_basis",
             "accepted_source_review",
@@ -1035,6 +1039,37 @@ def missing_provider_credentials(agent, detected_connectors=()):
     ]
 
 
+# The provider connectors admission may store for an ``auto`` job.
+SETTLED_PROVIDER_CONNECTORS = ("vapi", "retell")
+
+
+def settled_provider_connector(agent, detected_connectors=()) -> str | None:
+    """The provider connector an ``auto`` job is stored with at admission, or ``None``.
+
+    Settled only when the source scan detected the provider, the job carries that
+    provider's complete credential family, the family check above passes, no other
+    detected provider's family is complete as well, and the job carries no LiveKit
+    URL. Credential names alone never settle it: without detection the job stays
+    ``auto``.
+    """
+    if str(agent.get("connector") or "auto").strip().lower() != "auto":
+        return None
+    # A LiveKit URL decides first at launch, so admission never stores a provider
+    # over it.
+    if "LIVEKIT_URL" in present_provider_aliases(agent):
+        return None
+    detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
+    if not detected or missing_provider_credentials(
+        {**agent, "connector": "auto"}, detected
+    ):
+        return None
+    complete = set(complete_provider_families(agent))
+    candidates = sorted({name for name in detected if name in complete})
+    if len(candidates) != 1 or candidates[0] not in SETTLED_PROVIDER_CONNECTORS:
+        return None
+    return str(candidates[0])
+
+
 class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
     """A design job's payload (contract §7.9): no agent and no source, because the harness designs
     the environment rather than testing an agent. `metadata.design` is written by the design
@@ -1102,6 +1137,15 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             " resolved by the server; an empty list is refused."
         ),
     )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Run every scenario of the chosen suite version but these, at most 1000;"
+            " empty excludes none. Refused with scenario_ids or a split."
+        ),
+    )
     split = serializers.ChoiceField(
         choices=TaskSplit.choices,
         required=False,
@@ -1126,6 +1170,16 @@ class HarnessRunCreateSerializer(serializers.Serializer):
     agent_version_id = serializers.UUIDField(required=False, allow_null=True)
     environment_version_id = serializers.UUIDField(required=False, allow_null=True)
     suite_version_id = serializers.UUIDField(required=False, allow_null=True)
+    max_credits = serializers.IntegerField(
+        min_value=1,
+        max_value=MAX_RUN_CREDITS,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
+            "if one is configured; a value above the workspace maximum is refused."
+        ),
+    )
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
@@ -1256,6 +1310,11 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     total_calls = serializers.IntegerField(min_value=1)
     state = serializers.CharField()
     stage = serializers.CharField()
+    max_credits = serializers.IntegerField(
+        allow_null=True,
+        required=False,
+        help_text="Resolved per-run credit limit at list rates; null when unlimited.",
+    )
     versions = HarnessRunPinnedVersionsSerializer()
     warnings = HarnessRunWarningSerializer(many=True)
     selection = HarnessRunReadinessSelectionSerializer(
@@ -1308,6 +1367,9 @@ class HarnessPreflightResponseSerializer(serializers.Serializer):
     effective_parallelism = serializers.IntegerField()
     resource_profile = serializers.JSONField(allow_null=True)
     snapshot = serializers.JSONField()
+    rejected = serializers.ListField(child=serializers.CharField())
+    credential_files = serializers.ListField(child=serializers.CharField())
+    agent_definition_id = serializers.CharField(required=False)
 
 
 class HarnessJobAdjustmentSerializer(serializers.Serializer):
@@ -1608,6 +1670,76 @@ class HarnessVersioningFlagsSerializer(serializers.Serializer):
     nudges_enabled = serializers.BooleanField()
 
 
+class RunLimitRefusalSerializer(serializers.Serializer):
+    """Structured refusal when a run credit limit or workspace policy rejects a request."""
+
+    # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
+    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    error = serializers.CharField()
+    message = serializers.CharField()
+    retryable = serializers.BooleanField(required=False, default=False)
+    # Workspace ceiling in credits (run_limit_over_policy).
+    max_allowed = serializers.IntegerField(required=False, allow_null=True)
+    # Credits already used on this run (run_limit_too_low).
+    current_usage = serializers.FloatField(required=False, allow_null=True)
+
+
+class RunCostByActionSerializer(serializers.Serializer):
+    """One metered action line in a run's Cost drawer (simulation or evaluations)."""
+
+    action = serializers.ChoiceField(choices=("simulation", "evaluations"))
+    quantity = serializers.FloatField(allow_null=True, min_value=0)
+    unit = serializers.ChoiceField(choices=("tokens", "minutes"), allow_null=True)
+    rate_credits = serializers.FloatField(allow_null=True, min_value=0)
+    credits = serializers.FloatField(min_value=0)
+
+
+class RunCostNotInTotalSerializer(serializers.Serializer):
+    """Uncharged calls excluded from the run's credit total."""
+
+    item = serializers.ChoiceField(choices=("not_started", "platform_failure"))
+    count = serializers.IntegerField(min_value=0)
+
+
+class RunCostSummarySerializer(serializers.Serializer):
+    """Header-level run cost summary at list rates."""
+
+    # Total list-rate credits used (provisional until final); null if unavailable.
+    credits = serializers.FloatField(allow_null=True, min_value=0)
+    basis = serializers.ChoiceField(choices=("list_rate",))
+    state = serializers.ChoiceField(choices=("running", "provisional", "final"))
+    max_credits = serializers.IntegerField(
+        allow_null=True, min_value=1, max_value=MAX_RUN_CREDITS
+    )
+    limit_reached_at = serializers.DateTimeField(allow_null=True)
+    stopped_by = serializers.ChoiceField(
+        choices=("run_limit", "org_limit"), allow_null=True
+    )
+    not_started = serializers.IntegerField(min_value=0)
+    # Credits locked at first finalization; differs from credits if late usage arrived.
+    final_credits = serializers.FloatField(allow_null=True, min_value=0)
+    cost_final_at = serializers.DateTimeField(allow_null=True)
+    cost_adjusted_at = serializers.DateTimeField(allow_null=True)
+    # Net credit adjustment from late usage arriving after cost_final_at.
+    late_usage_credits = serializers.FloatField(allow_null=True)
+    reason = serializers.ChoiceField(
+        choices=("billing_off", "pricing_unavailable"),
+        allow_null=True,
+        required=False,
+    )
+
+
+class RunCostDetailSerializer(RunCostSummarySerializer):
+    """Full Cost drawer breakdown for a hosted run."""
+
+    by_action = RunCostByActionSerializer(many=True)
+    not_in_total = RunCostNotInTotalSerializer(many=True)
+    # Metered items not gated by the per-run credit limit.
+    uncounted = serializers.ListField(
+        child=serializers.ChoiceField(choices=("error_localizer", "eval_only_reruns"))
+    )
+
+
 class HarnessJobReadSerializer(serializers.Serializer):
     """Consolidated public read DTO for list/create/retrieve/cancel/poll."""
 
@@ -1622,6 +1754,7 @@ class HarnessJobReadSerializer(serializers.Serializer):
     parallelism = HarnessParallelismSerializer(required=False)
     conversation = HarnessConversationReadSerializer(allow_null=True, required=False)
     consumption = HarnessConsumptionSerializer(required=False, allow_null=True)
+    cost = RunCostDetailSerializer(required=False, allow_null=True)
     usage_limit = serializers.JSONField(required=False, allow_null=True)
     versioning = HarnessVersioningFlagsSerializer(required=False)
 

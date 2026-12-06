@@ -4,9 +4,12 @@ import { useLocation } from "react-router-dom";
 import {
   Box,
   Button,
+  Chip,
+  FormControlLabel,
   IconButton,
   Link,
   Stack,
+  Switch,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -17,14 +20,21 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
+  FIX_LIVE_STATES,
   fixErrorOf,
   useStopFixRun,
+  useToggleNotifyFixRun,
 } from "src/api/simulate-environments/fixRuns";
+
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 import EpochMoreMenu from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
 import {
   displayState,
+  dispositionLabel,
   epochsBackHref,
   fixName,
   formatCredits,
@@ -106,11 +116,63 @@ function StopControl({ fix }) {
 }
 StopControl.propTypes = { fix: PropTypes.object.isRequired };
 
-// Where the origin line links: the Error Feed issue, or the run the epoch started from.
-function originHref(fix, kind, envId, runTestId) {
-  if (kind === "issue")
+function NotifyControl({ fix }) {
+  const { canRun } = useSimulationAccess();
+  const notify = useToggleNotifyFixRun(fix);
+  if (!FIX_LIVE_STATES.has(fix.state)) return null;
+  const checked = Boolean(fix.notify_me);
+  return (
+    <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+      <FormControlLabel
+        data-testid="notify-when-done-toggle"
+        sx={{ mr: 0, ml: 0 }}
+        control={
+          <Switch
+            size="small"
+            checked={checked}
+            disabled={!canRun || notify.isPending}
+            inputProps={{ "aria-label": "Notify when done" }}
+            onChange={(_, next) => {
+              notify.mutate(next, {
+                onSuccess: (res) =>
+                  enqueueSnackbar(
+                    res?.notify_me
+                      ? "We'll email you when this epoch finishes."
+                      : "Completion email turned off.",
+                    { variant: "info" },
+                  ),
+                onError: (e) =>
+                  enqueueSnackbar(
+                    fixErrorOf(e).message ||
+                      "Could not update notification preference",
+                    { variant: "error" },
+                  ),
+              });
+            }}
+          />
+        }
+        label={
+          <Typography noWrap sx={{ typography: "s3", color: "text.secondary" }}>
+            Notify when done
+          </Typography>
+        }
+      />
+    </ViewerLock>
+  );
+}
+NotifyControl.propTypes = { fix: PropTypes.object.isRequired };
+
+// Where the origin line links: the Error Feed issue, the earlier epoch (for a re-check),
+// or the run the epoch started from.
+function originHref(fix, origin, envId, runTestId) {
+  if (origin.kind === "issue")
     return paths.dashboard.errorFeed.detail(fix.issue.cluster_id);
-  if (kind === "run" && runTestId)
+  if (origin.kind === "epoch" && origin.epochId)
+    return paths.dashboard.simulate.environments.improvement(
+      envId,
+      origin.epochId,
+    );
+  if (origin.kind === "run" && runTestId)
     return paths.dashboard.simulate.environments.execution(
       envId,
       runTestId,
@@ -122,7 +184,7 @@ function originHref(fix, kind, envId, runTestId) {
 // The design's epoch header (ImprovementRunsView): the environment, then the epoch,
 // and below it the versions and where it came from, in words. Everything comes from
 // the epoch's own read, so a reload or a shared link keeps it.
-export default function FixHeader({ fix, runTestId, actions }) {
+export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
   // The epoch's own environment, so the crumbs and the name it shows agree.
   const envId = fix.environment_id;
   const location = useLocation();
@@ -137,7 +199,8 @@ export default function FixHeader({ fix, runTestId, actions }) {
     openedFrom ||
     paths.dashboard.simulate.environments.workspaceTab(envId, "improvements");
   const origin = originOf(fix);
-  const originLink = originHref(fix, origin.kind, envId, runTestId);
+  const originLink = originHref(fix, origin, envId, runTestId);
+  const disposition = dispositionLabel(fix);
   const quiet = { typography: "s3", color: "text.subtitle" };
   return (
     <Stack
@@ -208,6 +271,14 @@ export default function FixHeader({ fix, runTestId, actions }) {
             {fixName(fix)}
           </Typography>
           <FixStatusChip state={displayState(fix)} />
+          {disposition && (
+            <Chip
+              size="small"
+              variant="outlined"
+              label={disposition}
+              data-testid="epoch-disposition-chip"
+            />
+          )}
           {/* Queued and Stopping are the status itself; a running epoch says its stage. */}
           {fix.state === "running" && stageLabel(fix) && (
             <Typography
@@ -242,8 +313,9 @@ export default function FixHeader({ fix, runTestId, actions }) {
         </Typography>
       </Box>
       <Stack direction="row" spacing={1} alignItems="center">
+        <NotifyControl fix={fix} />
         <StopControl fix={fix} />
-        <EpochMoreMenu fix={fix} />
+        <EpochMoreMenu fix={fix} onOpenLogs={onOpenLogs} />
         {actions}
       </Stack>
     </Stack>
@@ -255,4 +327,5 @@ FixHeader.propTypes = {
   // The environment's run list id: a run's page needs it.
   runTestId: PropTypes.string,
   actions: PropTypes.node,
+  onOpenLogs: PropTypes.func,
 };

@@ -1,6 +1,12 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { LoadingButton } from "@mui/lab";
 import {
   Alert,
@@ -8,6 +14,7 @@ import {
   Button,
   CircularProgress,
   Collapse,
+  Link,
   MenuItem,
   Stack,
   TextField,
@@ -36,17 +43,28 @@ import BuildTestField from "src/sections/simulate/environments/buildDrawer/forms
 import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/forms/shared/BuildSourceFields";
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
+import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
 import { isHostedPollingSource } from "./autoTracerCatalog";
 import AgentTracingProjectNote from "./AgentTracingProjectNote";
+import AgentKeysForm from "./AgentKeysForm";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
 const SPENT_KEY_TEXT =
   "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const LOAD_OLDER = "load-older-versions";
+
+const refusedKeysOf = (e) => {
+  const body = e?.response?.data || e;
+  const report = body?.preflight_report;
+  const refused = report?.rejected ?? report?.invalid;
+  return body?.error === "agent_preflight_failed" && Array.isArray(refused)
+    ? refused.map(String)
+    : [];
+};
 
 const scenarioCountOf = (text) => {
   const count = Number(text);
@@ -258,6 +276,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     open &&
       agent.id &&
       (agent.observeProject === undefined ||
+        agent.managedByEnvironment === undefined ||
+        (agent.managedByEnvironment === true &&
+          agent.managedBy === undefined) ||
         (isHostedPollingSource(agent.source, agent.provider) &&
           agent.observabilityEnabled === undefined)),
   );
@@ -281,8 +302,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     agent.observeProject !== undefined ||
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
-  const lacksTracingProject =
-    projectStateKnown && !waitingForDetail && !effectiveProject;
+  const isPhone = resolvedAgent.source === "phone";
   const list = useAgentDefinitionVersions({ selectedAgentId: agent.id });
   const versions = useMemo(
     () =>
@@ -309,6 +329,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   // The text outlives `errorOpen` so the alert keeps it while it collapses.
   const [error, setError] = useState("");
   const [errorOpen, setErrorOpen] = useState(false);
+  const [refusedAtBuild, setRefusedAtBuild] = useState(null);
   const chosen =
     versionId || versions.find((v) => v.isActive)?.id || versions[0]?.id || "";
   // The chosen version may be past the first page of the list: its own read
@@ -326,34 +347,77 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         }
       : null);
   const options = listed || !version ? versions : [version, ...versions];
-  const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
+  const preflight = useBuildPreflight(agent.id, chosen || null, {
+    enabled: !!chosen || !list.isLoading,
+  });
   const blocked = !preflight.data?.ok;
+  const rejectedKeys =
+    refusedAtBuild?.versionId === chosen
+      ? refusedAtBuild.names
+      : preflight.data?.invalid ?? [];
+  const keyRows = valuesToUpdate(
+    preflight.data?.missing ?? [],
+    rejectedKeys,
+    preflight.data?.credential_files ?? [],
+  );
+  const production = versions.find((v) => v.isActive);
+  const savesOn =
+    version && !version.isActive && production
+      ? `Paste new values. They are saved on production (${production.label}) as a new version, and this build then uses that new version instead of ${version.label}.`
+      : undefined;
+  const managed = resolvedAgent.managedByEnvironment
+    ? resolvedAgent.managedBy ?? {
+        id: null,
+        name: "the environment that made it",
+      }
+    : null;
+  const waitingForManaged =
+    needsDetailHydration &&
+    agent.managedByEnvironment === undefined &&
+    Boolean(agentDetailQuery.isLoading || agentDetailQuery.isPending);
+  const showKeys =
+    keyRows.length > 0 && !managed && !waitingForManaged && canEdit;
+  const keysRef = useCallback(
+    (node) => node?.scrollIntoView?.({ block: "nearest" }),
+    [],
+  );
+  const keysSaved = (saved) => {
+    setRefusedAtBuild(null);
+    setErrorOpen(false);
+    setVersionId(saved.id);
+    preflight.refetch();
+  };
   // Nothing stops the build, so the person chooses: the button says so.
   const warned =
     !blocked &&
     (preflight.data.checks ?? []).some((check) => check.status === "warning");
-  const reason = lacksTracingProject
-    ? "Link a tracing project first"
-    : !name.trim()
-      ? "Name it first"
-      : !scenarioCount
-        ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
-        : !version
-          ? "Pick a version to build from"
-          : preflight.isLoading
-            ? "Checking the version"
-            : preflight.isError
-              ? errorMessage(preflight.error)
-              : preflight.data && !preflight.data.ok
-                ? "Fix what the preflight found first"
-                : "";
+  const reason =
+    !canEdit && rejectedKeys.length
+      ? "Ask an editor to replace the rejected keys"
+      : !canEdit
+        ? "You don't have permission to build an environment."
+        : !name.trim()
+          ? "Name it first"
+          : !scenarioCount
+            ? `Scenarios must be between 1 and ${MAX_SCENARIO_COUNT}`
+            : !version
+              ? "Pick a version to build from"
+              : preflight.isLoading
+                ? "Checking the version"
+                : preflight.isError
+                  ? errorMessage(preflight.error)
+                  : rejectedKeys.length
+                    ? "Replace the rejected keys first"
+                    : preflight.data && !preflight.data.ok
+                      ? "Fix what the preflight found first"
+                      : "";
   const canBuild =
-    !lacksTracingProject &&
-    !waitingForDetail &&
+    canEdit &&
     !!version &&
     !!name.trim() &&
     !!scenarioCount &&
     !blocked &&
+    !rejectedKeys.length &&
     !sources.blocked;
 
   const build = async () => {
@@ -381,6 +445,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       const spent = e?.error === "idempotency_conflict";
       if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
+      const refused = refusedKeysOf(e);
+      if (refused.length) {
+        buildKey.current = harnessIdempotencyKey();
+        setRefusedAtBuild({ versionId: chosen, names: refused });
+        return;
+      }
       setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
       setErrorOpen(true);
     } finally {
@@ -529,7 +599,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
 
           <PreflightCard preflight={preflight} warned={warned} />
 
-          {!waitingForDetail && projectStateKnown && (
+          {!isPhone && !waitingForDetail && projectStateKnown && (
             <AgentTracingProjectNote
               agent={effectiveAgent}
               canEdit={canEdit}
@@ -539,6 +609,36 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 preflight.refetch?.();
               }}
             />
+          )}
+
+          {rejectedKeys.length > 0 && managed && (
+            <Alert severity="error" data-testid="build-env-managed-keys">
+              {`The provider rejected ${rejectedKeys.join(", ")}. ${
+                managed.name
+              } manages this agent, so its keys are changed there. `}
+              {managed.id && (
+                <Link
+                  component={RouterLink}
+                  to={paths.dashboard.simulate.environments.detail(managed.id)}
+                  onClick={onClose}
+                >
+                  Open {managed.name}
+                </Link>
+              )}
+            </Alert>
+          )}
+          {showKeys && (
+            <Box ref={keysRef}>
+              <AgentKeysForm
+                key={keyRows.map((row) => row.name).join(",")}
+                agentId={agent.id}
+                rows={keyRows}
+                onReady={keysSaved}
+                disabled={building}
+                savesOn={savesOn}
+                missingOptional
+              />
+            </Box>
           )}
 
           <Collapse

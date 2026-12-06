@@ -245,6 +245,13 @@ def _patch_key(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
     return _object_key(fix_run, f"candidate-{attempt}-{digest}.patch")
 
 
+def store_candidate_patch(fix_run: AgentFixRun, attempt: int, patch: bytes) -> str:
+    """Persist a digest-bound candidate patch and return its object key."""
+    key = _patch_key(fix_run, attempt, patch)
+    _put(key, patch, "text/x-diff")
+    return key
+
+
 def _has_legacy_key(candidate: AgentFixCandidate) -> bool:
     return candidate.patch_object_key == _object_key(
         candidate.fix_run, f"candidate-{candidate.attempt}.patch"
@@ -599,6 +606,7 @@ def start_check_run(fix_run: AgentFixRun, request: CheckRunRequest) -> HostedHar
             fix_run=locked,
             seed=_repeat_seed(locked, request.repeat),
             parallelism=parallelism,
+            apply_policy=False,
             **kind.run_options(locked, version_id),
         )
         if created:
@@ -827,17 +835,17 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
         if report.lost_models or report.last_error:
             locked.engine_notes = _engine_notes(locked.engine_notes, report)
         if report.ending is not None:
-            locked.report = report.model_dump(
-                mode="json",
-                exclude={
-                    "candidates",
-                    "step",
-                    "plan",
-                    "diagnosis",
-                    "lost_models",
-                    "last_error",
-                },
-            )
+            exclude = {
+                "candidates",
+                "step",
+                "plan",
+                "diagnosis",
+                "lost_models",
+                "last_error",
+            }
+            if report.stopped_at_budget is None:
+                exclude.add("stopped_at_budget")
+            locked.report = report.model_dump(mode="json", exclude=exclude)
         locked.save(
             update_fields=[
                 "stage",

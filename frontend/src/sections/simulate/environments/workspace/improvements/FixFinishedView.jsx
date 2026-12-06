@@ -7,6 +7,9 @@ import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import { OUR_FAILURES } from "src/api/simulate-environments/fixRuns";
+import { useFixRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { LogViewer } from "src/sections/simulate/components/logs";
 import {
   isOutsideAttempt,
   useCodingAgentAttemptsEnabled,
@@ -26,8 +29,10 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
+import RaiseBudgetBar from "./RaiseBudgetBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
+import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
@@ -37,6 +42,7 @@ import {
   endingSpent,
   headline,
   isReadyToShip,
+  isStaleForShip,
   noSafeNumbers,
   winnerOf,
 } from "./fixRunView";
@@ -95,6 +101,7 @@ const TABS = [
   { id: "changes", label: "Changes" },
   { id: "scenarios", label: "Scenarios" },
   { id: "cost", label: "Cost" },
+  { id: "logs", label: "Logs" },
 ];
 
 // What the no-safe headline rests on, behind a toggle: each trial's rejecting check in
@@ -229,6 +236,8 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
+  // Raise budget and continue lives in RaiseBudgetBar below the ending.
+  if (fix.state === "out_of_budget" && fix.continuable) return null;
   const again = {
     size: "small",
     variant: "contained",
@@ -316,7 +325,14 @@ function variationEvidence(fix, backTo) {
 
 // Screen 3: a finished fix. A ready fix leads with its verdict; any other
 // ending reads in the one ending layout, says why it ended, and ships nothing.
-export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
+export default function FixFinishedView({
+  fix,
+  tab,
+  onTab,
+  renderTab,
+  fixLog = null,
+  onOpenLogs,
+}) {
   const location = useLocation();
   const [launching, setLaunching] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -329,20 +345,36 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
   const noSafe =
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
+  const infraEnded =
+    fix.state === "failed" &&
+    (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
   const tabs = verify
     ? TABS.filter((t) => t.id !== "changes")
     : ready
       ? TABS
-      : TABS.filter((t) => t.id === "trials" || t.id === "cost");
+      : TABS.filter(
+          (t) => t.id === "trials" || t.id === "cost" || t.id === "logs",
+        );
   const current = tabs.find((t) => t.id === tab) ? tab : "trials";
+  const fixLogQuery = useFixRunSandboxLogs(fix?.id, {
+    enabled: Boolean(
+      fix?.id && (current === "logs" || (infraEnded && !fixLog)),
+    ),
+    live: false,
+  });
+  const resolvedLog = fixLogQuery.data ?? fixLog ?? null;
   // The server's sentences, as the pull request says them.
   const flaky = fix.flaky_protected_text || [];
   const launch = () => setLaunching(true);
   const openVerify = () => setVerifying(true);
   return (
     <Box data-testid="fix-finished-view" sx={{ px: 3, py: 2.5 }}>
+      {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
+      {fix.state === "out_of_budget" && fix.continuable && (
+        <RaiseBudgetBar fix={fix} />
+      )}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
@@ -350,6 +382,8 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
           primary={endingPrimary(fix, launch, openVerify, canRun)}
+          fixLog={infraEnded ? resolvedLog : null}
+          onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
         >
           {noSafe ? (
             <>
@@ -401,6 +435,16 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
             No candidates ran.
           </Typography>
         )
+      ) : current === "logs" ? (
+        <LogViewer
+          log={resolvedLog}
+          loading={!resolvedLog && fixLogQuery.isLoading}
+          error={fixLogQuery.error ?? null}
+          emptyText="No sandbox log for this Epoch yet."
+          onDownload={resolvedLog ? fixLogQuery?.download : undefined}
+          onLoadMore={fixLogQuery?.hasMore ? fixLogQuery.loadMore : undefined}
+          loadingMore={Boolean(fixLogQuery?.loadingMore)}
+        />
       ) : (
         renderTab?.(current)
       )}
@@ -431,4 +475,6 @@ FixFinishedView.propTypes = {
   tab: PropTypes.string,
   onTab: PropTypes.func,
   renderTab: PropTypes.func,
+  fixLog: PropTypes.object,
+  onOpenLogs: PropTypes.func,
 };

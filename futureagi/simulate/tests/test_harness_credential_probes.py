@@ -1,5 +1,7 @@
 import json as jsonlib
 import socket
+import threading
+import time
 from unittest.mock import Mock, patch
 
 import jwt
@@ -8,12 +10,16 @@ import requests
 from google.protobuf import json_format
 from structlog.testing import capture_logs
 
+from simulate.services.agent_version_steps import check_failure
+from simulate.services.harness_agent_versions import _report, rejected_value_names
 from simulate.services.harness_credential_probes import (
     LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
     LIVEKIT_MAX_RESPONSE_BYTES,
+    ProbeResult,
     _cloud_phone_numbers,
     _phone_routing_verdict,
     probe,
+    probe_all,
     probe_livekit_phone_routing,
     probe_provider_target,
 )
@@ -177,6 +183,9 @@ def test_livekit_target_probe_passes_once_the_dispatched_agent_joins(sleep, came
     assert calls[-1][1] == {"room": room}
 
 
+PAST_THE_JOIN_DEADLINE = [0.0, 0.0, LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS + 1.0]
+
+
 def _probe_until_deadline(post, ticks):
     with (
         patch("simulate.services.harness_credential_probes.requests.post", post),
@@ -192,7 +201,7 @@ def _probe_until_deadline(post, ticks):
 def test_livekit_target_probe_ignores_an_unrelated_agent_while_unassigned():
     post, calls = _livekit_server(participants=[[UNRELATED_AGENT]])
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert "ListParticipants" not in [method for method, _ in calls]
@@ -203,7 +212,7 @@ def test_livekit_target_probe_waits_for_the_assigned_identity_to_join():
         jobs=[[TARGET_IDENTITY]], participants=[[UNRELATED_AGENT]]
     )
 
-    result = _probe_until_deadline(post, [0.0, 0.0, 9.0])
+    result = _probe_until_deadline(post, PAST_THE_JOIN_DEADLINE)
 
     assert result is not None and result.ok is False
     assert [method for method, _ in calls].count("ListParticipants") == 1
@@ -231,7 +240,12 @@ def test_livekit_target_probe_fails_when_no_agent_joins_in_time():
         patch("simulate.services.harness_credential_probes.time.sleep"),
         patch(
             "simulate.services.harness_credential_probes.time.monotonic",
-            side_effect=[0.0, 0.0, 4.0, 8.0],
+            side_effect=[
+                0.0,
+                0.0,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS / 2,
+                LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
+            ],
         ),
     ):
         result = probe_provider_target("livekit", "returns-agent", LIVEKIT_VALUES)
@@ -970,6 +984,8 @@ def test_routing_probe_reports_rejected_credentials(status):
         result = probe_livekit_phone_routing(NUMBER, ROUTING_VALUES, CALLER)
 
     assert result is not None and result.ok is False
+    assert result.rejected is True
+    assert result.aliases == ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
     assert result.message == (
         f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})"
     )
@@ -1331,3 +1347,312 @@ def test_the_private_opt_in_reaches_a_private_gateway_but_never_metadata(
             "OpenAI check could not run: OPENAI_BASE_URL does not resolve to an address"
             " this check may call"
         )
+
+
+REAL_PROBES = "simulate.services.harness_agent_versions._probe_values"
+GATEWAY_VALUES = {
+    "OPENAI_API_KEY": "k",
+    "OPENAI_BASE_URL": "https://gateway.example.com/v1",
+}
+
+
+def _rejected_by_real_probe(values):
+    from simulate.services.harness_credential_probes import probe_all
+
+    with patch(REAL_PROBES, side_effect=probe_all):
+        return rejected_value_names(values)
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_explicit_refusal_of_a_key_counts_as_a_rejection(provider_request, status):
+    provider_request.return_value = Mock(status_code=status)
+
+    assert _rejected_by_real_probe(GATEWAY_VALUES) == ["OPENAI_API_KEY"]
+
+
+def test_a_check_of_some_keys_calls_only_their_providers(provider_request):
+    from simulate.services.harness_credential_probes import probe_all
+
+    provider_request.return_value = Mock(status_code=401)
+    values = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k"}
+
+    with patch(REAL_PROBES, side_effect=probe_all):
+        rejected = rejected_value_names(values, among=["OPENAI_API_KEY"])
+
+    assert rejected == ["OPENAI_API_KEY"]
+    assert provider_request.call_count == 1
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize("status", [302, 400, 404, 410, 429, 500, 503])
+def test_other_answers_from_a_provider_are_not_a_rejection(provider_request, status):
+    provider_request.return_value = Mock(status_code=status)
+
+    assert _rejected_by_real_probe(GATEWAY_VALUES) == []
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("Name or service not known"),
+        requests.ConnectTimeout("slow"),
+        RuntimeError("boom"),
+    ],
+)
+def test_a_provider_that_cannot_be_called_is_not_a_rejection(provider_request, error):
+    provider_request.side_effect = error
+
+    assert _rejected_by_real_probe(GATEWAY_VALUES) == []
+
+
+@pytest.mark.usefixtures("gateway_dns")
+@pytest.mark.parametrize(
+    ("provider", "key", "base_key"),
+    [
+        ("openai", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+        ("anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+    ],
+)
+def test_a_base_that_does_not_resolve_is_not_a_rejection(provider, key, base_key):
+    values = {key: "k", base_key: "https://no-such-host.example.org"}
+
+    assert probe(provider, values).rejected is False
+    assert _rejected_by_real_probe(values) == []
+
+
+def test_a_livekit_host_that_does_not_resolve_is_not_a_rejection():
+    with patch("simulate.services.harness_credential_probes.requests.request") as call:
+        call.side_effect = requests.ConnectionError("Name or service not known")
+        assert _rejected_by_real_probe(LIVEKIT_VALUES) == []
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_livekit_refusing_the_keys_is_a_rejection(status):
+    with patch("simulate.services.harness_credential_probes.requests.request") as call:
+        call.return_value = Mock(status_code=status)
+        assert _rejected_by_real_probe(LIVEKIT_VALUES) == [
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "LIVEKIT_URL",
+        ]
+
+
+def _google_error(reason):
+    return Mock(
+        status_code=400,
+        json=Mock(
+            return_value={
+                "error": {
+                    "code": 400,
+                    "status": "INVALID_ARGUMENT",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                            "reason": reason,
+                        }
+                    ],
+                }
+            }
+        ),
+    )
+
+
+def test_gemini_documented_invalid_key_answer_is_a_rejection(provider_request):
+    provider_request.return_value = _google_error("API_KEY_INVALID")
+
+    assert _rejected_by_real_probe({"GEMINI_API_KEY": "k"}) == ["GEMINI_API_KEY"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _google_error("BAD_REQUEST"),
+        Mock(status_code=400, json=Mock(side_effect=ValueError("not json"))),
+    ],
+    ids=["other-reason", "no-json"],
+)
+def test_gemini_other_bad_requests_are_not_a_rejection(provider_request, answer):
+    provider_request.return_value = answer
+
+    assert _rejected_by_real_probe({"GEMINI_API_KEY": "k"}) == []
+
+
+def test_a_report_names_only_refused_keys_as_rejected(provider_request):
+    provider_request.return_value = Mock(status_code=404)
+    failed = probe("openai", {"OPENAI_API_KEY": "k"})
+    provider_request.return_value = Mock(status_code=401)
+    refused = probe("anthropic", {"ANTHROPIC_API_KEY": "k"})
+
+    report = _report([], [], [failed.as_dict(), refused.as_dict()], None)
+
+    assert report["invalid"] == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert report["rejected"] == ["ANTHROPIC_API_KEY"]
+
+
+def _failed_runtime(report):
+    from types import SimpleNamespace
+
+    from simulate.models import HarnessAgentVersionRuntime
+
+    return SimpleNamespace(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.FAILED,
+        preflight_report=report,
+    )
+
+
+def test_a_check_that_failed_on_an_unreachable_provider_stays_retryable():
+    failure = check_failure(
+        _failed_runtime(
+            {
+                "missing": [],
+                "invalid": ["OPENAI_API_KEY"],
+                "rejected": [],
+                "checks": [
+                    {
+                        "id": "credentials_valid",
+                        "label": "OpenAI is unreachable",
+                        "status": "failed",
+                    }
+                ],
+            }
+        )
+    )
+
+    assert failure["code"] == "credentials_valid_failed"
+    assert failure["retryable"] is True
+
+
+def test_a_check_the_provider_refused_names_the_rejected_keys():
+    failure = check_failure(
+        _failed_runtime(
+            {
+                "missing": [],
+                "invalid": ["OPENAI_API_KEY", "OPENAI_BASE_URL"],
+                "rejected": ["OPENAI_API_KEY"],
+                "checks": [],
+            }
+        )
+    )
+
+    assert failure["code"] == "credentials_rejected"
+    assert failure["retryable"] is False
+    assert failure["invalid"] == ["OPENAI_API_KEY"]
+
+
+def test_openai_401_on_models_is_rejected(provider_request):
+    provider_request.return_value = Mock(status_code=401)
+
+    result = probe("openai", {"OPENAI_API_KEY": "k"})
+
+    assert result.ok is False
+    assert result.rejected is True
+    assert _rejected_by_real_probe({"OPENAI_API_KEY": "k"}) == ["OPENAI_API_KEY"]
+
+
+def test_openai_403_on_models_is_not_rejected(provider_request):
+    # Restricted OpenAI project keys (e.g. chat-only without api.model.read) get 403 on GET /v1/models.
+    provider_request.return_value = Mock(status_code=403)
+
+    result = probe("openai", {"OPENAI_API_KEY": "k"})
+
+    assert result.rejected is False
+    assert provider_request.call_count == 1
+    assert _rejected_by_real_probe({"OPENAI_API_KEY": "k"}) == []
+
+
+@pytest.mark.usefixtures("gateway_dns")
+def test_openai_gateway_403_on_models_falls_back_to_chat_completions(provider_request):
+    provider_request.side_effect = [Mock(status_code=403), Mock(status_code=200)]
+
+    result = probe("openai", GATEWAY_VALUES)
+
+    assert result.ok is True
+    assert result.rejected is False
+    assert provider_request.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("provider", "alias"),
+    [
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("deepgram", "DEEPGRAM_API_KEY"),
+        ("cartesia", "CARTESIA_API_KEY"),
+        ("elevenlabs", "ELEVENLABS_API_KEY"),
+    ],
+)
+def test_scoped_provider_403_is_not_rejected_while_401_is(
+    provider_request, provider, alias
+):
+    provider_request.return_value = Mock(status_code=403)
+    forbidden = probe(provider, {alias: "k"})
+    assert forbidden.rejected is False
+    assert _rejected_by_real_probe({alias: "k"}) == []
+
+    provider_request.return_value = Mock(status_code=401)
+    unauthorized = probe(provider, {alias: "k"})
+    assert unauthorized.rejected is True
+    assert _rejected_by_real_probe({alias: "k"}) == [alias]
+
+
+def test_probe_all_runs_providers_concurrently_and_preserves_order():
+    delays = {"openai": 0.18, "anthropic": 0.12, "gemini": 0.06}
+    barrier = threading.Barrier(len(delays), timeout=2.0)
+
+    def fake_probe(name, _values):
+        barrier.wait()
+        time.sleep(delays[name])
+        return ProbeResult(name, name, (f"{name.upper()}_API_KEY",), True, "ok")
+
+    values = {
+        "OPENAI_API_KEY": "k",
+        "ANTHROPIC_API_KEY": "k",
+        "GEMINI_API_KEY": "k",
+    }
+    with patch(
+        "simulate.services.harness_credential_probes.probe", side_effect=fake_probe
+    ):
+        started = time.monotonic()
+        results = probe_all(values)
+        elapsed = time.monotonic() - started
+
+    assert [result.provider for result in results] == ["openai", "anthropic", "gemini"]
+    assert all(result.ok for result in results)
+    assert elapsed < sum(delays.values())
+
+
+def test_probe_all_stops_at_budget_and_does_not_reject_slow_provider():
+    release = threading.Event()
+
+    def slow_probe(name, _values):
+        if name == "anthropic":
+            release.wait(timeout=5.0)
+        return ProbeResult(name, name, (f"{name.upper()}_API_KEY",), True, "ok")
+
+    values = {"OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k"}
+    try:
+        with (
+            patch(
+                "simulate.services.harness_credential_probes.PROBE_ALL_BUDGET_SECONDS",
+                0.05,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes.probe",
+                side_effect=slow_probe,
+            ),
+        ):
+            started = time.monotonic()
+            results = probe_all(values)
+            elapsed = time.monotonic() - started
+    finally:
+        release.set()
+
+    assert elapsed < 1.0
+    assert [result.provider for result in results] == ["openai", "anthropic"]
+    assert results[0].ok is True
+    assert results[0].rejected is False
+    assert results[1].ok is False
+    assert results[1].rejected is False
+    assert results[1].retryable is True
+    assert results[1].aliases == ("ANTHROPIC_API_KEY",)
