@@ -453,8 +453,6 @@ _INITIAL = re.compile(r"[A-Z]")
 _TOKEN_PART = re.compile(r"[A-Za-z]+|[0-9]+")
 # The score a name finding yields at: below every other finding.
 _YIELD_SCORE = float("-inf")
-# The score of a cover a yielding name relies on: above every other finding.
-_PINNED_SCORE = float("inf")
 
 
 def _run(text: str, left: int, right: int, chars: frozenset) -> tuple[int, int]:
@@ -552,16 +550,29 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
     before overlaps are settled, so it never hides a value it overlapped,
     unless a guard keeps it (``_keeps_name``). A kept one that a finding of
     another entity covers yields to that finding, so a key the key recognizer
-    found is reported as a key rather than as part of a name, but only to a
-    cover that is reported: overlaps are first settled without such names.
-    A name with a cover that survives that is scored below every other
-    finding, and each such cover above every other finding, so no name
-    settled later can knock the cover out and leave the yielding name's text
-    unreported. A name whose covers all lose keeps its own score: it beats
-    lower findings as before, but loses to a pinned cover it overlaps, so
-    its text outside that cover goes unreported. That can be most of a
-    secret: a name on a whole secret loses to a phone number inside it that
-    a shorter name yielded to. Every other finding keeps its score."""
+    found is reported as a key rather than as part of a name. A name starts
+    yielding only to a cover that survives a first settle of the overlaps
+    without such names.
+
+    Only name scores change; every other finding keeps its own score. A
+    yielding name is scored below every other finding, and so is any name
+    that overlaps one of its covers without holding the whole yielding name,
+    so no name can knock a cover out and leave part of the yielding name's
+    text unreported. The cost: a name that overlaps the cover and holds most
+    of a secret, but not all of the yielding name, loses to the cover, and
+    its text outside the cover goes unreported. A name that holds the whole
+    yielding name is not ranked lower on that name's account: if it wins
+    over the cover, the yielding name's text is inside it, and the cover's
+    text outside it goes unreported, as with any finding that loses to a
+    higher score. The findings are then settled again until nothing changes:
+    a cover that is not reported is dropped from its name's covers, and a
+    name that no other reported finding holds stops yielding and gets its
+    score back. Covers and yielding names only shrink, so this ends after at
+    most one settle per yielding name and per (name, cover) pair, plus one.
+    When it ends, every cover a name still yields to is reported, and every
+    name still yielding is inside another reported finding. A name that
+    stopped yielding keeps its own score as before, unless it overlaps a
+    cover another name still yields to without holding that name."""
     others = [(r.start, r.end) for r in found if r.entity_type != _ID_RULE_ENTITY]
     hits = []
     contested = []
@@ -574,26 +585,56 @@ def _settle_findings(text: str, found: Sequence[Any]) -> list[PiiFinding]:
                 contested.append(hit)
                 continue
         hits.append(hit)
-    if contested:
-        settled = _without_overlaps(text, hits)
-        kept = [f for f in settled if f.entity != _ID_RULE_ENTITY]
-        # The first-pass survivors do not overlap, so every pinned cover is
-        # kept in the final pass: one pass settles it, no loop is needed.
-        pinned = set()
-        for entity, start, end, score in contested:
-            covers = {
-                (f.entity, f.start, f.end)
-                for f in kept
-                if f.start <= start and end <= f.end
-            }
-            if covers:
-                pinned |= covers
-                score = _YIELD_SCORE
-            hits.append((entity, start, end, score))
-        for i, (entity, start, end, _) in enumerate(hits):
-            if (entity, start, end) in pinned:
-                hits[i] = (entity, start, end, _PINNED_SCORE)
-    return _without_overlaps(text, hits)
+    if not contested:
+        return _without_overlaps(text, hits)
+    seed = _without_overlaps(text, hits)
+    hits = [*hits, *contested]
+    # Each yielding name, by its index in hits, with the covers it yields to.
+    yielding: dict[int, set[tuple[str, int, int]]] = {}
+    for i in range(len(hits) - len(contested), len(hits)):
+        _, start, end, _ = hits[i]
+        covers = {
+            (f.entity, f.start, f.end)
+            for f in seed
+            if f.entity != _ID_RULE_ENTITY and f.start <= start and end <= f.end
+        }
+        if covers:
+            yielding[i] = covers
+    while True:
+        lowered = set(yielding)
+        for i, covers in yielding.items():
+            _, ys, ye, _ = hits[i]
+            for j, (entity, start, end, _) in enumerate(hits):
+                if (
+                    entity == _ID_RULE_ENTITY
+                    and not (start <= ys and ye <= end)
+                    and any(start < ce and cs < end for _, cs, ce in covers)
+                ):
+                    lowered.add(j)
+        settled = _without_overlaps(
+            text,
+            [
+                (entity, start, end, _YIELD_SCORE if j in lowered else score)
+                for j, (entity, start, end, score) in enumerate(hits)
+            ],
+        )
+        reported = {(f.entity, f.start, f.end) for f in settled}
+        changed = False
+        for i in list(yielding):
+            name = hits[i][:3]
+            _, start, end = name
+            if not yielding[i] <= reported:
+                yielding[i] &= reported
+                changed = True
+            if not any(
+                s <= start and end <= e and (entity, s, e) != name
+                for entity, s, e in reported
+            ):
+                del yielding[i]
+                changed = True
+        # Covers and yielding names only ever shrink, so this ends.
+        if not changed:
+            return settled
 
 
 # Characters scanned on each side of a cut, so a value the cut would split is seen

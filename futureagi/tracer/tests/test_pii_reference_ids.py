@@ -440,10 +440,11 @@ class TestSecretsStayRedacted:
 
     def test_a_name_whose_cover_lost_cannot_knock_out_a_yielded_cover(self):
         """The name on the key's body yields to the key. The name on the prefix
-        is covered only by a place that loses to the key, so it keeps its own
-        score, but it cannot knock out the key the other name yielded to, which
-        would leave most of the body unreported. The prefix's ``acct-`` outside
-        the key goes unreported."""
+        is covered only by a place that loses to the key, so it does not yield,
+        but it overlaps the key without holding the yielding name, so it is
+        ranked below the key and cannot knock it out, which would leave most of
+        the body unreported. The prefix's ``acct-`` outside the key goes
+        unreported."""
         key = "sk" + "_" + BODY
         prefix = "acct-" + "sk" + "_" + BODY[:4]
         found = _find(
@@ -455,22 +456,41 @@ class TestSecretsStayRedacted:
         )
         assert found == [("API_KEY", key)]
 
-    def test_a_cover_a_name_yielded_to_beats_a_name_on_the_whole_secret(self):
-        """Pinned trade-off, a change from before: a short name yields to a
-        phone number inside the secret, so the phone number is ranked above
-        every other finding, and the name on the whole secret, whose own cover
-        lost, loses to it. Only the phone number's part of the secret is
-        reported; without the short name, the name on the whole secret wins
-        (``test_a_cover_beaten_by_a_value_inside_the_secret_frees_no_name``)."""
+    @pytest.mark.parametrize(
+        ("tail", "name", "phone"),
+        [
+            ("", BODY[:4], BODY[:10]),
+            (" 5550100", BODY[-4:], BODY[-4:] + " 5550100"),
+        ],
+    )
+    def test_a_name_yielding_in_a_secret_leaves_the_whole_secret_redacted(
+        self, tail, name, phone
+    ):
+        """A short name in the secret yields to a phone number inside it or
+        across its end. The name on the whole secret, whose own cover lost,
+        holds the short name, so it keeps its score and wins over the phone
+        number as without the short name: the whole secret is reported. Every
+        finding other than a name is settled at its own score in every pass."""
+        from tracer.utils import pii_scrubber
+
         secret = "sk-" + "proj-" + BODY
-        found = _find(
-            f"Bearer {secret}",
-            ("PERSON", secret, 0.85),
-            ("PHONE_NUMBER", BODY[:10], 0.75),
-            ("LOCATION", f"Bearer {secret}", 0.4),
-            ("PERSON", BODY[:4], 0.95),
-        )
-        assert found == [("PHONE_NUMBER", BODY[:10])]
+        settle = mock.Mock(wraps=pii_scrubber._without_overlaps)
+        with mock.patch.object(pii_scrubber, "_without_overlaps", settle):
+            found = _find(
+                f"Bearer {secret}{tail}",
+                ("PERSON", secret, 0.85),
+                ("PHONE_NUMBER", phone, 0.75),
+                ("LOCATION", f"Bearer {secret}", 0.4),
+                ("PERSON", name, 0.95),
+            )
+        assert found == [("PERSON", secret)]
+        assert settle.call_args_list
+        for call in settle.call_args_list:
+            _, hits = call.args
+            assert {(e, s) for e, _, _, s in hits if e != "PERSON"} == {
+                ("PHONE_NUMBER", 0.75),
+                ("LOCATION", 0.4),
+            }
 
 
 class TestRealNamesAreStillFound:
