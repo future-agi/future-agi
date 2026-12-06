@@ -2061,7 +2061,7 @@ def read_exact_agent_graph(
     project_id: str,
     filters: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compute exact node and recorded parent-topology projections.
+    """Compute exact node, parent-topology and sibling-sequence projections.
 
     The builder emits one direct-write statement.  Keeping execution here,
     behind the shared exact-snapshot worker, prevents HTTP retries from

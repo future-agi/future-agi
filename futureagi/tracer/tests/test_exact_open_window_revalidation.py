@@ -856,6 +856,7 @@ def _agent_body() -> dict:
         ],
         "edges": [],
         "path_edges": [],
+        "path_ordering_basis": "observed_start_order",
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,

@@ -1052,10 +1052,29 @@ class TraceAgentGraphEdgeSerializer(serializers.Serializer):
     is_aggregate = serializers.BooleanField(required=False)
 
 
+class TraceAgentGraphPathEdgeSerializer(serializers.Serializer):
+    """Observed sibling-order transition; usage metrics stay on ``edges``."""
+
+    source = serializers.CharField()
+    target = serializers.CharField()
+    transition_count = serializers.IntegerField(min_value=0)
+    trace_count = serializers.IntegerField(min_value=0, allow_null=True)
+    trace_count_exact = serializers.BooleanField(required=False)
+    is_self_loop = serializers.BooleanField()
+    is_aggregate = serializers.BooleanField(required=False)
+    ordering_basis = serializers.ChoiceField(choices=("observed_start_order",))
+
+
 class TraceAgentGraphResultSerializer(serializers.Serializer):
     nodes = TraceAgentGraphNodeSerializer(many=True)
     edges = TraceAgentGraphEdgeSerializer(many=True)
-    path_edges = TraceAgentGraphEdgeSerializer(many=True)
+    path_edges = TraceAgentGraphPathEdgeSerializer(many=True)
+    # Absent on the pending envelope, which is never a computed snapshot.
+    path_ordering_basis = serializers.ChoiceField(
+        choices=("observed_start_order",),
+        required=False,
+        help_text="How path_edges were ordered; set on every computed graph.",
+    )
     graph_collapsed = serializers.BooleanField(required=False)
     graph_node_limit = serializers.IntegerField(required=False, min_value=1)
     omitted_node_count = serializers.IntegerField(required=False, min_value=0)

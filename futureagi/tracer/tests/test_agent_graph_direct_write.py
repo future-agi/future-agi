@@ -113,7 +113,7 @@ def test_agent_graph_cache_identity_invalidates_retired_path_payloads(monkeypatc
     assert identity == {
         "project_id": PROJECT_ID,
         "filters": [FINAL_STATUS_FILTER],
-        "payload_version": 7,
+        "payload_version": 8,
     }
 
 
@@ -143,15 +143,20 @@ def test_agent_graph_is_one_latest_state_v2_statement():
     assert "arrayExists(c -> c.2 = s.1" in query  # Pydantic usage proof only
     assert "indexOfAssumeSorted(" in query
     # GenAI usage ancestry is bounded to branch spans; never restore the old
-    # chronological fold over every leaf or infer execution order from times.
+    # chronological fold over every leaf. Start times order only adjacent
+    # siblings, in the 'sequence' rows asserted below.
     assert "range(length(usage_branches))" in query
     assert "range(length(usage_spans))" not in query
     assert "graph_execution_groups" not in query
-    # Timestamp order must never invent a transition between siblings. Agent
-    # Path stays unavailable until producers record chronological transitions;
-    # parent_span_id is hierarchy, not execution order.
+    # Path edges come only from adjacent children of one recorded parent,
+    # ordered by (start microsecond, span id); never from a whole-trace
+    # chronological fold that would link spans across levels.
     assert "graph_chronological_spans" not in query
     assert "range(1, length(graph_chronological_spans))" not in query
+    assert "'sequence'" in query
+    assert "range(1, length(graph_sequence))" in query
+    assert "graph_sequence[graph_step], 12" in query
+    assert query.count("FROM spans") == 1
     assert "uniqExact(trace_id)" not in query
     assert "graph_trace_events AS" in query
     assert "graph_ranked_events AS" in query
@@ -490,6 +495,254 @@ def test_agent_graph_formatter_preserves_sql_side_exact_other_fold():
     assert payload["path_edges"] == []
 
 
+def _sequence_row(source, target, count, traces, **extra):
+    source_type, source_name = source.split(":", 1)
+    target_type, target_name = target.split(":", 1)
+    return {
+        "row_kind": "sequence",
+        "source_node": source_name,
+        "source_type": source_type,
+        "target_node": target_name,
+        "target_type": target_type,
+        "item_count": count,
+        "avg_latency_ms": 0,
+        "total_tokens": 0,
+        "total_cost": 0,
+        "error_count": 0,
+        "trace_count": traces,
+        "cost_known_subtotal": 0,
+        "known_cost_fact_count": 0,
+        "unknown_cost_fact_count": 0,
+        **extra,
+    }
+
+
+@pytest.mark.unit
+def test_agent_graph_formatter_publishes_sibling_sequences_as_path_edges():
+    builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
+    payload = builder.format_result(
+        [
+            _sequence_row("llm:think", "tool:search", 3, 2),
+            _sequence_row("tool:search", "llm:think", 1, 1),
+            _sequence_row("tool:search", "tool:search", 1, 1),
+            _sequence_row(
+                "aggregate:__other_nodes__",
+                "llm:think",
+                4,
+                None,
+                source_endpoint_exact=0,
+                target_endpoint_exact=1,
+                trace_count_exact=0,
+            ),
+        ],
+        [],
+    )
+
+    assert payload["path_ordering_basis"] == "observed_start_order"
+    # Sequence rows never leak into topology, and topology usage never leaks
+    # into the ordering-only projection.
+    assert payload["edges"] == []
+    assert payload["path_edges"] == [
+        {
+            "source": "llm:think",
+            "target": "tool:search",
+            "transition_count": 3,
+            "trace_count": 2,
+            "is_self_loop": False,
+            "ordering_basis": "observed_start_order",
+        },
+        {
+            "source": "tool:search",
+            "target": "llm:think",
+            "transition_count": 1,
+            "trace_count": 1,
+            "is_self_loop": False,
+            "ordering_basis": "observed_start_order",
+        },
+        {
+            "source": "tool:search",
+            "target": "tool:search",
+            "transition_count": 1,
+            "trace_count": 1,
+            "is_self_loop": True,
+            "ordering_basis": "observed_start_order",
+        },
+        {
+            "source": AGENT_GRAPH_OTHER_NODE_ID,
+            "target": "llm:think",
+            "transition_count": 4,
+            "trace_count": None,
+            "is_self_loop": False,
+            "ordering_basis": "observed_start_order",
+            "trace_count_exact": False,
+            "is_aggregate": True,
+        },
+    ]
+
+
+@pytest.mark.unit
+def test_agent_graph_formatter_collapses_path_edges_without_inventing_usage():
+    builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
+    rows = [
+        {
+            "row_kind": "node",
+            "source_node": f"node-{index:03d}",
+            "source_type": "tool",
+            "target_node": "",
+            "target_type": "",
+            "item_count": index + 1,
+            "avg_latency_ms": 1,
+            "total_tokens": 0,
+            "total_cost": 0,
+            "error_count": 0,
+            "trace_count": 1,
+        }
+        for index in range(AGENT_GRAPH_MAX_VISIBLE_NODES + 6)
+    ]
+    rows.append(_sequence_row("tool:node-000", "tool:node-001", 2, 1))
+    rows.append(_sequence_row("tool:node-001", "tool:node-000", 3, 1))
+
+    payload = builder.format_result(rows, [])
+
+    assert payload["graph_collapsed"] is True
+    # The Python fold is a second return path; it must stamp the marker too.
+    assert payload["path_ordering_basis"] == "observed_start_order"
+    assert payload["path_edges"] == [
+        {
+            "source": AGENT_GRAPH_OTHER_NODE_ID,
+            "target": AGENT_GRAPH_OTHER_NODE_ID,
+            "transition_count": 5,
+            "trace_count": None,
+            "trace_count_exact": False,
+            "is_self_loop": True,
+            "is_aggregate": True,
+            "ordering_basis": "observed_start_order",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_agent_graph_snapshot_and_contract_accept_moneyless_path_edges():
+    from tracer.serializers.trace import TraceAgentGraphResponseSerializer
+    from tracer.services.clickhouse import graph_dispatch
+
+    coverage = {
+        "status": "complete",
+        "known_subtotal": 0.0,
+        "known_fact_count": 0,
+        "unknown_fact_count": 0,
+    }
+    path_edge = {
+        "source": "llm:think",
+        "target": "llm:think",
+        "transition_count": 2,
+        "trace_count": 1,
+        "is_self_loop": True,
+        "ordering_basis": "observed_start_order",
+    }
+    payload = {
+        "nodes": [
+            {
+                "id": "llm:think",
+                "name": "think",
+                "type": "llm",
+                "span_count": 3,
+                "avg_latency_ms": 1.0,
+                "total_tokens": 0,
+                "total_cost": 0.0,
+                "cost_coverage": coverage,
+                "error_count": 0,
+                "trace_count": 1,
+            }
+        ],
+        "edges": [],
+        "path_edges": [path_edge],
+        "path_ordering_basis": "observed_start_order",
+    }
+
+    # Path edges are ordering-only; the stale-worker money guard must not
+    # reject a snapshot because they carry no cost coverage.
+    assert graph_dispatch._snapshot_has_monetary_coverage(
+        "observe-agent-graph", None, payload
+    )
+    payload_without_node_money = {
+        **payload,
+        "nodes": [
+            {k: v for k, v in payload["nodes"][0].items() if k != "cost_coverage"}
+        ],
+    }
+    assert not graph_dispatch._snapshot_has_monetary_coverage(
+        "observe-agent-graph", None, payload_without_node_money
+    )
+
+    serializer = TraceAgentGraphResponseSerializer(
+        data={"status": True, "result": payload}
+    )
+    assert serializer.is_valid(), serializer.errors
+    serializer = TraceAgentGraphResponseSerializer(
+        data={
+            "status": True,
+            "result": {
+                **payload,
+                "path_edges": [{**path_edge, "ordering_basis": "causal"}],
+            },
+        }
+    )
+    assert not serializer.is_valid()
+    serializer = TraceAgentGraphResponseSerializer(
+        data={
+            "status": True,
+            "result": {**payload, "path_ordering_basis": "causal"},
+        }
+    )
+    assert not serializer.is_valid()
+
+
+@pytest.mark.unit
+def test_agent_graph_snapshot_without_path_order_marker_is_a_miss(monkeypatch):
+    from tracer.services.clickhouse import graph_dispatch
+
+    schedule = MagicMock(return_value=_complete_payload())
+    monkeypatch.setattr(graph_dispatch, "read_or_schedule_exact_snapshot", schedule)
+    graph_dispatch.fetch_agent_graph_ch(
+        project_id=PROJECT_ID,
+        filters=[FINAL_STATUS_FILTER],
+    )
+    accept = schedule.call_args.kwargs["accept_snapshot"]
+    builder = AgentGraphQueryBuilderV2(project_id=PROJECT_ID, filters=[])
+    current = builder.format_result(
+        [
+            {
+                "row_kind": "node",
+                "source_node": "think",
+                "source_type": "llm",
+                "target_node": "",
+                "target_type": "",
+                "item_count": 2,
+                "avg_latency_ms": 1,
+                "total_tokens": 0,
+                "total_cost": 0,
+                "error_count": 0,
+                "trace_count": 1,
+                "known_cost_fact_count": 0,
+            },
+            _sequence_row("llm:think", "llm:think", 1, 1),
+        ],
+        [],
+    )
+    # An older worker ignores payload_version and writes the same graph
+    # without the marker (its path_edges always empty); with the money
+    # companion present, only the missing marker can reject it.
+    stale = {
+        key: value for key, value in current.items() if key != "path_ordering_basis"
+    }
+    stale["path_edges"] = []
+
+    assert accept(current)
+    assert not accept(stale)
+    assert not accept({**stale, "path_ordering_basis": "causal"})
+
+
 @pytest.mark.unit
 def test_exact_agent_graph_reader_executes_only_one_statement():
     from tracer.services.clickhouse.exact_graph_reads import read_exact_agent_graph
@@ -513,6 +766,7 @@ def test_exact_agent_graph_reader_executes_only_one_statement():
     assert result["query_complete"] is True
     assert result["query_status"] == "complete"
     assert result["query_sampled"] is False
+    assert result["path_ordering_basis"] == "observed_start_order"
 
 
 @pytest.mark.unit

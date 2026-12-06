@@ -1,10 +1,15 @@
 """One-snapshot aggregate Agent Graph query for direct-write ClickHouse.
 
-``edges`` are exact parent -> child topology transitions. ``path_edges`` stays
-empty because span hierarchy does not prove chronological execution paths;
-publishing the hierarchy twice under different labels would be misleading.
+``edges`` are exact parent -> child topology transitions. ``path_edges`` are
+observed sibling sequences: within one recorded parent, children are ordered by
+(start microsecond, span id) and adjacent child i -> i+1 becomes a transition
+only when child i ended at or before child i+1 started. Overlapping siblings,
+siblings with an unknown end, and spans on different levels never produce a
+path edge, so the projection is labelled ``observed_start_order`` rather than
+claimed as causality. Repeated visits keep the same ``type:name`` node key, so
+loops surface as cycles and self-loops.
 
-Both, together with node metrics, are produced by one ClickHouse statement and
+Both edge kinds, together with node metrics, come from one ClickHouse statement and
 one physical ``spans`` reference.  This matters on ClickHouse 25.3: named CTEs
 are expanded at every use, so separate edge/node statements (or a CTE reused by
 three UNION branches) can observe different ReplacingMergeTree part snapshots.
@@ -36,13 +41,16 @@ from tracer.services.clickhouse.query_builders.time_series import (
 AGENT_GRAPH_MAX_VISIBLE_NODES = 64
 AGENT_GRAPH_OTHER_NODE_ID = "aggregate:__other_nodes__"
 AGENT_GRAPH_OTHER_NODE_NAME = "__other_nodes__"
-# The final SQL fold emits at most N nodes plus N^2 hierarchy transitions.
-# Keep one extra sentinel row in the transport limit so an
-# accidental regression fails closed before Python allocates an unbounded
-# response.
+# Path edges come from observed sibling start order, not a recorded causal
+# relation; clients must be able to tell the two apart.
+AGENT_GRAPH_PATH_ORDERING_BASIS = "observed_start_order"
+# The final SQL fold emits at most N nodes plus N^2 hierarchy transitions plus
+# N^2 sibling-sequence transitions. Keep one extra sentinel row in the
+# transport limit so an accidental regression fails closed before Python
+# allocates an unbounded response.
 AGENT_GRAPH_MAX_RESULT_ROWS = (
     AGENT_GRAPH_MAX_VISIBLE_NODES
-    + AGENT_GRAPH_MAX_VISIBLE_NODES * AGENT_GRAPH_MAX_VISIBLE_NODES
+    + 2 * AGENT_GRAPH_MAX_VISIBLE_NODES * AGENT_GRAPH_MAX_VISIBLE_NODES
 )
 AGENT_GRAPH_RESULT_ROW_SENTINEL = AGENT_GRAPH_MAX_RESULT_ROWS + 1
 AGENT_GRAPH_MAX_RESULT_BYTES = 64 * 1024 * 1024
@@ -153,7 +161,11 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
             f"addMicroseconds({prefix}start_time, toInt64(greatest("
             f"toFloat64({prefix}latency_ms), 0) * 1000))))), "
             f"toFloat64({prefix}latency_ms), toInt64({prefix}total_tokens), "
-            f"toFloat64({prefix}cost), {prefix}status, {prefix}graph_cost_flags)"
+            f"toFloat64({prefix}cost), {prefix}status, {prefix}graph_cost_flags, "
+            # latency_ms defaults to 0, so a missing end_time with a zero
+            # duration is an unknown end, not a zero-length span. Sibling
+            # sequencing treats such a span as overlapping its successor.
+            f"toUInt8({prefix}end_time IS NOT NULL OR {prefix}latency_ms > 0))"
         )
 
     def build(self) -> tuple[str, dict[str, Any]]:
@@ -269,7 +281,8 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         span_tuple = self._span_tuple("")
         # Tuple indexes in ``graph_spans``:
         #   1 id, 2 parent id, 3 name, 4 type, 5 start-us, 6 end-us,
-        #   7 latency, 8 tokens, 9 cost, 10 status, 11 monetary flags.
+        #   7 latency, 8 tokens, 9 cost, 10 status, 11 monetary flags,
+        #   12 end known (end_time recorded or positive duration).
         node_events = """arrayMap(
                     graph_span -> tuple(
                         'node',
@@ -290,10 +303,8 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         def recorded_edge_events() -> str:
             """Return exact recorded parent -> child edge events.
 
-            A span's timestamps do not prove causality between siblings.  In
-            particular, Agent Graph uses only explicit ``parent_span_id``
-            topology. Agent Path is unavailable until producers record an
-            authoritative execution-path relation.
+            Topology edges use only explicit ``parent_span_id``; sibling order
+            is published separately by ``sibling_sequence_events``.
             """
 
             return """arrayFlatten(arrayMap(
@@ -324,7 +335,64 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                     graph_sibling_sets
                 ))"""
 
+        def sibling_sequence_events() -> str:
+            """Return observed sibling-order transitions for ``path_edges``.
+
+            Each topology sibling group (children of one contributed parent;
+            root-level and orphaned spans have no recorded parent and are
+            skipped, exactly as for hierarchy edges) is re-sorted by (start
+            microsecond, span id). Only adjacent pairs are inspected, so cost
+            stays linear in the group size, and a pair is emitted only when
+            the first child's end (end_time, else start + latency) is known
+            and is no later than the second child's start. Path rows carry no
+            usage: latency, tokens, cost and monetary facts stay on topology
+            edges and nodes, so they never double count.
+            """
+
+            return """arrayFlatten(arrayMap(
+                    graph_sequence -> arrayMap(
+                        graph_step -> tuple(
+                            'sequence',
+                            tupleElement(graph_sequence[graph_step], 3),
+                            tupleElement(graph_sequence[graph_step], 4),
+                            tupleElement(graph_sequence[graph_step + 1], 3),
+                            tupleElement(graph_sequence[graph_step + 1], 4),
+                            toFloat64(0),
+                            toInt64(0),
+                            toFloat64(0),
+                            toUInt8(0),
+                            tuple(toUInt8(0), toUInt8(0))
+                        ),
+                        arrayFilter(
+                            graph_step -> tupleElement(
+                                graph_sequence[graph_step], 12
+                            ) = 1
+                                AND tupleElement(graph_sequence[graph_step], 6)
+                                    <= tupleElement(
+                                        graph_sequence[graph_step + 1], 5
+                                    ),
+                            range(1, length(graph_sequence))
+                        )
+                    ),
+                    arrayMap(
+                        graph_sibling_set -> arraySort(
+                            graph_span -> tuple(
+                                tupleElement(graph_span, 5),
+                                tupleElement(graph_span, 1)
+                            ),
+                            tupleElement(graph_sibling_set, 1)
+                        ),
+                        arrayFilter(
+                            graph_sibling_set -> tupleElement(
+                                graph_sibling_set, 2
+                            ) > 0,
+                            graph_sibling_sets
+                        )
+                    )
+                ))"""
+
         hierarchy_events = recorded_edge_events()
+        sequence_events = sibling_sequence_events()
 
         query = f"""
         WITH graph_latest_spans AS (
@@ -435,7 +503,8 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 trace_id,
                 arrayJoin(arrayConcat(
                     {node_events},
-                    {hierarchy_events}
+                    {hierarchy_events},
+                    {sequence_events}
                 )) AS graph_event
             FROM graph_prepared_traces
         ),
@@ -634,6 +703,7 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
 
         nodes: list[dict[str, Any]] = []
         edges: list[dict[str, Any]] = []
+        path_edges: list[dict[str, Any]] = []
         original_node_count = 0
         for row in rows or []:
             kind = str(value(row, "row_kind", 0, ""))
@@ -701,13 +771,35 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                     }
                 )
                 continue
-            if kind != "hierarchy":
+            if kind not in {"hierarchy", "sequence"}:
                 continue
             target_id = (
                 self._make_node_id(target_name, target_type)
                 if target_endpoint_exact
                 else AGENT_GRAPH_OTHER_NODE_ID
             )
+            if kind == "sequence":
+                # Usage belongs to topology edges; a path edge repeating it
+                # would double count the same spans.
+                path_edges.append(
+                    {
+                        "source": source_id,
+                        "target": target_id,
+                        "transition_count": count,
+                        "trace_count": trace_count,
+                        "is_self_loop": source_id == target_id,
+                        "ordering_basis": AGENT_GRAPH_PATH_ORDERING_BASIS,
+                        **(
+                            {
+                                "trace_count_exact": trace_count_exact,
+                                "is_aggregate": True,
+                            }
+                            if not (source_endpoint_exact and target_endpoint_exact)
+                            else {}
+                        ),
+                    }
+                )
+                continue
             edge = {
                 "source": source_id,
                 "target": target_id,
@@ -730,7 +822,7 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         return self._bound_result(
             nodes,
             edges,
-            [],
+            path_edges,
             original_node_count=original_node_count or len(nodes),
         )
 
@@ -772,6 +864,10 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 "nodes": nodes,
                 "edges": edges,
                 "path_edges": path_edges,
+                # Snapshot marker: only workers that publish sibling order
+                # write it, so the reader can refuse an older worker's
+                # always-empty path_edges cached under the current key.
+                "path_ordering_basis": AGENT_GRAPH_PATH_ORDERING_BASIS,
                 "graph_collapsed": graph_collapsed,
                 "graph_node_limit": AGENT_GRAPH_MAX_VISIBLE_NODES,
                 "omitted_node_count": omitted_node_count,
@@ -818,7 +914,9 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
             "member_count": len(omitted),
         }
 
-        def collapse_edge_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        def collapse_edge_rows(
+            rows: list[dict[str, Any]], *, path: bool = False
+        ) -> list[dict[str, Any]]:
             buckets: dict[tuple[str, str], dict[str, Any]] = {}
             for edge in rows:
                 raw_source = str(edge.get("source") or "")
@@ -858,6 +956,24 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 bucket = buckets[key]
                 count = int(bucket["transition_count"])
                 trace_count_exact = not bucket["_collapsed"]
+                if path:
+                    # Path edges never carry usage, so folding must not
+                    # invent zero latency/token/cost metrics for them.
+                    collapsed.append(
+                        {
+                            "source": bucket["source"],
+                            "target": bucket["target"],
+                            "transition_count": count,
+                            "trace_count": (
+                                bucket["trace_count"] if trace_count_exact else None
+                            ),
+                            "trace_count_exact": trace_count_exact,
+                            "is_self_loop": bucket["source"] == bucket["target"],
+                            "is_aggregate": bool(bucket["_collapsed"]),
+                            "ordering_basis": AGENT_GRAPH_PATH_ORDERING_BASIS,
+                        }
+                    )
+                    continue
                 collapsed.append(
                     {
                         "source": bucket["source"],
@@ -882,7 +998,8 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         return {
             "nodes": [*kept, other_node],
             "edges": collapse_edge_rows(edges),
-            "path_edges": collapse_edge_rows(path_edges),
+            "path_edges": collapse_edge_rows(path_edges, path=True),
+            "path_ordering_basis": AGENT_GRAPH_PATH_ORDERING_BASIS,
             "graph_collapsed": True,
             "graph_node_limit": AGENT_GRAPH_MAX_VISIBLE_NODES,
             "omitted_node_count": len(omitted),

@@ -164,9 +164,12 @@ describe("buildFlowData canonical graph contract", () => {
         canonicalEdge("chain:root", "retriever:lookup"),
       ],
       path_edges: [
-        canonicalEdge("chain:root", "chain:query"),
+        canonicalEdge("chain:root", "chain:query", {
+          ordering_basis: "observed_start_order",
+        }),
         canonicalEdge("chain:query", "retriever:lookup", {
           transition_count: 3,
+          ordering_basis: "observed_start_order",
         }),
       ],
     });
@@ -183,7 +186,11 @@ describe("buildFlowData canonical graph contract", () => {
         canonicalNode("tool:child", "tool"),
       ],
       edges: [],
-      path_edges: [canonicalEdge("chain:root", "tool:child")],
+      path_edges: [
+        canonicalEdge("chain:root", "tool:child", {
+          ordering_basis: "observed_start_order",
+        }),
+      ],
     });
 
     expect(graph.edges).toEqual([]);
