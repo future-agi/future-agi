@@ -56,6 +56,7 @@ import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/composite
 import {
   contextOptionsForRowType,
   extractCodeEvaluateParams,
+  sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import { useParams } from "react-router";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -315,6 +316,17 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What gets saved: a host default never reaches an eval that cannot read it.
+  const sentContextOptions = useMemo(
+    () =>
+      sendableContextOptions(
+        contextOptions,
+        defaultContextOptions,
+        evalType,
+        model,
+      ),
+    [contextOptions, defaultContextOptions, evalType, model],
+  );
   const decision = useDecisionBinding({
     model,
     evalType,
@@ -328,7 +340,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       ...(evalType === "agent"
         ? {
             agent_mode: agentMode,
-            data_injection: dataInjectionFromContextOptions(contextOptions),
+            data_injection: dataInjectionFromContextOptions(sentContextOptions),
           }
         : {}),
     },
@@ -356,10 +368,11 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       mode: evalType === "agent" ? agentMode : undefined,
       data_injection:
         evalType === "agent"
-          ? dataInjectionFromContextOptions(contextOptions)
+          ? dataInjectionFromContextOptions(sentContextOptions)
           : undefined,
     }),
     [
+      sentContextOptions,
       evalType,
       instructions,
       code,
@@ -371,7 +384,6 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       messages,
       fewShotExamples,
       templateFormat,
-      contextOptions,
       agentMode,
       decision.active,
       decision.payload,
@@ -636,7 +648,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           : {}),
         data_injection:
           evalType === "agent"
-            ? dataInjectionFromContextOptions(contextOptions)
+            ? dataInjectionFromContextOptions(sentContextOptions)
             : undefined,
       });
     } catch (error) {
@@ -647,6 +659,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       setIsSaving(false);
     }
   }, [
+    sentContextOptions,
     validate,
     requireInputs,
     draftId,
@@ -661,7 +674,6 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     evalType,
     outputType,
     instructions,
-    contextOptions,
     enqueueSnackbar,
     agentEvalLocked,
     fagiLocked,

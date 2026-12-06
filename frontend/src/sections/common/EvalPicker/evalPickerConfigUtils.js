@@ -1,4 +1,5 @@
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
+import { isDecisionModel } from "src/sections/evals/utils/decisionModels";
 
 const OUTPUT_TYPE_CONFIG_MAP = {
   pass_fail: "Pass/Fail",
@@ -15,6 +16,34 @@ const ROW_TYPE_CONTEXT_OPTIONS = {
 
 export const contextOptionsForRowType = (rowType) =>
   ROW_TYPE_CONTEXT_OPTIONS[rowType] || null;
+
+// Only an agent eval that does not run on a decision model reads context
+// options, the same rule as the backend's `takes_call_context`. Code and
+// LLM-judge evals never read them, and Jev rejects any of them.
+export const takesContextOptions = (evalType, model) =>
+  evalType === "agent" && !isDecisionModel(model);
+
+// The host's default context (a harness run ticks call context) for a new
+// eval that reads it; any other eval starts without it.
+export const hostContextDefaults = (defaults, evalType, model) =>
+  Array.isArray(defaults) && takesContextOptions(evalType, model)
+    ? defaults
+    : [];
+
+// The context options a new eval is saved with: a host default never goes to
+// an eval that cannot read it, even when its type or model changed after the
+// default was ticked. Without host defaults the options go as they are.
+export const sendableContextOptions = (options, defaults, evalType, model) => {
+  if (
+    !Array.isArray(defaults) ||
+    defaults.length === 0 ||
+    takesContextOptions(evalType, model)
+  ) {
+    return options;
+  }
+  const kept = (options || []).filter((o) => !defaults.includes(o));
+  return kept.length > 0 ? kept : ["variables_only"];
+};
 
 // Maps the UI's contextOptions array to the BE's data_injection flag dict.
 // Any non-default option must land as its own flag — collapsing every

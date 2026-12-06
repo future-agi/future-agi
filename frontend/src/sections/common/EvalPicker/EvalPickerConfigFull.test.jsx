@@ -960,6 +960,83 @@ describe("EvalPickerConfigFull: host default context options", () => {
     );
   });
 
+  describe("only for an eval that reads call context", () => {
+    afterEach(() => {
+      Object.keys(stableEvalDetail.data).forEach((k) => {
+        delete stableEvalDetail.data[k];
+      });
+      Object.assign(stableEvalDetail.data, DEFAULT_STABLE_EVAL_DETAIL_DATA);
+    });
+
+    const addedConfig = async (detail) => {
+      Object.assign(stableEvalDetail.data, detail);
+      const onSave = vi.fn();
+      render(
+        <EvalPickerProvider
+          source="simulation"
+          sourceId="run-test-1"
+          existingEvals={[]}
+          onEvalAdded={() => {}}
+          onClose={() => {}}
+          defaultContextOptions={["call_context"]}
+        >
+          <EvalPickerConfigFull
+            evalData={{ id: "tpl-1", templateId: "tpl-1" }}
+            onBack={() => {}}
+            onSave={onSave}
+            isSaving={false}
+          />
+        </EvalPickerProvider>,
+      );
+      await waitFor(() => expect(capturedProps.simulation).toBeTruthy());
+      await act(async () =>
+        capturedProps.simulation.onReadyChange(true, {
+          output: "call.transcript",
+        }),
+      );
+      const add = await screen.findByRole("button", {
+        name: "Add Evaluation",
+      });
+      await waitFor(() => expect(add).toBeEnabled());
+      await userEvent.click(add);
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      return onSave.mock.calls[0][0];
+    };
+
+    it("sends call context for a new agent eval", async () => {
+      const saved = await addedConfig({
+        eval_type: "agent",
+        instructions: "Judge {{output}}",
+      });
+      expect(JSON.stringify(saved)).toContain('"call_context":true');
+    });
+
+    it.each([
+      [
+        "code",
+        {
+          eval_type: "code",
+          config: {
+            code: "def evaluate(output):\n    return 1",
+            language: "python",
+          },
+        },
+      ],
+      ["LLM-judge", { eval_type: "llm", instructions: "Rate {{output}}" }],
+      [
+        "decision-model agent",
+        {
+          eval_type: "agent",
+          instructions: "Judge {{output}}",
+          config: { model: "jev-latest", agent_mode: "quick" },
+        },
+      ],
+    ])("sends no call context for a new %s eval", async (_name, detail) => {
+      const saved = await addedConfig(detail);
+      expect(JSON.stringify(saved)).not.toContain("call_context");
+    });
+  });
+
   it("keeps an edited eval's own options instead of the host's", async () => {
     const saved = {
       id: "tpl-1",
