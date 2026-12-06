@@ -154,11 +154,18 @@ def test_static_below_threshold_no_fire(user_alert_monitor) -> None:
     assert UserAlertMonitorLog.objects.count() == 0
 
 
+def _percentage_monitor(monitor, *, critical=None, warning=None):
+    """Put the fixture monitor on percentage_change with the given tiers."""
+    monitor.threshold_type = "percentage_change"
+    monitor.critical_threshold_value = critical
+    monitor.warning_threshold_value = warning
+    monitor.save()
+    return monitor
+
+
 def test_percentage_change_fires_on_deviation(user_alert_monitor) -> None:
-    user_alert_monitor.threshold_type = "percentage_change"
-    user_alert_monitor.critical_threshold_value = 50
-    user_alert_monitor.save()
-    # current 20 vs mean 10, stddev 2 -> critical threshold 10 + 2*1.5 = 13
+    _percentage_monitor(user_alert_monitor, critical=50)
+    # current 20 vs mean 10, critical 50% -> threshold 10 * 1.5 = 15
     with _patch_ch(
         [
             _ch_result([{"value": 20.0}]),
@@ -167,6 +174,88 @@ def test_percentage_change_fires_on_deviation(user_alert_monitor) -> None:
     ):
         _process_monitor(user_alert_monitor, timezone.now())
     assert UserAlertMonitorLog.objects.get().type == "critical"
+
+
+def test_percentage_change_threshold_is_a_percentage_of_the_mean(
+    user_alert_monitor,
+) -> None:
+    """The percentage applies to the historical mean, not the stddev.
+
+    mean 100 at critical 50% means 150. The old formula scaled stddev
+    instead, giving 100 + 2 * 1.5 = 103, so a current value of 120 fired
+    an alert the configured percentage does not justify.
+    """
+    _percentage_monitor(user_alert_monitor, critical=50)
+    with _patch_ch(
+        [
+            _ch_result([{"value": 120.0}]),
+            _ch_result([{"mean": 100.0, "stddev": 2.0}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    assert UserAlertMonitorLog.objects.count() == 0
+
+
+def test_percentage_change_stable_metric_does_not_alert(user_alert_monitor) -> None:
+    """A constant metric (stddev 0) must still honour the configured percentage.
+
+    The old formula collapsed the threshold to the mean itself when
+    stddev was 0, so any deviation at all fired CRITICAL.
+    """
+    _percentage_monitor(user_alert_monitor, critical=50)
+    with _patch_ch(
+        [
+            _ch_result([{"value": 11.0}]),
+            _ch_result([{"mean": 10.0, "stddev": 0.0}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    assert UserAlertMonitorLog.objects.count() == 0
+
+
+def test_percentage_change_stable_metric_alerts_past_the_percentage(
+    user_alert_monitor,
+) -> None:
+    """The same stable metric still fires once it really is 50% above."""
+    _percentage_monitor(user_alert_monitor, critical=50)
+    with _patch_ch(
+        [
+            _ch_result([{"value": 16.0}]),
+            _ch_result([{"mean": 10.0, "stddev": 0.0}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    assert UserAlertMonitorLog.objects.get().type == "critical"
+
+
+def test_percentage_change_zero_percent_is_neutral(user_alert_monitor) -> None:
+    """0% means the mean itself, so anything above it fires.
+
+    The old formula made 0% mean `mean + stddev` (12 here), leaving a
+    silent dead band that the configuration never asked for.
+    """
+    _percentage_monitor(user_alert_monitor, critical=0)
+    with _patch_ch(
+        [
+            _ch_result([{"value": 11.0}]),
+            _ch_result([{"mean": 10.0, "stddev": 2.0}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    assert UserAlertMonitorLog.objects.get().type == "critical"
+
+
+def test_percentage_change_skips_zero_historical_mean(user_alert_monitor) -> None:
+    """Percentage change off a zero base is undefined, so the check is skipped."""
+    _percentage_monitor(user_alert_monitor, critical=50)
+    with _patch_ch(
+        [
+            _ch_result([{"value": 5.0}]),
+            _ch_result([{"mean": 0.0, "stddev": 0.0}]),
+        ]
+    ):
+        _process_monitor(user_alert_monitor, timezone.now())
+    assert UserAlertMonitorLog.objects.count() == 0
 
 
 def test_percentage_change_skips_without_history(user_alert_monitor) -> None:
