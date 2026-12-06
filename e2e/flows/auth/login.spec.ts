@@ -28,12 +28,12 @@ base('AUTH-E2E-001: user signs in with email and password', {
 
   await page.goto('/auth/jwt/login');
   await page.getByLabel(/email/i).fill(actor.email);
-  await page.getByLabel(/password/i).fill(actor.password);
+  await page.getByLabel('Password', { exact: true }).fill(actor.password);
   // provisionActor already logged in over the API, so active rows exist before the UI submit;
   // only their growth proves the browser login persisted its own.
   const before = (await activeTokens()).length;
   const tokenResp = page.waitForResponse(r => r.url().includes('/accounts/token/') && r.status() === 200);
-  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Log in', exact: true }).click();
   const pair: Tokens = await (await tokenResp).json();
   expect(pair.access).toMatch(/.+/);
   expect(pair.refresh).toMatch(/.+/);

@@ -652,12 +652,14 @@ export function Select({
   return (
     <div className="sg-field" ref={wrap}>
       {label && (
-        <div className="sg-label">
-          <span id={`${id}-l`}>{label}</span>
-        </div>
+        // A real <label>: clicking it opens the menu, and it names the field.
+        <label className="sg-label" id={`${id}-l`} htmlFor={`${id}-trigger`}>
+          {label}
+        </label>
       )}
       <button
         type="button"
+        id={`${id}-trigger`}
         className="sg-input sg-select"
         role="combobox"
         aria-haspopup="listbox"
