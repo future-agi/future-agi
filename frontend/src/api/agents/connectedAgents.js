@@ -59,6 +59,7 @@ export const mapConnectedAgent = (raw) => ({
   environmentCount: raw.environment_count,
   // Whether anything still tests it, listed here or not: the server keeps it if so.
   testedByEnvironment: !!raw.tested_by_environment,
+  managedByEnvironment: !!raw.managed_by_environment,
   createdAt: raw.created_at ?? null,
   updatedAt: raw.updated_at ?? null,
 });

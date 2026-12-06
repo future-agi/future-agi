@@ -82,7 +82,7 @@ class TestEvalLoaderChHydration:
         )
         seed_ch_trace(trace)
         with eval_read_source("clickhouse"):
-            t = get_trace(str(trace.id))
+            t = get_trace(str(trace.id), project_id=str(project.id))
         assert str(t.id) == str(trace.id)
         assert t.name == "t"
         assert t.input == {"q": "hi"}
@@ -107,7 +107,7 @@ class TestEvalLoaderChHydration:
         trace = Trace.objects.create(project=project, name="t")
         span = _ch_only_span(project, trace)
         with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(span.id)
+            get_observation_span(span.id, project_id=str(project.id))
 
     def test_ch_span_read_without_project_refuses_before_reading(self, project):
         # A span id is not unique across tenants: the CH path refuses an
