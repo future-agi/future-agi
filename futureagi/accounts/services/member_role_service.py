@@ -179,10 +179,10 @@ def _default_ws_level(new_level: int) -> int:
 
 def _requested_ws_grants(
     *,
-    org_level: Optional[int],
-    ws_level: Optional[int],
-    workspace_id: Optional[UUID],
-    workspace_access: Optional[list[dict]],
+    org_level: int | None,
+    ws_level: int | None,
+    workspace_id: UUID | None,
+    workspace_access: list[dict] | None,
 ) -> list[tuple[Any, int]]:
     """Every (workspace id, level) pair this request may write, on the active
     membership or onto a pending invite: the direct ``ws_level`` pair, and
