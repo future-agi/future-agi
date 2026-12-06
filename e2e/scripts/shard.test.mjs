@@ -1340,13 +1340,14 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     jobs.report.if,
     "${{ !cancelled() && needs.changes.outputs.any == 'true' }}",
   );
-  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed"]);
+  assert.deepEqual(jobs["e2e-tests"].needs, ["changes", "e2e", "report", "skills-receipts", "error-feed", "queue-pool"]);
   // Edits and labels start no run: a run would become this workflow's newest
   // suite for the head commit and hide the required check (#4332). So the
   // check's name and condition are fixed, and no job reads such an event.
   assert.equal(jobs["e2e-tests"].name, "E2E Tests Pass");
   assert.equal(jobs["e2e-tests"].if, "${{ always() }}");
-  assert.equal(jobs.changes.if, undefined);
+  // Only !cancelled(): queue-pool (the runner choice) is skipped on every run without the opt-in.
+  assert.equal(jobs.changes.if, "${{ !cancelled() }}");
   assert.deepEqual(workflow().on.pull_request.types, [
     "opened",
     "synchronize",
@@ -1743,7 +1744,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   });
   const receipts = workflow().jobs["skills-receipts"];
   assert.equal(receipts.if, "${{ !cancelled() && needs.changes.outputs.any == 'true' }}");
-  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys"]);
+  assert.deepEqual(receipts.needs, ["changes", "skill-packages", "application-wheels", "skills", "campaign-executor", "skills-journeys", "queue-pool"]);
   const cases = [
     // e2e needed, Skills receipts, passes
     ["true", "success", true],

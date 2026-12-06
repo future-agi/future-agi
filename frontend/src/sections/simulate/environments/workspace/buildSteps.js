@@ -311,7 +311,9 @@ export function stopSentence(status, step) {
     step.stage === "validating_environment"
   ) {
     const tool = rejectedTool(status?.failure);
-    return tool ? words.toolUntruthful(tool) : words.worldCheck;
+    if (tool) return words.toolUntruthful(tool);
+    if (status?.failure?.person_message) return status.failure.person_message;
+    return words.worldCheck;
   }
   return words[kind];
 }
