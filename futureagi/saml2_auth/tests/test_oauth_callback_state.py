@@ -420,7 +420,9 @@ def test_callback_under_an_api_path_prefix_still_gets_the_cookie(
     query = parse_qs(urlparse(response.json()["result"]["url"]).query)
     callback_path = urlparse(query["redirect_uri"][0]).path
     assert callback_path == "/api" + route
-    expected = OAUTH_BROWSER_COOKIE_SECURE if scheme == "https" else OAUTH_BROWSER_COOKIE
+    expected = (
+        OAUTH_BROWSER_COOKIE_SECURE if scheme == "https" else OAUTH_BROWSER_COOKIE
+    )
     assert browser_cookie_name() == expected
     cookie = response.cookies[expected]
     assert cookie["path"] == "/"
