@@ -1315,7 +1315,7 @@ class ResultTest(Case):
         self.assertEqual(self.clock.at - START, timedelta(minutes=45))
         # After a fallback the GCE run was cancelled: no merge job is waited for.
         self.clock.at = START
-        self.jobs({"jobs": [job(n, "completed", "fagi-11-81", "cancelled") for n in NAMES]})
+        self.jobs([job(n, "completed", "fagi-11-81", "cancelled") for n in NAMES])
         self.result("hosted")
         self.assertEqual(self.clock.at - START, timedelta(seconds=route.SCHEDULES["result-hosted"][0]))
 

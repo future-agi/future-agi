@@ -161,10 +161,10 @@ jobs:
     # Pin: the full 40-character commit SHA of backend-shards.yml on the
     # trusted repository's protected main, the same SHA as the runner group's
     # selected workflow entry and the scaler's trusted_reusable_sha (README,
-    # "Pin rotation"). Until it is filled in this file must not merge
-    # (test_backend_ci_output.py fails on purpose); even then, a dispatched run
-    # would only fail to start and send its group to hosted.
-    uses: future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@ec118c20b0e3497714a2da372694b2e7d5c3d09d # ci-runner-workflows main after its first reviewed merge
+    # "Pin rotation"). test_backend_ci_output.py fails if this is ever a
+    # branch, tag or placeholder; a bad pin would only make a dispatched run
+    # fail to start and send its group to hosted.
+    uses: future-agi/ci-runner-workflows/.github/workflows/backend-shards.yml@ec118c20b0e3497714a2da372694b2e7d5c3d09d
     with:
       shards: ${{ needs.relay.outputs.shards }}
       # Must equal backend-ci.yml's PYTEST_MARKERS (test_backend_ci_output.py pins both).

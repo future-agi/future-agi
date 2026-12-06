@@ -10,7 +10,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -168,8 +167,8 @@ class QueueRunnerTest(unittest.TestCase):
         ref = uses["backend"][0]
         self.assertTrue(ref.startswith(self.TRUSTED), ref)
         pin = ref.removeprefix(self.TRUSTED)
-        # Fails until the adoption pin is filled in: never merge a branch, tag
-        # or placeholder reference.
+        # The pin must stay a full commit SHA: never merge a branch, tag or
+        # placeholder reference.
         self.assertRegex(
             pin, r"\A[0-9a-f]{40}\Z", "fill in the trusted workflow commit SHA"
         )
