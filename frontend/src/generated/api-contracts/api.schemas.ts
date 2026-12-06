@@ -8651,6 +8651,13 @@ export interface ApiKeyResponseApi {
   provider: string;
   organization?: string;
   masked_actual_key?: ApiKeyResponseApiMaskedActualKey;
+  /** When the provider last rejected this key; null once it is accepted or replaced. */
+  auth_failed_at?: string;
+  /**
+   * The provider's error class for that rejection.
+   * @minLength 1
+   */
+  auth_error_class?: string;
 }
 
 export interface ApiKeyListResponseApi {
@@ -10683,6 +10690,8 @@ export interface ProviderStatusItemApi {
   /** @minLength 1 */
   type: string;
   id?: string;
+  /** When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved. */
+  auth_failed_at?: string;
 }
 
 export interface ProviderStatusResultApi {
