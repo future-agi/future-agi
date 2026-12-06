@@ -74,6 +74,7 @@ export const runHarnessEnvironment = async (
   seed,
   split,
   excludeIds = null,
+  maxCredits = null,
 ) =>
   (
     await axios.post(
@@ -89,6 +90,8 @@ export const runHarnessEnvironment = async (
         ...versionPickFields(picks),
         // Omitted so the run keeps the environment's seed.
         ...(seed != null ? { seed } : {}),
+        // Omitted so the server applies the workspace policy ceiling if configured.
+        ...(maxCredits != null ? { max_credits: maxCredits } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
