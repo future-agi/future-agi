@@ -577,6 +577,53 @@ func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
 	}
 }
 
+func TestPerOrg_SummaryBetweenInvalidationAndConfigChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const orgID = "org-1"
+		store := tenant.NewStore()
+		p := New(nil, testPricing(), true, store) // no Redis
+		restore := p.NewStartupRestore()
+		checkOrgRemaining := func(want string) {
+			t.Helper()
+			rc := makeRC("model", "provider", map[string]string{tenant.MetadataKeyOrgID: orgID})
+			if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+				t.Fatalf("under-budget org: got %v, want continue", result)
+			}
+			if got := rc.Metadata["org_budget_remaining"]; got != want {
+				t.Fatalf("org remaining = %q, want %q", got, want)
+			}
+		}
+		store.SetOnChange(func(id string) {
+			p.InvalidateOrg(id)
+			restore.Restore(&tenant.SpendSummary{
+				Period:      "monthly",
+				PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
+				Orgs: map[string]tenant.OrgSpendSummary{
+					id: {TotalSpend: 25, PerUser: map[string]float64{"alice": 10}},
+				},
+			})
+			checkOrgRemaining("50.00") // not claimed until the callback signals readiness
+			restore.ConfigChanged(id)
+		})
+		budgets := &tenant.BudgetsConfig{
+			Enabled:       true,
+			DefaultPeriod: "monthly",
+			OrgLimit:      50,
+			HardLimit:     true,
+			Users:         map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10}},
+		}
+		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
+		checkOrgRemaining("25.00")
+		rc := makeRC("model", "provider", map[string]string{
+			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
+		})
+		result := p.ProcessRequest(context.Background(), rc)
+		if result.Error == nil || result.Error.Status != 429 || result.Error.Code != "org_budget_exceeded" {
+			t.Fatalf("exhausted monthly user: got %v, want a budget rejection", result.Error)
+		}
+	})
+}
+
 func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const orgID = "org-1"
@@ -588,15 +635,21 @@ func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
 			Period:      "monthly",
 			PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
 			Orgs: map[string]tenant.OrgSpendSummary{
-				orgID: {TotalSpend: 100, PerUser: map[string]float64{"alice": 100}},
+				orgID: {
+					TotalSpend: 100,
+					PerUser:    map[string]float64{"alice": 100},
+					PerKey:     map[string]float64{"build-service": 8},
+				},
 			},
 		})
-		store.Set(orgID, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{
+		budgets := &tenant.BudgetsConfig{
 			Enabled:   true,
 			OrgLimit:  50,
 			HardLimit: true,
 			Users:     map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10, Period: "daily"}},
-		}})
+			Keys:      map[string]*tenant.BudgetLevelConfig{"build-service": {Limit: 10, Period: "monthly"}},
+		}
+		store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
 		rc := makeRC("model", "provider", map[string]string{
 			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
 		})
@@ -605,6 +658,15 @@ func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
 		}
 		if got := rc.Metadata["org_budget_remaining"]; got != "10.00" {
 			t.Errorf("daily user remaining = %q, want 10.00", got)
+		}
+		rc = makeRC("model", "provider", map[string]string{
+			tenant.MetadataKeyOrgID: orgID, "auth_key_name": "build-service",
+		})
+		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+			t.Fatalf("under-budget monthly key: got %v, want continue", result)
+		}
+		if got := rc.Metadata["org_budget_remaining"]; got != "2.00" {
+			t.Errorf("monthly key remaining = %q, want 2.00 after replay", got)
 		}
 	})
 }

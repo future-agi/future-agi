@@ -17,46 +17,53 @@ type spendSeeder interface {
 // StartupRestore joins a single spend fetch with each org's first config load.
 // Config changes after the restore must not replay the startup balance.
 type StartupRestore struct {
-	plugin  *Plugin
-	mu      sync.Mutex
-	fetched bool
-	loaded  map[string]bool // frozen when the summary arrives
-	pending *tenant.SpendSummary
+	plugin      *Plugin
+	mu          sync.Mutex
+	ready       map[string]bool // completed config callbacks; nil once the summary arrives
+	pending     *tenant.SpendSummary
+	configFirst map[string]bool // pending orgs present in the store when Restore accepted the summary
 }
 
 func (p *Plugin) NewStartupRestore() *StartupRestore {
-	return &StartupRestore{plugin: p, loaded: make(map[string]bool)}
+	return &StartupRestore{plugin: p, ready: make(map[string]bool)}
 }
 
 // Restore is called once, with nil if the fetch failed. The caller can still
 // read its summary to seed counters that don't depend on tenant config.
 func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	r.mu.Lock()
-	r.fetched = true
-	loaded := r.loaded
-	if summary != nil && len(summary.Orgs) != 0 {
+	ready := r.ready
+	r.ready = nil
+	if summary != nil && len(summary.Orgs) != 0 && r.plugin.tenantStore != nil {
+		// MergeBulk publishes configs before notifying us. Take one store
+		// snapshot to decide which orgs may restore local org/user spend;
+		// the callback determines when it is safe to seed, not what to seed.
+		configs := r.plugin.tenantStore.GetAll()
+		r.configFirst = make(map[string]bool)
+		for orgID := range summary.Orgs {
+			if configs[orgID] != nil {
+				r.configFirst[orgID] = true
+			}
+		}
 		pending := *summary
 		pending.Orgs = maps.Clone(summary.Orgs)
 		r.pending = &pending
 	}
 	r.mu.Unlock()
-	for orgID := range loaded {
+	for orgID := range ready {
 		r.ConfigChanged(orgID)
 	}
-	r.mu.Lock()
-	r.loaded = nil // remaining orgs can only replay named keys
-	r.mu.Unlock()
 }
 
 // ConfigChanged is called after invalidating the old local counters. The two
 // arrival paths claim a pending org under the same lock, then seed outside it.
 func (r *StartupRestore) ConfigChanged(orgID string) {
 	r.mu.Lock()
-	if !r.fetched {
+	if r.ready != nil {
 		if r.plugin.tenantStore.Get(orgID) != nil {
-			r.loaded[orgID] = true
+			r.ready[orgID] = true
 		} else {
-			delete(r.loaded, orgID)
+			delete(r.ready, orgID)
 		}
 		r.mu.Unlock()
 		return
@@ -69,6 +76,7 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 	now := time.Now().UTC()
 	if !snapshot.CurrentAt(now) {
 		r.pending = nil // none of the remaining orgs can use this snapshot
+		r.configFirst = nil
 		r.mu.Unlock()
 		return
 	}
@@ -78,11 +86,13 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 		r.mu.Unlock()
 		return
 	}
+	configFirst := r.configFirst[orgID]
+	delete(r.configFirst, orgID)
 	delete(snapshot.Orgs, orgID)
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
+		r.configFirst = nil
 	}
-	configFirst := r.loaded[orgID]
 	r.mu.Unlock()
 	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend, configFirst)
 }
