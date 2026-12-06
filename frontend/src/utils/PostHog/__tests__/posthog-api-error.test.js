@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The real posthog-js SDK. It keeps the fetch, XMLHttpRequest, sendBeacon and
 // user agent it finds when it loads, so these are replaced first: nothing
@@ -82,6 +82,7 @@ beforeAll(() => {
   anonymousError = lastSent("api_error");
   posthog.group("organization", "fixture-org");
 });
+afterEach(() => vi.restoreAllMocks());
 afterAll(() => withdrawRoutes());
 
 describe("api_error in the PostHog SDK payload", () => {
@@ -123,8 +124,34 @@ describe("api_error in the PostHog SDK payload", () => {
     }
   });
 
-  it("validates all eight application fields even on direct capture", () => {
+  it("keeps caller identity and person updates out of the SDK capture", () => {
+    const previous = lastSent("api_error");
+    const distinctId = posthog.get_distinct_id();
+    const capture = vi.spyOn(posthog, "capture");
+    const setFlagProperties = vi.spyOn(posthog, "setPersonPropertiesForFlags");
     trackPostHogEvent("api_error", {
+      ...API_ERROR,
+      distinct_id: "caller-id",
+      token: "caller-token",
+      $groups: { organization: "caller-org" },
+      $device_id: "caller-device",
+      $set: { plan: "caller-plan" },
+      $set_once: { cohort: "caller-cohort" },
+    });
+
+    expect(capture).toHaveBeenCalledWith("api_error", API_ERROR);
+    expect(setFlagProperties).not.toHaveBeenCalled();
+    const event = lastSent("api_error");
+    expect(event).not.toBe(previous);
+    expect(event.properties).toMatchObject({
+      distinct_id: distinctId,
+      token: "phc_synthetic_test_project",
+      $groups: { organization: "fixture-org" },
+    });
+  });
+
+  it("validates all eight application fields in the SDK send hook", () => {
+    posthog.capture("api_error", {
       route: `/tracer/shared/${mark}/`,
       method: "TRACE",
       status_code: "503",

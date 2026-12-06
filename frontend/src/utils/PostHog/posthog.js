@@ -206,7 +206,14 @@ export const resetPostHogUser = () => {
 export const trackPostHogEvent = (eventName, properties = {}) => {
   if (!initialized) return;
   try {
-    posthog.capture(eventName, properties);
+    // The SDK consumes person and identity properties before before_send.
+    // Give it only application fields; attribution comes from the SDK itself.
+    posthog.capture(
+      eventName,
+      eventName === Events.apiError
+        ? apiErrorEventProperties(properties)
+        : properties,
+    );
   } catch (error) {
     logger.error("PostHog track error:", error);
   }

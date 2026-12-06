@@ -6,7 +6,10 @@ import { apiRouteTemplate, currentApiErrorPageTemplate } from "./apiErrorTemplat
 const BACKEND_ERROR_CODES = new Set([
   ...Object.values(LOGIN_ERROR_CODES),
   "LOGIN_PASSWORD_RESET_RATE_LIMITED",
+  // Signup validation and cap responses in accounts/views/signup.py.
   "SIGNUP_VALIDATION_FAILED",
+  "SIGNUP_DOMAIN_RATE_LIMITED",
+  "SIGNUP_IP_RATE_LIMITED",
   // BILLING_ERROR_CODES in futureagi/tfc/utils/error_codes.py.
   "FREE_TIER_LIMIT",
   "RATE_LIMITED",
@@ -19,6 +22,21 @@ const BACKEND_ERROR_CODES = new Set([
   "LICENSE_FEATURE_DENIED",
   // Managed service denial in futureagi/tfc/licensing/types.py.
   "SERVICE_UNAVAILABLE",
+  // ee/usage/services/budgets.py and tracer/views/insights.py.
+  "BUDGET_LIMIT",
+  "INSIGHTS_CREDITS",
+  // Structured refusals in tracer/views/instant_eval_scale.py.
+  "INSTANT_EVAL_BUSY",
+  "INSTANT_EVAL_CANCELLED",
+  "INSTANT_EVAL_CONFIRM",
+  "INSTANT_EVAL_CREDITS",
+  "INSTANT_EVAL_PAUSED",
+  "INSTANT_EVAL_SAMPLE_TOO_LARGE",
+  "INSTANT_EVAL_STILL_ANSWERING",
+  "JEV_KEY_MISSING",
+  // simulate/views/run_test.py and simulate/services/harness_usage.py.
+  "API_KEY_AND_ASSISTANT_ID_REQUIRED",
+  "RUN_CREDIT_LIMIT",
 ]);
 
 export const declaredApiErrorCode = (value) =>

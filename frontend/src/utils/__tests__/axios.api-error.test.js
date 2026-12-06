@@ -45,6 +45,7 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: vi.fn(),
 }));
 
+import * as analytics from "../Mixpanel/mixpanel";
 import client, { readQuery } from "../axios";
 import { setApiErrorPageRoutes, trackApiError } from "../apiErrorEvent";
 
@@ -604,6 +605,20 @@ describe("api_error route and page templates", () => {
 });
 
 describe("api_error error_code", () => {
+  it("preserves result.error_code on a 409 instant eval confirmation", async () => {
+    Math.random.mockReturnValue(0);
+    const config = request("/tracer/instant-eval/start/", { method: "post" });
+    const data = {
+      status: false,
+      code: "confirm_required",
+      result: { error_code: "INSTANT_EVAL_CONFIRM", rows_to_read: 6000 },
+    };
+    await settle(onError(httpError(config, 409, data)));
+    expect(events()).toEqual([
+      expect.objectContaining({ status_code: 409, error_code: "INSTANT_EVAL_CONFIRM" }),
+    ]);
+  });
+
   it.each([
     [{ error_code: "SERVICE_UNAVAILABLE" }, "SERVICE_UNAVAILABLE"],
     // The backend envelope for errors raised with an explicit code.
@@ -622,7 +637,13 @@ describe("api_error error_code", () => {
     [{ error_code: "WITH SPACE" }, "other"],
     ["<html>Bad gateway</html>", "none"],
   ])("reports %o as %s", async (data, errorCode) => {
+    const track = vi.spyOn(analytics, "trackEvent");
     await settle(onError(httpError(request("/tracer/project/42/"), 503, data)));
+    // Check extraction before trackEvent applies its own allowlist.
+    expect(track).toHaveBeenCalledWith(
+      "api_error",
+      expect.objectContaining({ error_code: errorCode }),
+    );
     expect(events()).toEqual([expect.objectContaining({ error_code: errorCode })]);
   });
 
