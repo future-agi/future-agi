@@ -3,7 +3,7 @@
 import asyncio
 import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -579,6 +579,9 @@ async def test_deferred_pause_cleanup_rolls_history_without_replaying_provider(
     monkeypatch.setattr(wf.workflow, "upsert_search_attributes", lambda *_: None)
     monkeypatch.setattr(wf.workflow, "upsert_memo", lambda *_: None)
     monkeypatch.setattr(wf.workflow, "continue_as_new", can)
+    # Called outside a workflow, workflow.now() has no event loop to read. A
+    # fixed time also keeps the periodic reap from coming due.
+    monkeypatch.setattr(wf.workflow, "now", lambda: datetime(2026, 1, 1, tzinfo=UTC))
     monkeypatch.setattr(wf, "_should_continue_as_new", lambda *_: False)
     monkeypatch.setattr(wf, "_MAX_CONTINUOUS_POLLS", 2)
     monkeypatch.setattr(wf, "_drain_batch", drain)
