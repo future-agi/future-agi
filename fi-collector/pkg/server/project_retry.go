@@ -26,6 +26,9 @@ type preparedExport struct {
 	ingestionHold           string
 	organization, workspace string
 	projects, hidden        map[string]struct{}
+	// Only this attempt's counts are published on acceptance. Partial success
+	// reports both rejected spans and warnings for accepted, work-limited values.
+	pii piiOutcome
 }
 
 type exportDecoder func() (ptraceotlp.ExportRequest, error)
@@ -40,6 +43,9 @@ type exportDecoder func() (ptraceotlp.ExportRequest, error)
 // budget. Recheck the fresh tenant's
 // quota before restarting; conversion, enqueue and billing happen only once.
 func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, headers auth.ProjectNameValues, held *exportWork) (preparedExport, *rejection) {
+	// Each attempt gets a fresh scrub budget and discards its project caches.
+	// With one permitted restart, at most 2 * MaxRequestFindings candidates
+	// can be admitted, even if both generations require a full scan.
 	for attempt := 0; ; attempt++ {
 		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held)
 		if err == nil {
@@ -71,7 +77,9 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 	}
 	req, err := decode()
 	if err != nil {
-		return preparedExport{}, &rejection{reason: "malformed", msg: err.Error()}
+		// The transport may have a more specific class and position; never
+		// forward a decoder error (its text can contain request bytes).
+		return preparedExport{}, &rejection{reason: "malformed", decodeClass: "decode", byteOffset: -1}
 	}
 	if _, err := auth.ApplyProjectNameHeader(req.Traces(), headers); err != nil {
 		return preparedExport{}, &rejection{reason: "project", msg: err.Error()}
@@ -112,6 +120,14 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 		out.hidden, _ = result.HiddenProjectIDsInWorkspace(out.workspace)
 		if !scoped {
 			return preparedExport{}, &rejection{reason: "project", msg: "auth project/workspace scope mismatch"}
+		}
+		// Every resource now carries its final project: scrub per project
+		// before the final shape is priced and anything is converted.
+		if out.ingestionHold == "" {
+			out.pii, err = s.scrubPII(ctx, ck, result, req.Traces())
+			if err != nil {
+				return preparedExport{}, err
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
