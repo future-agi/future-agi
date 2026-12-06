@@ -248,6 +248,9 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
     'backend-queue-ci/route': "(vars.BACKEND_QUEUE_RUNNER == 'gce' || vars.BACKEND_QUEUE_RUNNER == 'overflow') && github.repository == 'future-agi/future-agi' && github.event.merge_group.base_ref == 'refs/heads/dev'",
     'backend-ci/gce': "${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (github.event.merge_group.base_ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/main') }}",
     'backend-ci/gce-result': "${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.run_id != '' }}",
+    // Pool leg only: the one cross-run read (actions: read), copying the GCE
+    // run's records into this run so collection keeps its default permissions.
+    'backend-ci/gce-records': "${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id != '' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' }}",
     'backend-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.backend-tests.result == 'success' && needs.changes.outputs.backend == 'true' }}",
     'e2e-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}",
   };

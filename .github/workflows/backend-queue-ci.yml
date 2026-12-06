@@ -22,7 +22,10 @@ jobs:
     # trailing 24 hours were lost to spot preemption (the preemption ledger
     # artifact; the reason is logged). Unset or 'hosted' skips this job:
     # every shard stays on GitHub-hosted runners. Any API error dispatches
-    # nothing (hosted).
+    # nothing (hosted). Only exactly 'gce' or 'overflow' route: gce_route.py
+    # compares case-sensitively. GitHub's == in the condition below ignores
+    # case (it has no exact form), so 'GCE' can start this job, which then
+    # answers hosted at once, with no API call (.github/merge-queue/README.md).
     #
     # This file and backend-ci.yml never name the trusted shard workflow's
     # repository: only the dispatched file does, and GitHub loads it only when

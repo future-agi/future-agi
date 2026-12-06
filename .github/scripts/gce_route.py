@@ -54,8 +54,9 @@ test_gce_route.py:
   routed_group_call_budget()  the WHOLE routed group, 61 or fewer (50 before
             route's fork check, FORK_CHECK_CALLS, added 11): everything
             it spends that a hosted group does not, the routing jobs plus
-            FOLLOW_ON_CALLS: collection's one actions/download-artifact copy
-            of the GCE run's merged records (structural, as the relay's) and
+            FOLLOW_ON_CALLS: the one actions/download-artifact copy of the GCE
+            run's merged records for collection, made by backend-ci.yml's
+            gce-records job (structural, as the relay's) and
             terminal parity's one read of this run's listings after a hosted
             rerun (a cap: check_collected_ids.py counts it, one try per page,
             never a retry, no page past RERUN_PARITY_PAGES). The action's own
@@ -252,8 +253,8 @@ WATCHDOG_JOB = "backend / GCE shards"
 PICKUP_JOB = "pickup"
 # The GCE run's job that merges every shard's collected-ids record into one
 # artifact after the shards (backend-queue-gce.yml), and that artifact's
-# name. The merge group's collection job downloads it: one listing and one
-# download instead of one download per shard. Its name must not start with
+# name. The merge group's gce-records job copies it into that run for
+# collection: one listing and one download instead of one download per shard. Its name must not start with
 # "collected-ids-" (terminal parity reads those as shard records), and the
 # job's name must not start with SHARD_PREFIX.
 MERGE_JOB = "merge shard records"
@@ -400,7 +401,7 @@ ACTION_CALLS = {"relay": 2}
 # plugin-retry with retries=5 and doNotRetry 400/401/403/404/422, so the
 # listing is retried on a 429 (not on a 403); its download request is not
 # retried (only the storage fetch after it, not a REST call). Worst case per
-# copy 6 + 1 = 7, 14 for the relay's and collection's (4 of them already in
+# copy 6 + 1 = 7, 14 for the relay's and gce-records' (4 of them already in
 # the figures), so about 71 for the whole group if those retries fire
 # (README, "API budget"). Not a claim that
 # the action retries only on 5xx or network errors.
@@ -432,11 +433,13 @@ RERUN_PARITY_PAGES = 4
 # the runner's artifact token, not GITHUB_TOKEN's REST API (to confirm in the
 # canary).
 FOLLOW_ON_CALLS = {
-    # Collection, pool leg: actions/download-artifact with name and run-id,
-    # ONE artifact from ONE known run: one listing of the GCE run's artifacts
-    # of that name and one download of MERGED_RECORDS. A structural bound,
-    # as ACTION_CALLS (its retries: ACTION_RETRIES_UNCOUNTED). A hosted
-    # group's collection reads its own run through the runner.
+    # Collection's records, pool leg: backend-ci.yml's gce-records job (the
+    # only one with actions: read for it) runs actions/download-artifact with
+    # name and run-id, ONE artifact from ONE known run: one listing of the GCE
+    # run's artifacts of that name and one download of MERGED_RECORDS, then
+    # copies it into this run (no REST call). A structural bound, as
+    # ACTION_CALLS (its retries: ACTION_RETRIES_UNCOUNTED). Collection itself,
+    # on either leg, reads only its own run through the runner.
     "collection": 2,
     # Terminal parity, only after a hosted rerun: a cap, counted by
     # check_collected_ids.py itself (CappedPages: one try per page, never a
@@ -1032,7 +1035,7 @@ def classify(found):
 def run_over(jobs, leg):
     """The GCE run has ended as far as its jobs listing shows: every listed
     job has finished and, on the pool leg, MERGE_JOB is among them (a job
-    waiting on `needs` may not be listed yet, and collection reads its
+    waiting on `needs` may not be listed yet, and gce-records copies its
     artifact)."""
     return (
         bool(jobs)
@@ -1433,6 +1436,8 @@ def route(api, env, now=lambda: datetime.now(timezone.utc), say=print):
     Dispatched only when fork_check finds every pull request of the group
     from TRUSTED_REPO."""
     mode, repo = env.get("MODE", ""), env["GITHUB_REPOSITORY"]
+    # Exact and case-sensitive: the route job's condition (GitHub's ==)
+    # ignores case, so this is the comparison that decides (merge-queue README).
     if mode not in ("gce", "overflow"):
         return "hosted"
     queue = QUEUE_REF.fullmatch(env.get("GITHUB_REF", ""))

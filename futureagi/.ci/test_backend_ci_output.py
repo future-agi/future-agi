@@ -116,8 +116,8 @@ class QueueRunnerTest(unittest.TestCase):
         # No backend-ci.yml job runs on the GCE pool. Each names a hosted
         # label, or (the merge queue's Blacksmith opt-in, queue-pool) the
         # Blacksmith label only when queue-pool answered blacksmith, else a
-        # hosted one. The GCE watchdog, its reader and the hosted rerun are
-        # always hosted.
+        # hosted one. The GCE watchdog, its reader, the records copy and the
+        # hosted rerun are always hosted.
         for job, body in self.jobs().items():
             # Include continuation lines of a folded runs-on scalar.
             selectors = re.findall(
@@ -126,7 +126,7 @@ class QueueRunnerTest(unittest.TestCase):
             self.assertEqual(re.findall(r"^    uses: ", body, re.M), [], job)
             self.assertEqual(len(selectors), 1, job)
             selector = " ".join(selectors[0].split())
-            if job in ("gce", "gce-result", "gce-rerun"):
+            if job in ("gce", "gce-result", "gce-records", "gce-rerun"):
                 self.assertIn(selector, self.HOSTED_LABELS, job)
                 continue
             if selector in self.HOSTED_LABELS:

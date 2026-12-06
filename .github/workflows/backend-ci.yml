@@ -1504,6 +1504,44 @@ jobs:
     env: *backend_database_env
     steps: *backend_shard_steps
 
+  gce-records:
+    # Pool leg only: copy the GCE shard run's one merged records artifact (its
+    # merge-records job; one directory per shard record) into this run, under
+    # that run's id, for collection to read like any artifact of its own run.
+    # The cross-run read needs actions: read, so it is made here and nowhere
+    # else: this job checks out nothing and runs no candidate code, and it
+    # runs only for a merge group the route job dispatched whose watchdog put
+    # the shards on the pool. With routing off it is skipped, and collection
+    # keeps its pre-route permissions and steps. After gce-result, which reads
+    # the GCE run to its end (merge-records included). One listing and one
+    # download (gce_route.FOLLOW_ON_CALLS["collection"], a documented bound:
+    # the action's own retries are not counted). Not a dependency of Backend
+    # Tests Pass: without this copy collection fails, and the gate with it.
+    name: GCE shard records
+    needs: [gce, gce-result]
+    if: ${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id != '' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the GCE shard run's records
+    steps:
+      - name: Fetch the GCE shard run's records
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: gce-shard-records
+          path: ${{ runner.temp }}/collected
+          run-id: ${{ needs.gce.outputs.run_id }}
+          github-token: ${{ github.token }}
+      # Never named collected-ids-*: terminal parity reads those as receipts.
+      - name: Copy them into this run for collection
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gce-shard-records-${{ needs.gce.outputs.run_id }}
+          path: ${{ runner.temp }}/collected
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   shard-runner:
     # Only blacksmith-overflow consults this selector. Plain blacksmith asks
     # queue-pool instead; all other values keep the hosted label. The shards
@@ -1596,14 +1634,16 @@ jobs:
     # (.ci/collected_ids.py) and this job compares the records. It runs
     # whenever the shards ran, and the gate fails if it did not succeed then.
     name: Every shard collected the same tests
-    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
+    # gce-records: on the GCE leg only, the GCE run's records copied into
+    # this run. Skipped otherwise; its result is not read here.
+    needs: [changes, test, queue-pool, gce, gce-records, gce-result, gce-rerun]
     # The shards ran as the hosted test job, or on the GCE pool (gce leg).
     if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') }}
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read # the GCE shard run's records
+    # No permissions block: the workflow default (contents: read), as before
+    # the GCE route. Every download here reads this run's own artifacts with
+    # the runner's artifact token; the one cross-run read is gce-records'.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1614,19 +1654,15 @@ jobs:
         with:
           pattern: collected-ids-*
           path: ${{ runner.temp }}/collected
-      # One merged artifact (its merge-records job; one directory per shard
-      # record), by name, from one known run (the GCE run): one listing and
-      # one download (gce_route.FOLLOW_ON_CALLS, a documented bound: the
-      # action's own retries are not counted, README "API budget"), not one
-      # download per shard.
-      - name: Fetch the GCE shard run's records
+      # The GCE run's one merged artifact (one directory per shard record), as
+      # gce-records copied it into this run under its GCE run's id. Missing
+      # (gce-records failed or skipped): this step fails, and so does the gate.
+      - name: Fetch the GCE shard run's records (copied into this run)
         if: needs.gce.outputs.leg == 'gce'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: gce-shard-records
+          name: gce-shard-records-${{ needs.gce.outputs.run_id }}
           path: ${{ runner.temp }}/collected
-          run-id: ${{ needs.gce.outputs.run_id }}
-          github-token: ${{ github.token }}
       # A GCE shard whose runner was lost ran again in this run (gce-rerun):
       # its record here replaces whatever the lost shard left in the GCE run.
       - name: Fetch the hosted reruns' records
@@ -1673,16 +1709,18 @@ jobs:
     # (check_collected_ids.py API_RETRY_CUTOFF_SECONDS: 90 s settle + 300 s
     # outage + 150 s margin). Worst case: 540 s + one 60 s try in flight +
     # about 60 s of downloads and checks after recovery = 660 s, plus about
-    # 1 minute of checkout and upload: about 12 minutes without a rerun.
+    # 1 minute of checkout and upload: about 12 minutes, 3 short of the 15
+    # every run without the GCE leg keeps (as before the GCE route).
     # Only gh hanging on every download left after the cutoff (one 60 s try
-    # each, 6 at a time) can run past it, and that still fails, here. After
-    # a hosted rerun of preempted GCE shards, this run's own listings are read
-    # once more: one try per page, at most 4 pages, never a retry (any
-    # failure, a 403 or 429 included, fails at once; gce_route.FOLLOW_ON_CALLS).
-    # That adds a 30 s wait and at most 4 tries of up to 60 s each after the
-    # cutoff: 660 s + 30 s + 240 s, plus about 1 minute of checkout and
-    # upload: about 16.5 minutes in the worst case, under this 17.
-    timeout-minutes: 17
+    # each, 6 at a time) can run past it, and that still fails, here. On the
+    # GCE leg only, after a hosted rerun of preempted GCE shards, this run's
+    # own listings are read once more: one try per page, at most 4 pages,
+    # never a retry (any failure, a 403 or 429 included, fails at once;
+    # gce_route.FOLLOW_ON_CALLS). That adds a 30 s wait and at most 4 tries of
+    # up to 60 s each after the cutoff: 660 s + 30 s + 240 s, plus about 1
+    # minute of checkout and upload: about 16.5 minutes in the worst case,
+    # under that leg's 17.
+    timeout-minutes: ${{ needs.gce.outputs.leg == 'gce' && 17 || 15 }}
     steps:
       - uses: actions/checkout@v4
         with:

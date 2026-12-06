@@ -33,8 +33,8 @@ run-name: Backend GCE shards for run ${{ inputs.parent_run_id }} attempt ${{ inp
 #          merge group runs every shard hosted. While the watchdog runs,
 #          pickup waits for it.
 # merge    after the shards: one artifact holding every shard's
-#          collected-ids record, so the merge group's collection job reads
-#          two REST calls (one listing, one download) instead of one per
+#          collected-ids record, so the merge group's gce-records job reads
+#          it with two REST calls (one listing, one download) instead of one per
 #          shard (gce_route.FOLLOW_ON_CALLS). The shards' own artifacts stay:
 #          terminal parity reads each with its digest.
 

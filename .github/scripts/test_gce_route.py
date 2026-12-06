@@ -552,9 +552,17 @@ class RouteTest(Case):
             self.api.answers[f"{ARTIFACTS}/{n + 1}/zip"] = ledger_zip(found)
 
     def test_off_or_unknown_modes_stay_hosted_without_any_call(self):
-        for mode in ("", "hosted", "GCE", "overflow ", "gce\n"):
+        # Exactly "gce" or "overflow", case-sensitive: GitHub's == in the
+        # route job's condition ignores case, so "GCE" or "Overflow" can start
+        # that job, but this comparison then dispatches nothing. The
+        # Blacksmith values and anything else never route.
+        for mode in ("", "hosted", "GCE", "Gce", "OVERFLOW", "Overflow", "overflow ", "gce\n", " gce", "gcp",
+                     "blacksmith", "blacksmith-overflow", "Blacksmith", "true", "on"):
             with self.subTest(mode=mode):
                 self.assertEqual(self.route(MODE=mode), "hosted")
+        # The variable unset.
+        unset = {key: value for key, value in self.env().items() if key != "MODE"}
+        self.assertEqual(route.route(self.api, unset, now=self.clock.now, say=self.say), "hosted")
         self.assertEqual((self.api.gets, self.api.posts), ([], []))
 
     def test_gce_dispatches_onto_the_queue_branch_with_the_parent_run(self):
@@ -2363,8 +2371,8 @@ class ApiBudgetTest(unittest.TestCase):
 
     def test_the_download_artifact_calls_are_a_structural_documented_bound(self):
         # Every call in the 61 is capped by its maker except the two
-        # actions/download-artifact copies (the relay's hand-off bundle,
-        # collection's merged records). Their 2 calls each are a structural
+        # actions/download-artifact copies (the relay's hand-off bundle, the
+        # merged records gce-records copies in for collection). Their 2 calls each are a structural
         # bound: each step downloads ONE artifact, by name, from ONE known run
         # (run-id), at the action's pinned commit: one listing of that run's
         # artifacts of that name, one download request. No other step of
@@ -2373,7 +2381,7 @@ class ApiBudgetTest(unittest.TestCase):
         pin = "uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n"
         for name, job, artifact, run in (
             ("backend-queue-gce.yml", "relay", route.HANDOFF_BUNDLE, "${{ inputs.parent_run_id }}"),
-            ("backend-ci.yml", "collection", route.MERGED_RECORDS, "${{ needs.gce.outputs.run_id }}"),
+            ("backend-ci.yml", "gce-records", route.MERGED_RECORDS, "${{ needs.gce.outputs.run_id }}"),
         ):
             text = (workflows / name).read_text()
             with self.subTest(workflow=name, job=job):
@@ -2399,7 +2407,7 @@ class ApiBudgetTest(unittest.TestCase):
         # group if they fire.
         # Pinned so a change to the stated reading is a reviewed change.
         self.assertEqual(route.ACTION_RETRIES_UNCOUNTED, {"listing": 5, "download": 0})
-        copies = len(route.ACTION_CALLS) + 1  # the relay's and collection's
+        copies = len(route.ACTION_CALLS) + 1  # the relay's and gce-records' (for collection)
         worst = copies * (1 + route.ACTION_RETRIES_UNCOUNTED["listing"] + 1 + route.ACTION_RETRIES_UNCOUNTED["download"])
         self.assertEqual(worst, 14)
         self.assertEqual(route.routed_group_call_budget() - 2 * route.ACTION_CALLS["relay"] + worst, 71)
@@ -2460,13 +2468,27 @@ class ApiBudgetTest(unittest.TestCase):
     def test_the_follow_on_bounds_match_their_makers(self):
         workflows = SCRIPTS.parent / "workflows"
         ci = (workflows / "backend-ci.yml").read_text()
-        # Collection reads the GCE run's records over REST (run-id with a
-        # token) on the pool leg only: the one merged artifact, by name.
-        collection = ci.split("\n  collection:\n", 1)[1].split("\n  terminal-parity:\n", 1)[0]
-        self.assertEqual(collection.count("          run-id: "), 1)
+        # gce-records reads the GCE run's records over REST (run-id with a
+        # token) on the pool leg only: the one merged artifact, by name. It
+        # copies them into this run under the GCE run's id, never as
+        # collected-ids-* (terminal parity's receipts).
+        records = ci.split("\n  gce-records:\n", 1)[1].split("\n  shard-runner:\n", 1)[0]
+        self.assertEqual(records.count("          run-id: "), 1)
         self.assertIn(f"          name: {route.MERGED_RECORDS}\n          path: ${{{{ runner.temp }}}}/collected\n"
-                      "          run-id: ${{ needs.gce.outputs.run_id }}\n", collection)
+                      "          run-id: ${{ needs.gce.outputs.run_id }}\n", records)
+        copy = f"          name: {route.MERGED_RECORDS}-${{{{ needs.gce.outputs.run_id }}}}\n"
+        self.assertEqual(records.count(copy), 1)
+        self.assertIn("    needs: [gce, gce-result]\n", records)
+        self.assertIn("    permissions:\n      actions: read # the GCE shard run's records\n    steps:\n", records)
+        self.assertNotIn("checkout", records)
         self.assertFalse(route.MERGED_RECORDS.startswith("collected-ids-"))
+        # Collection reads only this run's artifacts (no run-id, no token, no
+        # permissions block of its own): the copy, by name, on the pool leg.
+        collection = ci.split("\n  collection:\n", 1)[1].split("\n  terminal-parity:\n", 1)[0]
+        self.assertNotIn("run-id:", collection)
+        self.assertNotIn("github-token:", collection)
+        self.assertNotIn("\n    permissions:", collection)
+        self.assertIn(copy + "          path: ${{ runner.temp }}/collected\n", collection)
         # The GCE run's merge job makes that artifact, one directory per
         # shard record, and keeps the shards' own artifacts (terminal parity
         # reads each); the result reader waits for it by its name.

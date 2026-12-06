@@ -2098,8 +2098,15 @@ class GhApiRetryTest(unittest.TestCase):
     def test_the_qualification_job_outlasts_the_retry_cutoff(self):
         match = re.search(r"(?m)^  terminal-parity:\n((?:    .*\n|\n)*)", WORKFLOW)
         job = match.group(1)
-        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
-        self.assertEqual(minutes, 17)
+        # 15 minutes, as before the GCE route, unless the shards ran on the
+        # GCE pool; only that leg can add the read after a hosted rerun.
+        found = re.search(
+            r"(?m)^    timeout-minutes: \$\{\{ needs\.gce\.outputs\.leg == 'gce'"
+            r" && (\d+) \|\| (\d+) \}\}$",
+            job,
+        )
+        gce_minutes, minutes = int(found.group(1)), int(found.group(2))
+        self.assertEqual((gce_minutes, minutes), (17, 15))
         # The last pause ends by the cutoff, one try may then run its 60 s and
         # the downloads and checks after recovery take about 60 s. After a
         # hosted rerun, this run's listings are read once more: the wait before
@@ -2107,10 +2114,11 @@ class GhApiRetryTest(unittest.TestCase):
         # The job's other steps take about 60 s.
         attempt = checker.API_ATTEMPT_TIMEOUT_SECONDS
         recovered = checker.API_RETRY_CUTOFF_SECONDS + attempt + 60
+        self.assertLessEqual(recovered + 60, minutes * 60)
         rerun = checker.RERUN_LISTING_WAIT + checker.RERUN_PAGE_CAP * attempt
         worst = recovered + rerun + 60
         self.assertEqual(checker.RERUN_SETTLE_PAUSES, ())
-        self.assertLessEqual(worst, minutes * 60)
+        self.assertLessEqual(worst, gce_minutes * 60)
 
     def test_the_verdict_s_reads_go_through_the_retry(self):
         run, calls = self.runner(
@@ -2593,10 +2601,19 @@ class WorkflowTest(unittest.TestCase):
         # queue-pool only picks the runner pool (hosted unless opted in). The
         # shards ran as the hosted test job, or on the GCE pool (gce leg, read
         # to the end by gce-result before the records are compared), with any
-        # shard whose GCE runner was lost re-run hosted (gce-rerun).
+        # shard whose GCE runner was lost re-run hosted (gce-rerun). The GCE
+        # run's records reach it through gce-records (a copy into this run).
+        collection = job.split("  terminal-parity:\n", 1)[0]
         self.assertIn(
-            "    needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]\n", job
+            "    needs: [changes, test, queue-pool, gce, gce-records, gce-result,"
+            " gce-rerun]\n",
+            collection,
         )
+        # No permissions block of its own (the workflow's contents: read):
+        # every download reads this run's own artifacts.
+        self.assertNotIn("\n    permissions:", collection)
+        self.assertNotIn("run-id:", collection)
+        self.assertNotIn("github-token:", collection)
         # Never skipped while the shards ran: the gate passes a skipped job.
         self.assertIn(
             "    if: ${{ !cancelled() && (needs.test.result != 'skipped'"
@@ -2604,9 +2621,12 @@ class WorkflowTest(unittest.TestCase):
             job,
         )
         # The GCE leg's records come from the GCE shard run, and only then.
-        self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", job)
-        self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", job)
-        self.assertIn("          run-id: ${{ needs.gce.outputs.run_id }}\n", job)
+        self.assertIn("        if: needs.gce.outputs.leg != 'gce'\n", collection)
+        self.assertIn("        if: needs.gce.outputs.leg == 'gce'\n", collection)
+        self.assertIn(
+            "          name: gce-shard-records-${{ needs.gce.outputs.run_id }}\n",
+            collection,
+        )
         # The reruns' records replace the lost GCE shards' records.
         self.assertIn("          path: ${{ runner.temp }}/rerun-collected\n", job)
         after_rerun = (
