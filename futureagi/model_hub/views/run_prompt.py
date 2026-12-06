@@ -15,6 +15,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import close_old_connections
 from django.db.models import Q
 from django.http import Http404
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from jinja2.sandbox import SandboxedEnvironment
 from rest_framework import viewsets
@@ -386,14 +387,19 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         if serializer.is_valid():
             validated_data = serializer.validated_data
 
-            # First try to get existing API key
+            # First try to get the existing key saved at exactly this scope. A
+            # workspace save never touches the organization-level key (NULL
+            # workspace) that other workspaces fall back to.
             try:
                 config_json = validated_data.get("config_json")
+                workspace = self._request_workspace(request)
+                if workspace is not None:
+                    scope = {"workspace": workspace}
+                else:
+                    scope = {"workspace__isnull": True}
                 api_key = (
                     self.get_queryset()
-                    .filter(
-                        provider=validated_data.get("provider"),
-                    )
+                    .filter(provider=validated_data.get("provider"), **scope)
                     .first()
                 )
                 if api_key:
@@ -405,9 +411,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                         api_key.key = validated_data.get("key")
                         api_key.config_json = None
                     api_key.user = request.user
-                    workspace = self._request_workspace(request)
-                    if workspace is not None:
-                        api_key.workspace = workspace
+                    if api_key.workspace_id is None:
+                        api_key.disable_auto_workspace_assignment = True
                     api_key.save()
                 else:
                     # Create new key if not found
@@ -435,11 +440,38 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             )
         return self._gm.bad_request(parse_serialized_errors(serializer))
 
+    def _org_key_refusal(self, request, instance):
+        """Every workspace falls back to the organization-level key (no
+        workspace), so only an organization admin may change or remove it."""
+        from tfc.constants.levels import Level
+
+        if instance.workspace_id is not None:
+            return None
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        level = request.user.get_membership_level(organization)
+        if level is not None and level >= Level.ADMIN:
+            return None
+        return self._gm.forbidden_response(
+            "Only an organization admin can change the organization-wide key."
+        )
+
     def perform_update(self, serializer):
-        serializer.save(**self._save_context(self.request))
+        # An update keeps the key's own scope: the organization-level key (no
+        # workspace) is never moved into the workspace that edits it, neither
+        # here nor by the save signals that fill an empty workspace.
+        context = self._save_context(self.request)
+        context.pop("workspace", None)
+        if serializer.instance.workspace_id is None:
+            serializer.instance.disable_auto_workspace_assignment = True
+        serializer.save(**context)
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         payload = self._normalize_provider_key_payload(request.data, instance=instance)
         serializer = self.get_serializer(instance, data=payload, partial=partial)
         serializer.is_valid(raise_exception=True)
@@ -493,6 +525,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         and excludes it from the default manager (`objects`) queries.
         """
         instance = self.get_object()
+        refused = self._org_key_refusal(request, instance)
+        if refused is not None:
+            return refused
         instance.delete()
         return self._gm.success_response("success")
 
@@ -2551,6 +2586,29 @@ class LiteLLMModelListView(APIView):
 
     @validated_request(
         query_serializer=ModelListQuerySerializer,
+        # DRF pagination reads the raw query string and owns page validation.
+        manual_parameters=[
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_query_param,
+                openapi.IN_QUERY,
+                description="1-based page number. The URL also accepts `last`.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+                default=1,
+            ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
+        ],
         responses={
             200: ModelListResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,

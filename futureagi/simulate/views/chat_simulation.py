@@ -35,6 +35,10 @@ from simulate.services.chat_sim import (
     initiate_chat,
     send_message_to_chat,
 )
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -189,6 +193,9 @@ class RunTestChatExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
 
             return self.gm.success_response(
@@ -245,10 +252,19 @@ class TestExecutionChatBatchView(APIView):
         hasMore is true until ALL row_ids of ALL scenarios have CallExecution objects created.
         """
         try:
+            # Scoped to the caller's organization and workspace, as send-message
+            # is: another workspace's run reads exactly like a missing one, and
+            # nothing below (the hosted-run refusal included) sees it.
             try:
                 test_execution = TestExecution.objects.select_related(
                     "run_test", "run_test__agent_definition", "agent_version"
-                ).get(id=test_execution_id, deleted=False)
+                ).get(
+                    run_test_workspace_filter(request, "run_test"),
+                    id=test_execution_id,
+                    deleted=False,
+                    run_test__organization=get_request_organization(request),
+                    run_test__deleted=False,
+                )
             except TestExecution.DoesNotExist:
                 return self.gm.bad_request("Test execution not found")
 

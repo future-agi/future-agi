@@ -11,16 +11,77 @@ import base64
 import hashlib
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urlsplit
 
 import structlog
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
+from ee.falcon_ai.models import ConnectorChanged
 
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+
+# Endpoints taken from the server's metadata. The authorization endpoint is
+# opened in the user's browser; the token and registration endpoints receive
+# the code, the client secret and the refresh token.
+REQUIRED_METADATA_ENDPOINTS = ("authorization_endpoint", "token_endpoint")
+OPTIONAL_METADATA_ENDPOINTS = ("registration_endpoint",)
+
+
+def _is_https_endpoint(value) -> bool:
+    """An absolute https URL with a host, no user information, and no
+    whitespace or control characters."""
+    if not isinstance(value, str) or not value:
+        return False
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return False
+    if "\\" in value:
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme.lower() == "https"
+        and bool(parts.hostname)
+        and "@" not in parts.netloc
+        and port != 0
+    )
+
+
+def _endpoint(metadata: dict, key: str) -> str:
+    """The metadata's ``key`` endpoint, or RuntimeError if it is not https.
+
+    The message names the field only, never the remote value."""
+    value = (metadata or {}).get(key)
+    if not value:
+        raise RuntimeError(f"No {key} in OAuth metadata")
+    if not _is_https_endpoint(value):
+        raise RuntimeError(
+            f"The OAuth server's {key} must be an https URL; refusing to use it."
+        )
+    return str(value)
+
+
+def _check_metadata_endpoints(metadata: dict) -> None:
+    for key in REQUIRED_METADATA_ENDPOINTS:
+        _endpoint(metadata, key)
+    for key in OPTIONAL_METADATA_ENDPOINTS:
+        if metadata.get(key):
+            _endpoint(metadata, key)
+
+
+def _metadata_endpoints_allowed(metadata) -> bool:
+    if not isinstance(metadata, dict):
+        return False
+    try:
+        _check_metadata_endpoints(metadata)
+    except RuntimeError:
+        return False
+    return True
 
 
 def _encode_token(value: str) -> str:
@@ -69,17 +130,24 @@ def discover_oauth_metadata(server_url: str) -> dict:
             with outbound.redirecting_client(HTTP_TIMEOUT) as client:
                 response = client.get(url)
                 metadata = response.json() if response.status_code == 200 else None
-            if metadata is not None:
-                logger.info(
-                    "oauth_metadata_discovered",
-                    url=url,
-                    issuer=metadata.get("issuer"),
-                )
-                return metadata
         except Exception as e:
             last_error = e
             logger.debug("oauth_metadata_attempt_failed", url=url, error=str(e))
             continue
+        if metadata is None:
+            continue
+        if not isinstance(metadata, dict):
+            last_error = ValueError("OAuth metadata is not a JSON object")
+            continue
+        # Outside the try: metadata naming an endpoint that is not https
+        # refuses discovery rather than falling through to the next path.
+        _check_metadata_endpoints(metadata)
+        logger.info(
+            "oauth_metadata_discovered",
+            url=url,
+            issuer=metadata.get("issuer"),
+        )
+        return metadata
 
     raise RuntimeError(
         f"Could not discover OAuth metadata from {origin}: "
@@ -94,12 +162,12 @@ def register_client(metadata: dict, redirect_uri: str) -> dict:
     server. Returns the registration response containing client_id and
     optionally client_secret.
     """
-    registration_endpoint = metadata.get("registration_endpoint")
-    if not registration_endpoint:
+    if not metadata.get("registration_endpoint"):
         raise RuntimeError(
             "OAuth server does not support Dynamic Client Registration "
             "(no registration_endpoint in metadata)"
         )
+    registration_endpoint = _endpoint(metadata, "registration_endpoint")
 
     registration_payload = {
         "client_name": "Future AGI Falcon AI",
@@ -141,19 +209,53 @@ def generate_pkce() -> dict:
     }
 
 
+def _authorization_server_changed(previous: dict, current: dict) -> bool:
+    """Whether ``current`` metadata names another authorization server than
+    ``previous``: a different issuer or token endpoint."""
+    return any(
+        previous.get(key) != current.get(key) for key in ("issuer", "token_endpoint")
+    )
+
+
 def build_authorization_url(connector, redirect_uri: str) -> str:
     """Build the full OAuth authorization URL with PKCE.
 
     Discovers metadata if needed, registers client if needed, generates
     PKCE parameters, and saves state to the connector.
 
-    Returns the authorization URL to redirect the user to.
+    Returns the authorization URL to redirect the user to. Raises
+    ``ConnectorChanged``, saving nothing, if the connector was pointed at
+    another server while this ran.
     """
-    # Step 1: Discover metadata if not cached
+    loaded_target = (connector.server_url, connector.transport)
+    fields = [
+        "oauth_server_metadata",
+        "oauth_client_id",
+        "oauth_client_secret",
+        "oauth_code_verifier",
+        "oauth_state",
+    ]
+
+    # Step 1: Discover metadata if not cached. Metadata cached before its
+    # endpoints were checked is discovered again, and checked.
     metadata = connector.oauth_server_metadata
-    if not metadata or not metadata.get("authorization_endpoint"):
+    if not _metadata_endpoints_allowed(metadata):
+        previous = metadata if isinstance(metadata, dict) else {}
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
+        if _authorization_server_changed(previous, metadata):
+            # A different authorization server: the client registration and
+            # any grant came from the previous one, so start both again.
+            connector.oauth_client_id = ""
+            connector.oauth_client_secret = ""
+            connector.oauth_access_token = ""
+            connector.oauth_refresh_token = ""
+            connector.oauth_token_expires_at = None
+            fields += [
+                "oauth_access_token",
+                "oauth_refresh_token",
+                "oauth_token_expires_at",
+            ]
 
     # Step 2: Register client if no client_id
     if not connector.oauth_client_id:
@@ -170,20 +272,12 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
     state = secrets.token_urlsafe(32)
     connector.oauth_state = state
 
-    # Step 5: Save connector
-    connector.save(
-        update_fields=[
-            "oauth_server_metadata",
-            "oauth_client_id",
-            "oauth_client_secret",
-            "oauth_code_verifier",
-            "oauth_state",
-            "updated_at",
-        ]
-    )
+    # Step 5: Save connector, unless it was pointed elsewhere meanwhile
+    if not connector.save_if_target_unchanged(loaded_target, fields):
+        raise ConnectorChanged()
 
     # Step 6: Build the URL
-    authorization_endpoint = metadata["authorization_endpoint"]
+    authorization_endpoint = _endpoint(metadata, "authorization_endpoint")
     scopes = metadata.get("scopes_supported", [])
     scope_str = " ".join(scopes) if scopes else ""
 
@@ -208,11 +302,13 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
 
     Posts to the token endpoint with the code and PKCE verifier.
     Saves the tokens to the connector and returns the token response.
+    Raises ``ConnectorChanged``, saving nothing, if the connector was pointed
+    at another server, or a newer sign-in replaced this one's state, while
+    the request ran.
     """
-    metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
-        raise RuntimeError("No token_endpoint in OAuth metadata")
+    loaded_target = (connector.server_url, connector.transport)
+    loaded_state = connector.oauth_state
+    token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     payload = {
         "grant_type": "authorization_code",
@@ -254,8 +350,9 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     connector.is_verified = True
     connector.last_error = ""
 
-    connector.save(
-        update_fields=[
+    saved = connector.save_if_target_unchanged(
+        loaded_target,
+        [
             "oauth_access_token",
             "oauth_refresh_token",
             "oauth_token_expires_at",
@@ -263,9 +360,11 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
             "oauth_state",
             "is_verified",
             "last_error",
-            "updated_at",
-        ]
+        ],
+        expected={"oauth_state": loaded_state},
     )
+    if not saved:
+        raise ConnectorChanged()
 
     logger.info(
         "oauth_tokens_exchanged",
@@ -278,12 +377,22 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
 def refresh_access_token(connector) -> dict:
     """Refresh an expired access token using the refresh token.
 
-    Returns the new token response dict.
+    Returns the new token response dict. Raises ``ConnectorChanged``, saving
+    nothing, if the connector was pointed at another server, or its sign-in
+    or refresh token was replaced, while the request ran.
     """
-    metadata = connector.oauth_server_metadata
-    token_endpoint = metadata.get("token_endpoint")
-    if not token_endpoint:
-        raise RuntimeError("No token_endpoint in OAuth metadata")
+    loaded_target = (connector.server_url, connector.transport)
+    # The sign-in this refresh belongs to: a new authorization server (a new
+    # registration) or a repoint and back clears these, so tokens from the
+    # old one are never stored next to the new one. The refresh token is
+    # compared as stored (base64 text, the same for the same token), so a
+    # newer sign-in, or another refresh that rotated it, is not overwritten.
+    loaded_sign_in = {
+        "oauth_client_id": connector.oauth_client_id,
+        "oauth_server_metadata": connector.oauth_server_metadata,
+        "oauth_refresh_token": connector.oauth_refresh_token,
+    }
+    token_endpoint = _endpoint(connector.oauth_server_metadata, "token_endpoint")
 
     refresh_token = _decode_token(connector.oauth_refresh_token)
     if not refresh_token:
@@ -324,15 +433,18 @@ def refresh_access_token(connector) -> dict:
         connector.oauth_token_expires_at = None
 
     connector.last_error = ""
-    connector.save(
-        update_fields=[
+    saved = connector.save_if_target_unchanged(
+        loaded_target,
+        [
             "oauth_access_token",
             "oauth_refresh_token",
             "oauth_token_expires_at",
             "last_error",
-            "updated_at",
-        ]
+        ],
+        expected=loaded_sign_in,
     )
+    if not saved:
+        raise ConnectorChanged()
 
     logger.info("oauth_token_refreshed", connector=connector.name)
     return token_data
@@ -342,7 +454,10 @@ def get_valid_access_token(connector) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
-    Raises RuntimeError if no token is available and refresh fails.
+    Raises RuntimeError if no token is available and refresh fails. Raises
+    ``ConnectorChanged`` as it is if the refresh lost to another change (a
+    newer sign-in, a repoint): no token is returned then, and the caller
+    answers that the connector changed without saving anything.
     """
     access_token = _decode_token(connector.oauth_access_token)
 
@@ -356,6 +471,8 @@ def get_valid_access_token(connector) -> str:
             try:
                 refresh_access_token(connector)
                 access_token = _decode_token(connector.oauth_access_token)
+            except ConnectorChanged:
+                raise
             except Exception as e:
                 logger.error(
                     "oauth_refresh_failed",

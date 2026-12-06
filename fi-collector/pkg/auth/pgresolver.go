@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -409,8 +410,9 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
 	}
-	// A coding agent's key reads as an invalid key here, whichever statement read it.
-	if keyType == keyTypeCodingAgent {
+	// A coding agent's or RL trainer's key reads as an invalid key here, whichever
+	// statement read it.
+	if keyType == keyTypeCodingAgent || keyType == keyTypeRLTrainer {
 		return nil, nil
 	}
 
@@ -689,4 +691,277 @@ func (r *PGResolver) GetOrCreateProjectWithPIIRedaction(
 		return "", false, fmt.Errorf("create project: %w", err)
 	}
 	return returnedID, piiRedaction, nil
+}
+
+// PIIRead is what one read of a project's effective PII redaction setting
+// found. Known is false when the project row is deleted or missing, or when
+// its setting could not be evaluated; Enabled is then false. Hidden marks a
+// hidden simulation project.
+type PIIRead struct {
+	Enabled bool
+	Known   bool
+	Hidden  bool
+}
+
+// piiReadChunk is the most ids one statement reads.
+const piiReadChunk = 1000
+
+// piiEffectiveQuery reads the effective PII redaction setting of each project
+// id in $1. It is on when either holds:
+//   - name-wide: a live project with the same organization, the same
+//     workspace (NULL matching NULL) and the same name, of any trace_type,
+//     has the flag on; the row itself is one of them while it is live.
+//   - hidden simulation project (simulation_agent_id set): a live source
+//     project of its agent has the flag on, or a live project with that
+//     source's organization, workspace (NULL matching NULL) and name has it
+//     on. The sources are the agent's production project and the project of
+//     its observability provider. The name-wide set of a live source
+//     includes the source row, so the source's own flag counts.
+//
+// The columns are the project id, deleted, name, whether it is a hidden
+// simulation project, and the setting. A deleted row is unknown, as is an id
+// with no row.
+//
+// Tables and columns, as the Django models name them (db_table, and FK
+// columns as the field name plus _id; no field sets db_column):
+//   - tracer_project (futureagi/tracer/models/project.py): id, name,
+//     organization_id, workspace_id (nullable), metadata, deleted (from
+//     tfc/utils/base_model.py BaseModel), simulation_agent_id (OneToOneField
+//     simulation_agent).
+//   - simulate_agent_definition (futureagi/simulate/models/agent_definition.py):
+//     id, production_project_id (ForeignKey production_project, nullable),
+//     observability_provider_id (OneToOneField observability_provider,
+//     nullable).
+//   - tracer_observability_provider
+//     (futureagi/tracer/models/observability_provider.py): id, project_id
+//     (ForeignKey project).
+//
+// The source ids of an agent are first listed in a lateral subquery, and
+// tracer_project is joined on its primary key to each of them, so a source is
+// looked up by index; an IN under OR would leave it a per-row filter over
+// every project.
+//
+// The flag is projectPIIRedactionExpr verbatim. Its unqualified metadata
+// binds to the innermost tracer_project, which is unaliased and the only table
+// in the FROM of each subquery that uses it; columns of outer rows there are
+// qualified by alias. tracer_observability_provider has a metadata column of
+// its own, and is in scope only inside the lateral subquery, so the
+// expression is never evaluated where that table is in scope.
+//
+// It is one literal with one parameter because a test outside this package
+// reads it from the source and runs it against the migrated schema;
+// TestPIIEffectiveQueryUsesTheSharedPIIRedactionExpr checks the expression.
+const piiEffectiveQuery = `
+		SELECT p.id, p.deleted, p.name, p.simulation_agent_id IS NOT NULL,
+		EXISTS (
+		  SELECT 1 FROM tracer_project
+		  WHERE organization_id = p.organization_id
+		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND name = p.name AND deleted = false
+		    AND (
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END)
+		) OR EXISTS (
+		  SELECT 1
+		  FROM simulate_agent_definition a
+		  CROSS JOIN LATERAL (
+		    SELECT a.production_project_id AS project_id
+		    UNION ALL
+		    SELECT op.project_id FROM tracer_observability_provider op
+		    WHERE op.id = a.observability_provider_id
+		  ) src
+		  JOIN tracer_project s ON s.id = src.project_id AND s.deleted = false
+		  WHERE a.id = p.simulation_agent_id
+		    AND EXISTS (
+		      SELECT 1 FROM tracer_project
+		      WHERE organization_id = s.organization_id
+		        AND workspace_id IS NOT DISTINCT FROM s.workspace_id
+		        AND name = s.name AND deleted = false
+		        AND (
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END)
+		    )
+		)
+		FROM tracer_project p
+		WHERE p.id = ANY($1::uuid[])`
+
+// piiNameWideQuery is piiEffectiveQuery without the hidden-project sources,
+// for a schema that lacks a column or table they need. It names no
+// simulation column either, so hidden projects are told by their reserved
+// name, and their setting is unknown.
+const piiNameWideQuery = `
+		SELECT p.id, p.deleted, p.name, false,
+		EXISTS (
+		  SELECT 1 FROM tracer_project
+		  WHERE organization_id = p.organization_id
+		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND name = p.name AND deleted = false
+		    AND (` + projectPIIRedactionExpr + `)
+		)
+		FROM tracer_project p
+		WHERE p.id = ANY($1::uuid[])`
+
+// pgQuerier is a pool, or one connection acquired from it.
+type pgQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// ReadProjectPIIRedaction reads the effective PII redaction setting of each
+// id (piiEffectiveQuery) on the write pool. That pool is the primary, which
+// project auto-create already requires, so no replica lag applies. Every id
+// asked for is in the answer; one that is not a canonical UUID is unknown.
+func (r *PGResolver) ReadProjectPIIRedaction(ctx context.Context, ids []string) (map[string]PIIRead, error) {
+	return readProjectPIIRedaction(ctx, r.write, ids)
+}
+
+// ReadProjectPIIRedactionIfIdle is ReadProjectPIIRedaction for the background
+// refresh. The write pool is small and shared with project auto-create, so it
+// does not wait in line for it. It takes an idle connection when there is one
+// (after pgxpool's usual liveness ping), or with none idle and the pool below
+// capacity opens one, both within piiStatementTimeout so a slow ping or
+// connect is not mistaken for a busy pool. Only with the pool at capacity and nothing idle does it
+// return errPIIPoolBusy, having sent nothing; a failure to open a connection
+// is returned as an error. Its statements run under piiStatementTimeout.
+func (r *PGResolver) ReadProjectPIIRedactionIfIdle(ctx context.Context, ids []string) (map[string]PIIRead, error) {
+	conn, err := r.acquireForPIIRefresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Release()
+	stmtCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
+	defer cancel()
+	return readProjectPIIRedaction(stmtCtx, conn, ids)
+}
+
+// acquireForPIIRefresh takes one write-pool connection for the background
+// refresh, as ReadProjectPIIRedactionIfIdle describes.
+func (r *PGResolver) acquireForPIIRefresh(ctx context.Context) (*pgxpool.Conn, error) {
+	// Busy only when every connection is taken and the pool is at capacity;
+	// TotalConns counts connections being opened too.
+	if stat := r.write.Stat(); stat.IdleConns() == 0 && stat.TotalConns() >= stat.MaxConns() {
+		return nil, errPIIPoolBusy
+	}
+	// An idle connection is handed over after pgxpool's liveness ping, and
+	// below capacity a new one is opened; the budget is sized for a connect
+	// or a slow ping, so neither is mistaken for a busy pool. Only the one
+	// connection used is touched, so the others keep their idle times. It
+	// waits in line only if other callers fill the pool between the check
+	// above and this call. The open is bounded: pgxpool never holds more
+	// than MaxConns, this runs once per refresh tick with no retry loop, so a
+	// tick opens at most one connection and waits at most
+	// piiStatementTimeout, and each replica runs one refresh loop.
+	acquireCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
+	defer cancel()
+	conn, err := r.write.Acquire(acquireCtx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire for project PII settings: %w", err)
+	}
+	return conn, nil
+}
+
+func readProjectPIIRedaction(ctx context.Context, q pgQuerier, ids []string) (map[string]PIIRead, error) {
+	out := make(map[string]PIIRead, len(ids))
+	valid := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		if _, seen := out[id]; seen {
+			continue
+		}
+		out[id] = PIIRead{}
+		// Only the canonical form, which is how PostgreSQL returns the id.
+		if parsed, err := uuid.Parse(id); err == nil && parsed.String() == id {
+			valid = append(valid, pgtype.UUID{Bytes: parsed, Valid: true})
+		}
+	}
+	for start := 0; start < len(valid); start += piiReadChunk {
+		chunk := valid[start:min(start+piiReadChunk, len(valid))]
+		err := scanProjectPIIRedaction(ctx, q, piiEffectiveQuery, chunk, out, true)
+		if isUndefinedColumnOrTable(err) {
+			// A migration that adds the source links has not run, or was
+			// rolled back: read without them.
+			err = scanProjectPIIRedaction(ctx, q, piiNameWideQuery, chunk, out, false)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read project PII settings: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// scanProjectPIIRedaction runs query for ids and records each row it returns
+// in out, only once every row was read. withSources is false for
+// piiNameWideQuery, whose hidden projects are unknown.
+func scanProjectPIIRedaction(
+	ctx context.Context, q pgQuerier, query string, ids []pgtype.UUID, out map[string]PIIRead, withSources bool,
+) error {
+	rows, err := q.Query(ctx, query, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := make(map[string]PIIRead, len(ids))
+	for rows.Next() {
+		var id, name string
+		var deleted, hidden, enabled bool
+		if err := rows.Scan(&id, &deleted, &name, &hidden, &enabled); err != nil {
+			return err
+		}
+		read := PIIRead{Enabled: enabled, Known: !deleted, Hidden: hidden}
+		if !withSources {
+			read.Hidden = isReservedProjectName(name)
+			if read.Hidden {
+				read.Known = false
+			}
+		}
+		if !read.Known {
+			read.Enabled = false
+		}
+		found[id] = read
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, read := range found {
+		out[id] = read
+	}
+	return nil
+}
+
+// isUndefinedColumnOrTable reports a missing column (42703) or table (42P01).
+func isUndefinedColumnOrTable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "42703" || pgErr.Code == "42P01")
 }

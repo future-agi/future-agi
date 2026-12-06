@@ -942,6 +942,16 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "simulate.services.production_project": {
+        "project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "AgentDefinitionDetailView's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for an agent's "
+                "non-simulation production_project filtered via Project.no_workspace_objects"
+            ),
+        ),
+    },
     "simulate.services.run_results_v3_queries": {
         "_RunCallsTable.as_sql": filed(
             NO_SPAN_TABLE,
@@ -1356,6 +1366,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "physical row and carry no attribute"
             ),
         ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.latest_filter_predicates": {
         "latest_span_membership_source_sql": filed(
@@ -1363,6 +1380,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "membership source the graph compiler's trace clause reads, for the "
                 "chart's project ids"
+            ),
+        ),
+        "with_simulation_filter": filed(
+            PROJECT_SET,
+            why=(
+                "trace-level simulation-mark exclusion/isolation subquery appended to "
+                "legacy trace-list/count queries for the request's project scope"
             ),
         ),
     },
@@ -1742,6 +1766,32 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "eval chart membership and the scan over the eval rows of the chart's "
                 "project ids"
+            ),
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "model_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "model ramp of a change explanation reads the LLM spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_linked_query": filed(
+            PROJECT_SET,
+            why=(
+                "linked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_unlinked_query": filed(
+            PROJECT_SET,
+            why=(
+                "unlinked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
             ),
         ),
     },
@@ -2132,6 +2182,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project admission before the worker runs"
             ),
             row="tracer.MetricProjectRefresh",
+        ),
+        "_relation_refs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "on exhaustive windows the probe checks for a live legacy eval row "
+                "with an epoch sync time among the requested configs; a match "
+                "requires paged repair. Separate helpers expand refs to spans"
+            ),
+            table="tracer_eval_logger",
         ),
         "_source_days": filed(
             ROW_DRIVEN,
@@ -2755,6 +2814,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "Project.no_workspace_objects"
             ),
         ),
+        "_project_has_traces": filed(
+            PROJECT_SET,
+            why=(
+                "ProjectView.retrieve's bounded boolean trace-presence check, "
+                "read from trace_count_rollup with spans fallback for the "
+                "project taken from Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.views.trace": {
         "_has_voice_conversation_roots": filed(
@@ -2800,6 +2867,7 @@ TOKEN_FILES = {
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
+    "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -3625,6 +3693,11 @@ CREATORS = {
     "ai_tools/tools/tracing/create_project.py:CreateProjectTool.execute": (
         REFUSES_RESERVED_NAMES,
         "returns an error for a name that carries an agent id before it builds the "
+        "project",
+    ),
+    "simulate/services/production_project.py:reserve_production_project": (
+        REFUSES_RESERVED_NAMES,
+        "refuses a name that carries an agent id before it creates a reserved tracing "
         "project",
     ),
     "tfc/management/commands/seed_dummy_data.py:Command._seed_tracing": (

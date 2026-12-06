@@ -9,6 +9,7 @@ import time
 import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial
@@ -85,7 +86,7 @@ from model_hub.constants import (
     get_curl_ts_code,
 )
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
-from model_hub.models.api_key import ApiKey, SecretModel
+from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     BooleanChoices,
     CellStatus,
@@ -267,6 +268,19 @@ from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
 )
+from model_hub.utils.api_column_request import (
+    ApiColumnError,
+    check_client_address,
+    check_weaviate_address,
+    conditional_api_config_error,
+    dataset_for_cell,
+    redirect_message,
+    resolve_secret_value,
+    response_text,
+    scoped_secrets,
+    send_api_request,
+    vector_db_config_error,
+)
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
@@ -303,7 +317,7 @@ from model_hub.views.utils.utils import (
     update_column_id,
     validate_file_url,
 )
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 # Define a Temporal activity for running the evaluation
@@ -537,6 +551,126 @@ def _request_eval_template_queryset(request, include_system=True):
         | organization_filter,
         deleted=False,
     )
+
+
+def _uuid_or_none(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
+def _request_lacks_compare_scope(request: Any) -> bool:
+    """True when the request has no organization, or has no workspace and the
+    user cannot read every workspace of the organization."""
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return True
+    if getattr(request, "workspace", None) is not None:
+        return False
+    return not request.user.has_global_workspace_access(organization)
+
+
+def _scoped_eval_template(request: Any, template_id: object) -> EvalTemplate | None:
+    """The template when the request organization owns it, or when it is a
+    system template with no organization."""
+    organization = _request_organization(request)
+    template_uuid = _uuid_or_none(template_id)
+    if organization is None or template_uuid is None:
+        return None
+    return EvalTemplate.no_workspace_objects.filter(
+        Q(organization=organization)
+        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
+        id=template_uuid,
+        deleted=False,
+    ).first()
+
+
+def _datasets_in_request_scope(request: Any, dataset_ids: list[Any]) -> bool:
+    """True when every id names a dataset in the request scope."""
+    requested = {_uuid_or_none(dataset_id) for dataset_id in dataset_ids}
+    if None in requested:
+        return False
+    found: int = _request_dataset_queryset(request).filter(id__in=requested).count()
+    return found == len(requested)
+
+
+def _scoped_compare_selection(
+    request: Any, dataset_ids: list[str], dataset_info: dict[Any, Any]
+) -> dict[str, Dataset] | None:
+    """Resolve the datasets and rows a comparison request names.
+
+    Every id in ``dataset_ids``, every dataset key in ``dataset_info`` and
+    every row id in it must resolve in the request scope, and each row must
+    belong to the dataset it is listed under. Returns the datasets of the
+    request by id, or None.
+    """
+    requested_datasets: set[uuid.UUID] = set()
+    requested_rows: dict[uuid.UUID, uuid.UUID] = {}
+    for dataset_id in dataset_ids:
+        dataset_uuid = _uuid_or_none(dataset_id)
+        if dataset_uuid is None:
+            return None
+        requested_datasets.add(dataset_uuid)
+    for rows_by_dataset in dataset_info.values():
+        if not isinstance(rows_by_dataset, dict):
+            return None
+        for dataset_key, row_id in rows_by_dataset.items():
+            dataset_uuid = _uuid_or_none(dataset_key)
+            row_uuid = _uuid_or_none(row_id)
+            if dataset_uuid is None or row_uuid is None:
+                return None
+            if requested_rows.setdefault(row_uuid, dataset_uuid) != dataset_uuid:
+                return None
+            requested_datasets.add(dataset_uuid)
+
+    datasets = {
+        dataset.id: dataset
+        for dataset in _request_dataset_queryset(request).filter(
+            id__in=requested_datasets
+        )
+    }
+    if len(datasets) != len(requested_datasets):
+        return None
+    # Rows deleted after the comparison was built are still in scope; the
+    # caller skips them as before.
+    found_rows = dict(
+        Row.all_objects.filter(
+            _request_workspace_filter(request, field_name="dataset__workspace"),
+            dataset__organization=_request_organization(request),
+            id__in=requested_rows,
+        ).values_list("id", "dataset_id")
+    )
+    if found_rows != requested_rows:
+        return None
+    return {str(dataset_id): dataset for dataset_id, dataset in datasets.items()}
+
+
+def _read_compare_metadata(compare_id: str | uuid.UUID) -> dict[str, Any] | None:
+    """The stored metadata of a comparison on this server, or None."""
+    metadata_path = get_compare_metadata_path(compare_id)
+    for _attempt in range(5):
+        try:
+            with open(metadata_path) as f:
+                metadata = json.load(f)
+        except ValueError:
+            # The builder rewrites the file while it runs; read it again.
+            time.sleep(0.1)
+            continue
+        except OSError:
+            return None
+        return metadata if isinstance(metadata, dict) else None
+    return None
+
+
+def _comparison_in_request_scope(request: Any, metadata: object) -> bool:
+    """True when every dataset of a stored comparison is in the request scope."""
+    if not isinstance(metadata, dict):
+        return False
+    stored_ids = metadata.get("comparison_datasets")
+    if not isinstance(stored_ids, list) or not stored_ids:
+        return False
+    return _datasets_in_request_scope(request, stored_ids)
 
 
 # =============================================================================
@@ -834,6 +968,9 @@ class AddRowsFromFile(CreateAPIView):
             cache_key = (index, column.name, column.data_type)
             if cache_key not in values:
                 kind = column.data_type
+                # The two uploaders take different optional arguments; both are
+                # called with the same three here.
+                upload: Callable[..., Any]
                 if kind == DataTypeChoices.IMAGE.value:
                     prefix, upload = "images", upload_image_to_s3
                 else:
@@ -8738,6 +8875,21 @@ class EditAndRunUserEvalView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                # The knowledge base is checked before the template copy and
+                # swap below, so a refusal writes nothing.
+                new_kb_id = request_data.get("kb_id")
+                kb_organization = (
+                    getattr(request, "organization", None) or request.user.organization
+                )
+                if (
+                    new_kb_id
+                    and str(new_kb_id) != str(eval_metric.kb_id or "")
+                    and not KnowledgeBaseFile.no_workspace_objects.filter(
+                        id=new_kb_id, organization=kb_organization
+                    ).exists()
+                ):
+                    raise ValueError("Knowledge base not found")
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -8833,7 +8985,8 @@ class EditAndRunUserEvalView(APIView):
                         required_mapping_keys,
                     )
                     if missing_keys:
-                        return self._gm.bad_request(
+                        # Raise so the template copy above rolls back.
+                        raise ValueError(
                             f"Missing required mapping keys: {', '.join(missing_keys)}"
                         )
 
@@ -8858,7 +9011,8 @@ class EditAndRunUserEvalView(APIView):
                         eval_template=eval_metric.template,
                     ).first()
                     if not selected_ver:
-                        return self._gm.bad_request("Selected version not found")
+                        # Raise so the template copy above rolls back.
+                        raise ValueError("Selected version not found")
                     # Use the selected version as the dedup baseline.
                     eval_metric.pinned_version = selected_ver
 
@@ -9097,6 +9251,27 @@ class AddUserEvalView(CreateAPIView):
             id1 = dataset_id
 
             template_id = validated_data.get("template_id")
+            # The knowledge base is checked before the template copy below, so
+            # a refusal leaves no copied template behind.
+            kb_id = validated_data.get("kb_id", None)
+            if (
+                kb_id
+                and not KnowledgeBaseFile.no_workspace_objects.filter(
+                    id=kb_id, organization=organization
+                ).exists()
+            ):
+                return self._gm.bad_request("Knowledge base not found")
+
+            # Checked before the template copy below, so a same-name retry
+            # does not leave a copied template behind.
+            if UserEvalMetric.objects.filter(
+                name=validated_data.get("name"),
+                organization=organization,
+                dataset_id=id1,
+                deleted=False,
+            ).exists():
+                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
             if save_as_template:
                 try:
                     if (
@@ -9166,15 +9341,6 @@ class AddUserEvalView(CreateAPIView):
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_CREATE_TEMPLATE")
                     )
-
-            kb_id = validated_data.get("kb_id", None)
-            if UserEvalMetric.objects.filter(
-                name=validated_data.get("name"),
-                organization=organization,
-                dataset_id=id1,
-                deleted=False,
-            ).exists():
-                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
             template = (
                 _request_eval_template_queryset(request).filter(id=template_id).first()
@@ -9258,18 +9424,6 @@ class AddUserEvalView(CreateAPIView):
                     "composite_weight_overrides"
                 ),
             )
-            if kb_id:
-                try:
-                    KnowledgeBaseFile.objects.get(
-                        id=kb_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
-                    )
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
-            else:
-                pass
-
             if run:
                 with transaction.atomic():
                     # Use no_workspace_objects manager to avoid the outer join issue with select_for_update
@@ -9551,10 +9705,14 @@ class GetProviderStatusView(APIView):
                 or request.user.organization
             )
 
-            # Create a dictionary for quick lookup of actual keys
+            # Create a dictionary for quick lookup of actual keys. A workspace's
+            # own key wins over the organization-level key (no workspace), as it
+            # does when a run resolves the provider key.
             existing_keys_dict = {
                 key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
-                for key in existing_keys
+                for key in sorted(
+                    existing_keys, key=lambda row: row.workspace_id is not None
+                )
             }
 
             # Format response with provider status
@@ -10485,8 +10643,20 @@ class AddApiColumnView(APIView):
                     logger.error(f"Error replacing variable: {str(e)}")
         return value
 
-    def _make_api_call(self, cell, config):
-        """Make API call for a single cell and return the result"""
+    def _make_api_call(self, cell, config, dataset=None, raise_errors=False):
+        """Make API call for a single cell and return the result.
+
+        Secrets resolve only within ``dataset`` (the cell's dataset when not
+        given), and the request goes only to a checked public address. With
+        ``raise_errors``, a refused address, an unresolved host or a missing
+        secret raises ``ApiColumnError`` so the caller can mark the cell as an
+        error; otherwise its message is returned as the value.
+        """
+
+        def secret_value(secret_id):
+            scope = dataset if dataset is not None else dataset_for_cell(cell)
+            return resolve_secret_value(secret_id, scope)
+
         try:
             # Process parameters
             processed_params = {}
@@ -10494,9 +10664,7 @@ class AddApiColumnView(APIView):
                 if param_config["type"] == "PlainText":
                     processed_params[param_name] = param_config["value"]
                 elif param_config["type"] == "Secret":
-                    processed_params[param_name] = SecretModel.objects.get(
-                        id=param_config["value"]
-                    ).actual_key
+                    processed_params[param_name] = secret_value(param_config["value"])
                 elif param_config["type"] == "Variable":
                     try:
                         param_cell = Cell.objects.get(
@@ -10515,10 +10683,9 @@ class AddApiColumnView(APIView):
                 if header_config["type"] == "PlainText":
                     processed_headers[header_name] = header_config["value"]
                 elif header_config["type"] == "Secret":
-                    # secret = get_object_or_404(Secret, id=header_config['value'])
-                    processed_headers[header_name] = SecretModel.objects.get(
-                        id=header_config["value"]
-                    ).actual_key
+                    processed_headers[header_name] = secret_value(
+                        header_config["value"]
+                    )
                 elif header_config["type"] == "Variable":
                     try:
                         header_cell = Cell.objects.get(
@@ -10543,32 +10710,39 @@ class AddApiColumnView(APIView):
             # Process URL
             url = config["url"]
 
-            # Make the API call
-            response = requests.request(
+            # Make the API call (checked address, redirects not followed)
+            response = send_api_request(
                 method=config["method"],
                 url=url,
                 params=processed_params,
                 headers=processed_headers,
-                json=body if isinstance(body, dict) else None,
-                data=body if isinstance(body, str) else None,
-                timeout=30,
+                body=body,
             )
+            if 300 <= response.status_code < 400:
+                return redirect_message(response.status_code), {
+                    "response_status": response.status_code
+                }
             response.raise_for_status()
+            text = response_text(response)
 
             # Process response based on output_type
             if config["output_type"] == "string":
-                return str(response.text), {"response_status": response.status_code}
+                return str(text), {"response_status": response.status_code}
             elif config["output_type"] == "object":
-                return response.json(), {"response_status": response.status_code}
+                return json.loads(text), {"response_status": response.status_code}
             elif config["output_type"] == "array":
-                return json.dumps(response.json()), {
+                return json.dumps(json.loads(text)), {
                     "response_status": response.status_code
                 }
             elif config["output_type"] == "number":
-                return str(response.text), {"response_status": response.status_code}
+                return str(text), {"response_status": response.status_code}
             else:
-                return response.text, {"response_status": response.status_code}
+                return text, {"response_status": response.status_code}
 
+        except ApiColumnError as e:
+            if raise_errors:
+                raise
+            return str(e), {"response_status": 400}
         except Exception as e:
             logger.exception(f"API call error: {str(e)}")
             return str(e), {"response_status": 400}
@@ -10655,6 +10829,9 @@ class AddApiColumnView(APIView):
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     view = AddApiColumnView()
+    # Loaded once so secrets are not looked up through each cell's dataset.
+    datasets = Dataset.no_workspace_objects.select_related("workspace")
+    dataset = datasets.filter(id=dataset_id).first()
     # Process all rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
     new_cells = []
@@ -10662,8 +10839,10 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     failed_cells = 0
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
 
+    # A refused address or a missing secret raises, so the cell is an error.
+    make_api_call = partial(view._make_api_call, raise_errors=True)
     # Wrap function with OTel context propagation for thread safety
-    wrapped_make_api_call = wrap_for_thread(view._make_api_call)
+    wrapped_make_api_call = wrap_for_thread(make_api_call)
 
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         # Create a cell for each row and submit API calls
@@ -10672,7 +10851,8 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
             cell = Cell(
                 dataset_id=dataset_id, column_id=new_column_id, row=row, value=None
             )
-            future_to_cell[executor.submit(wrapped_make_api_call, cell, config)] = cell
+            future = executor.submit(wrapped_make_api_call, cell, config, dataset)
+            future_to_cell[future] = cell
 
         # Process results as they complete
         for future in as_completed(future_to_cell):
@@ -10683,6 +10863,12 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
                 cell.value_infos = json.dumps(value_infos) if value_infos else None
                 new_cells.append(cell)
                 total_processed += 1
+            except ApiColumnError as e:
+                failed_cells += 1
+                cell.value = None
+                cell.value_infos = json.dumps({"reason": str(e)})
+                cell.status = CellStatus.ERROR.value
+                new_cells.append(cell)
             except Exception as e:
                 failed_cells += 1
                 logger.error(f"Error processing cell: {str(e)}")
@@ -11046,9 +11232,13 @@ class ConditionalColumnView(APIView):
             elif output_type == "api_call":
                 executor = AddApiColumnView()
                 if not source_column:
-                    return executor._make_api_call(cell=None, config=config)
+                    return executor._make_api_call(
+                        cell=None, config=config, dataset=row.dataset
+                    )
                 return executor._make_api_call(
-                    cell=Cell.objects.get(column=source_column, row=row), config=config
+                    cell=Cell.objects.get(column=source_column, row=row),
+                    config=config,
+                    dataset=row.dataset,
                 )
 
             elif output_type == "run_prompt":
@@ -11158,6 +11348,11 @@ class ConditionalColumnView(APIView):
                 )
 
             dataset = Dataset.objects.get(id=dataset_id)
+
+            # Same branch checks as the dynamic_columns view.
+            config_error = conditional_api_config_error(config, dataset)
+            if config_error:
+                return self._gm.bad_request(config_error)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset_id, deleted=False
@@ -11297,8 +11492,19 @@ class AddVectorDBColumnView(APIView):
             )
         return api_key_entry.actual_key
 
-    def _query_vector_db(self, text_input, config, organization_id, workspace_id=None):
+    @staticmethod
+    def _secret_key(secret_id, dataset):
+        """The stored key, looked up only among the secrets ``dataset`` may use;
+        a secret owned elsewhere reads as missing."""
+        return scoped_secrets(dataset).get(id=secret_id).actual_key
+
+    def _query_vector_db(
+        self, text_input, config, organization_id, workspace_id=None, dataset=None
+    ):
         """Query vector database using text input"""
+        # Read before the try: the error log below names it even when the
+        # embedding step fails first.
+        sub_type = config.get("sub_type") if isinstance(config, dict) else None
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
@@ -11363,27 +11569,33 @@ class AddVectorDBColumnView(APIView):
                 logger.info(f"First 5 values: {embedding_vector[:5]}")
 
             # 3. Initialize vector store based on type
-            sub_type = config.get("sub_type")
-
             if sub_type == "pinecone":
-                return self._query_pinecone(embedding_vector, config)
+                return self._query_pinecone(embedding_vector, config, dataset)
 
             elif sub_type == "qdrant":
-                return self._query_qdrant(embedding_vector, config)
+                return self._query_qdrant(embedding_vector, config, dataset)
 
             elif sub_type == "weaviate":
                 return self._query_weaviate(
-                    embedding_vector, text_input, config, organization_id, workspace_id
+                    embedding_vector,
+                    text_input,
+                    config,
+                    organization_id,
+                    workspace_id,
+                    dataset=dataset,
                 )
 
             else:
                 raise ValueError(f"Unsupported vector database type: {sub_type}")
 
+        except ApiColumnError:
+            # A refused or unresolved address fails the cell with its message.
+            raise
         except Exception as e:
             logger.exception("vector_embedding_database_error", sub_type=sub_type)
             return str(e)
 
-    def _query_pinecone(self, query, config):
+    def _query_pinecone(self, query, config, dataset=None):
         """
                 {
             "indexName": "apicall2",
@@ -11404,7 +11616,7 @@ class AddVectorDBColumnView(APIView):
 
         Pinecone = load_extra("pinecone", "vectordb").Pinecone
 
-        pc = Pinecone(api_key=SecretModel.objects.get(id=config["api_key"]).actual_key)
+        pc = Pinecone(api_key=self._secret_key(config["api_key"], dataset))
         index = pc.Index(config["index_name"])
         query_object = {}
 
@@ -11444,7 +11656,7 @@ class AddVectorDBColumnView(APIView):
         # Return both ID and full match info including metadata
         return metadata
 
-    def _query_qdrant(self, query, config):
+    def _query_qdrant(self, query, config, dataset=None):
         """Query Qdrant vector database
 
                 {
@@ -11490,9 +11702,12 @@ class AddVectorDBColumnView(APIView):
 
             QdrantClient = load_extra("qdrant_client", "vectordb").QdrantClient
 
+            # The client resolves the host again when it connects, so this
+            # narrows but does not fully close a DNS change in between.
+            qdrant_url = check_client_address(config["url"])
             client = QdrantClient(
-                url=config["url"],
-                api_key=SecretModel.objects.get(id=config["api_key"]).actual_key,
+                url=qdrant_url,
+                api_key=self._secret_key(config["api_key"], dataset),
             )
             # query=[0.2, 0.1, 0.9, 0.7]
 
@@ -11519,11 +11734,20 @@ class AddVectorDBColumnView(APIView):
                 metadata_list.append(metadata)
             return metadata_list
 
+        except ApiColumnError:
+            raise
         except Exception as e:
             logger.error(f"Error querying Qdrant: {str(e)}")
             raise ValueError(f"Failed to query Qdrant: {str(e)}")  # noqa: B904
 
-    def get_client(self, config, organization_id, workspace_id=None, use_hybrid=False):
+    def get_client(
+        self,
+        config,
+        organization_id,
+        workspace_id=None,
+        use_hybrid=False,
+        dataset=None,
+    ):
         from tfc.utils.lazy_extras import load_extra
 
         weaviate = load_extra("weaviate", "vectordb")
@@ -11537,21 +11761,28 @@ class AddVectorDBColumnView(APIView):
                 organization_id, workspace_id, embedding_type
             )
 
-        auth = AuthApiKey(
-            api_key=SecretModel.objects.get(id=config["api_key"]).actual_key
-        )
+        auth = AuthApiKey(api_key=self._secret_key(config["api_key"], dataset))
         connect_kwargs = {"auth_client_secret": auth}
         if key and use_hybrid:
             connect_kwargs["additional_headers"] = {"X-OpenAI-Api-Key": key}
 
+        # The client resolves both its hosts again when it connects, so this
+        # narrows but does not fully close a DNS change in between.
+        cluster_url = check_weaviate_address(config["url"])
         return weaviate.connect_to_wcs(
-            cluster_url=config["url"],
+            cluster_url=cluster_url,
             auth_credentials=auth,
             # additional_headers=additional_headers or None
         )
 
     def _query_weaviate(
-        self, query, text_input, config, organization_id, workspace_id=None
+        self,
+        query,
+        text_input,
+        config,
+        organization_id,
+        workspace_id=None,
+        dataset=None,
     ):
         try:
             client = self.get_client(
@@ -11559,6 +11790,7 @@ class AddVectorDBColumnView(APIView):
                 organization_id,
                 workspace_id,
                 config.get("search_type") == "hybrid",
+                dataset=dataset,
             )
 
             search_type = config.get("search_type", "semantic_search")
@@ -11601,6 +11833,8 @@ class AddVectorDBColumnView(APIView):
             ]
             return results
 
+        except ApiColumnError:
+            raise
         except Exception as e:
             logger.error("Error in _query_weaviate", exc_info=True)
             raise ValueError(f"Failed to query Weaviate: {e}")  # noqa: B904
@@ -11610,12 +11844,13 @@ class AddVectorDBColumnView(APIView):
             input_cell = Cell.objects.get(row=row, column=column)
             query = input_cell.value
             result_info = self._query_vector_db(
-                query, config, organization_id, workspace_id
+                query, config, organization_id, workspace_id, dataset=row.dataset
             )
             return result_info, {}
         except Exception as e:
-            logger.error("traceback : ", traceback.format_exc())
-            logger.error(f"Error processing row: {str(e)}")
+            # One structured call: a positional arg with no %s in the event
+            # could make the logger itself raise and replace this row's reason.
+            logger.exception("vector_db_row_failed", error=str(e))
             return str(e), {"reason": str(e)}
 
     def post(self, request, dataset_id, *args, **kwargs):
@@ -11632,6 +11867,10 @@ class AddVectorDBColumnView(APIView):
                 return self._gm.bad_request(
                     get_error_message("MISSING_COLUMN_ID_SUB_TYPE_AND_API_KEY")
                 )
+
+            address_error = vector_db_config_error(config)
+            if address_error:
+                return self._gm.bad_request(address_error)
 
             input_column = get_object_or_404(
                 Column, id=column_id, dataset_id=dataset_id
@@ -12707,8 +12946,16 @@ def run_evaluation_task(evaluation_data):
                             check_usage = None
 
                         if check_usage is not None:
-                            api_call_type = _get_api_call_type(
+                            column_model = (
                                 metric.model or ModelChoices.TURING_LARGE.value
+                            )
+                            # Can only remove the Jev label from what the
+                            # column gives.
+                            api_call_type = _without_unconfigured_jev_label(
+                                _get_api_call_type(column_model),
+                                column_model,
+                                metric.template,
+                                metric.config,
                             )
                             usage_check = check_usage(
                                 str(organization.id), api_call_type
@@ -13552,7 +13799,18 @@ class GetCompareDatasetRow(APIView):
                 "Use DELETE to remove compare dataset files.",
                 code="method_not_allowed",
             )
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         try:
+            # Every dataset of the stored comparison must be in the request
+            # scope before its pages or cells are read.
+            stored_metadata = _read_compare_metadata(compare_id)
+            if stored_metadata is None or not _comparison_in_request_scope(
+                request, stored_metadata
+            ):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+            stored_datasets = stored_metadata["comparison_datasets"]
+
             metadata = {"status": "processing", "file_row_ids": {}}
             metadata_path = get_compare_metadata_path(compare_id)
 
@@ -13570,6 +13828,9 @@ class GetCompareDatasetRow(APIView):
                         "Timeout while waiting for metadata to be ready"
                     )
                 time.sleep(0.1)
+
+            if metadata.get("comparison_datasets") != stored_datasets:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
             response = defaultdict()
             row_found = False
@@ -13789,7 +14050,16 @@ class GetCompareDatasetRow(APIView):
                 "Use DELETE /datasets/delete-compare/{compare_id}/ to remove compare dataset files.",
                 code="method_not_allowed",
             )
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         try:
+            # Only a comparison whose datasets are all in the request scope
+            # is removed. Without its marker on this server it is left to the
+            # scheduled cleanup.
+            if not _comparison_in_request_scope(
+                request, _read_compare_metadata(compare_id)
+            ):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             # The marker is in this process's compare root, which a worker
             # cannot see in the distributed install, so clean up here.
             start_compare_cleanup(compare_id)
@@ -15116,6 +15386,8 @@ class CompareDatasetsStatsView(APIView):
         },
     )
     def post(self, request, dataset_id, *args, **kwargs):
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         try:
             # Extract parameters from the request
             request_data = request.validated_data
@@ -15126,9 +15398,16 @@ class CompareDatasetsStatsView(APIView):
             if str(dataset_id) not in dataset_ids:
                 dataset_ids.insert(0, str(dataset_id))
 
-            base_columns = Column.objects.filter(
-                dataset__in=dataset_ids, name=base_column_name, deleted=False
-            ).values_list("id", flat=True)
+            # Every dataset must be in the request scope before any column,
+            # cell, eval or prompt of it is read.
+            if not _datasets_in_request_scope(request, dataset_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            base_columns = (
+                _request_column_queryset(request)
+                .filter(dataset__in=dataset_ids, name=base_column_name)
+                .values_list("id", flat=True)
+            )
 
             if not base_columns or len(base_columns) == 0:
                 return self._gm.bad_request(
@@ -15235,22 +15514,26 @@ class AddCompareExperimentEvalView(APIView):
         },
     )
     def post(self, request, dataset_id, *args, **kwargs):
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
 
         request_data = request.validated_data
+        dataset_ids = [str(did) for did in request_data.get("dataset_ids", [])]
+        if str(dataset_id) not in dataset_ids:
+            dataset_ids.append(str(dataset_id))
+        if not _datasets_in_request_scope(request, dataset_ids):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
         serializer = UserEvalSerializer(data=request_data)
         run = request_data.get("run", False)
         save_as_template = request_data.get("save_as_template", False)
         if serializer.is_valid():
             validated_data = serializer.validated_data
-            dataset_ids = [str(did) for did in request_data.get("dataset_ids", [])]
-
-            if str(dataset_id) not in dataset_ids:
-                dataset_ids.append(str(dataset_id))
-
             template_id = validated_data.get("template_id")
+            selected_template: EvalTemplate | None = None
             (validated_data.get("config", {}).get("mapping", {}).get("input"))
             # for dataset_id in dataset_ids:
             #     for key in validated_data.get("config", {}).get("mapping", {}).keys():
@@ -15279,9 +15562,11 @@ class AddCompareExperimentEvalView(APIView):
                 ):
                     return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=validated_data.get("template_id")
+                template = _scoped_eval_template(
+                    request, validated_data.get("template_id")
                 )
+                if template is None:
+                    return self._gm.not_found("Eval template not found")
                 new_template = EvalTemplate(
                     name=validated_data.get("name"),
                     description=template.description,
@@ -15317,9 +15602,13 @@ class AddCompareExperimentEvalView(APIView):
                 new_template.config = new_config
                 new_template.save()
                 template_id = new_template.id
+                selected_template = new_template
 
+            if selected_template is None:
+                selected_template = _scoped_eval_template(request, template_id)
+            if selected_template is None:
+                return self._gm.not_found("Eval template not found")
             # Create a deep copy of the config to avoid modifying the original across iterations
-            selected_template = EvalTemplate.no_workspace_objects.get(id=template_id)
             try:
                 normalized_config = normalize_eval_runtime_config(
                     selected_template.config, validated_data.get("config", {})
@@ -15647,6 +15936,8 @@ class ComparePreviewRunEvalView(APIView):
         responses={200: EvalPreviewResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def post(self, request, *args, **kwargs):
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         try:
             request_data = request.validated_data
             config = request_data.get("config")
@@ -15659,7 +15950,24 @@ class ComparePreviewRunEvalView(APIView):
             is_only_eval = True
 
             # Get eval template and setup
-            eval_template = EvalTemplate.no_workspace_objects.get(id=template_id)
+            eval_template = (
+                _request_eval_template_queryset(request).filter(id=template_id).first()
+            )
+            if eval_template is None:
+                return self._gm.not_found("Eval template not found")
+
+            # Determine the rows to process
+            if not (dataset_info and isinstance(dataset_info, dict)):
+                return self._gm.bad_request(
+                    get_error_message("NO_DATASET_INFO_PROVIDED")
+                )
+            # Every dataset and row the request names must be in its scope.
+            scoped_datasets = _scoped_compare_selection(
+                request, dataset_ids, dataset_info
+            )
+            if scoped_datasets is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
             eval_class = globals().get(eval_template.config.get("eval_type_id"))
             responses = []
 
@@ -15688,12 +15996,6 @@ class ComparePreviewRunEvalView(APIView):
             # Convert dataset_ids to a set for faster lookups
             dataset_ids_set = set(dataset_ids)
 
-            # Determine the rows to process
-            if not (dataset_info and isinstance(dataset_info, dict)):
-                return self._gm.bad_request(
-                    get_error_message("NO_DATASET_INFO_PROVIDED")
-                )
-
             row_ids = []
             if dataset_info:
                 first_base_value = next(iter(dataset_info.keys()), None)
@@ -15702,18 +16004,20 @@ class ComparePreviewRunEvalView(APIView):
                         if ds_id in dataset_info[first_base_value]:
                             row_ids.append(dataset_info[first_base_value][ds_id])
 
-            rows = Row.objects.filter(id__in=row_ids, deleted=False)
-
-            # Fetch source from the first dataset if available
-            source = (
-                Dataset.objects.get(id=dataset_ids[0]).source
-                if dataset_ids and rows
-                else None
+            rows = (
+                _request_row_queryset(request)
+                .filter(id__in=row_ids, dataset_id__in=dataset_ids)
+                .select_related("dataset")
             )
 
+            # Fetch source from the first dataset if available
+            source = None
+            if dataset_ids and rows:
+                source = scoped_datasets[dataset_ids[0]].source
+
             # Fetch all relevant columns in one query
-            all_columns = Column.objects.filter(
-                dataset_id__in=dataset_ids, deleted=False
+            all_columns = _request_column_queryset(request).filter(
+                dataset_id__in=dataset_ids
             )
             column_map = {
                 (str(col.dataset_id), col.name): str(col.id) for col in all_columns

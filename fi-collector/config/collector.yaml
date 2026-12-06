@@ -65,6 +65,9 @@ server:
   # (FI_INSERT_CONCURRENCY). Unset: 3 from a 512 MiB Go memory limit up (and
   # with none), 2 from 384 MiB, else 1.
   # insert_concurrency: 3
+  # How long shutdown waits on calls and ClickHouse before dead-lettering the
+  # rest (FI_SHUTDOWN_DRAIN_TIMEOUT). Keep it 5s+ under the stop grace period.
+  # shutdown_drain_timeout: 5s
 
 auth:
   # Auth is active when pg_write is set. Without it, spans land with
@@ -74,12 +77,19 @@ auth:
   pg_read: ""
   cache_ttl: 5m
   warm_ttl: 1h
+  # Longest a project's PII redaction setting is served after it was read
+  # from pg_write; older readings redact. Unset: 30s. Clamped to 1s..cache_ttl.
+  # pii_max_age: 30s
   # Redis for rate limiting + usage event emission. Empty disables both.
   redis_addr: ""
   # Billing events on the usage:events stream (USAGE_EVENTS_ENABLED, on when
   # unset). Only Future AGI Cloud drains it, so the self-hosted compose files
   # and Helm chart set USAGE_EVENTS_ENABLED=false; anywhere else it only grows.
   # usage_events: true
+  # Distinct project versions one request resolves
+  # (FI_MAX_PROJECT_VERSION_KEYS); resources past it, in key order, stay
+  # unversioned. Unset, 0 or below: 256.
+  # max_project_version_keys: 256
 
 # Observed attributes remain disabled unless enabled. FI_OBSERVED_CATALOG_MODE=kafka
 # publishes them for the separate fi-property-catalog-consumer, which owns index

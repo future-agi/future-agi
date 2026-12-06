@@ -1072,6 +1072,53 @@ func TestItemsV1BatchRefusedResendFailureDeadLettersInline(t *testing.T) {
 	}
 }
 
+// When the inline resend of a refused pointer batch fails, the drain's
+// writer-error line reports the resend's outcome: its ClickHouse status when
+// the rows were dead-lettered, the lost rows when the dead-letter write failed
+// too. The resend's own line gives that reason, not the error's text.
+func TestRefusedResendFailureLogsItsReason(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		dlFails bool
+		reason  string
+		lost    uint64
+	}{
+		{"dead-lettered", false, "clickhouse_error", 0},
+		{"dead-letter write failed", true, "dead_letter_write_failed", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch := &fakeTrajectoryCH{
+				strictSpansError: "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)",
+				failInlineSpans:  true,
+			}
+			f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeOn}, ch, true)
+			if tc.dlFails {
+				// A directory cannot be opened as the dead-letter file.
+				if err := os.Mkdir(f.dlq, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 1))
+			f.srv.drainNow(context.Background())
+			logs := f.logs.String()
+			lines := logEvents(t, logs, "drain_write_error")
+			if len(lines) != 1 || lines[0]["reason"] != tc.reason || lines[0]["rows"] != 1.0 {
+				t.Fatalf("drain_write_error lines %v, want one with reason %s and 1 row", lines, tc.reason)
+			}
+			if !tc.dlFails && lines[0]["status"] != 500.0 {
+				t.Errorf("line %v, want the resend's status 500, not the refusal's", lines[0])
+			}
+			resend := logEvents(t, logs, "trajectory_spans_inline_resend_failed")
+			if len(resend) != 1 || resend[0]["reason"] != tc.reason || resend[0]["err"] != nil {
+				t.Errorf("resend lines %v, want one with reason %s and no error text", resend, tc.reason)
+			}
+			if got := f.writer.Snapshot().RowsLost; got != tc.lost {
+				t.Errorf("RowsLost = %d, want %d", got, tc.lost)
+			}
+		})
+	}
+}
+
 // TestDrainItemsFailureUsesOneShortBudget: trajectory_items gets
 // items_max_retries+1 = 2 attempts per drain (not the spans writer's 6), with
 // the quorum settings on its URL, then the drain falls back inline.
