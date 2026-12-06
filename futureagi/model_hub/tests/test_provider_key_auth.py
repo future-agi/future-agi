@@ -8,6 +8,7 @@ import litellm
 import pytest
 from asgiref.sync import async_to_sync
 from django.core import mail
+from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import Organization, User
@@ -179,7 +180,7 @@ def _provider_rejection():
     )
 
 
-def _run_row(saved_key, handler, run_async=False):
+def _run_row(saved_key, handler, run_async=False, run_type=None):
     """One row through the run-prompt path, with the key entry loaded fresh as
     the model manager loads it for every row."""
     run_prompt = _run_prompt(saved_key.organization_id)
@@ -198,7 +199,9 @@ def _run_row(saved_key, handler, run_async=False):
             if run_async:
                 # async_to_sync keeps the database work on this thread, where
                 # the test's transaction can see the saved key.
-                result = async_to_sync(run_prompt._litellm_response_async_new)()
+                result = async_to_sync(run_prompt._litellm_response_async_new)(
+                    type=run_type
+                )
             else:
                 result = run_prompt._litellm_response_new()
             return result, create_handler
@@ -371,7 +374,10 @@ class TestProviderKeyRejection:
     ):
         settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED = False
         mail.outbox = []
-        with django_capture_on_commit_callbacks(execute=True):
+        with (
+            patch("tfc.utils.email.email_helper") as send,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             for _ in range(SHORT_CIRCUIT_THRESHOLD):
                 error, handler = _run_row(saved_key, RejectingHandler())
                 assert isinstance(error, ProviderKeyRejectedError)
@@ -384,6 +390,7 @@ class TestProviderKeyRejection:
         assert saved_key.auth_failed_at is not None
         assert saved_key.auth_error_class == "AuthenticationError"
         assert saved_key.auth_failure_count == SHORT_CIRCUIT_THRESHOLD
+        send.assert_not_called()
         assert saved_key.auth_failure_notified_at is None
         assert not ProviderKeyAuthEmailClaim.objects.exists()
         assert not mail.outbox
@@ -470,24 +477,170 @@ class TestProviderKeyRejection:
                 record_auth_failure(saved_key, "AuthenticationError")
         assert len(mail.outbox) == 2
 
-    def test_failed_send_keeps_claim_for_uncertain_delivery(
-        self, saved_key, capture_email
+    @pytest.mark.parametrize("with_history", [False, True])
+    @pytest.mark.parametrize(
+        "send_error", [OSError, None], ids=["failure", "zero-reached"]
+    )
+    def test_failed_send_restores_claim_and_allows_next_transition(
+        self, saved_key, capture_email, with_history, send_error
     ):
-        with patch("tfc.utils.email.email_helper", side_effect=OSError) as send:
-            with capture_email(execute=True):
-                error, _ = _run_row(saved_key, RejectingHandler())
-            assert isinstance(error, ProviderKeyRejectedError)
-            saved_key.refresh_from_db()
-            assert saved_key.auth_failed_at is not None
-            assert saved_key.auth_failure_notified_at is not None
-            record_auth_success(saved_key)
-            with capture_email(execute=True):
-                record_auth_failure(saved_key, "AuthenticationError")
-            send.assert_called_once()
+        mail.outbox = []
+        now = timezone.now()
+        claims = ProviderKeyAuthEmailClaim.objects.filter(pk=saved_key.organization_id)
+        previous_notified_at = None
+        if with_history:
+            # Another key's alert was more recent than this key's last alert.
+            previous_claimed_at = now - timedelta(days=2)
+            previous_notified_at = now - timedelta(days=3)
+            ProviderKeyAuthEmailClaim.objects.create(
+                pk=saved_key.organization_id, claimed_at=previous_claimed_at
+            )
+            ApiKey.no_workspace_objects.filter(pk=saved_key.pk).update(
+                auth_failure_notified_at=previous_notified_at
+            )
 
-    def test_async_path_records_fails_fast_and_clears(self, saved_key):
+        with (
+            patch.object(timezone, "now", return_value=now),
+            patch(
+                "tfc.utils.email.email_helper", return_value=0, side_effect=send_error
+            ) as send,
+            capture_email(execute=True),
+        ):
+            record_auth_failure(saved_key, "AuthenticationError")
+            assert claims.get().claimed_at == now
+        send.assert_called_once()
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failed_at == now
+        assert saved_key.auth_failure_notified_at == previous_notified_at
+        if with_history:
+            assert claims.get().claimed_at == previous_claimed_at
+        else:
+            assert not claims.exists()
+
+        record_auth_success(saved_key)
+        later = now + timedelta(minutes=1)
+        with (
+            patch.object(timezone, "now", return_value=later),
+            capture_email(execute=True),
+        ):
+            record_auth_failure(saved_key, "AuthenticationError")
+        assert claims.get().claimed_at == later
+        assert len(mail.outbox) == 1
+
+    @pytest.mark.parametrize("with_history", [False, True])
+    def test_failed_sender_cannot_release_newer_claim(
+        self, saved_key, capture_email, with_history
+    ):
+        now = timezone.now()
+        newer = now + timedelta(days=1, minutes=1)
+        claims = ProviderKeyAuthEmailClaim.objects.filter(pk=saved_key.organization_id)
+        if with_history:
+            ProviderKeyAuthEmailClaim.objects.create(
+                pk=saved_key.organization_id, claimed_at=now - timedelta(days=2)
+            )
+
+        def fail_after_takeover(*args, **kwargs):
+            # The transport was already in flight when a newer sender took over.
+            claims.update(claimed_at=newer)
+            ApiKey.no_workspace_objects.filter(pk=saved_key.pk).update(
+                auth_failure_notified_at=newer
+            )
+            raise OSError
+
+        with (
+            patch.object(timezone, "now", return_value=now),
+            patch(
+                "tfc.utils.email.email_helper", side_effect=fail_after_takeover
+            ) as send,
+            capture_email(execute=True),
+        ):
+            record_auth_failure(saved_key, "AuthenticationError")
+        send.assert_called_once()
+        assert claims.get().claimed_at == newer
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failure_notified_at == newer
+
+    @pytest.mark.parametrize("with_history", [False, True])
+    def test_delayed_sender_skips_mail_after_newer_claim_delivers(
+        self, saved_key, owner, capture_email, with_history
+    ):
+        mail.outbox = []
+        now = timezone.now()
+        if with_history:
+            ProviderKeyAuthEmailClaim.objects.create(
+                pk=saved_key.organization_id, claimed_at=now - timedelta(days=2)
+            )
+        with (
+            patch.object(timezone, "now", return_value=now),
+            capture_email(execute=False) as pending,
+        ):
+            record_auth_failure(saved_key, "AuthenticationError")
+        (delayed_send,) = pending
+
+        # Another key takes the org claim; the first key's own stamp still matches.
+        second_key = ApiKey.no_workspace_objects.create(
+            organization_id=saved_key.organization_id,
+            user=owner,
+            provider="anthropic",
+            key=RAW_KEY,
+        )
+        newer = now + timedelta(days=1, minutes=1)
+        with (
+            patch.object(timezone, "now", return_value=newer),
+            capture_email(execute=True),
+        ):
+            record_auth_failure(second_key, "AuthenticationError")
+        assert len(mail.outbox) == 1
+        assert "anthropic" in mail.outbox[0].subject
+        delayed_send()
+        assert len(mail.outbox) == 1
+        claim = ProviderKeyAuthEmailClaim.objects.get(pk=saved_key.organization_id)
+        assert claim.claimed_at == newer
+        second_key.refresh_from_db()
+        assert second_key.auth_failure_notified_at == newer
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failure_notified_at == now
+
+    def test_rejection_email_waits_for_commit(self, saved_key, capture_email):
+        mail.outbox = []
+        claims = ProviderKeyAuthEmailClaim.objects.filter(pk=saved_key.organization_id)
+        with capture_email(execute=True):
+            with transaction.atomic():
+                record_auth_failure(saved_key, "AuthenticationError")
+                assert claims.exists()
+                transaction.set_rollback(True)
+        assert not claims.exists()
+        assert not mail.outbox
+
+        with capture_email(execute=True):
+            with transaction.atomic():
+                record_auth_failure(saved_key, "AuthenticationError")
+                assert not mail.outbox
+        assert len(mail.outbox) == 1
+
+    def test_organization_email_window_is_rolling(self, saved_key, capture_email):
+        mail.outbox = []
+        start = timezone.now()
+        for elapsed, expected_count in (
+            (timedelta(), 1),
+            (timedelta(hours=23, minutes=59), 1),
+            (timedelta(hours=24, minutes=1), 2),
+        ):
+            saved_key.refresh_from_db()
+            record_auth_success(saved_key)
+            with (
+                patch.object(timezone, "now", return_value=start + elapsed),
+                capture_email(execute=True),
+            ):
+                record_auth_failure(saved_key, "AuthenticationError")
+            assert len(mail.outbox) == expected_count
+
+    @pytest.mark.parametrize("run_type", [None, "run_prompt"])
+    def test_async_path_records_fails_fast_and_clears(self, saved_key, run_type):
         for _ in range(SHORT_CIRCUIT_THRESHOLD):
-            error, _ = _run_row(saved_key, AsyncRejectingHandler(), run_async=True)
+            error, _ = _run_row(
+                saved_key, AsyncRejectingHandler(), run_async=True, run_type=run_type
+            )
             assert isinstance(error, ProviderKeyRejectedError)
             assert "Settings > AI Providers" in str(error)
             assert RAW_KEY not in str(error)
@@ -498,7 +651,7 @@ class TestProviderKeyRejection:
         assert saved_key.auth_failure_count == SHORT_CIRCUIT_THRESHOLD
 
         error, create_handler = _run_row(
-            saved_key, AsyncRejectingHandler(), run_async=True
+            saved_key, AsyncRejectingHandler(), run_async=True, run_type=run_type
         )
         assert isinstance(error, ProviderKeyRejectedError)
         create_handler.assert_not_called()
@@ -506,7 +659,9 @@ class TestProviderKeyRejection:
         ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
             auth_failed_at=timezone.now() - SHORT_CIRCUIT_WINDOW - timedelta(seconds=1)
         )
-        result, _ = _run_row(saved_key, AsyncAcceptingHandler(), run_async=True)
+        result, _ = _run_row(
+            saved_key, AsyncAcceptingHandler(), run_async=True, run_type=run_type
+        )
 
         assert result[0] == "ok"
         saved_key.refresh_from_db()

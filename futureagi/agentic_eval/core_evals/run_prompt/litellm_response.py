@@ -3301,7 +3301,7 @@ class RunPrompt:
             if key_entry is not None and auth_error is not None:
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
-                record_auth_failure(key_entry, type(auth_error).__name__)
+                record_auth_failure(key_entry, auth_error.__class__.__name__)
                 raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
 
@@ -3414,7 +3414,7 @@ class RunPrompt:
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 await sync_to_async(record_auth_failure)(
-                    key_entry, type(auth_error).__name__
+                    key_entry, auth_error.__class__.__name__
                 )
                 raise ProviderKeyRejectedError(provider) from e
             raise Exception(concise_error) from e
