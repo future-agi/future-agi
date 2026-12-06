@@ -6265,20 +6265,227 @@ class TestDashboardQueryBuilder:
             assert infos[0]["type"] == "annotation"
             return infos[0]["join"], params
 
+        project_and_trace = (
+            " AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        )
+
         join, params = _breakdown_join(
             {"organization_id": org_id, "workspace_id": workspace_id}
         )
+        assert project_and_trace in join
         assert "AND ev0.workspace_id = toUUID(%(workspace_id)s) " in join
         assert "ev0.organization_id" not in join
+        assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
+        assert "usage_ev0_scan.organization_id =" not in join
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["workspace_id"] == workspace_id
         assert params["organization_id"] == org_id
 
         join, params = _breakdown_join({"organization_id": org_id})
+        assert project_and_trace in join
         assert "AND ev0.organization_id = toUUID(%(organization_id)s) " in join
         assert "ev0.workspace_id" not in join
+        assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
+        assert "usage_ev0_scan.workspace_id =" not in join
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["organization_id"] == org_id
+
+    def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
+        """SQL shape only: the eval side of the join names its project with the
+        eval usage project expression over its own config, and does not look
+        the trace up in the trace table. The real-ClickHouse test
+        ``test_eval_metric_breakdown_join_matches_spans_by_recorded_project``
+        runs this join over stored rows.
+        """
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
+        eval_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [dashboard_project],
+                "organization_id": str(uuid.uuid4()),
+                "workspace_id": str(uuid.uuid4()),
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "choice_eval",
+                        "type": "eval_metric",
+                        "config_id": eval_id,
+                        "output_type": "CHOICE",
+                    }
+                ],
+            }
+        )
+        params = {}
+        join = builder._resolve_all_breakdowns(params)[0]["join"]
+
+        # The eval row's project is the project_id recorded in its config, read
+        # with the eval usage expression (including its guard) and converted
+        # with toUUIDOrZero.
+        assert (
+            f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
+            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+        ) in join
+        assert (
+            " AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        ) in join
+        # The trace table maps a trace id to a project within the requested
+        # projects, so it is not used to name the eval row's project.
+        assert "FROM traces" not in join
+        assert "trace_dict" not in join
+        assert "project_ids" not in join
+        assert dashboard_project not in params.values()
+        assert params["_ev_bd_cfg_0"] == eval_id
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_join_matches_spans_by_recorded_project(
+        self, isolated_eval_usage_analytics
+    ):
+        """Runs the builder's eval breakdown join on ClickHouse over stored
+        usage rows that share one trace id across two projects.
+
+        Each row joins to the span of the project its config recorded, in
+        either config encoding. A row whose config names no project, an empty
+        or malformed one, another trace, or no trace joins to no span.
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        dashboard_project = str(uuid.uuid4())
+        other_project = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+        other_trace_id = str(uuid.uuid4())
+
+        def object_config(**fields):
+            return json.dumps({"output": {"output": "Passed"}, **fields})
+
+        def double_encoded_config(**fields):
+            return json.dumps(object_config(**fields))
+
+        # A JSON object whose project key is written with a \u escape.
+        escaped_key_config = (
+            '{"output": {"output": "Passed"}, "trace_id": "'
+            + trace_id
+            + '", "\\u0070roject_id": "'
+            + dashboard_project
+            + '"}'
+        )
+        assert json.loads(escaped_key_config)["project_id"] == dashboard_project
+
+        rows = [
+            (
+                "object config, dashboard project",
+                object_config(trace_id=trace_id, project_id=dashboard_project),
+            ),
+            (
+                "double-encoded config, dashboard project",
+                double_encoded_config(trace_id=trace_id, project_id=dashboard_project),
+            ),
+            ("escaped project_id key, dashboard project", escaped_key_config),
+            (
+                "object config, other project",
+                object_config(trace_id=trace_id, project_id=other_project),
+            ),
+            (
+                "double-encoded config, other project",
+                double_encoded_config(trace_id=trace_id, project_id=other_project),
+            ),
+            ("no project_id key", object_config(trace_id=trace_id)),
+            ("empty project_id", object_config(trace_id=trace_id, project_id="")),
+            (
+                "malformed project_id",
+                object_config(trace_id=trace_id, project_id="not-a-uuid"),
+            ),
+            (
+                "other trace, dashboard project",
+                object_config(trace_id=other_trace_id, project_id=dashboard_project),
+            ),
+            (
+                "no trace_id, dashboard project",
+                object_config(project_id=dashboard_project),
+            ),
+        ]
+        case_by_row_id = {}
+        for row_id, (case, config) in enumerate(rows, start=1):
+            case_by_row_id[row_id] = case
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                "SELECT %(row_id)s, generateUUIDv4(), toUUID(%(organization_id)s), "
+                "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+                "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+                {
+                    "row_id": row_id,
+                    "organization_id": organization_id,
+                    "workspace_id": workspace_id,
+                    "config": config,
+                    "template_id": template_id,
+                },
+            )
+
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [dashboard_project, other_project],
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "granularity": "day",
+                "time_range": {"preset": "7D"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "choice_eval",
+                        "type": "eval_metric",
+                        "config_id": template_id,
+                        "output_type": "CHOICE",
+                    }
+                ],
+            }
+        )
+        params = {}
+        join = builder._resolve_all_breakdowns(params)[0]["join"]
+        params.update(
+            {
+                "span_project_dashboard": dashboard_project,
+                "span_project_other": other_project,
+                "span_trace_id": trace_id,
+            }
+        )
+        # One span per project, both on the shared trace id, typed like the
+        # spans table (project_id UUID, trace_id String).
+        sql = (
+            "SELECT toString(s.project_id) AS span_project_id, "
+            "ev0.id AS eval_row_id "
+            "FROM (SELECT toUUID(%(span_project_dashboard)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id "
+            "UNION ALL SELECT toUUID(%(span_project_other)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id) AS s "
+            f"{join} "
+            "WHERE ev0.id != 0"
+        )
+        result = ch.execute_ch_query(sql, params)
+
+        span_name = {dashboard_project: "dashboard", other_project: "other"}
+        matched = sorted(
+            (span_name[row["span_project_id"]], case_by_row_id[row["eval_row_id"]])
+            for row in result.data
+        )
+        assert matched == [
+            ("dashboard", "double-encoded config, dashboard project"),
+            ("dashboard", "escaped project_id key, dashboard project"),
+            ("dashboard", "object config, dashboard project"),
+            ("other", "double-encoded config, other project"),
+            ("other", "object config, other project"),
+        ]
 
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
@@ -10161,6 +10368,42 @@ class TestDashboardV2RewriteRouting:
         assert "ann0_score._peerdb_is_deleted" in sql
         assert "tupleElement(score_state, 9) = 0" in sql
         assert "ann0_score.is_deleted" not in sql
+
+    @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
+    def test_eval_breakdown_join_keys_on_project_and_trace_in_every_builder(
+        self, mode
+    ):
+        config = _single_metric_config(
+            {
+                "id": "trace_count",
+                "name": "trace_count",
+                "type": "system_metric",
+                "aggregation": "count_distinct",
+            },
+            breakdowns=[
+                {
+                    "name": "44444444-4444-4444-4444-444444444444",
+                    "type": "eval_metric",
+                    "output_type": "SCORE",
+                }
+            ],
+        )
+        if mode == "legacy":
+            sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+        else:
+            sql, _, _ = _build_v2_metric_for_snapshot_mode(
+                config, latest_state=mode == "v2-latest"
+            )
+
+        assert (
+            "AS ev0 ON ev0.eval_project_id = s.project_id "
+            "AND ev0.eval_trace_id = s.trace_id "
+        ) in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        # The usage table keeps its CDC column names under the v2 rewrite.
+        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "usage_ev0_scan.is_deleted" not in sql
+        assert "ev0.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
     @pytest.mark.parametrize("placement", ["global", "per-metric"])
