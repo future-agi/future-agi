@@ -3,9 +3,11 @@ import PropTypes from "prop-types";
 import { Box, Stack, Typography, Button } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useMyEnvironments,
   useDeleteEnvironment,
+  myEnvironmentsQueryKey,
 } from "src/api/simulate-environments/environments";
 import { hasActiveFilters } from "src/api/simulate-environments/environmentListParams";
 import { EMPTY_MESSAGE, DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
@@ -24,6 +26,7 @@ const NO_MATCH_MESSAGE = "No environments match these filters";
  */
 export default function MyEnvironmentsTab({ onBuild }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const { filters, setFilters } = useEnvironmentFilters();
@@ -33,8 +36,46 @@ export default function MyEnvironmentsTab({ onBuild }) {
     setPage(0);
     setFilters(next);
   };
-  const { data, isLoading, isPending, isError, isPlaceholderData } =
-    useMyEnvironments({ page, pageSize, filters });
+  const {
+    data,
+    error,
+    isLoading,
+    isPending,
+    isFetching,
+    isError,
+    isPlaceholderData,
+  } = useMyEnvironments({ page, pageSize, filters });
+  useEffect(() => {
+    if (page === 0 || isFetching || isPlaceholderData) return;
+    // The page we land on may be cached from before the list shrank (someone
+    // else's delete invalidates nothing here), and still fresh, so it would be
+    // shown as it was. Mark it stale first so switching to it refetches it.
+    const moveTo = (target) => {
+      queryClient.invalidateQueries({
+        queryKey: myEnvironmentsQueryKey(target, pageSize, filters),
+        exact: true,
+      });
+      setPage(target);
+    };
+    // An out-of-range page returns 404, not a fresh count. Its cached rows
+    // still describe the list before the delete, so ask for the preceding page.
+    if (error?.statusCode === 404) {
+      moveTo(page - 1);
+    } else if (!isError && data?.total != null) {
+      const lastPage = Math.max(0, Math.ceil(data.total / pageSize) - 1);
+      if (page > lastPage) moveTo(lastPage);
+    }
+  }, [
+    queryClient,
+    page,
+    pageSize,
+    filters,
+    data,
+    error,
+    isFetching,
+    isError,
+    isPlaceholderData,
+  ]);
   const filtersKey = JSON.stringify(filters);
   const settledFiltersKey = useRef(filtersKey);
   useEffect(() => {
