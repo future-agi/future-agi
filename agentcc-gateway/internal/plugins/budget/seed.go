@@ -11,7 +11,7 @@ import (
 )
 
 type spendSeeder interface {
-	SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool
+	SeedSpendFloorAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool
 }
 
 // StartupRestore joins a single spend fetch with each org's first config load.
@@ -19,7 +19,8 @@ type spendSeeder interface {
 type StartupRestore struct {
 	plugin  *Plugin
 	mu      sync.Mutex
-	loaded  map[string]bool
+	fetched bool
+	loaded  map[string]bool // frozen when the summary arrives
 	pending *tenant.SpendSummary
 }
 
@@ -31,8 +32,8 @@ func (p *Plugin) NewStartupRestore() *StartupRestore {
 // read its summary to seed counters that don't depend on tenant config.
 func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	r.mu.Lock()
+	r.fetched = true
 	loaded := r.loaded
-	r.loaded = nil
 	if summary != nil && len(summary.Orgs) != 0 {
 		pending := *summary
 		pending.Orgs = maps.Clone(summary.Orgs)
@@ -42,13 +43,16 @@ func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
 	for orgID := range loaded {
 		r.ConfigChanged(orgID)
 	}
+	r.mu.Lock()
+	r.loaded = nil // remaining orgs can only replay named keys
+	r.mu.Unlock()
 }
 
 // ConfigChanged is called after invalidating the old local counters. The two
 // arrival paths claim a pending org under the same lock, then seed outside it.
 func (r *StartupRestore) ConfigChanged(orgID string) {
 	r.mu.Lock()
-	if r.loaded != nil {
+	if !r.fetched {
 		if r.plugin.tenantStore.Get(orgID) != nil {
 			r.loaded[orgID] = true
 		} else {
@@ -78,11 +82,12 @@ func (r *StartupRestore) ConfigChanged(orgID string) {
 	if len(snapshot.Orgs) == 0 {
 		r.pending = nil
 	}
+	configFirst := r.loaded[orgID]
 	r.mu.Unlock()
-	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend)
+	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend, configFirst)
 }
 
-func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
+func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary, configFirst bool) {
 	if orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
 		return
 	}
@@ -94,8 +99,9 @@ func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPer
 		defaultPeriod = "monthly"
 	}
 
-	// Seed org-level counter.
-	if orgCfg.Budgets.OrgLimit > 0 {
+	// Only named keys support deferred replay. Keep the local org and user
+	// restores on their original path, when config preceded the summary.
+	if configFirst && orgCfg.Budgets.OrgLimit > 0 {
 		orgPeriod := orgCfg.Budgets.OrgPeriod
 		if orgPeriod == "" {
 			orgPeriod = defaultPeriod
@@ -124,12 +130,12 @@ func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPer
 			seedCounter(bc, period, now, spend, nil)
 		}
 		if seeder != nil {
-			seeder.SeedSpendAt(orgID, "key", keyName, period, now, spend, nil)
+			seeder.SeedSpendFloorAt(orgID, "key", keyName, period, now, spend, nil)
 		}
 	}
 
 	// Seed per-user counters.
-	if orgCfg.Budgets.Users != nil {
+	if configFirst {
 		for userName, lc := range orgCfg.Budgets.Users {
 			if lc == nil || lc.Limit <= 0 {
 				continue

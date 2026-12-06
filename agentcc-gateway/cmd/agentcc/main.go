@@ -236,7 +236,7 @@ func main() {
 						return
 					}
 					// Seed global tracker org level.
-					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
+					tracker.SeedSpendAt("org", orgID, summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)
 					// Also seed Redis if available.
 					if redisBudgetStore != nil {
 						redisBudgetStore.SeedSpendAt(orgID, "org", "", summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)

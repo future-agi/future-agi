@@ -443,7 +443,7 @@ type keySeedRecorder struct {
 	seeds map[[4]string]float64
 }
 
-func (r *keySeedRecorder) SeedSpendAt(org, level, key, period string, _ time.Time, spend float64, _ map[string]float64) bool {
+func (r *keySeedRecorder) SeedSpendFloorAt(org, level, key, period string, _ time.Time, spend float64, _ map[string]float64) bool {
 	r.seeds[[4]string{org, level, key, period}] = spend
 	return true
 }
@@ -575,6 +575,38 @@ func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPerOrg_SummaryFirstDoesNotReplayLocalOrgOrUserSpend(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const orgID = "org-1"
+		store := tenant.NewStore()
+		p := New(nil, testPricing(), true, store) // no Redis
+		restore := p.NewStartupRestore()
+		store.SetOnChange(restore.ConfigChanged)
+		restore.Restore(&tenant.SpendSummary{
+			Period:      "monthly",
+			PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{
+				orgID: {TotalSpend: 100, PerUser: map[string]float64{"alice": 100}},
+			},
+		})
+		store.Set(orgID, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{
+			Enabled:   true,
+			OrgLimit:  50,
+			HardLimit: true,
+			Users:     map[string]*tenant.BudgetLevelConfig{"alice": {Limit: 10, Period: "daily"}},
+		}})
+		rc := makeRC("model", "provider", map[string]string{
+			tenant.MetadataKeyOrgID: orgID, "auth_key_owner": "alice",
+		})
+		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+			t.Fatalf("monthly replay blocked a request: %v", result)
+		}
+		if got := rc.Metadata["org_budget_remaining"]; got != "10.00" {
+			t.Errorf("daily user remaining = %q, want 10.00", got)
+		}
+	})
 }
 
 func TestPerOrg_TagLevelBlocks(t *testing.T) {
