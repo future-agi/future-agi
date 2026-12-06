@@ -21,7 +21,12 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import AgentKeysForm from "./AgentKeysForm";
-import { STEP_LABEL, failureText, isStalled } from "./versionLabels";
+import {
+  STEP_LABEL,
+  failureText,
+  isReadingFailure,
+  isStalled,
+} from "./versionLabels";
 
 const KEY_FAILURES = new Set(["credentials_missing", "credentials_rejected"]);
 
@@ -218,7 +223,11 @@ export default function AgentReadingState({ agent }) {
             </Stack>
           }
         >
-          {`Couldn't read ${newest.label}: ${failureText(newest.checkFailure)}`}
+          {`${
+            isReadingFailure(newest.checkFailure)
+              ? `Couldn't read ${newest.label}`
+              : `Check failed for ${newest.label}`
+          }: ${failureText(newest.checkFailure)}`}
           {keyRows.length > 0 && (
             <CredentialsForm agentId={agent.id} rows={keyRows} />
           )}

@@ -23,9 +23,12 @@ def metric(request):
     return request.param, ns["evaluate"], definition["pass_threshold"]
 
 
-def _expected_score(name, bleu, kw_score=1.0):
-    # code_bleu is 0.7 * BLEU + 0.3 * keyword recall; recall is 1 with no keywords.
-    return 0.7 * bleu + 0.3 * kw_score if name == "code_bleu" else bleu
+def _expected_score(name, bleu, kw_score=None):
+    # code_bleu is 0.7 * BLEU + 0.3 * keyword recall. With no reference keywords
+    # (kw_score None) it is BLEU alone, so plain text earns no keyword credit.
+    if name == "code_bleu" and kw_score is not None:
+        return 0.7 * bleu + 0.3 * kw_score
+    return bleu
 
 
 @pytest.mark.parametrize(
@@ -50,14 +53,48 @@ def test_exact_matches_score_one_at_any_length(metric, text):
     ],
 )
 def test_disjoint_answer_scores(metric, hypothesis, reference):
-    name, evaluate, threshold = metric
+    _, evaluate, threshold = metric
     score = evaluate(None, hypothesis, reference, None)["score"]
-    if name == "code_bleu" and len(hypothesis.split()) == 4:
-        # With no reference keywords, keyword recall is 1.0. As before #3924,
-        # this plain-text pair exceeds the CodeBLEU threshold (tracked separately).
-        assert score == pytest.approx(0.5114962778149738)
-    else:
-        assert 0 <= score < threshold
+    assert 0 <= score < threshold
+
+
+def test_keyword_free_reference_gets_no_keyword_credit(metric):
+    _, evaluate, threshold = metric
+    result = evaluate(
+        None, "London Berlin Madrid Oslo", "Paris Rome Tokyo Dublin", None
+    )
+    # Add-one smoothing over orders 1-4: p = 1/5, 1/4, 1/3, 1/2 -> (1/120) ** 0.25.
+    assert result["score"] == pytest.approx((1 / 120) ** 0.25)
+    assert result["score"] < threshold
+    assert isinstance(result["reason"], str)
+
+
+def test_keyword_reference_still_weights_keyword_recall():
+    definition = yaml.safe_load((YAML_DIR / "code_bleu.yaml").read_text())
+    ns: dict = {}
+    vars(builtins)["exec"](
+        compile(definition["config"]["code"], "code_bleu", "exec"), ns
+    )
+    # The reference keyword "return" is matched, so recall is 1 and the score is
+    # 0.7 * BLEU + 0.3. Unigram p = 2/5; orders 2-4 are unmatched: 1/4, 1/3, 1/2.
+    score = ns["evaluate"](None, "return a b c", "return d e f", None)["score"]
+    bleu = (2 / 5 * 1 / 4 * 1 / 3 * 1 / 2) ** 0.25
+    assert score == pytest.approx(0.7 * bleu + 0.3)
+
+
+def test_library_code_bleu_follows_the_same_keyword_rule():
+    from agentic_eval.core_evals.fi_evals.function.functions import (
+        calculate_code_bleu,
+    )
+
+    # Same inputs as the seeded-template tests above, so both paths agree.
+    plain = calculate_code_bleu("Paris Rome Tokyo Dublin", "London Berlin Madrid Oslo")
+    assert plain["result"] == pytest.approx((1 / 120) ** 0.25)
+    assert "no reference keywords" in plain["reason"]
+
+    code = calculate_code_bleu("return d e f", "return a b c")
+    bleu = (2 / 5 * 1 / 4 * 1 / 3 * 1 / 2) ** 0.25
+    assert code["result"] == pytest.approx(0.7 * bleu + 0.3)
 
 
 def test_shorter_hypothesis_keeps_brevity_penalty(metric):
@@ -89,23 +126,24 @@ def test_longer_partial_matches_preserve_existing_nonzero_smoothing(metric):
 
 
 @pytest.mark.parametrize(
-    "hypothesis,reference,bleu",
+    "hypothesis,reference,bleu,kw_score",
     [
-        ("the cat x y", "the cat sat on", 0.47287080450158786),
+        ("the cat x y", "the cat sat on", 0.47287080450158786, None),
         (
             "return the cat sat near here",
             "return the cat sleeps over there",
             0.4111336169005197,
+            1.0,
         ),
     ],
 )
 def test_long_partial_matches_keep_add_one_for_missing_orders(
-    metric, hypothesis, reference, bleu
+    metric, hypothesis, reference, bleu, kw_score
 ):
     name, evaluate, _ = metric
-    # Historical BLEU scores; both pairs retain full keyword recall in CodeBLEU.
+    # Historical BLEU scores; the second pair's reference keyword is matched.
     assert evaluate(None, hypothesis, reference, None)["score"] == pytest.approx(
-        _expected_score(name, bleu)
+        _expected_score(name, bleu, kw_score)
     )
 
 

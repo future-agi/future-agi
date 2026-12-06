@@ -11,7 +11,7 @@ code that depend on those Django patterns.
 Pragmatic design:
 
   v1 mode (`EVAL_SPAN_READ_SOURCE=postgres`):
-      Pure Django: `ObservationSpan.objects.get(id=span_id)`.
+      Pure Django: `ObservationSpan.objects.get(id=span_id, project_id=...)`.
       Current behavior. Default during rollout.
 
   v2 mode (`EVAL_SPAN_READ_SOURCE=clickhouse`):
@@ -99,24 +99,35 @@ def _read_source() -> str:
 def get_observation_span(
     span_id: str, *, select_related: tuple[str, ...] = (), project_id: str | None = None
 ) -> ObservationSpan:
-    """Return an ObservationSpan instance for the given id.
+    """Return an ObservationSpan instance for the given id in the given project.
 
-    Mirrors the surface area of `ObservationSpan.objects.select_related(*).get(id=...)`
-    so the eval runner can swap call sites mechanically.
+    Mirrors the surface area of
+    `ObservationSpan.objects.select_related(*).get(id=..., project_id=...)` so
+    the eval runner can swap call sites mechanically.
 
     ``project_id`` (the eval task's project -- where the target data lives, not
-    the project the eval config was authored in) scopes the CH read to one tenant.
-    ``spans`` is sorted by ``project_id`` first, so passing it lets ClickHouse
-    prune by the primary index instead of scanning every project's parts for the
-    span id — the difference between a whole-table read and a pruned one. The
-    CH path requires it (``UnscopedSpanReadError`` otherwise): a span id can be
-    held by several projects and organizations.
+    the project the eval config was authored in) is required in every read
+    mode (``UnscopedSpanReadError`` otherwise, raised before any read): a span
+    id comes from the client and can be held by several projects and
+    organizations, so a read keyed by the id alone can return a span from
+    another organization's project. Every Postgres read (the postgres source,
+    an unknown source, and the non-forced ClickHouse fallback) filters by both
+    the id and the project. On the CH path it also lets ClickHouse prune
+    ``spans`` (sorted by ``project_id`` first) by the primary index instead of
+    scanning every project's parts for the span id.
 
     Raises `ObservationSpan.DoesNotExist` (same as the Django path) when no
-    such span — keeps downstream `except ObservationSpan.DoesNotExist` blocks
-    in the eval runner working unchanged.
+    such span exists in that project — keeps downstream
+    `except ObservationSpan.DoesNotExist` blocks in the eval runner working
+    unchanged.
     """
     from tracer.models.observation_span import ObservationSpan
+    from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+
+    # Refused before any read, whatever the source: without the project the
+    # id alone could match a span in another organization's project.
+    if not project_id:
+        raise UnscopedSpanReadError("an eval span read needs the span's project_id")
 
     src = _read_source()
 
@@ -125,14 +136,14 @@ def get_observation_span(
         qs = ObservationSpan.objects
         if select_related:
             qs = qs.select_related(*select_related)
-        return qs.get(id=span_id)
+        return qs.get(id=span_id, project_id=project_id)
 
     if src != "clickhouse":
         logger.warning("eval_span_read_source_unknown_fallback_to_pg", value=src)
         qs = ObservationSpan.objects
         if select_related:
             qs = qs.select_related(*select_related)
-        return qs.get(id=span_id)
+        return qs.get(id=span_id, project_id=project_id)
 
     # ── v2 path: read span data from CH, construct partial Django model,
     # let FK descriptors lazy-load from PG on attribute access.
@@ -190,11 +201,12 @@ def _hybrid_load_from_ch(
                 f"Span {span_id} not in ClickHouse for project "
                 f"{project_id or '<unscoped>'} (CH-direct; PG fallback disabled)"
             )
-        # Non-forced clickhouse mode — fall back to PG with the requested FKs.
+        # Non-forced clickhouse mode — fall back to PG with the requested FKs,
+        # still in the requested project.
         qs = ObservationSpan.objects
         if select_related:
             qs = qs.select_related(*select_related)
-        return qs.get(id=span_id)
+        return qs.get(id=span_id, project_id=project_id)
 
     return _construct_from_chspan(ch_row)
 
@@ -364,7 +376,7 @@ def get_trace(
     *,
     select_related: tuple[str, ...] = (),
     reader: CHSpanReader | None = None,
-    project_id: str | None = None,
+    project_id: str,
 ) -> Trace:
     """Return a Trace instance for the id. CH mode hydrates it from the CH
     ``traces`` table (the same store the trace list endpoints read), so
@@ -374,10 +386,10 @@ def get_trace(
     across a loop of traces instead of opening (and leaking) one per call.
 
     ``project_id`` (the eval task's project -- where the target data lives, not
-    the project the eval config was authored in) scopes the CH read; ``traces``
-    is sorted ``(project_id, id)`` and has no bloom on ``id``, so without it a
-    lone-id lookup scans every project's parts -- passing it enables the
-    sort-key prefix prune."""
+    the project the eval config was authored in) is required and scopes the CH
+    read: a trace id can be held by several projects, and ``traces`` is sorted
+    ``(project_id, id)``, so it also enables the sort-key prefix prune. A
+    missing project reads no CH row."""
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 

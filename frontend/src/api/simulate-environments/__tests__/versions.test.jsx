@@ -1987,10 +1987,45 @@ describe("validate before save requests", () => {
     expect(drafts.validation).toEqual({
       state: "failed",
       affectedScenarios: ["refund-1"],
+      droppedScenarios: [],
+      keptAsWrittenScenarios: [],
     });
     expect(drafts.candidates).toEqual({
       environmentVersionId: "e9",
       suiteVersionId: "s9",
+    });
+  });
+
+  it("maps dropped and kept-as-written scenario warnings on ready validation", () => {
+    const drafts = toDrafts({
+      environment: null,
+      suite: null,
+      set_aside: [],
+      validation: {
+        state: "ready",
+        dropped_scenarios: ["drop-1"],
+        kept_as_written_scenarios: [
+          {
+            key: "policy-1",
+            warning: "policy_conflict",
+            warning_text: "Kept as written despite policy conflict.",
+          },
+        ],
+      },
+      candidates: { environment_version_id: "e9", suite_version_id: "s9" },
+    });
+
+    expect(drafts.validation).toEqual({
+      state: "ready",
+      affectedScenarios: [],
+      droppedScenarios: ["drop-1"],
+      keptAsWrittenScenarios: [
+        {
+          key: "policy-1",
+          warning: "policy_conflict",
+          warningText: "Kept as written despite policy conflict.",
+        },
+      ],
     });
   });
 });
