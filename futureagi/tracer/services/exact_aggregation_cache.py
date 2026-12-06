@@ -1467,7 +1467,11 @@ def start_exact_refresh(namespace: str, identity: Any, token: str) -> str:
     except Exception:
         # Capacity was refused even if cleanup failed. The activity's finally
         # will attempt the same fenced, non-failing disposition again.
-        logger.warning("exact_aggregation_refresh_finish_failed", namespace=namespace)
+        logger.warning(
+            "exact_aggregation_refresh_finish_failed",
+            namespace=namespace,
+            exc_info=True,
+        )
     return "deferred"
 
 
