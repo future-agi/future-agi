@@ -68,9 +68,10 @@ def update_member_role(
     changes: dict[str, Any] = {}
 
     with transaction.atomic():
-        # Lock order: the account row, then its membership rows, as in
-        # DeactivateUserAPIView and MemberReactivateAPIView.
-        User.objects.select_for_update(no_key=True).filter(id=target_user_id).first()
+        # Lock order: the account rows, then the membership rows. The target's
+        # account is locked with the organization's legacy Owner accounts in
+        # one statement in id order, as every last-owner path takes them.
+        lock_owner_accounts(organization, target_user_id)
 
         if org_level is not None:
             _apply_org_level_change(
