@@ -741,6 +741,10 @@ jobs:
       # their URLs. Production keeps the Dockerfile default (off). The bake
       # reads e2e-cache.yml's frontend-insights-hub layer cache for this build.
       VITE_INSIGHTS_HUB: "on"
+      # The same bake step also turns on the hub's Topics tab, so its flows run
+      # in the ordinary legs too. Production keeps the Dockerfile default (off).
+      # The frontend-insights-hub layer cache is warmed with both flags on.
+      VITE_TOPICS_TAB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
       # In a run that restores this stack's saved database, shard 2 boots

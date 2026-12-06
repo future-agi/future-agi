@@ -32,8 +32,10 @@ jobs:
           # :frontend keeps the Dockerfile defaults: release-images.yml and
           # standalone-ci.yml read it too. The E2E ordinary legs build with the
           # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag.
+          # That tag carries every flag the ordinary legs set (the hub and its
+          # Topics tab), so their bundle layer matches it.
           - {tag: frontend, context: frontend, file: frontend/Dockerfile}
-          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: VITE_INSIGHTS_HUB=on}
+          - {tag: frontend-insights-hub, context: frontend, file: frontend/Dockerfile, args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_TAB=on"}
           - {tag: gateway, context: agentcc-gateway, file: agentcc-gateway/Dockerfile}
     env:
       CACHE_REPO: ghcr.io/${{ github.repository }}/e2e-cache
