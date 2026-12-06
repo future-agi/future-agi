@@ -616,6 +616,24 @@ def _uncovered(
     return runs
 
 
+# The score of a settled finding that no analyzer result of its entity lies
+# inside: the top of the analyzer's score range, so it is kept and redacted.
+_MISS_SCORE = 1.0
+
+
+def _span_score(hits: Sequence[tuple], entity: str, start: int, end: int) -> float:
+    """The score behind a settled finding of *entity* at ``start..end``, from
+    the ``(entity, start, end, score)`` *hits*: the highest of the hits with
+    exactly that entity and span; else, as a settle may merge overlapping hits
+    into one wider finding, the highest of the hits of *entity* inside the
+    span; else ``_MISS_SCORE``. Never raises, so a finding is never skipped."""
+    exact = [s for e, a, b, s in hits if e == entity and a == start and b == end]
+    if exact:
+        return max(exact)
+    inside = [s for e, a, b, s in hits if e == entity and start <= a and b <= end]
+    return max(inside, default=_MISS_SCORE)
+
+
 def _settle_findings(
     text: str, found: Sequence[Any], *, start_may_be_cut: bool = False
 ) -> list[PiiFinding]:
@@ -642,7 +660,8 @@ def _settle_findings(
     finding so far holds. A name left out of (a) can let a value there knock
     out a third finding that the settle without this rule kept (a kept name
     over a key over a place); this pass gives that finding its characters
-    back.
+    back. Each finding takes its score from ``_span_score``, so one the
+    settle merged from several overlapping results is added too.
 
     (d) Each analyzer result that is not a name, highest score first, is added,
     with its own entity, over the runs of its text that a name on an ID-shaped
@@ -687,10 +706,6 @@ def _settle_findings(
         taken.extend(runs)
     # (c) What the settle without the rule redacts, names on ID-shaped tokens
     # aside. Its findings never overlap each other.
-    scores: dict[tuple[str, int, int], float] = {}
-    for entity, start, end, score in every:
-        key = (entity, start, end)
-        scores[key] = max(score, scores.get(key, score))
     held = []
     for f in _without_overlaps(text, every):
         if _is_reference_id(
@@ -699,7 +714,7 @@ def _settle_findings(
             held.append((f.start, f.end))
             continue
         runs = _uncovered(f.start, f.end, taken)
-        score = scores[(f.entity, f.start, f.end)]
+        score = _span_score(every, f.entity, f.start, f.end)
         parts.extend((f.entity, s, e, score) for s, e in runs)
         taken.extend(runs)
     # (d) What that settle gave to names on ID-shaped tokens, where a value

@@ -684,14 +684,15 @@ CHAIN_CASES = {
 }
 
 
-def _chain(kind, case):
-    """The text with the chain token of *kind*, and the hits of *case* on it."""
+def _chain(kind, case, cases=CHAIN_CASES):
+    """The text with the chain token of *kind*, and the hits of *case* (one
+    of *cases*) on it."""
     token = CHAIN_TOKENS[kind]
     text = f"Ref {token} 5550100 sent"
     at = text.index(token)
     hits = [
         (entity, at + start, at + end, score)
-        for entity, start, end, score in CHAIN_CASES[case]
+        for entity, start, end, score in cases[case]
     ]
     return text, hits
 
@@ -759,6 +760,150 @@ class TestChainsKeepWhatWasRedacted:
         else:
             assert found == [("PHONE_NUMBER", at + 5, at + 10), place]
             assert not _chars(found) & set(range(at, at + 5))
+
+
+def _merging_settle(relabel=None):
+    """A stand-in for ``_without_overlaps`` that merges each chain of
+    overlapping hits into one finding: the chain's lowest start and highest
+    end, with the entity of its top hit (ties broken as the real settle breaks
+    them), or *relabel* when set. Touching hits are not merged."""
+    from tracer.utils import pii_scrubber
+
+    def rank(hit):
+        return (-hit[3], hit[1], hit[2])
+
+    def settle(text, hits):
+        chains = []  # [top hit, start, end]
+        for hit in sorted(hits, key=lambda h: (h[1], h[2])):
+            _, start, end, _ = hit
+            if chains and start < chains[-1][2]:
+                chain = chains[-1]
+                chain[0] = min(chain[0], hit, key=rank)
+                chain[2] = max(chain[2], end)
+            else:
+                chains.append([hit, start, end])
+        findings = []
+        for top, start, end in chains:
+            entity = relabel or top[0]
+            findings.append(
+                pii_scrubber.PiiFinding(
+                    entity=entity,
+                    start=start,
+                    end=end,
+                    value=text[start:end],
+                    replacement=pii_scrubber._TOKEN_NAMES.get(entity, f"<{entity}>"),
+                )
+            )
+        return findings
+
+    return settle
+
+
+# Chains a merging settle turns into one finding whose span no hit has, with a
+# name on the ID-shaped chain token. Offsets are from the start of the token.
+MERGE_CASES = {
+    # The value outscores the name, so the merged finding is the value's.
+    "a value above the name": [
+        ("PERSON", 0, 10, 0.5),
+        ("PHONE_NUMBER", 5, 20, 0.75),
+    ],
+    # The name tops a chain that runs past the token.
+    "a name above a chain past the token": [
+        ("PERSON", 0, 10, 0.95),
+        ("PHONE_NUMBER", 5, 20, 0.75),
+        ("LOCATION", 15, 50, 0.6),
+    ],
+}
+
+
+class TestAMergingSettleKeepsWhatWasRedacted:
+    """A settle may merge each chain of overlapping hits into one finding
+    whose span no single hit has. Pass (c) reads that finding's score from the
+    hits inside it, so the merged span is redacted and nothing is redacted
+    less than that settle redacts on its own."""
+
+    @pytest.mark.parametrize("case", list(MERGE_CASES))
+    @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
+    def test_a_merged_span_is_redacted(self, kind, case):
+        from tracer.utils import pii_scrubber
+
+        text, hits = _chain(kind, case, MERGE_CASES)
+        settle = _merging_settle()
+        # The name is on an ID-shaped token, so the rule's passes run; the
+        # merged finding is no hit's span and no name on an ID-shaped token,
+        # so pass (c) looks its score up.
+        for entity, start, end, _ in hits:
+            if entity == "PERSON":
+                assert pii_scrubber._is_reference_id(text, entity, start, end)
+        (merged,) = settle(text, hits)
+        assert (merged.entity, merged.start, merged.end) not in {h[:3] for h in hits}
+        assert not pii_scrubber._is_reference_id(
+            text, merged.entity, merged.start, merged.end
+        )
+
+        # No exception, with the merging settle in every pass.
+        with mock.patch.object(pii_scrubber, "_without_overlaps", settle):
+            found = _find_spans(text, *hits)
+
+        assert set(range(merged.start, merged.end)) <= _chars(found)
+        merged_before = [(f.entity, f.start, f.end) for f in settle(text, hits)]
+        assert _chars(merged_before) <= _chars(found)
+        assert _chars(_settle_as_before(hits)) <= _chars(found)
+
+    @pytest.mark.parametrize("kind", list(CHAIN_TOKENS))
+    def test_a_merged_finding_no_hit_explains_is_redacted(self, kind):
+        """A merged finding of an entity no hit has is still added."""
+        from tracer.utils import pii_scrubber
+
+        text, hits = _chain(kind, "a value above the name", MERGE_CASES)
+        assert "LOCATION" not in {entity for entity, _, _, _ in hits}
+        settle = _merging_settle(relabel="LOCATION")
+        (merged,) = settle(text, hits)
+
+        with mock.patch.object(pii_scrubber, "_without_overlaps", settle):
+            found = _find_spans(text, *hits)
+
+        assert set(range(merged.start, merged.end)) <= _chars(found)
+
+
+class TestSpanScore:
+    """``_span_score``: the score of the hits with exactly the finding's
+    entity and span, else the top score of the hits of its entity inside the
+    span, else ``_MISS_SCORE``."""
+
+    HITS = (
+        ("PHONE_NUMBER", 10, 20, 0.6),
+        ("PHONE_NUMBER", 10, 20, 0.4),
+        ("PHONE_NUMBER", 12, 18, 0.9),
+        # Sticks out of every span read below but the widest.
+        ("PHONE_NUMBER", 5, 25, 0.99),
+        # Another entity inside the spans.
+        ("PERSON", 11, 19, 0.95),
+    )
+
+    def test_an_exact_hit_gives_its_score(self):
+        from tracer.utils import pii_scrubber
+
+        assert pii_scrubber._span_score(self.HITS, "PHONE_NUMBER", 10, 20) == 0.6
+        assert pii_scrubber._span_score(self.HITS, "PERSON", 11, 19) == 0.95
+
+    def test_a_merged_span_gives_the_top_score_inside_it(self):
+        from tracer.utils import pii_scrubber
+
+        assert pii_scrubber._span_score(self.HITS, "PHONE_NUMBER", 8, 22) == 0.9
+        assert pii_scrubber._span_score(self.HITS, "PHONE_NUMBER", 0, 30) == 0.99
+        assert pii_scrubber._span_score(self.HITS, "PERSON", 0, 30) == 0.95
+
+    def test_a_span_no_hit_explains_redacts(self):
+        from tracer.utils import pii_scrubber
+
+        miss = pii_scrubber._MISS_SCORE
+        assert miss >= 1.0
+        assert miss >= max(score for _, _, _, score in self.HITS)
+        assert pii_scrubber._span_score(self.HITS, "LOCATION", 0, 30) == miss
+        assert pii_scrubber._span_score(self.HITS, "PHONE_NUMBER", 0, 8) == miss
+        assert pii_scrubber._span_score(self.HITS, "PHONE_NUMBER", 13, 17) == miss
+        assert pii_scrubber._span_score([], "PHONE_NUMBER", 10, 20) == miss
 
 
 # Groups of touching findings ``find_pii`` reports for one value, offsets from
