@@ -4380,9 +4380,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if removed_count == 0:
             return self._gm.not_found("Member not found in this queue.")
 
-        return self._gm.success_response(
-            {"removed": True, "member_id": str(member.pk)}
-        )
+        return self._gm.success_response({"removed": True, "member_id": str(member.pk)})
 
     @validated_request(
         query_serializer=QueueForSourceQuerySerializer,

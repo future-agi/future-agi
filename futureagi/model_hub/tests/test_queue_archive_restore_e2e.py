@@ -28,9 +28,6 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-# These tests verify the archive / restore / hard-delete lifecycle for
-# annotation queues.
-
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.annotation_queues import (
@@ -52,7 +49,8 @@ from tfc.middleware.workspace_context import set_workspace_context
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 
-
+# These tests verify the archive / restore / hard-delete lifecycle for
+# annotation queues.
 QUEUE_URL = "/model-hub/annotation-queues/"
 
 
@@ -90,7 +88,9 @@ def _add_membership(queue_id, member, role):
 def _remove_in_workspace(member, actor, workspace):
     """Dispatch with a request workspace, without the client's ambient scope."""
     request = APIRequestFactory().post(
-        _remove_member_url(member.queue_id), {"member_id": str(member.pk)}, format="json"
+        _remove_member_url(member.queue_id),
+        {"member_id": str(member.pk)},
+        format="json",
     )
     request.workspace = workspace
     request.organization = workspace.organization
