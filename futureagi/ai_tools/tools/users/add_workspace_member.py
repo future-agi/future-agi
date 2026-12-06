@@ -30,6 +30,8 @@ class AddWorkspaceMemberTool(BaseTool):
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
     ) -> ToolResult:
+        from django.db import transaction
+
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from accounts.services import member_role_service
@@ -68,53 +70,73 @@ class AddWorkspaceMemberTool(BaseTool):
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
-        # Check for soft-deleted membership
-        existing_deleted = WorkspaceMembership.all_objects.filter(
-            workspace=workspace,
-            user=target_user,
-            deleted=True,
-        ).first()
+        # The seat change and the link reset below commit together or not at
+        # all. The account is locked first, as the accept view locks it.
+        with transaction.atomic():
+            User.objects.select_for_update(no_key=True).filter(
+                pk=target_user.pk
+            ).first()
+            grants_before = member_role_service.pending_invite_grants(org, target_user)
 
-        # Changes to an existing membership also update a pending invite's entry
-        # for this workspace, which the invite accept applies.
-        if existing_deleted:
-            existing_deleted.deleted = False
-            existing_deleted.is_active = True
-            existing_deleted.invited_by = actor
-            member_role_service.set_member_workspace_role(
-                organization=org,
-                target_user=target_user,
-                membership=existing_deleted,
-                role=ws_role,
-                level=ws_level,
-            )
-            action = "re-added"
-        else:
-            membership, created = (
-                WorkspaceMembership.no_workspace_objects.get_or_create(
-                    workspace=workspace,
-                    user=target_user,
-                    defaults={
-                        "role": ws_role,
-                        "level": ws_level,
-                        "invited_by": actor,
-                        "is_active": True,
-                    },
-                )
-            )
-            if created:
-                action = "added"
-            else:
-                old_role = membership.role
-                membership.is_active = True
+            # Check for soft-deleted membership
+            existing_deleted = WorkspaceMembership.all_objects.filter(
+                workspace=workspace,
+                user=target_user,
+                deleted=True,
+            ).first()
+
+            # Changes to an existing membership also update a pending invite's
+            # entry for this workspace, which the invite accept applies.
+            if existing_deleted:
+                existing_deleted.deleted = False
+                existing_deleted.is_active = True
+                existing_deleted.invited_by = actor
                 member_role_service.set_member_workspace_role(
                     organization=org,
                     target_user=target_user,
-                    membership=membership,
+                    membership=existing_deleted,
                     role=ws_role,
                     level=ws_level,
                 )
-                action = f"updated (role changed from {old_role})"
+                action = "re-added"
+            else:
+                membership, created = (
+                    WorkspaceMembership.no_workspace_objects.get_or_create(
+                        workspace=workspace,
+                        user=target_user,
+                        defaults={
+                            "role": ws_role,
+                            "level": ws_level,
+                            "invited_by": actor,
+                            "is_active": True,
+                        },
+                    )
+                )
+                if created:
+                    action = "added"
+                else:
+                    old_role = membership.role
+                    membership.is_active = True
+                    member_role_service.set_member_workspace_role(
+                        organization=org,
+                        target_user=target_user,
+                        membership=membership,
+                        role=ws_role,
+                        level=ws_level,
+                    )
+                    action = f"updated (role changed from {old_role})"
+
+            # A raise makes accept links sent before it unusable; the invitee
+            # is sent a new one, from this actor, once this commits.
+            if member_role_service.invalidate_invite_links_after_raise(
+                organization=org,
+                target_user=target_user,
+                before=grants_before,
+                resend_from=actor,
+            ):
+                member_role_service.record_invite_editor(
+                    organization=org, target_user=target_user, actor=actor
+                )
 
         info = key_value_block(
             [

@@ -48,7 +48,12 @@ class InviteUsersTool(BaseTool):
             Workspace,
             WorkspaceMembership,
         )
-        from accounts.services.member_role_service import set_member_workspace_role
+        from accounts.services.member_role_service import (
+            invalidate_invite_links_after_raise,
+            pending_invite_grants,
+            record_invite_editor,
+            set_member_workspace_role,
+        )
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -133,9 +138,13 @@ class InviteUsersTool(BaseTool):
             email = email.lower().strip()
             try:
                 with transaction.atomic():
-                    # Check if user exists in organization
+                    # Check if user exists in organization. The account is
+                    # locked first, as the accept view locks it, and held
+                    # through the link reset below.
                     try:
-                        target_user = User.objects.get(email=email, organization=org)
+                        target_user = User.objects.select_for_update(no_key=True).get(
+                            email=email, organization=org
+                        )
                         status = "existing"
                     except User.DoesNotExist:
                         # Check if user exists in another org
@@ -168,6 +177,8 @@ class InviteUsersTool(BaseTool):
                             invited_by=inviter,
                         )
                         status = "created"
+
+                    grants_before = pending_invite_grants(org, target_user)
 
                     # Add to workspaces
                     ws_added = []
@@ -207,6 +218,18 @@ class InviteUsersTool(BaseTool):
                             )
 
                         ws_added.append(workspace.name)
+
+                    # A raise makes accept links sent before it unusable; the
+                    # invitee is sent a new one, from this inviter, on commit.
+                    if invalidate_invite_links_after_raise(
+                        organization=org,
+                        target_user=target_user,
+                        before=grants_before,
+                        resend_from=inviter,
+                    ):
+                        record_invite_editor(
+                            organization=org, target_user=target_user, actor=inviter
+                        )
 
                     results.append(
                         {

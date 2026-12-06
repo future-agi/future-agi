@@ -750,6 +750,137 @@ def test_a_workspace_seat_lowered_by_the_assistant_stays_lowered_after_invite_ac
     assert (seat.role, seat.level) == ("workspace_viewer", Level.WORKSPACE_VIEWER)
 
 
+def _capture_invite_emails_with_inviter(monkeypatch):
+    """Record the emails ``accounts.utils.send_invite_email`` sends, as
+    (recipients, invite link, inviter name) triples."""
+    sent = []
+
+    def email_helper(subject, template, context, recipients):
+        sent.append(
+            (list(recipients), context.get("invite_link"), context.get("invited_by"))
+        )
+
+    monkeypatch.setattr("accounts.utils.email_helper", email_helper)
+    return sent
+
+
+def _accept_url(link):
+    """The accept route for the uid and token in an emailed invite link."""
+    from accounts.tests.test_workspace_management import ACCEPT_URL
+
+    uid, token = link.rsplit("/", 2)[-2:]
+    return ACCEPT_URL.format(uid=uid, token=token)
+
+
+def _pending_invitee_with_a_link(tool_context, auth_client, api_client, sent):
+    """An address invited through POST /accounts/organization/invite/ as an
+    org Viewer, workspace Viewer in the tool context's workspace, with the
+    accept route for the link emailed for that invite. ``sent`` is cleared
+    after that email is read."""
+    from accounts.tests.test_workspace_management import _invite_through_route
+
+    email = f"pending-{uuid.uuid4().hex[:8]}@example.com"
+    invitee, invite = _invite_through_route(
+        auth_client, tool_context.organization, tool_context.workspace, email
+    )
+    assert not invitee.is_active
+    assert invitee.last_login is None
+    assert invitee.organization_id == tool_context.organization.id
+    assert len(sent) == 1
+    recipients, link, inviter_name = sent[0]
+    assert [address.lower() for address in recipients] == [email]
+    assert link
+    assert inviter_name == tool_context.user.name
+    url = _accept_url(link)
+    assert api_client.get(url).status_code == status.HTTP_200_OK
+    sent.clear()
+    return invitee, invite, url
+
+
+@pytest.mark.parametrize("tool_name", ["add_workspace_member", "invite_users"])
+@pytest.mark.parametrize(
+    ("role", "raises"), [("workspace_admin", True), ("workspace_viewer", False)]
+)
+def test_a_pending_invite_raised_by_a_tool_resets_its_accept_links(
+    tool_context,
+    auth_client,
+    api_client,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    tool_name,
+    role,
+    raises,
+):
+    from accounts.models.organization_invite import InviteStatus
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    assert actor.user.name != tool_context.user.name
+    sent = _capture_invite_emails_with_inviter(monkeypatch)
+    invitee, invite, old_url = _pending_invitee_with_a_link(
+        tool_context, auth_client, api_client, sent
+    )
+    workspace = tool_context.workspace
+    if tool_name == "add_workspace_member":
+        params = {
+            "workspace_id": str(workspace.id),
+            "user_id": str(invitee.id),
+            "role": role,
+        }
+    else:
+        params = {
+            "emails": [invitee.email],
+            "role": role,
+            "workspace_ids": [str(workspace.id)],
+        }
+
+    with django_capture_on_commit_callbacks(execute=True):
+        result = run_tool(tool_name, params, actor)
+        # Nothing is sent before the change commits.
+        assert sent == []
+
+    assert not result.is_error, result.content
+    if tool_name == "invite_users":
+        assert result.data["errors"] == []
+        assert [row["status"] for row in result.data["results"]] == ["existing"]
+    else:
+        assert result.data["action"].startswith("updated"), result.data
+    # The invite now grants the level the tool set in this workspace.
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    levels = [
+        entry["level"]
+        for entry in invite.workspace_access
+        if str(entry["workspace_id"]) == str(workspace.id)
+    ]
+    assert levels == [Level.from_string(role)]
+    after = User.objects.get(pk=invitee.pk)
+    assert not after.is_active
+
+    if not raises:
+        # Nothing more is granted: the link sent before still accepts, and no
+        # email is sent.
+        assert api_client.get(old_url).status_code == status.HTTP_200_OK
+        assert sent == []
+        return
+
+    # A raise: the link sent before no longer accepts, and one new link is
+    # emailed, from the actor, once the change commits.
+    assert api_client.get(old_url).status_code == status.HTTP_400_BAD_REQUEST
+    assert invite.invited_by_id == actor.user.id
+    assert len(sent) == 1
+    recipients, link, inviter_name = sent[0]
+    assert [address.lower() for address in recipients] == [invitee.email.lower()]
+    assert inviter_name == actor.user.name
+    new_url = _accept_url(link)
+    assert new_url != old_url
+    assert api_client.get(new_url).status_code == status.HTTP_200_OK
+
+
 def test_add_workspace_member_refuses_a_role_that_is_not_a_workspace_role(
     tool_context,
 ):
