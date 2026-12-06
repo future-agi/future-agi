@@ -2,6 +2,7 @@ import random
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from simulate.utils.llm import check_optimizer_credentials, reflection_model_for
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
@@ -28,7 +29,6 @@ from .transcript_simulator import TranscriptSimulator
 import time
 from model_hub.utils.evals import evals_template
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
-from simulate.utils.llm import check_optimizer_credentials, reflection_model_for
 
 import structlog
 
@@ -952,7 +952,7 @@ class FixYourAgent:
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_synthetic: bool = True,
         optimization_model: str = "vertex_ai/gemini-3.7-flash",
-        api_key: Optional[str | dict] = None,
+        api_key: str | dict | None = None,
         use_issues: bool = True,
         use_evals: bool = True,
         is_inbound: bool = True,
@@ -968,7 +968,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
-        api_key_provider: Optional[str] = None,
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1395,7 +1395,7 @@ class FixYourAgent:
         use_synthetic: bool = True,
         use_issues: bool = True,
         use_evals: bool = True,
-        api_key: Optional[str | dict] = None,
+        api_key: str | dict | None = None,
         issues: Optional[List[Dict[str, Any]]] = None,
         optimizer_config: Optional[Dict[str, Any]] = None,
         use_dual_llm_sim: bool = True,
@@ -1411,7 +1411,7 @@ class FixYourAgent:
         use_temporal_evaluation: bool = False,
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
-        api_key_provider: Optional[str] = None,
+        api_key_provider: str | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.

@@ -49,11 +49,11 @@ class GEPAOptimizer(BaseOptimizer):
     def __init__(self, reflection_model: str, generator_model: str = "gpt-4o-mini"):
         self.reflection_model = reflection_model
         self.generator_model = generator_model
-        self.api_key: Optional[Union[str, Dict[str, Any]]] = None
+        self.api_key: str | dict[str, Any] | None = None
         # Provider the saved credentials belong to; needed to map a JSON or
         # custom model credential into litellm kwargs.
-        self.api_key_provider: Optional[str] = None
-        self._llm_kwargs: Dict[str, Any] = {}
+        self.api_key_provider: str | None = None
+        self._llm_kwargs: dict[str, Any] = {}
         logger.info(
             f"GEPAOptimizer initialized: reflection={reflection_model}, generator={generator_model}"
         )

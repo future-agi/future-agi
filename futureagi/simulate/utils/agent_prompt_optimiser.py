@@ -7,6 +7,7 @@ from django.db.models import Avg
 from django.db.models.functions import Round
 
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
+from simulate.utils.llm import get_credentials_for_model
 
 logger = structlog.get_logger(__name__)
 from simulate.constants.agent_prompt_optimiser import (
@@ -27,7 +28,6 @@ from simulate.serializers.agent_prompt_optimiser import (
     AgentPromptOptimiserRunStepSerializer,
 )
 from simulate.utils.agent_optimiser import get_full_test_execution_data
-from simulate.utils.llm import get_credentials_for_model
 
 
 def fetch_agent_level_issues_from_run(optimiser_run: AgentOptimiserRun) -> list[dict]:
