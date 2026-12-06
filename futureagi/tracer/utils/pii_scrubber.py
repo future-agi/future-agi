@@ -609,7 +609,8 @@ def _may_be_pii_number(number: int) -> bool:
 
 
 # Scrub results of one batch: (text, strict) to the scrubbed text.
-_ScrubCache = dict[tuple[str, bool], str]
+ScrubCache = dict[tuple[str, bool], str]
+_ScrubCache = ScrubCache
 
 
 def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
@@ -718,9 +719,36 @@ _PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_num
 # whatever the sender puts there, so their whole value is scrubbed, as the
 # metadata columns are.
 _METADATA_KEYS = frozenset({"metadata", "user.metadata"})
+# Attributes conversion reads a span's model, provider, operation name, request
+# parameters and tags from (``convert_otel_span_to_observation_span``), and the
+# copies the adapters keep of the provider and the request parameters. Those
+# columns are scrubbed whole, so these values are too, by the same rule: the
+# attribute then holds what its column holds. Matched by the whole name in any
+# letter case, also as the dotted path of nested keys.
+_COLUMN_SOURCE_KEYS = frozenset(
+    {
+        "llm.model_name",
+        "gen_ai.request.model",
+        "gen_ai.response.model",
+        "llm.request.model",
+        "gen_ai.provider.name",
+        "llm.system",
+        "gen_ai.system",
+        "llm.vendor",
+        "llm.provider",
+        "gen_ai.operation.name",
+        "gen_ai.request.parameters",
+        "llm.invocation_parameters",
+        "tag.tags",
+    }
+)
+# Attributes whose whole value is scrubbed.
+_WHOLE_VALUE_KEYS = _METADATA_KEYS | _COLUMN_SOURCE_KEYS
 
 
-def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
+def scrub_pii_in_value(
+    value: Any, *, strict: bool = False, cache: ScrubCache | None = None
+) -> Any:
     """Recursively scrub PII from *value*.
 
     Handles str (including JSON-encoded strings), dict, list, and integers
@@ -730,9 +758,10 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     payload is scanned (see ``_media_payload_start``). A JSON-encoded
     string with nothing to redact is returned as the same object; one with
     something redacted is encoded again, keeping non-ASCII characters.
-    *strict* is passed to ``scrub_pii_in_string``.
+    *strict* is passed to ``scrub_pii_in_string``. Results are kept in, and
+    taken from, *cache* when one is given (one per project and batch).
     """
-    return _scrub_value(value, strict, None)
+    return _scrub_value(value, strict, cache)
 
 
 # How many dicts and lists below an attribute's value the content-key rule is
@@ -744,14 +773,19 @@ def _scrub_nested_text(
     path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
 ) -> str:
     """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
-    text of a dict or list; any other text is kept. Text whose walk changed
-    nothing, and that repeats no key, is returned as it came."""
+    text of a dict or list; any other text, including text that is not JSON, is
+    kept. Text whose walk changed nothing, and that repeats no key, is returned
+    as it came. JSON the parser refuses (an integer past the digit limit,
+    nesting past the recursion limit) cannot be walked, so a strict scrub keeps
+    none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``)."""
     if not text.lstrip().startswith(("{", "[")):
         return text
     try:
         parsed, repeated_keys = _loads_json(text)
-    except (ValueError, RecursionError):
+    except json.JSONDecodeError:
         return text
+    except (ValueError, RecursionError):
+        return UNSCANNABLE_VALUE if strict else text
     if not isinstance(parsed, dict | list):
         return text
     scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
@@ -767,9 +801,11 @@ def _scrub_nested(
     path of nested keys), with the value of every nested key that is a content
     key scrubbed. A nested key matches by its own name or by its dotted path from
     the attribute, so ``{"data": {"content": ...}}`` matches as
-    ``data.content``. Dicts, lists and the JSON text of either are walked; keys,
-    order and every other leaf are kept. A dict or list nested past
-    ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
+    ``data.content``. A key whose dotted path is one of ``_COLUMN_SOURCE_KEYS``
+    (``{"gen_ai": {"request": {"model": ...}}}``, which conversion reads as
+    ``gen_ai.request.model``) is scrubbed whole too. Dicts, lists and the JSON
+    text of either are walked; keys, order and every other leaf are kept. A dict
+    or list nested past ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
     if isinstance(value, str):
         return _scrub_nested_text(path, value, strict, cache, depth)
     if not isinstance(value, dict | list):
@@ -782,7 +818,11 @@ def _scrub_nested(
     for key, item in value.items():
         name = str(key)
         nested = f"{path}.{name}"
-        if _is_content_key(name) or _is_content_key(nested):
+        if (
+            _is_content_key(name)
+            or _is_content_key(nested)
+            or nested.lower() in _COLUMN_SOURCE_KEYS
+        ):
             scrubbed[key] = _scrub_value(item, strict, cache)
         else:
             scrubbed[key] = _scrub_nested(nested, item, strict, cache, depth + 1)
@@ -792,9 +832,10 @@ def _scrub_nested(
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
-    """*attributes* with the values of content keys and of ``_METADATA_KEYS``
-    scrubbed, and content keys nested in the value of any other key
-    (``_scrub_nested``)."""
+    """*attributes* with the values of content keys and of ``_WHOLE_VALUE_KEYS``
+    (metadata, and the sources of the model, provider, operation name, request
+    parameters and tags columns) scrubbed, and content keys nested in the value
+    of any other key (``_scrub_nested``)."""
     scrubbed = {}
     for key, value in attributes.items():
         if (
@@ -804,17 +845,20 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
-        elif _is_content_key(key) or str(key).lower() in _METADATA_KEYS:
+        elif _is_content_key(key) or str(key).lower() in _WHOLE_VALUE_KEYS:
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
             scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)
     return scrubbed
 
 
-def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
+def scrub_span_attributes(
+    attributes: dict, *, strict: bool = False, cache: ScrubCache | None = None
+) -> dict:
     """Walk *attributes* dict and scrub content-bearing keys, including those
-    nested in the value of another key."""
-    return _scrub_attributes(attributes, strict, None)
+    nested in the value of another key. Results are kept in, and taken from,
+    *cache* when one is given."""
+    return _scrub_attributes(attributes, strict, cache)
 
 
 def require_engines() -> None:
@@ -856,6 +900,7 @@ def _scrub_events(events: list, cache: _ScrubCache) -> list:
 def scrub_pii_in_span_batch(
     otel_data_list: list[dict],
     project_pii_settings: dict[str, bool],
+    caches: dict[str, ScrubCache] | None = None,
 ) -> None:
     """Scrub PII in-place across a batch of span dicts.
 
@@ -863,7 +908,8 @@ def scrub_pii_in_span_batch(
     one of their raw values. A value that can never be scanned is replaced with
     ``UNSCANNABLE_VALUE`` and the batch goes on. Unavailable engines and any
     other scrub failure raise ``PIIScrubError``, so the caller stores nothing of
-    the batch and can retry it.
+    the batch and can retry it. *caches*, when given, holds the scrub results
+    of each project name, for the caller's later scrubs of the same batch.
     """
     pii_enabled = any(
         span_data.get("project_name")
@@ -876,10 +922,11 @@ def scrub_pii_in_span_batch(
             "Rebuild the backend image with EXTRAS=pii."
         )
 
-    # Scrub results for this call only, one table per project: identical text
-    # is scanned once and always gets the same result, and different text never
-    # shares one. Nothing outlives the call.
-    caches: dict[str, _ScrubCache] = {}
+    # Scrub results for this call, or the caller's batch, one table per project:
+    # identical text is scanned once and always gets the same result, and
+    # different text never shares one. Nothing outlives the batch.
+    if caches is None:
+        caches = {}
     for span_data in otel_data_list:
         project_name = span_data.get("project_name")
         if not project_name or not project_pii_settings.get(project_name, False):

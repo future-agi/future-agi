@@ -21,6 +21,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
 from tracer.utils import pii_scrubber
+from tracer.utils.create_otel_span import redact_end_user_id
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 
@@ -94,14 +95,18 @@ def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
     return redacted
 
 
-def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
+def redact_langfuse_traces(
+    assembled_traces: list[dict], project_pk: object
+) -> list[dict]:
     """Copies of *assembled_traces* with PII redacted, made before any is stored.
 
     Each trace's and each observation's input, output and metadata, and each
     score's comment, stringValue and a string value, go through the batch ingest
-    path's scrubber (strict). Raises ``PIIScrubError`` when the engines are
-    unavailable or a value cannot be scrubbed, so the caller stores nothing of
-    the request. The error never carries a value.
+    path's scrubber (strict). A trace's ``userId``, which the end user and its id
+    are derived from, gets the keyed token the OTLP paths give an end user id of
+    project *project_pk* (``redact_end_user_id``). Raises ``PIIScrubError`` when
+    the engines are unavailable or a value cannot be scrubbed, so the caller
+    stores nothing of the request. The error never carries a value.
     """
     if not pii_scrubber._ensure_engines():
         raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
@@ -109,6 +114,8 @@ def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
         redacted: list[dict] = []
         for trace in assembled_traces:
             scrubbed = _redacted_fields(trace)
+            if scrubbed.get("userId") is not None:
+                scrubbed["userId"] = redact_end_user_id(scrubbed["userId"], project_pk)
             scrubbed["observations"] = [
                 _redacted_fields(obs) if isinstance(obs, dict) else obs
                 for obs in trace.get("observations") or []

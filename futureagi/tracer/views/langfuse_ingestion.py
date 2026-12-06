@@ -311,7 +311,7 @@ def _process_traces(
     # Redact every trace before the first one is stored: a scrub failure raises
     # PIIScrubError and the request stores nothing.
     if assembled_traces and langfuse_pii_redaction_enabled(project):
-        assembled_traces = redact_langfuse_traces(assembled_traces)
+        assembled_traces = redact_langfuse_traces(assembled_traces, project.pk)
 
     for assembled in assembled_traces:
         try:

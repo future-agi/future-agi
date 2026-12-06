@@ -7,10 +7,12 @@ email, so a test can tell a redacted value from an untouched one.
 
 import base64
 import json
+import re
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.utils.crypto import salted_hmac
 from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
@@ -18,6 +20,8 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
+from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
 from tracer.views import langfuse_ingestion
 
@@ -258,7 +262,7 @@ def test_score_value_is_redacted_when_it_is_a_string(monkeypatch):
     _engines(monkeypatch)
 
     [redacted] = langfuse_upsert.redact_langfuse_traces(
-        [{"id": "t", "scores": [{"value": SCORE_LABEL}, {"value": 0.9}]}]
+        [{"id": "t", "scores": [{"value": SCORE_LABEL}, {"value": 0.9}]}], "p"
     )
 
     assert [s["value"] for s in redacted["scores"]] == [f"escalated by {TOKEN}", 0.9]
@@ -485,11 +489,75 @@ def test_redact_langfuse_traces_drops_the_cause():
         ),
         pytest.raises(pii_scrubber.PIIScrubError) as caught,
     ):
-        langfuse_upsert.redact_langfuse_traces([{"id": "t", "input": EMAIL}])
+        langfuse_upsert.redact_langfuse_traces([{"id": "t", "input": EMAIL}], "p")
 
     assert EMAIL not in str(caught.value)
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__ is True
+
+
+# ---------------------------------------------------------------------------
+# The end user: its row and id are derived from the trace's userId
+# ---------------------------------------------------------------------------
+
+# The key behind the keyed id tokens is derived with this purpose and the project.
+ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
+
+
+def _find_hits(*, text, **_kwargs):
+    """Each ``EMAIL`` in *text* as a hit with its place, as the id scrub reads
+    it."""
+    return [
+        SimpleNamespace(
+            entity_type="EMAIL_ADDRESS", start=hit.start(), end=hit.end(), score=1
+        )
+        for hit in re.finditer(re.escape(EMAIL), text)
+    ]
+
+
+def _id_token(project, value: str) -> str:
+    """The keyed token that replaces the email *value* in an end user id of
+    *project*, worked out independently: HMAC-SHA256 with a key derived from
+    SECRET_KEY, the purpose label and the project, cut to 12 hex digits."""
+    salt = f"{ID_TOKEN_PURPOSE}:{project.pk}"
+    digest = salted_hmac(salt, value.encode(), algorithm="sha256").hexdigest()
+    return f"<EMAIL_ADDRESS:{digest[:12]}>"
+
+
+@pytest.mark.parametrize("redact", [True, False])
+def test_the_user_id_gets_the_keyed_token_of_the_otlp_paths_only_when_redacting(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    """A redacting project stores the userId with the keyed token the OTLP paths
+    give an end user id, the same for the same user, in the end user row, the
+    id derived from it and the spans' user.id; another stores it as sent."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=redact)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    events[0]["body"]["userId"] = f"user-{EMAIL}"
+
+    with mock.patch.object(
+        langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+    ) as curated:
+        response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    user_id = f"user-{_id_token(project, EMAIL)}" if redact else f"user-{EMAIL}"
+    row = curated.call_args.kwargs
+    assert row["user_id"] == user_id
+    end_user_id = deterministic_end_user_id(
+        str(project.id), organization.id, user_id, "custom"
+    )
+    assert row["end_user_id"] == end_user_id
+    _traces, spans = _stored(organization)
+    assert {s.id for s in spans} == {"obs-1", "root-trace-1"}
+    for span in spans:
+        assert str(span.end_user_id) == str(end_user_id)
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert obs.span_attributes["user.id"] == user_id
+    assert obs.eval_attributes["user.id"] == user_id
 
 
 # ---------------------------------------------------------------------------

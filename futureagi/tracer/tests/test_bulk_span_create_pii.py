@@ -1374,3 +1374,44 @@ def test_metadata_and_end_user_attributes_are_redacted_only_when_redacting(
         expected = attributes
     assert span.span_attributes == expected
     assert span.eval_attributes == expected
+
+
+# Each column the OTLP paths fill from an attribute, that attribute, and the
+# value sent in both.
+COLUMN_SOURCES = [
+    ("model", "llm.model_name", f"model for {EMAIL}"),
+    ("provider", "llm.system", f"vendor for {EMAIL}"),
+    ("operation_name", "gen_ai.operation.name", f"chat for {EMAIL}"),
+    ("model_parameters", "gen_ai.request.parameters", {"user": EMAIL}),
+    ("tags", "tag.tags", ["chat", f"owner {EMAIL}"]),
+]
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_each_column_and_the_attribute_it_is_read_from_agree(
+    auth_client, project, trace, redaction
+):
+    """Sent with the same value in the column, span_attributes and its legacy
+    copy, a redacting project stores the same token in all three; another
+    project stores the value in all three."""
+    _redaction(project, redaction)
+    attributes = {key: sent for _column, key, sent in COLUMN_SOURCES}
+    sent_span = {
+        **_span(project, trace, "bulk-pii-columns"),
+        **{column: sent for column, _key, sent in COLUMN_SOURCES},
+        "span_attributes": attributes,
+        "eval_attributes": dict(attributes),
+    }
+
+    response = _post(auth_client, [sent_span])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-columns")
+    for column, key, sent in COLUMN_SOURCES:
+        stored = getattr(span, column)
+        assert span.span_attributes[key] == stored, column
+        assert span.eval_attributes[key] == stored, column
+        if redaction:
+            assert EMAIL not in json.dumps(stored), column
+        else:
+            assert stored == sent, column

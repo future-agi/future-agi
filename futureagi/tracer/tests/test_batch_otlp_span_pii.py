@@ -5,9 +5,11 @@ write, with stand-in engines that recognise only emails. What it would store is
 compared with what bulk create's row scrubber stores for the same value.
 """
 
+import copy
 import json
 import re
 import uuid
+from collections import Counter
 from types import SimpleNamespace
 from unittest import mock
 
@@ -18,7 +20,10 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
 from tracer.utils import pii_scrubber, trace_ingestion
-from tracer.utils.create_otel_span import scrub_pii_in_span_rows
+from tracer.utils.create_otel_span import (
+    create_single_otel_span,
+    scrub_pii_in_span_rows,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -299,3 +304,114 @@ def test_end_users_stay_one_per_user_when_redacting(organization, workspace):
         [_id_token(project, EMAIL), _id_token(project, EMAIL_2)]
     )
     assert len(set(ids.values())) == 2
+
+
+# Each column conversion fills from an attribute, that attribute, and the value
+# sent in it.
+COLUMN_SOURCES = [
+    ("model", "llm.model_name", f"model for {EMAIL}"),
+    ("provider", "llm.system", f"vendor for {EMAIL}"),
+    ("operation_name", "gen_ai.operation.name", f"chat for {EMAIL}"),
+    ("model_parameters", "gen_ai.request.parameters", {"user": EMAIL}),
+    ("tags", "tag.tags", ["chat", f"owner {EMAIL}"]),
+]
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_each_column_and_the_attribute_it_is_read_from_agree(
+    organization, workspace, redaction
+):
+    """A redacting project stores the same token in both, so no copy of the
+    value is left in the attributes; another project stores the value in both."""
+    project = _project(organization, workspace, redaction=redaction)
+    span = _batch_span(project, **{key: sent for _column, key, sent in COLUMN_SOURCES})
+
+    (parsed,) = _converted([span], organization, workspace)
+
+    row = parsed["observation_span"]
+    for column, key, sent in COLUMN_SOURCES:
+        assert row["span_attributes"][key] == row[column], column
+        assert row["eval_attributes"][key] == row[column], column
+        if redaction:
+            assert EMAIL not in json.dumps(row[column]), column
+        else:
+            assert row[column] == sent, column
+
+
+# A card number that passes the checksum, written in hex digits only, so it can
+# be a span id as OTel writes one (16 hex digits).
+CARD_DIGITS = "4111111111111111"
+
+
+def _find_card_too(*, text, **_kwargs):
+    """``_find``, and ``CARD_DIGITS`` as a card number wherever it occurs."""
+    cards = [
+        SimpleNamespace(
+            entity_type="CREDIT_CARD", start=hit.start(), end=hit.end(), score=1
+        )
+        for hit in re.finditer(CARD_DIGITS, text)
+    ]
+    return _find(text=text) + cards
+
+
+@pytest.mark.parametrize(
+    "span_id,parent_id,kept",
+    [
+        (CARD_DIGITS, "00f067aa0ba902b7", True),
+        (CARD_DIGITS * 2, "00f067aa0ba902b7", True),
+        (f"span-{EMAIL}", f"parent-{EMAIL}", False),
+    ],
+    ids=["16-hex-digits", "32-hex-digits", "not-hex"],
+)
+def test_the_single_span_and_batch_paths_store_the_same_ids(
+    organization, workspace, span_id, parent_id, kept
+):
+    """An id written as OTel writes one is stored as sent on both paths, even
+    where the analyser reads a card number in its digits; any other id gets the
+    project's keyed token on both. The trace id is stored as sent on both."""
+    pii_scrubber._analyzer.analyze.side_effect = _find_card_too
+    project = _project(organization, workspace, redaction=True)
+    span = _batch_span(project)
+    span.update({"span_id": span_id, "parent_id": parent_id})
+    single = copy.deepcopy(span)
+
+    (parsed,) = _converted([span], organization, workspace)
+    stored = create_single_otel_span(
+        single, str(organization.id), None, str(workspace.id)
+    )
+    stored.refresh_from_db()
+
+    batch = parsed["observation_span"]
+    assert stored.id == batch["id"]
+    assert stored.parent_span_id == batch["parent_span_id"]
+    if kept:
+        assert (batch["id"], batch["parent_span_id"]) == (span_id, parent_id)
+    else:
+        assert batch["id"] == f"span-{_id_token(project, EMAIL)}"
+        assert batch["parent_span_id"] == f"parent-{_id_token(project, EMAIL)}"
+    assert batch["trace_id"] == span["trace_id"]
+    assert stored.trace_id == uuid.UUID(span["trace_id"])
+
+
+def test_the_batch_scans_identical_text_of_a_project_once(organization, workspace):
+    """The whole-value scrubs after the attribute scrub (the name, and the
+    columns conversion fills) take the batch's results by project, so identical
+    text in several spans is scanned once."""
+    project = _project(organization, workspace, redaction=True)
+    spans = [
+        _batch_span(project, **{"llm.model_name": f"model for {EMAIL}"})
+        for _ in range(3)
+    ]
+    for span in spans:
+        span["name"] = f"call for {EMAIL}"
+
+    parsed = _converted(spans, organization, workspace)
+
+    scanned = pii_scrubber.scrub_pii_in_string.call_args_list
+    scans = Counter(call.args[0] for call in scanned)
+    assert scans[f"call for {EMAIL}"] == 1
+    assert scans[f"model for {TOKEN}"] == 1
+    assert all(count == 1 for count in scans.values()), scans
+    for result in parsed:
+        assert result["observation_span"]["name"] == f"call for {TOKEN}"
+        assert result["observation_span"]["model"] == f"model for {TOKEN}"

@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+import re
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -34,6 +35,7 @@ from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_s
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
     PIIScrubError,
+    ScrubCache,
     require_engines,
     scrub_pii_in_id,
     scrub_pii_in_span_batch,
@@ -174,34 +176,46 @@ def _scrub_event_values(view: dict) -> None:
 _OTEL_SPAN_CONTENT_FIELDS = ("name", "status_message", "metadata")
 
 
-def _scrub_span_fields(span: dict) -> None:
+def _scrub_span_fields(span: dict, cache: ScrubCache | None = None) -> None:
     """Scrub the span's name, status message and metadata whole, as bulk create
     scrubs those columns. The batch scrubber scrubs the metadata attribute, which
     conversion stores as the metadata column when the span has none, whole too."""
     for field in _OTEL_SPAN_CONTENT_FIELDS:
         if span.get(field) is not None:
-            span[field] = _scrub_whole(field, span[field])
+            span[field] = _scrub_whole(field, span[field], cache)
 
 
-def scrub_otel_span_fields(spans: list, pii_settings: dict[str, bool]) -> None:
+def _batch_cache(caches: dict[str, ScrubCache] | None, name: str) -> ScrubCache | None:
+    """The scrub results of project *name* in *caches*, the batch's results by
+    project (``scrub_pii_in_span_batch``), or None without them."""
+    return None if caches is None else caches.setdefault(name, {})
+
+
+def scrub_otel_span_fields(
+    spans: list,
+    pii_settings: dict[str, bool],
+    caches: dict[str, ScrubCache] | None = None,
+) -> None:
     """For batch OTLP ingestion, after ``scrub_pii_in_span_batch``: for each span
     whose project redacts by *pii_settings*, in place, as the single-span path
     and bulk create do, scrub the name, status message and metadata whole, every
-    other value of each event (``_scrub_event``) and each link's attributes."""
+    other value of each event (``_scrub_event``) and each link's attributes.
+    *caches* holds the batch's scrub results by project name."""
     for span in spans:
         if not isinstance(span, dict):
             continue
         name = _project_name(span)
         if name is None or not pii_settings.get(name, False):
             continue
-        _scrub_span_fields(span)
+        cache = _batch_cache(caches, name)
+        _scrub_span_fields(span, cache)
         events: object = span.get("events")
         if isinstance(events, list):
-            span["events"] = [_scrub_event(entry) for entry in events]
-        _scrub_link_attributes(span)
+            span["events"] = [_scrub_event(entry, cache) for entry in events]
+        _scrub_link_attributes(span, cache)
 
 
-def _scrub_link(link: object) -> object:
+def _scrub_link(link: object, cache: ScrubCache | None = None) -> object:
     """*link* with its attributes scrubbed by the content-key rule bulk create
     applies to span attributes. Its ids are kept: conversion keeps a link only
     when both ids are hex. A link that is not a dict, or whose attributes are
@@ -209,17 +223,17 @@ def _scrub_link(link: object) -> object:
     the span."""
     if not isinstance(link, dict) or not isinstance(link.get("attributes"), dict):
         return link
-    attributes = scrub_span_attributes(link["attributes"], strict=True)
+    attributes = scrub_span_attributes(link["attributes"], strict=True, cache=cache)
     return {**link, "attributes": attributes}
 
 
-def _scrub_link_attributes(span: dict) -> None:
+def _scrub_link_attributes(span: dict, cache: ScrubCache | None = None) -> None:
     """Scrub the attributes of each of the span's links, which conversion stores
     under ``fi.otel.links`` in the span's attributes; the list that was sent is
     not edited."""
     links: object = span.get("links")
     if isinstance(links, list):
-        span["links"] = [_scrub_link(link) for link in links]
+        span["links"] = [_scrub_link(link, cache) for link in links]
 
 
 def _write_back(span: dict, view: dict) -> None:
@@ -349,7 +363,10 @@ def scrub_pii_in_otel_spans(
 #   operation_name, semconv_source,| set of values)
 #   name                           |
 #   span_attributes                | scrubbed: values of content keys, also nested,
-#                                  | and of the metadata keys (batch rule), of
+#                                  | of the metadata keys and of the keys
+#                                  | conversion reads model, provider,
+#                                  | operation_name, model_parameters and tags
+#                                  | from, whole (batch rule), of
 #                                  | adapter keys, and the end user's ids with
 #                                  | keyed tokens (as the OTLP paths)
 #   resource_attributes            | scrubbed: values of content keys (batch rule)
@@ -472,10 +489,10 @@ def _column_length(field: str) -> int | None:
         return None
 
 
-def _scrub_whole(field: str, value: object) -> object:
+def _scrub_whole(field: str, value: object, cache: ScrubCache | None = None) -> object:
     """*value* scrubbed strictly. Text that scrubbing changed is cut to the
     column's length, since a token can be longer than the value it replaces."""
-    scrubbed = scrub_pii_in_value(value, strict=True)
+    scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(scrubbed, str) or scrubbed == value:
         return scrubbed
     limit = _column_length(field)
@@ -555,7 +572,7 @@ def _is_event(entry: object) -> bool:
     return isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
 
 
-def _scrub_event(entry: object) -> object:
+def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     """A span event after the batch scrubber's pass, on bulk create and on the
     OTLP path (``_scrub_event_values``).
 
@@ -564,18 +581,27 @@ def _scrub_event(entry: object) -> object:
     kept. An entry that is not an event is scrubbed whole.
     """
     if not _is_event(entry):
-        return scrub_pii_in_value(entry, strict=True)
+        return scrub_pii_in_value(entry, strict=True, cache=cache)
     return {
-        key: item if key == "attributes" else scrub_pii_in_value(item, strict=True)
+        key: (
+            item
+            if key == "attributes"
+            else scrub_pii_in_value(item, strict=True, cache=cache)
+        )
         for key, item in entry.items()
     }
 
 
 def _scrub_row_field(
-    field: str, value: object, view: dict, sign: Callable[[str], str]
+    field: str,
+    value: object,
+    view: dict,
+    sign: Callable[[str], str],
+    cache: ScrubCache | None = None,
 ) -> object:
     """The value of *field* to store, given the batch scrubber's *view* of the row
-    and the *sign* of its project's id tokens.
+    and the *sign* of its project's id tokens. A field scrubbed whole keeps its
+    results in *cache* when one is given.
 
     Called only after the batch scrubber has confirmed the engines are ready, and
     after ``_check_choice_fields`` has checked the row.
@@ -601,7 +627,7 @@ def _scrub_row_field(
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
         return _scrub_end_user_ids(scrubbed, sign)
-    return _scrub_whole(field, value)
+    return _scrub_whole(field, value, cache)
 
 
 # Attributes conversion reads an end user's ids from. Each detected value becomes
@@ -626,6 +652,13 @@ def _scrub_end_user_ids(attributes: dict, sign: Callable[[str], str]) -> dict:
         if scrubbed.get(key) is not None:
             scrubbed[key] = _scrub_end_user_id(key, scrubbed[key], sign)
     return scrubbed
+
+
+def redact_end_user_id(value: object, project_pk: object) -> object:
+    """*value*, an end user id of a span of *project_pk*, as the OTLP paths and
+    bulk create store it (``_scrub_end_user_id``), for a path that derives the
+    end user from it. Raises ``PIIScrubError`` as ``scrub_pii_in_id`` does."""
+    return _scrub_end_user_id(SpanAttributes.USER_ID, value, _id_signer(project_pk))
 
 
 def project_pii_redaction_enabled(project) -> bool:
@@ -730,10 +763,11 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     _check_id_collisions(rows, sent)
 
 
-# Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``)
-# and the scrub before conversion does not reach: conversion takes the ids from
-# the span and the others from attributes that are not content keys, which bulk
-# create keeps in span_attributes too.
+# Fields of a converted OTLP span that bulk create scrubs (``_scrub_row_field``).
+# Conversion takes the ids from the span, which the scrub before it does not
+# reach, and the others from attributes that scrub already scrubbed whole
+# (``pii_scrubber._COLUMN_SOURCE_KEYS``); scrubbing them again changes nothing
+# and keeps a column safe if conversion reads a key that list misses.
 _CONVERTED_ID_FIELDS = ("id", "parent_span_id")
 _CONVERTED_TEXT_FIELDS = (
     "model",
@@ -772,15 +806,33 @@ def _scrub_converted_end_user(parsed: dict, sign: Callable[[str], str]) -> None:
             end_user[field] = _scrub_end_user_id(key, end_user[field], sign)
 
 
-def scrub_converted_otel_span(parsed: dict, *, ids: bool = True) -> None:
+# A span or trace id as OTel writes it: 16 or 32 hex digits and nothing else.
+_OTEL_HEX_ID = re.compile(r"[0-9a-fA-F]{16}|[0-9a-fA-F]{32}")
+
+
+def _is_otel_hex_id(field: str, value: object) -> bool:
+    """Whether *value* of *field* is one of ``_CONVERTED_ID_FIELDS`` written as
+    OTel writes an id (``_OTEL_HEX_ID``). Such an id is stored as sent on the
+    single-span and batch paths alike: it holds no text, and the analyser could
+    only read its digits as a number (a card number that passes the checksum)."""
+    return (
+        field in _CONVERTED_ID_FIELDS
+        and isinstance(value, str)
+        and _OTEL_HEX_ID.fullmatch(value) is not None
+    )
+
+
+def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> None:
     """Scrub, in place, what conversion of a span of a redacting project filled
     from values the scrub before it does not reach, by bulk create's rule:
-    ``_CONVERTED_TEXT_FIELDS`` whole, and with *ids* ``_CONVERTED_ID_FIELDS`` with
-    the keyed tokens of the span's project that bulk create gives them, so a
-    child still names its parent, whichever path stored either. The end user's
-    ids get keyed tokens of the same project (``_scrub_converted_end_user``).
-    *parsed* is the converter's result. Batch ingestion passes ``ids=False``: its
-    ids are the hex of the request's id bytes.
+    ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the keyed
+    tokens of the span's project that bulk create gives them, so a child still
+    names its parent, whichever path stored either. An id written as OTel writes
+    one (``_is_otel_hex_id``) is kept as sent. The end user's ids get keyed
+    tokens of the same project (``_scrub_converted_end_user``). *parsed* is the
+    converter's result; the single-span and batch paths both call this, so the
+    same span is stored the same way by either. Whole-value results are kept in
+    *cache* when one is given.
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
@@ -788,12 +840,11 @@ def scrub_converted_otel_span(parsed: dict, *, ids: bool = True) -> None:
     require_engines()
     row = parsed["observation_span"]
     sign = _id_signer(row["project"].pk)
-    fields = (*_CONVERTED_ID_FIELDS, *_CONVERTED_TEXT_FIELDS)
     try:
-        for field in fields if ids else _CONVERTED_TEXT_FIELDS:
+        for field in (*_CONVERTED_ID_FIELDS, *_CONVERTED_TEXT_FIELDS):
             value: object = row.get(field)
-            if value is not None:
-                row[field] = _scrub_row_field(field, value, {}, sign)
+            if value is not None and not _is_otel_hex_id(field, value):
+                row[field] = _scrub_row_field(field, value, {}, sign, cache)
         _scrub_converted_end_user(parsed, sign)
     except PIIScrubError:
         raise
@@ -805,15 +856,19 @@ def scrub_converted_otel_span(parsed: dict, *, ids: bool = True) -> None:
 
 
 def scrub_converted_otel_spans(
-    spans: list, parsed: list, pii_settings: dict[str, bool]
+    spans: list,
+    parsed: list,
+    pii_settings: dict[str, bool],
+    caches: dict[str, ScrubCache] | None = None,
 ) -> None:
-    """For batch OTLP ingestion: ``scrub_converted_otel_span`` without ids for
-    each converted span in *parsed*, in the order of *spans*, whose project
-    redacts by *pii_settings*."""
+    """For batch OTLP ingestion: ``scrub_converted_otel_span`` for each converted
+    span in *parsed*, in the order of *spans*, whose project redacts by
+    *pii_settings*, with the batch's scrub results of its project from
+    *caches*."""
     for span, result in zip(spans, parsed, strict=True):
         name = _project_name(span) if isinstance(span, dict) else None
         if name is not None and pii_settings.get(name, False):
-            scrub_converted_otel_span(result, ids=False)
+            scrub_converted_otel_span(result, _batch_cache(caches, name))
 
 
 def _trace_by_id(trace_id) -> Trace | None:
@@ -839,6 +894,31 @@ def _refuse_out_of_scope(trace: Trace | None, project) -> None:
         raise ValueError("Trace is deleted")
 
 
+def prepare_otel_span(
+    data: Any,
+    organization_id: UUID | str,
+    user_id: UUID | str | None,
+    workspace_id: UUID | str | None = None,
+    *,
+    pii_scrubbed: bool = False,
+) -> dict:
+    """*data*, one span, converted and, for a redacting project, scrubbed: what
+    ``store_otel_span`` stores. Writes no trace, span or end user, so a caller
+    with several spans can prepare all of them before storing any. Conversion
+    resolves the project, creating it when the name is new. Raises as
+    ``scrub_pii_in_otel_spans``, conversion and ``scrub_converted_otel_span`` do.
+    """
+    if not pii_scrubbed:
+        scrub_pii_in_otel_spans([data], organization_id, workspace_id)
+    redacting = _redacts(data, organization_id, workspace_id)
+    parsed_data: dict = convert_otel_span_to_observation_span(
+        data, organization_id, user_id, workspace_id
+    )
+    if redacting:
+        scrub_converted_otel_span(parsed_data)
+    return parsed_data
+
+
 def create_single_otel_span(
     data: Any,
     organization_id: UUID | str,
@@ -847,16 +927,15 @@ def create_single_otel_span(
     *,
     pii_scrubbed: bool = False,
 ):
-    if not pii_scrubbed:
-        scrub_pii_in_otel_spans([data], organization_id, workspace_id)
-    redacting = _redacts(data, organization_id, workspace_id)
-    parsed_data = convert_otel_span_to_observation_span(
-        data, organization_id, user_id, workspace_id
+    parsed_data = prepare_otel_span(
+        data, organization_id, user_id, workspace_id, pii_scrubbed=pii_scrubbed
     )
-    if redacting:
-        # Before the trace, the span or the end user is written.
-        scrub_converted_otel_span(parsed_data)
+    return store_otel_span(parsed_data, organization_id)
 
+
+def store_otel_span(parsed_data: dict, organization_id: UUID | str):
+    """Store a span ``prepare_otel_span`` returned: its trace, the span, and the
+    end user and session it names."""
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
 
     try:

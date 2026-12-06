@@ -34,7 +34,7 @@ from tracer.utils.create_otel_span import (
 )
 from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
 from tracer.utils.parsers import deserialize_trace_payload
-from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
+from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
@@ -1049,23 +1049,28 @@ def bulk_create_observation_span_task(
                         name = s["project_name"] = str(name)
                     pii_projects.add((name, s.get("project_type")))
             pii_settings: dict[str, bool] = {}
+            # The batch's scrub results by project name, shared by the scrubs
+            # below, so identical text is scanned once.
+            pii_caches: dict[str, ScrubCache] = {}
             if pii_projects:
                 pii_settings = get_pii_settings_for_projects(
                     pii_projects, str(organization_id), workspace_id
                 )
-                scrub_pii_in_span_batch(otel_data_list, pii_settings)
+                scrub_pii_in_span_batch(otel_data_list, pii_settings, pii_caches)
                 # The name, status message and metadata, as bulk create and the
                 # single-span path scrub them.
-                scrub_otel_span_fields(otel_data_list, pii_settings)
+                scrub_otel_span_fields(otel_data_list, pii_settings, pii_caches)
 
             parsed_data_list = bulk_convert_otel_spans_to_observation_spans(
                 otel_data_list, organization_id, user_id, workspace_id
             )
             if not parsed_data_list:
                 return
-            # The fields conversion fills from other attributes, and the end
-            # user's ids, before the end user's id is derived from them.
-            scrub_converted_otel_spans(otel_data_list, parsed_data_list, pii_settings)
+            # The fields conversion fills from other attributes, the ids and the
+            # end user's ids, before the end user's id is derived from them.
+            scrub_converted_otel_spans(
+                otel_data_list, parsed_data_list, pii_settings, pii_caches
+            )
 
             # 2. Fetch or create all related objects in bulk. Traces still get a PG
             # row (trace_writer re-reads it). EndUser / TraceSession do NOT — the

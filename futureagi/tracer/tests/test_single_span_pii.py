@@ -1,5 +1,6 @@
 """PII redaction on the single-span OTel ingest path (create_otel_span)."""
 
+import concurrent.futures
 import json
 import re
 import uuid
@@ -31,6 +32,8 @@ from tracer.utils.otel import NumberFieldError, _convert_single_span
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 BULK_INGEST = "/tracer/observation-span/bulk_create/"
+# Where the endpoint looks up the span conversion and store it calls.
+VIEW = "tracer.views.observation_span"
 # The key behind the keyed id tokens is derived with this purpose and the project.
 ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
 EMAIL = "jane.doe@example.com"
@@ -160,6 +163,16 @@ _EVENTS_OF_ANOTHER_TYPE = [
     json.dumps([_event(f"Failed for {EMAIL}")]),
     {"attributes": {"exception.message": f"Failed for {EMAIL}"}},
 ]
+
+
+def _as_sent(data, *_args, **_kwargs):
+    """Stands in for the endpoint's conversion: the span as it reached it."""
+    return data
+
+
+def _store_stub(parsed, *_args):
+    """Stands in for the endpoint's store: a stored span with the sent id."""
+    return mock.Mock(id=parsed["span_id"])
 
 
 def _ingest(project, organization, user, workspace):
@@ -436,10 +449,10 @@ def test_the_request_workspace_decides_and_reaches_conversion(
     payload = [_span(project)]
     auth_client.set_workspace(other)
 
-    with mock.patch(
-        "tracer.views.observation_span.create_single_otel_span",
-        side_effect=lambda data, *args, **kwargs: mock.Mock(id=data["span_id"]),
-    ) as convert:
+    with (
+        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=_as_sent) as convert,
+        mock.patch(f"{VIEW}.store_otel_span", side_effect=_store_stub),
+    ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
     assert response.status_code == status.HTTP_201_CREATED
@@ -593,10 +606,10 @@ def test_the_endpoint_hands_conversion_events_with_every_value_scrubbed(
     payload = [_span(project)]
     payload[0]["events"] = [_event_with_other_keys(EMAIL)]
 
-    with mock.patch(
-        "tracer.views.observation_span.create_single_otel_span",
-        side_effect=lambda data, *args, **kwargs: mock.Mock(id=data["span_id"]),
-    ) as convert:
+    with (
+        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=_as_sent) as convert,
+        mock.patch(f"{VIEW}.store_otel_span", side_effect=_store_stub),
+    ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
     assert response.status_code == status.HTTP_201_CREATED
@@ -637,10 +650,7 @@ def test_the_endpoint_answers_a_latency_that_is_not_a_number_without_its_value(
     payload = [_span(_project(organization, workspace, redaction=False))]
 
     with (
-        mock.patch(
-            "tracer.views.observation_span.create_single_otel_span",
-            side_effect=error,
-        ),
+        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=error),
         capture_logs() as logs,
     ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
@@ -671,10 +681,7 @@ def test_the_endpoint_logs_an_error_by_its_class_only(
     project = _project(organization, workspace, redaction=False)
 
     with (
-        mock.patch(
-            "tracer.views.observation_span.create_single_otel_span",
-            side_effect=error,
-        ),
+        mock.patch(f"{VIEW}.prepare_otel_span", side_effect=error),
         capture_logs() as logs,
     ):
         auth_client.post(SINGLE_SPAN_INGEST, [_span(project)], format="json")
@@ -736,7 +743,7 @@ def test_a_scrub_failure_stores_no_span_of_the_request(
     with (
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=False) as init,
         mock.patch("tracer.views.observation_span.logger") as log,
-        mock.patch("tracer.views.observation_span.create_single_otel_span") as convert,
+        mock.patch(f"{VIEW}.prepare_otel_span") as convert,
     ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
@@ -801,8 +808,7 @@ def test_the_endpoint_answers_a_payload_error_with_fixed_text(
     payload = [_span(_project(organization, workspace, redaction=False))]
 
     with mock.patch(
-        "tracer.views.observation_span.create_single_otel_span",
-        side_effect=ValueError(f"cannot read {EMAIL}"),
+        f"{VIEW}.prepare_otel_span", side_effect=ValueError(f"cannot read {EMAIL}")
     ):
         response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
 
@@ -1232,3 +1238,128 @@ def test_end_users_stay_one_per_user_when_redacting(
     assert first.end_user_id != other.end_user_id
     assert first.span_attributes["user.id"] == _id_token(project, EMAIL)
     assert other.span_attributes["user.id"] == _id_token(project, EMAIL_2)
+
+
+@pytest.mark.django_db
+def test_the_user_id_hash_gets_a_keyed_token_the_same_across_spans(
+    organization, user, workspace, engines
+):
+    """The hash is an end user id too: where the span's attributes and the end
+    user row store it, a value found in it becomes a keyed token, the same for
+    the same value and different for another. The end user's id is derived from
+    the stored user id, after the scrub."""
+    project = _project(organization, workspace, redaction=True)
+    args = _args(organization, user, workspace)
+    sent = [(EMAIL, f"hash-{EMAIL}"), (EMAIL, f"hash-{EMAIL}"), (EMAIL, EMAIL_2)]
+
+    stored = []
+    with mock.patch.object(
+        otel_span_module, "CuratedEndUser", wraps=CuratedEndUser
+    ) as curated:
+        for user_id, user_id_hash in sent:
+            data = _with_end_user(project, user_id)
+            data["attributes"]["user.id.hash"] = user_id_hash
+            stored.append(create_single_otel_span(data, *args))
+    rows = [call.kwargs for call in curated.call_args_list]
+
+    token = _id_token(project, EMAIL)
+    hashes = [f"hash-{token}", f"hash-{token}", _id_token(project, EMAIL_2)]
+    for span, row, expected in zip(stored, rows, hashes, strict=True):
+        span.refresh_from_db()
+        assert span.span_attributes["user.id.hash"] == expected
+        assert span.eval_attributes["user.id.hash"] == expected
+        assert row["user_id_hash"] == expected
+        assert row["user_id"] == token
+        end_user_id = deterministic_end_user_id(
+            project.id, str(organization.id), token, None
+        )
+        assert row["end_user_id"] == end_user_id
+        assert str(span.end_user_id) == str(end_user_id)
+    assert EMAIL not in json.dumps(rows, default=str)
+    assert EMAIL_2 not in json.dumps(rows, default=str)
+
+
+# --- The attributes the scrubbed columns are read from ---------------------------
+
+# Each column conversion fills from an attribute, that attribute, and the value
+# sent in it.
+COLUMN_SOURCES = [
+    ("model", "llm.model_name", f"model for {EMAIL}"),
+    ("provider", "llm.system", f"vendor for {EMAIL}"),
+    ("operation_name", "gen_ai.operation.name", f"chat for {EMAIL}"),
+    ("model_parameters", "gen_ai.request.parameters", {"user": EMAIL}),
+    ("tags", "tag.tags", ["chat", f"owner {EMAIL}"]),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("redaction", [True, False])
+def test_each_column_and_the_attribute_it_is_read_from_agree(
+    organization, user, workspace, engines, redaction
+):
+    """A redacting project stores the same token in both, so no copy of the
+    value is left in the attributes; another project stores the value in both."""
+    project = _project(organization, workspace, redaction=redaction)
+    data = _span(project)
+    data["attributes"].update({key: sent for _column, key, sent in COLUMN_SOURCES})
+
+    span = create_single_otel_span(data, *_args(organization, user, workspace))
+    span.refresh_from_db()
+
+    for column, key, sent in COLUMN_SOURCES:
+        stored = getattr(span, column)
+        assert span.span_attributes[key] == stored, column
+        assert span.eval_attributes[key] == stored, column
+        if redaction:
+            assert EMAIL not in json.dumps(stored), column
+        else:
+            assert stored == sent, column
+
+
+# --- Every span of a request is scrubbed before any is stored -------------------
+
+# A value the stand-in analyzer fails on, as a broken engine would.
+FAIL_MARKER = "zq7-scrub-fails"
+
+
+class _InlinePool(concurrent.futures.Executor):
+    """Runs each task when it is submitted, on this thread, so the endpoint's
+    spans are stored in the test's transaction and in the order sent."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def submit(self, fn, /, *args, **kwargs):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except Exception as exc:  # noqa: BLE001 - handed to the caller
+            future.set_exception(exc)
+        return future
+
+
+@pytest.mark.django_db
+def test_a_span_whose_scrub_fails_after_conversion_stores_no_span_of_the_request(
+    auth_client, organization, workspace, engines
+):
+    """The third span's id cannot be scanned. Every span is converted and
+    scrubbed before the first is stored, so the two before it are not stored
+    either, as the answer says."""
+    project = _project(organization, workspace, redaction=True)
+    payload = [_span(project) for _ in range(3)]
+    payload[2]["span_id"] = f"span-{FAIL_MARKER}"
+
+    def find(*, text, **kwargs):
+        if FAIL_MARKER in text:
+            raise RuntimeError("analyzer failure")
+        return _find(text=text, **kwargs)
+
+    pii_scrubber._analyzer.analyze.side_effect = find
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(SINGLE_SPAN_INGEST, payload, format="json")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    span_ids = [span["span_id"] for span in payload]
+    trace_ids = [uuid.UUID(span["trace_id"]) for span in payload]
+    assert not ObservationSpan.all_objects.filter(id__in=span_ids).exists()
+    assert not Trace.all_objects.filter(id__in=trace_ids).exists()

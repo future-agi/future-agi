@@ -208,9 +208,10 @@ from tracer.utils.bounded_csv import (
 )
 from tracer.utils.create_otel_span import (
     SpanFieldValueError,
-    create_single_otel_span,
+    prepare_otel_span,
     scrub_pii_in_otel_spans,
     scrub_pii_in_span_rows,
+    store_otel_span,
 )
 from tracer.utils.eval import (
     evaluate_observation_span,
@@ -1947,19 +1948,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-                future_to_config = {
+                # Every span is converted and scrubbed before the first is
+                # stored: when any of them fails, none is stored.
+                prepared = [
                     executor.submit(
-                        create_single_otel_span,
+                        prepare_otel_span,
                         data,
                         organization_id,
                         user_id,
                         workspace_id,
                         pii_scrubbed=True,
-                    ): data
+                    )
                     for data in data_arr
-                }
+                ]
+                parsed_spans = [future.result() for future in prepared]
+                stored = [
+                    executor.submit(store_otel_span, parsed, organization_id)
+                    for parsed in parsed_spans
+                ]
 
-                for future in concurrent.futures.as_completed(future_to_config):
+                for future in concurrent.futures.as_completed(stored):
                     observation_span = future.result()
                     created_span_ids.append(observation_span.id)
 
