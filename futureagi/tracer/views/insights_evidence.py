@@ -93,7 +93,12 @@ class InsightEvidenceView(View):
 
     @staticmethod
     def _media(broker, token, claims, run, cached, body, remaining) -> HttpResponse:
-        item = broker.media(cached, body.get("media"), project_id=str(run.project_id))
+        item = broker.media(
+            cached,
+            body.get("media"),
+            project_id=str(run.project_id),
+            organization_id=str(run.organization_id),
+        )
         if len(item.content) > remaining:
             raise broker.BrokerError(429, "capability_budget_spent")
         broker.spend_bytes(token, claims, len(item.content))

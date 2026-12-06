@@ -18,6 +18,22 @@ from tfc.utils.storage import (
     upload_video_to_s3,
 )
 
+PROJECT = "11111111-1111-4111-8111-111111111111"
+OTHER_PROJECT = "22222222-2222-4222-8222-222222222222"
+ORG = "33333333-3333-4333-8333-333333333333"
+OTHER_ORG = "44444444-4444-4444-8444-444444444444"
+SAME_ORG_PROJECT = "55555555-5555-4555-8555-555555555555"
+# An id no project has, such as a call id.
+NOT_A_PROJECT = "66666666-6666-4666-8666-666666666666"
+UPLOAD = "77777777-7777-4777-8777-777777777777"
+OWN_AUDIO = "http://minio:9000/fi-content-dev/"
+# The organization of each project the stubbed lookup knows.
+PROJECT_ORGS: dict[str, str] = {
+    PROJECT: ORG,
+    SAME_ORG_PROJECT: ORG,
+    OTHER_PROJECT: OTHER_ORG,
+}
+
 
 def _valid_png_bytes():
     buf = io.BytesIO()
@@ -241,6 +257,28 @@ class TestIsOwnStorageUrl:
                 "fi-customer-data",
             )
 
+    @pytest.mark.parametrize(
+        "minio_url",
+        ["localhost:29005", "localhost:29005\n", "http://localhost:29005"],
+    )
+    def test_matches_a_minio_url_given_with_or_without_a_scheme(self, minio_url):
+        with patch.dict("os.environ", {"MINIO_URL": minio_url}):
+            assert is_own_storage_url(
+                "http://localhost:29005/fi-customer-data/tempcust/a.mp3",
+                "fi-customer-data",
+            )
+            assert not is_own_storage_url(
+                "http://localhost.example.test:29005/fi-customer-data/a.mp3",
+                "fi-customer-data",
+            )
+
+    def test_matches_the_s3_endpoint_setting(self):
+        with patch.dict("os.environ", {"S3_ENDPOINT": "minio.example.test:9000"}):
+            assert is_own_storage_url(
+                "http://minio.example.test:9000/fi-customer-data/tempcust/a.mp3",
+                "fi-customer-data",
+            )
+
     def test_rejects_internal_endpoint_lookalike(self):
         with patch.dict("os.environ", {"S3_ENDPOINT_URL": "http://minio:9000"}):
             assert not is_own_storage_url(
@@ -254,7 +292,8 @@ def test_audio_from_own_storage_uses_client_instead_of_http_fetch():
     response.read.side_effect = [b"trusted-audio", b""]
     client = MagicMock()
     client.get_object.return_value = response
-    url = "http://minio:9000/fi-content-dev/calls/recording.mp3"
+    key: str = "call-recordings/call-1/1700000000_recording.mp3"
+    url: str = f"http://minio:9000/fi-content-dev/{key}"
 
     with (
         patch.dict("os.environ", {"S3_ENDPOINT_URL": "http://minio:9000"}),
@@ -267,10 +306,160 @@ def test_audio_from_own_storage_uses_client_instead_of_http_fetch():
         )
 
     assert result == b"trusted-audio"
-    client.get_object.assert_called_once_with("fi-content-dev", "calls/recording.mp3")
+    client.get_object.assert_called_once_with("fi-content-dev", key)
     response.close.assert_called_once_with()
     response.release_conn.assert_called_once_with()
     safe_get.assert_not_called()
+
+
+def test_audio_on_a_minio_url_without_a_scheme_is_read_with_the_client():
+    # Generated and parsed on MINIO_URL as configured: routed the same way.
+    response: MagicMock = MagicMock()
+    response.read.side_effect = [b"trusted-audio", b""]
+    client: MagicMock = MagicMock()
+    client.get_object.return_value = response
+    key: str = f"tempcust/{ORG}/recording.mp3"
+
+    with (
+        patch.dict("os.environ", {"MINIO_URL": "localhost:29005"}),
+        patch("tfc.utils.storage.UPLOAD_BUCKET_NAME", "fi-content-dev"),
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch("tfc.utils.storage._ssrf_safe_get") as safe_get,
+        patch("tfc.utils.storage.download_audio_from_url") as download,
+    ):
+        result = audio_bytes_from_url_or_base64(
+            f"http://localhost:29005/fi-content-dev/{key}",
+            min_duration_seconds=None,
+            pad_silence=False,
+            organization_id=ORG,
+        )
+
+    assert result == b"trusted-audio"
+    client.get_object.assert_called_once_with("fi-content-dev", key)
+    safe_get.assert_not_called()
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "organization_id"),
+    [
+        # The caller's own upload, audio and recordings, including a recording
+        # under another project of the caller's organization.
+        (f"tempcust/{ORG}/recording.mp3", ORG),
+        (f"tempaudio/{ORG}/recording.mp3", ORG),
+        (f"call-recordings/{PROJECT}/vapi/call-1/stereo.mp3", ORG),
+        (f"call-recordings/{SAME_ORG_PROJECT}/vapi/call-1/stereo.mp3", ORG),
+        (f"call-recordings/{PROJECT}/1700000000_stereo.mp3", ORG),
+        # Keys that name no owner, read with an organization as before.
+        (f"tempcust/{UPLOAD}.mp3", ORG),
+        (f"tempaudio/{UPLOAD}", ORG),
+        (f"call-recordings/{NOT_A_PROJECT}/1700000000_stereo.mp3", ORG),
+        ("call-recordings/unknown-project/vapi/call-1/recording.mp3", ORG),
+        # No organization given: a media key is read as before, whatever
+        # owner it names.
+        (f"tempcust/{OTHER_ORG}/recording.mp3", None),
+        (f"call-recordings/{OTHER_PROJECT}/vapi/call-1/stereo.mp3", None),
+        ("call-recordings/call-1/1700000000_recording.mp3", None),
+    ],
+)
+def test_own_storage_audio_not_of_another_org_is_read(key, organization_id):
+    response: MagicMock = MagicMock()
+    response.read.side_effect = [b"trusted-audio", b""]
+    client: MagicMock = MagicMock()
+    client.get_object.return_value = response
+    lookup: MagicMock = MagicMock(side_effect=PROJECT_ORGS.get)
+
+    with (
+        patch.dict("os.environ", {"S3_ENDPOINT_URL": "http://minio:9000"}),
+        patch("tfc.utils.storage.UPLOAD_BUCKET_NAME", "fi-content-dev"),
+        patch("tfc.utils.storage.get_storage_client", return_value=client),
+        patch("tfc.utils.storage._organization_of_project", lookup),
+        patch("tfc.utils.storage._ssrf_safe_get") as safe_get,
+    ):
+        result = audio_bytes_from_url_or_base64(
+            f"{OWN_AUDIO}{key}",
+            min_duration_seconds=None,
+            pad_silence=False,
+            organization_id=organization_id,
+        )
+
+    assert result == b"trusted-audio"
+    client.get_object.assert_called_once_with("fi-content-dev", key)
+    safe_get.assert_not_called()
+    if organization_id is None:
+        lookup.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "organization_id"),
+    [
+        # Another organization's upload or audio.
+        (f"tempcust/{OTHER_ORG}/recording.mp3", ORG),
+        (f"tempaudio/{OTHER_ORG}/recording.mp3", ORG),
+        # A recording under a project of another organization, in each form.
+        (f"call-recordings/{OTHER_PROJECT}/vapi/call-1/stereo.mp3", ORG),
+        (f"call-recordings/{OTHER_PROJECT}/1700000000_stereo.mp3", ORG),
+        # The rehosted form names a project, and no project has this id.
+        (f"call-recordings/{NOT_A_PROJECT}/vapi/call-1/stereo.mp3", ORG),
+        # A key that does not parse, with and without an organization.
+        (f"tempcust/{ORG}/recording.mp3?x=1", ORG),
+        (f"tempcust/{ORG}/recording.mp3?x=1", None),
+        # A key in no media namespace, with and without an organization.
+        ("calls/recording.mp3", ORG),
+        ("calls/recording.mp3", None),
+        (f"harness-design-documents/{ORG}/{UPLOAD}.mp3", ORG),
+        (f"harness-design-documents/{ORG}/{UPLOAD}.mp3", None),
+    ],
+)
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_audio_of_another_org_is_refused_before_any_read(key, organization_id, as_dict):
+    url: str = f"{OWN_AUDIO}{key}"
+    with (
+        patch.dict("os.environ", {"S3_ENDPOINT_URL": "http://minio:9000"}),
+        patch("tfc.utils.storage.UPLOAD_BUCKET_NAME", "fi-content-dev"),
+        patch("tfc.utils.storage._organization_of_project", PROJECT_ORGS.get),
+        patch("tfc.utils.storage.get_storage_client") as get_client,
+        patch("tfc.utils.storage._ssrf_safe_get") as safe_get,
+        patch("tfc.utils.storage.download_audio_from_url") as download,
+        pytest.raises(ValueError),
+    ):
+        audio_bytes_from_url_or_base64(
+            {"url": url} if as_dict else url,
+            min_duration_seconds=None,
+            pad_silence=False,
+            organization_id=organization_id,
+        )
+
+    get_client.assert_not_called()
+    safe_get.assert_not_called()
+    download.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_deleted_project_of_another_org_still_names_that_org():
+    from accounts.models import Organization
+    from model_hub.models.ai_model import AIModel
+    from tfc.utils.storage import own_storage_key_of_other_org
+    from tracer.models.project import Project
+
+    caller: Organization = Organization.objects.create(name="Synthetic reader org")
+    other: Organization = Organization.objects.create(name="Synthetic owner org")
+    project: Project = Project.with_simulation.create(
+        name="synthetic-recordings",
+        organization=other,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    Project.with_simulation.filter(id=project.id).update(deleted=True)
+
+    for key in (
+        f"call-recordings/{project.id}/vapi/call-1/stereo.mp3",
+        f"call-recordings/{project.id}/1700000000_stereo.mp3",
+    ):
+        assert own_storage_key_of_other_org(key, caller.id), key
+        assert not own_storage_key_of_other_org(key, other.id), key
+    call_key: str = f"call-recordings/{NOT_A_PROJECT}/1700000000_stereo.mp3"
+    assert not own_storage_key_of_other_org(call_key, caller.id)
 
 
 def test_audio_from_untrusted_private_url_still_uses_ssrf_guard():

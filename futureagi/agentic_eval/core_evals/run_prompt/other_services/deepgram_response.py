@@ -37,7 +37,7 @@ import ssl
 import websocket
 import threading
 import io
-from tfc.utils.storage import audio_bytes_from_url_or_base64
+from tfc.utils.storage import OwnStorageAudioRefused, audio_bytes_from_url_or_base64
 from urllib.parse import urlencode
 
 # Matches the default ``min_duration_seconds`` of
@@ -261,8 +261,16 @@ def _load_and_convert_audio(run_prompt_instance):
         # extra, so do not route base Deepgram traffic through it.  The
         # historical >=1s minimum is still enforced below with pydub, so STT
         # behaviour is identical on slim and full/EE images.
-        audio_bytes = audio_bytes_from_url_or_base64(raw_audio, pad_silence=False)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            raw_audio,
+            pad_silence=False,
+            organization_id=run_prompt_instance.organization_id,
+        )
         logger.info(f"Audio loaded: {len(audio_bytes)} bytes")
+    except OwnStorageAudioRefused:
+        # Platform-storage audio this run may not read: its own reason, not a
+        # conversion error on the URL text.
+        raise
     except Exception as e:
         logger.error(f"Failed to load audio: {e}")
         audio_bytes = raw_audio if isinstance(raw_audio, bytes) else raw_audio.encode()

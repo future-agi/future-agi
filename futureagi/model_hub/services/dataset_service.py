@@ -1430,9 +1430,12 @@ def create_dataset_from_file(
 
     # Upload to Minio
     file_obj.seek(0)
-    from model_hub.views.datasets.create.file_upload import upload_file_to_minio
+    from model_hub.views.datasets.create.file_upload import (
+        dataset_file_key,
+        upload_file_to_minio,
+    )
 
-    file_key = f"datasets/{organization.id}/{uuid.uuid4()}/{file_name}"
+    file_key = dataset_file_key(organization.id, file_name)
     file_url = upload_file_to_minio(file_obj, file_key, org_id=str(organization.id))
 
     # Create dataset

@@ -2580,7 +2580,12 @@ def process_audio(value):
             audio_bytes = bytes(value)
         else:
             audio_url = upload_audio_to_s3(value)
-            audio_bytes = download_audio_from_url(audio_url)
+            # audio_url is the return value of our own upload just above, so
+            # it may be on the storage endpoint's address. A value the upload
+            # returns unchanged is the caller's own URL and gets no opt-out.
+            audio_bytes = download_audio_from_url(
+                audio_url, allow_storage_address=audio_url != value
+            )
         container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV

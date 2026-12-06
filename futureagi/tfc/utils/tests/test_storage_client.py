@@ -10,6 +10,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import ModuleType
 from urllib.parse import urlsplit
 
 import pytest
@@ -110,6 +111,92 @@ def test_gcs_object_url_ignores_s3_and_minio_urls(monkeypatch):
         storage_client.get_object_url("futureagi", "tempcust/image.png")
         == "https://storage.googleapis.com/futureagi/tempcust/image.png"
     )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "s3", "AWS_DEFAULT_REGION": "us-east-1"},
+        {"STORAGE_BACKEND": "s3"},
+        {"STORAGE_BACKEND": "gcs"},
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "http://localhost:29005"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "localhost:29005\n"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "https://files.example.test/minio"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "https://münchen.example:9443"},
+    ],
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "tempcust/image.png",
+        "tempcust/33333333-3333-4333-8333-333333333333/0b6f.png",
+        "datasets/org-1/run-1/notes 2026 #1.csv",
+    ],
+)
+def test_the_key_of_each_generated_object_url_is_read_back(monkeypatch, env, key):
+    storage_client: ModuleType = reload_storage_client(monkeypatch, **env)
+    url: str = storage_client.get_object_url("futureagi", key)
+
+    assert storage_client.extract_object_key(url, "futureagi") == key
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Hosts that only look like ours.
+        "https://futureagi.s3.us-east-1.amazonaws.com.example.net/tempcust/a.png",
+        "https://futureagi.s3.other-amazonaws.com/tempcust/a.png",
+        "https://futureagi.example.net/tempcust/a.png",
+        "https://other.s3.us-east-1.amazonaws.com/futureagi/tempcust/a.png",
+        "https://storage.googleapis.com.example.net/futureagi/tempcust/a.png",
+        "http://minio.example.net:9000/futureagi/tempcust/a.png",
+        "https://example.net/futureagi/tempcust/a.png",
+        # A user name or password.
+        "https://user@futureagi.s3.us-east-1.amazonaws.com/tempcust/a.png",
+        "https://user:pw@storage.googleapis.com/futureagi/tempcust/a.png",
+        "http://user@localhost:9005/futureagi/tempcust/a.png",
+        # A port the shape does not carry, or another than the configured one.
+        "https://futureagi.s3.us-east-1.amazonaws.com:8443/tempcust/a.png",
+        "https://storage.googleapis.com:8443/futureagi/tempcust/a.png",
+        "http://localhost:9006/futureagi/tempcust/a.png",
+        "http://localhost/futureagi/tempcust/a.png",
+        "http://minio:9001/futureagi/tempcust/a.png",
+        # Encoded slashes and dots, dot segments, backslashes, empty segments.
+        "https://storage.googleapis.com/futureagi/tempcust%2Fa.png",
+        "https://storage.googleapis.com/futureagi%2Ftempcust/a.png",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/..%2fdatasets/a.csv",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/%2e%2e/datasets/a.csv",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/../datasets/a.csv",
+        "http://localhost:9005/futureagi/tempcust/./a.png",
+        "http://localhost:9005/futureagi/tempcust%5ca.png",
+        "http://localhost:9005/futureagi/tempcust\\a.png",
+        "http://localhost:9005/futureagi/tempcust//a.png",
+        "http://minio:9000/futureagi//tempcust/a.png",
+        # The bucket name later in the path, not its first segment.
+        "https://storage.googleapis.com/other/futureagi/tempcust/a.png",
+        "http://localhost:9005/other/futureagi/tempcust/a.png",
+        "http://minio:9000/files/futureagi/tempcust/a.png",
+        "http://localhost:9005/futureagi-other/tempcust/a.png",
+        # A query string, no key, another scheme, no URL at all.
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/a.png?versionId=1",
+        "https://futureagi.s3.us-east-1.amazonaws.com/",
+        "https://storage.googleapis.com/futureagi/",
+        "ftp://storage.googleapis.com/futureagi/tempcust/a.png",
+        "http://[::1/futureagi/tempcust/a.png",
+        "tempcust/a.png",
+        "",
+    ],
+)
+def test_a_url_outside_our_storage_gives_no_key(monkeypatch, url):
+    storage_client: ModuleType = reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        MINIO_URL="http://localhost:9005",
+        S3_ENDPOINT_URL="http://minio:9000",
+    )
+
+    assert storage_client.extract_object_key(url, "futureagi") is None
 
 
 def test_gcs_client_uses_minio_region(monkeypatch):

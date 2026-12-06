@@ -761,7 +761,9 @@ class RunPrompt:
             pass
 
         # Normalize audio input using shared utility
-        audio_bytes = audio_bytes_from_url_or_base64(audio_input)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_input, organization_id=self.organization_id
+        )
 
         try:
             logger.info(f"[STT] Normalized bytes length={len(audio_bytes)}")

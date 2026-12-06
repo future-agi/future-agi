@@ -225,12 +225,15 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+# The audio extensions a recording's key and URL may end in.
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
     "ogg": "audio/ogg",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
 }
 
 
@@ -338,11 +341,14 @@ def store_alk_recording(
 
 
 def _extension_from_filename(filename: str | None) -> str:
+    """The audio extension of an uploaded recording's name when it is one of
+    ``_CONTENT_TYPE_BY_EXT``, else ``wav``: the key and its URL end in it, so
+    nothing else (``take.wav?``, ``a.b#``) reaches them."""
     if not filename:
         return "wav"
     _, _, tail = filename.rpartition(".")
     tail = tail.lower().strip()
-    return tail if tail and 1 <= len(tail) <= 5 else "wav"
+    return tail if tail in _CONTENT_TYPE_BY_EXT else "wav"
 
 
 def _provision_agent_definition(

@@ -17,6 +17,7 @@ import random
 import re
 import stat
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -48,6 +49,8 @@ OTHER_ORG = "44444444-4444-4444-8444-444444444444"
 SESSION = "55555555-5555-4555-8555-555555555555"
 OTHER_SESSION = "66666666-6666-4666-8666-666666666666"
 USER = "77777777-7777-4777-8777-777777777777"
+# An organization id with letters, so its capitalised form differs from it.
+HEX_ORG = "3a3b3c3d-4e4f-4a0b-8c0d-9e0f1a2b3c4d"
 T0 = datetime(2026, 10, 1, 12, 0, 0)
 NOW = datetime(2026, 10, 24, 9, 30, tzinfo=UTC)
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -2129,7 +2132,10 @@ def media_snapshot():
                         "type": "image_url",
                         "image_url": {"url": f"data:image/png;base64,{PNG}"},
                     },
-                    {"type": "image_url", "image_url": {"url": f"{OWN}img/2.png"}},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"{OWN}tempcust/{ORG}/2.png"},
+                    },
                     {
                         "type": "image_url",
                         "image_url": {"url": "https://cdn.example.com/3.png"},
@@ -2140,11 +2146,22 @@ def media_snapshot():
     )
 
 
+# Platform-storage reads for the run's project and organization.
+SCOPED = MediaFetchPolicy(own_storage_project=PROJECT, own_storage_organization=ORG)
+
+
 class TestMediaFetch:
+    @pytest.fixture(autouse=True)
+    def own_bucket(self, monkeypatch):
+        # OWN is a configured storage endpoint and its bucket the upload bucket,
+        # so the key of each URL under it is read back from it.
+        monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.internal")
+        monkeypatch.setattr("tfc.settings.settings.UPLOAD_BUCKET_NAME", "fi-uploads")
+
     def test_data_uris_decode_and_external_fetch_is_off_by_default(self):
         snapshot = media_snapshot()
         updated, fetched = fetch_snapshot_media(
-            snapshot, own_storage_reader=lambda url: b"\x89PNG own"
+            snapshot, SCOPED, own_storage_reader=lambda url: b"\x89PNG own"
         )
         media = {m["alias"]: m for m in updated.manifest["media"]}
 
@@ -2209,14 +2226,22 @@ class TestMediaFetch:
 
     def test_item_and_unit_byte_caps_are_enforced(self):
         snapshot = media_snapshot()
-        small = MediaFetchPolicy(max_item_bytes=10)
+        small = MediaFetchPolicy(
+            max_item_bytes=10,
+            own_storage_project=PROJECT,
+            own_storage_organization=ORG,
+        )
         updated, fetched = fetch_snapshot_media(
             snapshot, small, own_storage_reader=lambda url: b"x" * 50
         )
         reasons = [m["reason"] for m in updated.manifest["media"]]
         assert fetched == [] and reasons[:2] == ["too_large", "too_large"]
 
-        budget = MediaFetchPolicy(max_unit_bytes=80)
+        budget = MediaFetchPolicy(
+            max_unit_bytes=80,
+            own_storage_project=PROJECT,
+            own_storage_organization=ORG,
+        )
         updated, fetched = fetch_snapshot_media(
             snapshot, budget, own_storage_reader=lambda url: b"x" * 50
         )
@@ -2227,23 +2252,383 @@ class TestMediaFetch:
         def broken(url):
             raise OSError("bucket down")
 
-        updated, _ = fetch_snapshot_media(media_snapshot(), own_storage_reader=broken)
+        updated, _ = fetch_snapshot_media(
+            media_snapshot(), SCOPED, own_storage_reader=broken
+        )
         assert updated.manifest["media"][1]["reason"] == "own_storage_read_failed"
 
-    def test_only_trace_media_of_the_project_is_read_from_platform_storage(self):
-        in_scope = evidence.own_storage_in_scope
-        assert in_scope("tempcust/0b6f.png", PROJECT)
-        assert in_scope("call-recordings/9c1e/1700000000_stereo.mp3", PROJECT)
-        rehosted = "call-recordings/{}/vapi/call-1/stereo.wav"
-        assert in_scope(rehosted.format(PROJECT), PROJECT)
-        assert not in_scope(rehosted.format(OTHER_PROJECT), PROJECT)
+    def test_without_both_ids_nothing_is_read_from_platform_storage(self):
+        reads: list[str] = []
+
+        def reader(url: str) -> bytes:
+            reads.append(url)
+            return b"\x89PNG own"
+
+        own: str = f"{OWN}tempcust/{ORG}/2.png"
+        entry: dict = {"alias": "m1", "kind": "image", "mime": "image/png"}
+        source: evidence.MediaSource = evidence.MediaSource(
+            "own_storage", own, "image/png"
+        )
+        for policy in (
+            None,
+            MediaFetchPolicy(),
+            MediaFetchPolicy(own_storage_project=PROJECT),
+            MediaFetchPolicy(own_storage_organization=ORG),
+        ):
+            updated, fetched = fetch_snapshot_media(
+                media_snapshot(), policy, own_storage_reader=reader
+            )
+            assert updated.manifest["media"][1]["reason"] == "own_storage_out_of_scope"
+            assert [f.alias for f in fetched] == ["m1"]
+            with pytest.raises(evidence.MediaRefused) as refused:
+                evidence.fetch_media(entry, source, policy, own_storage_reader=reader)
+            assert refused.value.reason == "own_storage_out_of_scope"
+        assert reads == []
+
+        # With both, the same object is read.
+        assert evidence.fetch_media(entry, source, SCOPED, own_storage_reader=reader)
+        assert reads == [own]
+
+    def test_path_decoding_is_bounded_and_only_on_our_host(self, monkeypatch):
+        from urllib.parse import quote
+
+        from tfc.utils import storage_client
+
+        calls: list[int] = []
+        unquote: Callable[[str], str] = storage_client.unquote
+
+        def counted(value: str) -> str:
+            calls.append(len(value))
+            return unquote(value)
+
+        # The shared reading (storage_client.on_own_storage_host) decodes.
+        monkeypatch.setattr(storage_client, "unquote", counted)
+        nested: str = f"../{OTHER_ORG}/a.png"
+        for _ in range(40):
+            nested = quote(nested, safe="")
+
+        # Another host's path is never decoded.
+        assert not evidence._on_own_storage_host(f"https://cdn.example.com/{nested}")
+        assert calls == []
+        # On our host it is decoded a bounded number of times, then counted as
+        # ours: refused, never fetched as an external URL.
+        assert evidence._on_own_storage_host(f"https://minio.internal/{nested}")
+        assert 0 < len(calls) <= storage_client._PATH_DECODE_ROUNDS + 1
+        # One layer, as an HTTP client may send it, still names the bucket.
+        assert evidence._on_own_storage_host(
+            f"https://minio.internal/%66i-uploads/tempcust/{ORG}/a.png"
+        )
+
+    def test_only_objects_of_the_runs_organization_and_project_are_in_scope(self):
+        def in_scope(key: str) -> bool:
+            return evidence.own_storage_in_scope(
+                key, project_id=PROJECT, organization_id=ORG
+            )
+
+        # Uploads and audio under the organization; recordings under the
+        # project, at every depth a writer uses.
         for key in (
+            f"tempcust/{ORG}/0b6f.png",
+            f"tempaudio/{ORG}/0b6f.mp3",
+            f"call-recordings/{PROJECT}/vapi/call-1/stereo.wav",
+            f"call-recordings/{PROJECT}/call-1/stereo.wav",
+            f"call-recordings/{PROJECT}/stereo.wav",
+        ):
+            assert in_scope(key), key
+        for key in (
+            # Another organization's upload, and an upload naming no organization.
+            f"tempcust/{OTHER_ORG}/0b6f.png",
+            "tempcust/0b6f.png",
+            f"tempcust/{ORG}",
+            f"tempaudio/{OTHER_ORG}/0b6f.mp3",
+            # Another project's recording, at every depth.
+            f"call-recordings/{OTHER_PROJECT}/vapi/call-1/stereo.wav",
+            f"call-recordings/{OTHER_PROJECT}/call-1/stereo.wav",
+            f"call-recordings/{OTHER_PROJECT}/stereo.wav",
+            # Keys that name a call or nothing, never a project or organization.
+            f"call-recordings/{SESSION}/1700000000_stereo.mp3",
+            "call-recordings/9c1e/1700000000_stereo.mp3",
+            f"alk-sim/recordings/{SESSION}/combined/0b6f.wav",
+            f"alk-sim/recordings/{PROJECT}/combined/0b6f.wav",
+            "tempaudio/0b6f.mp3",
+            # Paths that would leave the owner's prefix, and other features.
+            f"tempcust/{ORG}/../{OTHER_ORG}/0b6f.png",
+            f"tempcust/{ORG}/%2e%2e/{OTHER_ORG}/0b6f.png",
+            f"tempcust/{ORG}//0b6f.png",
             "knowledge-base/kb-1/contract.pdf",
             "images/dataset-1/0b6f",
             "tempcust/../knowledge-base/kb-1/a.pdf",
             "",
         ):
-            assert not in_scope(key, PROJECT), key
+            assert not in_scope(key), key
+        upload: str = f"tempcust/{ORG}/0b6f.png"
+        assert not evidence.own_storage_in_scope(
+            upload, project_id=PROJECT, organization_id=""
+        )
+        assert not evidence.own_storage_in_scope(
+            upload, project_id="", organization_id=ORG
+        )
+
+    def test_an_organization_id_in_capitals_is_not_the_organizations(self):
+        def in_scope(key: str) -> bool:
+            return evidence.own_storage_in_scope(
+                key, project_id=PROJECT, organization_id=HEX_ORG
+            )
+
+        assert HEX_ORG.upper() != HEX_ORG
+        assert in_scope(f"tempcust/{HEX_ORG}/0b6f.png")
+        assert in_scope(f"tempaudio/{HEX_ORG}/0b6f.mp3")
+        assert not in_scope(f"tempcust/{HEX_ORG.upper()}/0b6f.png")
+        assert not in_scope(f"tempaudio/{HEX_ORG.upper()}/0b6f.mp3")
+
+    def test_a_key_of_another_organization_is_refused_before_any_read(
+        self, monkeypatch
+    ):
+        # OWN is a configured storage endpoint and its bucket the upload bucket,
+        # so each URL's key is read back from it.
+        monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.internal")
+        monkeypatch.setattr("tfc.settings.settings.UPLOAD_BUCKET_NAME", "fi-uploads")
+        keys: tuple[str, ...] = (
+            f"tempcust/{OTHER_ORG}/a.png",
+            "tempcust/b.png",
+            f"call-recordings/{OTHER_PROJECT}/vapi/call-1/c.png",
+            f"tempcust/{ORG}/d.png",
+        )
+        parts: list[dict] = [
+            {"type": "image_url", "image_url": {"url": f"{OWN}{key}"}} for key in keys
+        ]
+        snapshot: evidence.EvidenceSnapshot = one_span(
+            input=json.dumps({"role": "user", "content": parts})
+        )
+        reads: list[str] = []
+
+        def reader(url: str) -> bytes:
+            reads.append(url)
+            return b"\x89PNG own"
+
+        policy: MediaFetchPolicy = MediaFetchPolicy(
+            own_storage_project=PROJECT, own_storage_organization=ORG
+        )
+        updated, fetched = fetch_snapshot_media(
+            snapshot, policy, own_storage_reader=reader
+        )
+        reasons: list[str | None] = [m["reason"] for m in updated.manifest["media"]]
+
+        assert reasons == ["own_storage_out_of_scope"] * 3 + [None]
+        assert reads == [f"{OWN}tempcust/{ORG}/d.png"]
+        assert [f.alias for f in fetched] == ["m4"]
+
+        # A policy naming only the project reads nothing from platform storage.
+        reads.clear()
+        partial: MediaFetchPolicy = MediaFetchPolicy(own_storage_project=PROJECT)
+        _, none_fetched = fetch_snapshot_media(
+            snapshot, partial, own_storage_reader=reader
+        )
+        assert reads == [] and none_fetched == []
+
+    def test_a_url_on_our_bucket_whose_key_does_not_parse_is_never_fetched(
+        self, monkeypatch
+    ):
+        # OWN is a configured storage endpoint and its bucket the upload bucket;
+        # none of these URLs gives an object key.
+        monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.internal")
+        monkeypatch.setattr("tfc.settings.settings.UPLOAD_BUCKET_NAME", "fi-uploads")
+        urls: tuple[str, ...] = (
+            f"{OWN}tempcust/{ORG}/a.png?x=1",
+            f"https://minio.internal:8443/fi-uploads/tempcust/{ORG}/b.png",
+            f"https://user@minio.internal/fi-uploads/tempcust/{ORG}/c.png",
+            f"{OWN}tempcust/{ORG}/%2e%2e/{OTHER_ORG}/d.png",
+            # The bucket reached only once the path is collapsed.
+            f"https://minio.internal/x/../fi-uploads/tempcust/{ORG}/e.png",
+            f"https://minio.internal/%2e/fi-uploads/tempcust/{ORG}/f.png",
+            f"https://minio.internal//fi-uploads/tempcust/{ORG}/g.png",
+        )
+        reads: list[str] = []
+        gets: list[str] = []
+
+        def reader(url: str) -> bytes:
+            reads.append(url)
+            return b"\x89PNG own"
+
+        def getter(url: str, *, max_bytes: int, timeout: float) -> Response:
+            gets.append(url)
+            return Response(
+                status_code=200,
+                headers={"Content-Type": "image/png"},
+                content=b"\x89PNG",
+                final_url=url,
+            )
+
+        predicate: Callable[[str], bool] = evidence.default_own_storage_predicate()
+        assert not any(predicate(url) for url in urls)
+
+        parts: list[dict] = [
+            {"type": "image_url", "image_url": {"url": url}} for url in urls
+        ]
+        rows: list[dict] = [
+            span("T1", "root", input=json.dumps({"role": "user", "content": parts}))
+        ]
+        policy: MediaFetchPolicy = MediaFetchPolicy(fetch_external=True)
+        refused_all: list[str] = ["own_storage_out_of_scope"] * len(urls)
+        # The platform's own predicate, and one that takes OWN's prefix as
+        # enough: either way each URL is refused, never fetched as external.
+        for own_storage_check in (None, own_storage):
+            snapshot: evidence.EvidenceSnapshot = build_unit_snapshot(
+                analytics=FakeClickHouse(rows),
+                project_id=PROJECT,
+                organization_id=ORG,
+                kind="trace",
+                key="T1",
+                own_storage=own_storage_check,
+                now=NOW,
+            )
+            updated, fetched = fetch_snapshot_media(
+                snapshot, policy, own_storage_reader=reader, external_getter=getter
+            )
+            media: list[dict] = updated.manifest["media"]
+            assert [m["source"] for m in media] == ["own_storage"] * len(urls)
+            assert [m["reason"] for m in media] == refused_all
+            assert fetched == []
+
+        # A single view refuses them too, whichever source it is handed.
+        entry: dict = {"alias": "m1", "kind": "image", "mime": "image/png"}
+        for url in urls:
+            for kind in ("own_storage", "external"):
+                source: evidence.MediaSource = evidence.MediaSource(
+                    kind, url, "image/png"
+                )
+                with pytest.raises(evidence.MediaRefused) as refused:
+                    evidence.fetch_media(
+                        entry,
+                        source,
+                        policy,
+                        own_storage_reader=reader,
+                        external_getter=getter,
+                    )
+                assert refused.value.reason == "own_storage_out_of_scope"
+        assert reads == [] and gets == []
+
+    def test_a_url_behind_minio_urls_path_prefix_is_held_to_the_runs_scope(
+        self, monkeypatch
+    ):
+        # Falcon keeps MINIO_URL's path prefix in the URLs it stores.
+        monkeypatch.setenv("MINIO_URL", "https://files.example.test/minio")
+        base: str = "https://files.example.test/minio/fi-uploads/"
+        reads: list[str] = []
+        gets: list[str] = []
+
+        def reader(url: str) -> bytes:
+            reads.append(url)
+            return b"\x89PNG own"
+
+        def getter(url: str, *, max_bytes: int, timeout: float) -> Response:
+            gets.append(url)
+            return Response(
+                status_code=200,
+                headers={"Content-Type": "image/png"},
+                content=b"\x89PNG",
+                final_url=url,
+            )
+
+        entry: dict = {"alias": "m1", "kind": "image", "mime": "image/png"}
+        policy: MediaFetchPolicy = MediaFetchPolicy(
+            fetch_external=True,
+            own_storage_project=PROJECT,
+            own_storage_organization=ORG,
+        )
+        predicate: Callable[[str], bool] = evidence.default_own_storage_predicate()
+        for key in (
+            f"tempcust/{OTHER_ORG}/a.png",
+            f"falcon-ai/{ORG}/{SESSION}/b.png",
+        ):
+            assert predicate(f"{base}{key}"), key
+            for kind in ("own_storage", "external"):
+                source: evidence.MediaSource = evidence.MediaSource(
+                    kind, f"{base}{key}", "image/png"
+                )
+                with pytest.raises(evidence.MediaRefused) as refused:
+                    evidence.fetch_media(
+                        entry,
+                        source,
+                        policy,
+                        own_storage_reader=reader,
+                        external_getter=getter,
+                    )
+                assert refused.value.reason == "own_storage_out_of_scope"
+        assert reads == [] and gets == []
+
+        own: str = f"{base}tempcust/{ORG}/c.png"
+        content, _ = evidence.fetch_media(
+            entry,
+            evidence.MediaSource("own_storage", own, "image/png"),
+            policy,
+            own_storage_reader=reader,
+            external_getter=getter,
+        )
+        assert content == b"\x89PNG own"
+        assert reads == [own] and gets == []
+
+    def test_external_media_redirects_are_not_followed(self, monkeypatch):
+        from tfc.utils.ssrf_guard import SsrfResponse
+
+        url: str = "https://cdn.example.com/3.png"
+        # A same-host redirect into a path-style bucket on that host.
+        location: str = f"https://cdn.example.com/fi-uploads/tempcust/{OTHER_ORG}/a.png"
+        fetches: list[dict] = []
+
+        def safe_fetch(requested: str, **kwargs) -> SsrfResponse:
+            fetches.append({"url": requested, **kwargs})
+            return SsrfResponse(302, {"Location": location}, b"", requested)
+
+        monkeypatch.setattr("tfc.utils.storage.safe_fetch", safe_fetch)
+        entry: dict = {"alias": "m1", "kind": "image", "mime": "image/png"}
+        source: evidence.MediaSource = evidence.MediaSource("external", url, None)
+        policy: MediaFetchPolicy = MediaFetchPolicy(fetch_external=True)
+
+        with pytest.raises(evidence.MediaRefused) as refused:
+            evidence.fetch_media(entry, source, policy)
+        assert refused.value.reason == "redirect_not_followed"
+        sent: list[tuple[str, object]] = [
+            (f["url"], f.get("follow_redirects")) for f in fetches
+        ]
+        assert sent == [(url, False)]
+
+        # A getter that ended elsewhere on the same host is refused as well.
+        def moved(requested: str, *, max_bytes: int, timeout: float) -> Response:
+            return Response(
+                status_code=200,
+                headers={"Content-Type": "image/png"},
+                content=b"\x89PNG",
+                final_url=location,
+            )
+
+        with pytest.raises(evidence.MediaRefused) as refused:
+            evidence.fetch_media(entry, source, policy, external_getter=moved)
+        assert refused.value.reason == "redirect_not_followed"
+
+    def test_the_key_an_upload_gets_now_is_in_scope(self, settings, monkeypatch):
+        from tfc.utils import storage
+
+        class Client:
+            def __init__(self) -> None:
+                self.keys: list[str] = []
+
+            def put_object(self, *, object_name: str, **kwargs) -> None:
+                self.keys.append(object_name)
+
+        settings.USAGE_EVENTS_ENABLED = False
+        client: Client = Client()
+        monkeypatch.setattr(storage, "get_storage_client", lambda: client)
+        monkeypatch.setattr(storage, "ensure_bucket", lambda *args: None)
+        storage.upload_image_to_s3(f"data:image/png;base64,{PNG}", org_id=ORG)
+        (key,) = client.keys
+
+        assert evidence.own_storage_in_scope(
+            key, project_id=PROJECT, organization_id=ORG
+        )
+        assert not evidence.own_storage_in_scope(
+            key, project_id=PROJECT, organization_id=OTHER_ORG
+        )
 
     def test_the_platform_storage_read_stops_at_the_byte_cap(self, monkeypatch):
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -2268,13 +2653,17 @@ class TestMediaFetch:
                 self.size = size
 
             def get_object(self, bucket, key):
-                assert (bucket, key) == (UPLOAD_BUCKET_NAME, "tempcust/a.png")
+                assert (bucket, key) == (UPLOAD_BUCKET_NAME, f"tempcust/{ORG}/a.png")
                 return Body(self.size)
 
-        url = f"https://{UPLOAD_BUCKET_NAME}.s3.amazonaws.com/tempcust/a.png"
+        url = f"https://{UPLOAD_BUCKET_NAME}.s3.amazonaws.com/tempcust/{ORG}/a.png"
         source = evidence.MediaSource("own_storage", url, "image/png")
         entry = {"alias": "m1", "kind": "image", "mime": "image/png"}
-        policy = MediaFetchPolicy(max_item_bytes=200_000, own_storage_project=PROJECT)
+        policy = MediaFetchPolicy(
+            max_item_bytes=200_000,
+            own_storage_project=PROJECT,
+            own_storage_organization=ORG,
+        )
 
         monkeypatch.setattr(
             "tfc.utils.storage_client.get_storage_client", lambda: Client(1_000)
@@ -2419,3 +2808,62 @@ class TestExportCommand:
         )
         printed = exporter(tmp_path / "b", units_file=str(units_file))
         assert "exported 1 of 1 units" in printed
+
+    def test_media_is_read_only_for_the_units_project_and_organization(
+        self, tmp_path, exporter, monkeypatch
+    ):
+        # OWN is a configured storage endpoint and its bucket the upload bucket.
+        monkeypatch.setenv("S3_ENDPOINT_URL", "https://minio.internal")
+        monkeypatch.setattr("tfc.settings.settings.UPLOAD_BUCKET_NAME", "fi-uploads")
+        keys: tuple[str, ...] = (
+            f"tempcust/{ORG}/a.png",
+            f"tempcust/{OTHER_ORG}/b.png",
+            f"call-recordings/{OTHER_PROJECT}/vapi/call-1/c.png",
+        )
+        parts: list[dict] = [
+            {"type": "image_url", "image_url": {"url": f"{OWN}{key}"}} for key in keys
+        ]
+        rows: list[dict] = [
+            span("T1", "root", input=json.dumps({"role": "user", "content": parts}))
+        ]
+        module = insights_export_snapshots
+        monkeypatch.setattr(module, "analytics_client", lambda: FakeClickHouse(rows))
+        reads: list[str] = []
+
+        class Body:
+            def __init__(self) -> None:
+                self.chunks: list[bytes] = [b"\x89PNG own", b""]
+
+            def read(self, size: int) -> bytes:
+                return self.chunks.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        class Client:
+            def get_object(self, bucket: str, key: str) -> Body:
+                assert bucket == "fi-uploads"
+                reads.append(key)
+                return Body()
+
+        monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", Client)
+
+        def reasons(out) -> list[str | None]:
+            corpus: dict = json.loads((out / "corpus.json").read_text())
+            (entry,) = corpus["units"]
+            document: dict = json.loads((out / entry["file"]).read_bytes())
+            return [media["reason"] for media in document["manifest"]["media"]]
+
+        refused: str = "own_storage_out_of_scope"
+        exporter(tmp_path / "a", f"trace:{PROJECT}:T1", media=True)
+        assert reasons(tmp_path / "a") == [None, refused, refused]
+        assert reads == [keys[0]]
+
+        # The organization is the one the unit's project belongs to.
+        reads.clear()
+        monkeypatch.setattr(
+            module, "project_organizations", lambda ids: {PROJECT: OTHER_ORG}
+        )
+        exporter(tmp_path / "b", f"trace:{PROJECT}:T1", media=True)
+        assert reasons(tmp_path / "b") == [refused, None, refused]
+        assert reads == [keys[1]]
