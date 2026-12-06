@@ -44,6 +44,22 @@ class TelemetryResponse:
     ok: bool
     status_code: int | None = None
     data: dict | None = None
+    retry_after: float | None = None
+
+
+def _parse_retry_after(response) -> float | None:
+    """Seconds from a numeric ``Retry-After`` header, else ``None``."""
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    value = headers.get("Retry-After")
+    if not isinstance(value, (str, int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    return seconds if seconds >= 0 else None
 
 
 def _encode(payload: dict) -> bytes:
@@ -84,6 +100,8 @@ class TelemetryClient:
             headers[SIGNATURE_HEADER] = compute_signature(self._secret, body)
 
         url = f"{self._base_url}{path}"
+        last_status: int | None = None
+        last_retry_after: float | None = None
         for attempt in range(_MAX_ATTEMPTS):
             try:
                 response = requests.post(
@@ -100,13 +118,21 @@ class TelemetryClient:
                         status_code=response.status_code,
                         data=data if isinstance(data, dict) else None,
                     )
+                last_status = response.status_code
+                last_retry_after = _parse_retry_after(response)
                 logger.warning(
                     "deployment_telemetry_request_failed",
                     endpoint=path,
                     status_code=response.status_code,
                     attempt=attempt + 1,
                 )
+                # A client error will not change on an immediate retry, and a
+                # 429 must not be slept on in-request; the caller backs off.
+                if 400 <= last_status < 500 and last_status != 408:
+                    break
             except requests.RequestException:
+                last_status = None
+                last_retry_after = None
                 logger.warning(
                     "deployment_telemetry_request_unreachable",
                     endpoint=path,
@@ -116,4 +142,6 @@ class TelemetryClient:
 
             if attempt < len(_RETRY_DELAYS_SECONDS):
                 time.sleep(_RETRY_DELAYS_SECONDS[attempt])
-        return TelemetryResponse(ok=False)
+        return TelemetryResponse(
+            ok=False, status_code=last_status, retry_after=last_retry_after
+        )
