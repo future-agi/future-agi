@@ -12,14 +12,30 @@ Tests cover:
 
 import json
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
+from django.db import DatabaseError, connection
+from jsonschema import Draft7Validator
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
+from simulate.services.agent_connect import found_check_required
+from simulate.services.agent_setup import stored_agent
+from simulate.services.agent_versions import set_production, sync_version
+from simulate.services.provider_profile import (
+    CONNECT_SDK_VERSION,
+    PLATFORM_SDK_VERSION,
+    profile_digest,
+    profile_for_version,
+)
+from simulate.tests.test_harness_agent_versions import _preflight
+from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from simulate.views import agent_definition as agent_definition_views
 from tracer.services import observability_switch
 from tracer.tests.test_observability_switch import (
@@ -83,6 +99,18 @@ def agent_version(db, agent_definition):
 # ============================================================================
 
 
+def _json_schema(value):
+    """Convert Swagger 2 nullability to JSON Schema for response validation."""
+    if isinstance(value, list):
+        return [_json_schema(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    schema = {
+        key: _json_schema(item) for key, item in value.items() if key != "x-nullable"
+    }
+    return {"anyOf": [schema, {"type": "null"}]} if value.get("x-nullable") else schema
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestListAgentDefinitions:
@@ -98,6 +126,36 @@ class TestListAgentDefinitions:
         # Verify response contains the agent
         agent_ids = [r["id"] for r in data["results"]]
         assert str(agent_definition.id) in agent_ids
+
+    def test_list_response_matches_swagger(
+        self, auth_client, agent_definition, agent_version, agent_definition_text
+    ):
+        path = "/simulate/agent-definitions/"
+        swagger_path = (
+            Path(__file__).resolve().parents[3] / "api_contracts/openapi/swagger.json"
+        )
+        swagger = json.loads(swagger_path.read_text(encoding="utf-8"))
+        schema = swagger["paths"][path]["get"]["responses"]["200"]["schema"]
+        validator = Draft7Validator(
+            _json_schema({**schema, "definitions": swagger["definitions"]}),
+            format_checker=Draft7Validator.FORMAT_CHECKER,
+        )
+        items = {}
+        for page in (1, 2):
+            response = auth_client.get(path, {"limit": 1, "page": page})
+            assert response.status_code == status.HTTP_200_OK
+            data = response.json()
+            validator.validate(data)
+            assert (data["previous"] is None) == (page == 1)
+            assert (data["next"] is None) == (page == 2)
+            items.update((item["id"], item) for item in data["results"])
+
+        versioned = items[str(agent_definition.id)]
+        assert versioned["latest_version"] == agent_version.version_number
+        assert versioned["latest_version_id"] == str(agent_version.id)
+        unversioned = items[str(agent_definition_text.id)]
+        assert unversioned["latest_version"] is None
+        assert unversioned["latest_version_id"] is None
 
     def test_list_empty(self, auth_client):
         response = auth_client.get("/simulate/agent-definitions/")
@@ -228,11 +286,12 @@ class TestCreateAgentDefinition:
             "authentication_method": "api_key",
         }
 
-        response = auth_client.post(
-            "/simulate/agent-definitions/create/",
-            payload,
-            format="json",
-        )
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            response = auth_client.post(
+                "/simulate/agent-definitions/create/",
+                payload,
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_201_CREATED
         serialized = response.json()
@@ -245,6 +304,116 @@ class TestCreateAgentDefinition:
         )
         assert detail.status_code == status.HTTP_200_OK
         assert raw_api_key not in str(detail.json())
+
+    def _connect_vapi(self, auth_client, name, assistant_id="asst-1"):
+        return auth_client.post(
+            "/simulate/agent-definitions/create/",
+            {
+                "agent_type": "voice",
+                "agent_name": name,
+                "provider": "vapi",
+                "languages": ["en"],
+                "commit_message": "Connected from Agents",
+                "inbound": True,
+                "target_speaks_first": False,
+                "authentication_method": "api_key",
+                "api_key": "sk-vapi-key-123456",
+                "assistant_id": assistant_id,
+                "livekit_max_concurrency": 5,
+            },
+            format="json",
+        )
+
+    def test_a_connected_vapi_agent_has_its_profile_at_once(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            response = self._connect_vapi(auth_client, "Harbor connect")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        version = AgentVersion.objects.get(
+            agent_definition_id=response.json()["agent"]["id"]
+        )
+        assert (
+            AgentVersionSetup.objects.get(agent_version=version).origin
+            == AgentVersionSetup.Origin.READING
+        )
+        assert (
+            AgentVersionSetup.objects.get(agent_version=version).sdk_version
+            == CONNECT_SDK_VERSION
+        )
+        with patch(GET, side_effect=requests.ConnectionError("down")):
+            profile = profile_for_version(version)
+        assert profile["name"] == "Harbor Hotels"
+        assert profile["source_target_id"] == "asst-1"
+
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            synced = sync_version(version.agent_definition)
+        assert synced.id == version.id
+        assert version.agent_definition.version_count == 1
+
+    @pytest.mark.django_db(transaction=True)
+    def test_the_provider_is_read_outside_the_create_transaction(self, auth_client):
+        in_transaction = []
+
+        def answer(*args, **kwargs):
+            in_transaction.append(connection.in_atomic_block)
+            return provider_answer(200, VAPI)
+
+        with patch(GET, side_effect=answer):
+            response = self._connect_vapi(auth_client, "Harbor outside")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        assert in_transaction == [False]
+        assert AgentDefinition.objects.filter(agent_name="Harbor outside").count() == 1
+
+    def test_a_document_that_cant_be_stored_leaves_the_agent_standing(
+        self, auth_client
+    ):
+        with (
+            patch(GET, return_value=provider_answer(200, VAPI)),
+            patch.object(
+                agent_definition_views,
+                "store_provider_document",
+                side_effect=DatabaseError("setup table locked"),
+            ),
+            patch.object(agent_definition_views, "logger") as logger,
+        ):
+            response = self._connect_vapi(auth_client, "Harbor unstored")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        agent = AgentDefinition.objects.get(agent_name="Harbor unstored")
+        assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+        assert not AgentVersionSetup.objects.filter(
+            agent_version__agent_definition=agent
+        ).exists()
+        assert logger.exception.call_args.args == ("connect_document_not_stored",)
+
+    def test_an_assistant_vapi_does_not_know_is_refused(self, auth_client):
+        with patch(GET, return_value=provider_answer(404)):
+            response = self._connect_vapi(
+                auth_client,
+                "Unknown assistant",
+                assistant_id="00000000-0000-0000-0000-000000000000",
+            )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        body = response.json()
+        assert body["code"] == "provider_agent_not_found"
+        assert body["error"] == (
+            "Vapi has no assistant with this ID; check the ID and try again"
+        )
+        assert not AgentDefinition.objects.filter(
+            agent_name="Unknown assistant"
+        ).exists()
+
+    def test_an_unreachable_provider_is_named_and_nothing_is_made(self, auth_client):
+        with patch(GET, side_effect=requests.ConnectionError("down")):
+            response = self._connect_vapi(auth_client, "Vapi down")
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        body = response.json()
+        assert body["code"] == "provider_unreachable"
+        assert body["error"] == "The provider could not be reached; try again"
+        assert not AgentDefinition.objects.filter(agent_name="Vapi down").exists()
 
     def test_create_text_agent_success(self, auth_client):
         payload = {
@@ -409,6 +578,642 @@ class TestCreateAgentDefinition:
         ]
 
 
+CREATE_URL = "/simulate/agent-definitions/create/"
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+Trigger = HarnessAgentVersionRuntime.Trigger
+SourceKind = HarnessAgentVersionRuntime.SourceKind
+Status = HarnessAgentVersionRuntime.PreflightStatus
+
+
+def _connect_vapi(auth_client, name, **overrides):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "vapi",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": False,
+            "authentication_method": "api_key",
+            "api_key": "sk-vapi-key-123456",
+            "assistant_id": "asst-1",
+            "livekit_max_concurrency": 5,
+            **overrides,
+        },
+        format="json",
+    )
+
+
+def _connect_livekit(auth_client, name, **overrides):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "livekit_bridge",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": True,
+            "description": "Greet callers.",
+            "livekit_agent_name": "front-desk",
+            "livekit_url": "wss://lk.example.com",
+            "livekit_api_key": "lk-key-123456",
+            "livekit_api_secret": "lk-secret-123456",
+            "livekit_config_json": {},
+            "livekit_max_concurrency": 5,
+            **overrides,
+        },
+        format="json",
+    )
+
+
+def _connect_phone(auth_client, name, **overrides):
+    return auth_client.post(
+        CREATE_URL,
+        {
+            "agent_type": "voice",
+            "agent_name": name,
+            "provider": "others",
+            "languages": ["en"],
+            "commit_message": "Connected from Agents",
+            "inbound": True,
+            "target_speaks_first": False,
+            "description": "Answer the clinic line.",
+            "contact_number": "+14155550100",
+            **overrides,
+        },
+        format="json",
+    )
+
+
+def _created_version(response):
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    return AgentVersion.objects.get(agent_definition_id=response.json()["agent"]["id"])
+
+
+def _runtime_of(version):
+    return HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+
+
+def _check_of(auth_client, version):
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{version.agent_definition_id}/build-preflight/"
+    ).json()
+    return body["ok"], body["checks"][0]["message"]
+
+
+def _pass_check(version):
+    with patch(NUDGE):
+        _preflight(version)
+    version.refresh_from_db()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestConnectMakesACheckedVersion:
+    """A Vapi, Retell, LiveKit or phone agent connected on the Agents page gets its
+    first version the way a code agent does: checked, then production."""
+
+    def test_a_vapi_agent_gets_a_provider_version_with_its_document(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(_connect_vapi(auth_client, "Harbor checked"))
+
+        runtime = _runtime_of(version)
+        stored = stored_agent(version.id, with_raw_setup=True)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.PROVIDER
+        assert runtime.source == {
+            "provider": "vapi",
+            "assistant_id": "asst-1",
+            "profile_digest": profile_digest(stored["extension"]["profile"]),
+        }
+        assert runtime.agent_payload["connector"] == "vapi"
+        assert runtime.agent_payload["mode"] == "connect_only"
+        assert runtime.agent_payload["config"] == {
+            "assistant_id": "asst-1",
+            "inbound": True,
+            "target_speaks_first": False,
+        }
+        assert runtime.agent_payload["definition_owner"] == "connected"
+        assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
+        assert runtime.preflight_status == Status.PENDING
+        assert version.status == AgentVersion.StatusChoices.DRAFT
+        assert version.description == "Book rooms politely."
+        assert version.commit_message == "Connected from Agents"
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.assistant_id, row.max_concurrency) == (
+            "vapi",
+            "asst-1",
+            5,
+        )
+        assert row.get_api_key() == "sk-vapi-key-123456"
+        setup = AgentVersionSetup.objects.get(agent_version=version)
+        assert setup.sdk_version == CONNECT_SDK_VERSION
+        assert not found_check_required(version.agent_definition)
+
+    def test_a_vapi_agent_builds_once_its_check_passes(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor build", reserve_project=True)
+            )
+
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking. Wait for the check to pass before building.",
+        )
+
+        _pass_check(version)
+
+        assert _runtime_of(version).preflight_status == Status.PASSED
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_vapi_agent_whose_document_cant_be_read_still_gets_a_version(
+        self, auth_client
+    ):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(auth_client, "Harbor unread", reserve_project=True)
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.source == {"provider": "vapi", "assistant_id": "asst-1"}
+        assert not AgentVersionSetup.objects.filter(agent_version=version).exists()
+        _pass_check(version)
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_vapi_agent_syncs_from_its_connect_version(self, auth_client):
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            version = _created_version(_connect_vapi(auth_client, "Harbor synced"))
+            synced = sync_version(version.agent_definition)
+
+        assert synced.id == version.id
+        assert version.agent_definition.version_count == 1
+
+    def test_a_retell_chat_agent_keeps_a_retell_key_row(self, auth_client):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client,
+                    "Retell chat",
+                    agent_type="text",
+                    provider="retell_chat",
+                )
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.source == {"provider": "retell_chat", "assistant_id": "asst-1"}
+        assert runtime.agent_payload["config"] == {"agent_id": "asst-1"}
+        assert "call_direction" not in runtime.agent_payload
+        assert set(runtime.credential_fingerprints) == {"RETELL_API_KEY"}
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.assistant_id) == ("retell", "asst-1")
+
+    def test_a_retell_text_agent_connects_as_retell_chat(self, auth_client):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client, "Retell text", agent_type="text", provider="retell"
+                )
+            )
+
+        runtime = _runtime_of(version)
+        assert runtime.agent_payload["connector"] == "retell_chat"
+        assert runtime.source == {"provider": "retell_chat", "assistant_id": "asst-1"}
+
+    def test_a_livekit_agent_gets_a_livekit_version(self, auth_client):
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk", reserve_project=True)
+        )
+
+        runtime = _runtime_of(version)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.LIVEKIT
+        assert runtime.source == {"agent_name": "front-desk"}
+        assert runtime.agent_payload["connector"] == "livekit"
+        assert runtime.agent_payload["config"] == {
+            "agent_name": "front-desk",
+            "livekit_url": "wss://lk.example.com",
+            "inbound": True,
+            "target_speaks_first": True,
+            "target_system_prompt": "Greet callers.",
+        }
+        assert set(runtime.credential_fingerprints) == {
+            "LIVEKIT_URL",
+            "LIVEKIT_API_KEY",
+            "LIVEKIT_API_SECRET",
+        }
+        row = ProviderCredentials.objects.get(agent_version=version)
+        assert (row.provider_type, row.agent_name, row.server_url) == (
+            "livekit",
+            "front-desk",
+            "wss://lk.example.com",
+        )
+        assert row.get_api_secret() == "lk-secret-123456"
+        assert row.max_concurrency == 5
+        setup = AgentVersionSetup.objects.get(agent_version=version)
+        assert (setup.sdk_version, setup.origin) == (
+            PLATFORM_SDK_VERSION,
+            AgentVersionSetup.Origin.READING,
+        )
+        assert version.configuration_snapshot["livekit_agent_name"] == "front-desk"
+        detail = auth_client.get(
+            f"/simulate/agent-definitions/{version.agent_definition_id}/"
+        ).json()
+        assert detail["source"] == "livekit"
+        assert detail["found_check"]["required"] is False
+
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking. Wait for the check to pass before building.",
+        )
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    def test_a_livekit_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Returns line",
+                description="",
+                system_prompt="You handle returns for the store.",
+            )
+        )
+
+        runtime = _runtime_of(version)
+        assert (
+            runtime.agent_payload["config"]["target_system_prompt"]
+            == "You handle returns for the store."
+        )
+        assert version.agent_definition.description == (
+            "You handle returns for the store."
+        )
+
+    def test_a_system_prompt_wins_over_a_description(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Both fields",
+                description="Old words.",
+                system_prompt="New words.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "New words."
+        assert version.description == "New words."
+        assert version.agent_definition.description == "New words."
+
+    def test_a_vapi_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        with patch.object(
+            agent_definition_views, "connect_document", return_value=None
+        ):
+            version = _created_version(
+                _connect_vapi(
+                    auth_client,
+                    "Harbor described",
+                    description="Book rooms.",
+                    system_prompt="Not this.",
+                )
+            )
+            again = _connect_vapi(
+                auth_client,
+                "Harbor described",
+                description="Book rooms.",
+                system_prompt="Nor this.",
+            )
+
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Book rooms."
+        assert version.description == "Book rooms."
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == "This agent is already connected"
+        assert agent.latest_version.id == version.id
+
+    def test_a_text_agent_keeps_its_description_and_ignores_a_system_prompt(
+        self, auth_client
+    ):
+        version = _created_version(
+            auth_client.post(
+                CREATE_URL,
+                {
+                    "agent_name": "Text described",
+                    "agent_type": "text",
+                    "commit_message": "Initial version",
+                    "inbound": True,
+                    "languages": ["en"],
+                    "description": "A text bot",
+                    "system_prompt": "Not this.",
+                },
+                format="json",
+            )
+        )
+
+        assert version.description == "A text bot"
+        assert version.agent_definition.description == "A text bot"
+
+    def test_a_phone_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_phone(
+                auth_client,
+                "Clinic prompt",
+                description="",
+                system_prompt="Book clinic visits.",
+            )
+        )
+
+        config = _runtime_of(version).agent_payload["config"]
+        assert config["target_system_prompt"] == "Book clinic visits."
+        assert version.agent_definition.description == "Book clinic visits."
+
+    @pytest.mark.parametrize("connect", [_connect_livekit, _connect_phone])
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"description": "", "system_prompt": ""},
+            {"description": "   ", "system_prompt": "   "},
+            {"description": "", "system_prompt": "x" * 65_537},
+            {"description": "x" * 65_537, "system_prompt": ""},
+        ],
+        ids=["blank", "spaces", "prompt-too-long", "description-too-long"],
+    )
+    def test_a_livekit_or_phone_connect_needs_a_prompt_within_the_limit(
+        self, auth_client, connect, fields
+    ):
+        name = f"Refused {uuid.uuid4().hex[:8]}"
+
+        response = connect(auth_client, name, **fields)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "system_prompt" in response.json()["details"]
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+
+    def test_reconnecting_an_agent_with_no_prompt_adds_the_prompt_as_a_new_version(
+        self, auth_client
+    ):
+        version = _created_version(
+            _connect_livekit(auth_client, "Front desk old", reserve_project=True)
+        )
+        _pass_check(version)
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
+        )
+        agent.refresh_from_db()
+        assert agent.description == ""
+        assert agent.active_version.id == version.id
+        assert agent.active_version.description == ""
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert latest.status != AgentVersion.StatusChoices.ACTIVE
+        assert latest.description == "Greet callers by name."
+        assert latest.configuration_snapshot["description"] == "Greet callers by name."
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+        assert (
+            AgentDefinition.no_workspace_objects.filter(
+                agent_name="Front desk old"
+            ).count()
+            == 1
+        )
+
+        other = _connect_livekit(
+            auth_client,
+            "Front desk old",
+            description="",
+            system_prompt="Different words.",
+        )
+
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 2
+
+        _pass_check(latest)
+        set_production(latest)
+        agent.refresh_from_db()
+        assert agent.active_version.id == latest.id
+        assert _check_of(auth_client, latest) == (True, "v2 is ready")
+
+    def test_reconnecting_an_agent_with_description_but_no_target_prompt_adds_v2(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk notes"))
+        _pass_check(version)
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(
+            description="Operator notes, not a prompt"
+        )
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload=payload
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk notes",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was saved as v2."
+            " Set it as production once its check passes to build with it"
+        )
+        agent.refresh_from_db()
+        latest = agent.latest_version
+        assert latest.id != version.id
+        assert (
+            _runtime_of(latest).agent_payload["config"]["target_system_prompt"]
+            == "Greet callers by name."
+        )
+
+    def test_reconnecting_an_agent_with_a_prompt_keeps_it_and_says_so(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk kept"))
+
+        same = _connect_livekit(auth_client, "Front desk kept")
+        other = _connect_livekit(
+            auth_client, "Front desk kept", system_prompt="Different words."
+        )
+
+        assert same.status_code == status.HTTP_200_OK, same.content
+        assert same.json()["message"] == "This agent is already connected"
+        assert other.status_code == status.HTTP_200_OK, other.content
+        assert other.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        agent = version.agent_definition
+        agent.refresh_from_db()
+        assert agent.description == "Greet callers."
+        assert agent.latest_version.id == version.id
+
+    def test_reconnecting_a_code_sourced_livekit_agent_leaves_its_prompt_unchanged(
+        self, auth_client
+    ):
+        version = _created_version(_connect_livekit(auth_client, "Front desk code"))
+        agent = version.agent_definition
+        AgentDefinition.no_workspace_objects.filter(id=agent.id).update(description="")
+        AgentVersion.no_workspace_objects.filter(id=version.id).update(description="")
+        runtime = _runtime_of(version)
+        payload = dict(runtime.agent_payload)
+        payload["config"] = {
+            name: value
+            for name, value in payload["config"].items()
+            if name != "target_system_prompt"
+        }
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            source_kind=SourceKind.GITHUB,
+            source={"repository": "acme/agent", "ref": "main"},
+            agent_payload=payload,
+        )
+
+        again = _connect_livekit(
+            auth_client,
+            "Front desk code",
+            description="",
+            system_prompt="Greet callers by name.",
+        )
+
+        assert again.status_code == status.HTTP_200_OK, again.content
+        assert again.json()["exists"] is True
+        assert again.json()["agent"]["id"] == str(agent.id)
+        assert again.json()["message"] == (
+            "This agent is already connected; its system prompt was left unchanged"
+        )
+        assert agent.versions.count() == 1
+
+    def test_connect_prompt_trims_whitespace_before_falling_back_to_description(self):
+        from simulate.serializers.requests.agent_definition import connect_prompt
+
+        attrs = {
+            "agent_type": "voice",
+            "provider": "livekit_bridge",
+            "system_prompt": "   ",
+            "description": "  Greet callers.  ",
+        }
+        assert connect_prompt(attrs) == "Greet callers."
+
+    def test_a_phone_agent_gets_a_phone_version(self, auth_client):
+        version = _created_version(
+            _connect_phone(auth_client, "Clinic line", reserve_project=True)
+        )
+
+        runtime = _runtime_of(version)
+        assert runtime.trigger == Trigger.CONNECT
+        assert runtime.source_kind == SourceKind.PHONE
+        assert runtime.source == {
+            "phone_number": "+14155550100",
+            "call_direction": "inbound",
+        }
+        assert runtime.agent_payload["config"] == {
+            "phone_number": "+14155550100",
+            "inbound": True,
+            "target_speaks_first": False,
+            "target_system_prompt": "Answer the clinic line.",
+        }
+        assert runtime.credential_fingerprints == {}
+        assert not ProviderCredentials.objects.filter(agent_version=version).exists()
+        assert AgentVersionSetup.objects.filter(agent_version=version).exists()
+        detail = auth_client.get(
+            f"/simulate/agent-definitions/{version.agent_definition_id}/"
+        ).json()
+        assert detail["source"] == "phone"
+
+        assert _check_of(auth_client, version) == (
+            False,
+            "v1 is still checking. Wait for the check to pass before building.",
+        )
+        _pass_check(version)
+        assert _check_of(auth_client, version) == (True, "v1 is ready")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {
+                "agent_type": "voice",
+                "provider": "vapi",
+                "contact_number": "+12345678901",
+            },
+            {
+                "agent_type": "voice",
+                "provider": "vapi",
+                "assistant_id": "asst-1",
+            },
+            {"agent_type": "text"},
+        ],
+        ids=["vapi-number", "vapi-without-key", "text"],
+    )
+    def test_an_agent_with_nothing_to_connect_keeps_its_first_version(
+        self, auth_client, payload
+    ):
+        version = _created_version(
+            auth_client.post(
+                CREATE_URL,
+                {
+                    "agent_name": f"Plain {uuid.uuid4().hex[:8]}",
+                    "commit_message": "Initial version",
+                    "inbound": True,
+                    "languages": ["en"],
+                    **payload,
+                },
+                format="json",
+            )
+        )
+
+        assert version.status == AgentVersion.StatusChoices.ACTIVE
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).exists()
+
+
 # ============================================================================
 # TestGetAgentDefinition
 # ============================================================================
@@ -499,23 +1304,24 @@ class TestEditAgentDefinition:
 
     def test_edit_masked_api_key_preserves_existing_secret(self, auth_client):
         raw_api_key = "sk-edit-preserve-secret-123456"
-        create_response = auth_client.post(
-            "/simulate/agent-definitions/create/",
-            {
-                "agent_name": "Edit Masked Secret Bot",
-                "agent_type": "voice",
-                "provider": "vapi",
-                "contact_number": "+12345678901",
-                "inbound": True,
-                "commit_message": "Initial version",
-                "languages": ["en"],
-                "description": "A voice bot with credentials",
-                "api_key": raw_api_key,
-                "assistant_id": "asst_edit_masked",
-                "authentication_method": "api_key",
-            },
-            format="json",
-        )
+        with patch(GET, return_value=provider_answer(200, VAPI)):
+            create_response = auth_client.post(
+                "/simulate/agent-definitions/create/",
+                {
+                    "agent_name": "Edit Masked Secret Bot",
+                    "agent_type": "voice",
+                    "provider": "vapi",
+                    "contact_number": "+12345678901",
+                    "inbound": True,
+                    "commit_message": "Initial version",
+                    "languages": ["en"],
+                    "description": "A voice bot with credentials",
+                    "api_key": raw_api_key,
+                    "assistant_id": "asst_edit_masked",
+                    "authentication_method": "api_key",
+                },
+                format="json",
+            )
         assert create_response.status_code == status.HTTP_201_CREATED
         agent_id = create_response.json()["agent"]["id"]
         masked_api_key = create_response.json()["agent"]["api_key"]
@@ -1436,7 +2242,14 @@ class TestCreateAgentDefinitionObservability:
 
     URL = "/simulate/agent-definitions/create/"
 
-    def test_create_refused_leaves_no_agent(self, auth_client):
+    @pytest.fixture(autouse=True)
+    def vapi_knows_the_assistant(self):
+        with patch(GET, return_value=provider_answer(200, VAPI)) as get:
+            yield get
+
+    def test_create_refused_leaves_no_agent(
+        self, auth_client, vapi_knows_the_assistant
+    ):
         name = f"Refused {uuid.uuid4().hex[:8]}"
         created = _created()
         credentials = ProviderCredentials.no_workspace_objects.count()
@@ -1448,6 +2261,7 @@ class TestCreateAgentDefinitionObservability:
             )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+        vapi_knows_the_assistant.assert_not_called()
         refusal = observability_switch.ObservabilityRefused(
             (
                 observability_switch.PREREQUISITES["credential"],
@@ -1560,6 +2374,19 @@ class TestCreateAgentDefinitionObservability:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "PROJECT CREATION LIMIT REACHED" in str(response.json())
+        assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
+        assert _created() == created
+
+    def test_provider_refusal_after_the_switch_leaves_no_project(self, auth_client):
+        name = f"Unknown {uuid.uuid4().hex[:8]}"
+        created = _created()
+        with seams(make_summary()), patch(GET, return_value=provider_answer(404)):
+            response = auth_client.post(
+                self.URL, _observed_payload(name), format="json"
+            )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.json()["code"] == "provider_agent_not_found"
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert _created() == created
 

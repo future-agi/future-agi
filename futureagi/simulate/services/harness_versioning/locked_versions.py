@@ -30,6 +30,8 @@ from simulate.models.harness_versioning import (
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessTaskSplit,
+    HarnessTaskSplitChoice,
+    HashKind,
     TaskSplit,
 )
 from simulate.models.hosted_harness import HostedHarnessJob
@@ -38,8 +40,10 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
 from simulate.services.harness_versioning.versions import (
+    DefaultPair,
     _conflict,
     actors_enabled,
+    default_pair,
     lock_environment,
 )
 from simulate.services.hosted_harness import (
@@ -124,15 +128,23 @@ def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
 def production_bound(
     job: HostedHarnessJob, pins: ResolvedPins | None
 ) -> frozenset[str]:
-    """The keys of the tasks the default run would refuse as production-only: those
-    that need a tool the default run's contract says reaches production. That contract
-    is the one its sealed bundle carries, so it can depend on the agent the bundle
-    binds. Read only while actors are on: off, no tool reaches production, and the
-    read stays off the contract and the suite documents. ``pins`` are the default
-    run's, from default_run_pins."""
+    """The keys of the tasks the default run would refuse: those that need a tool the
+    default run's contract says reaches production, and on an environment started from
+    a prebuilt one those its agent's binding leaves unscorable, which its run refuses
+    whatever the actors flag. The contract is the one the default run's sealed bundle
+    carries, so it can depend on the agent the bundle binds. It is read only while
+    actors are on: off, no tool reaches production, and the read stays off the
+    contract and the suite documents. ``pins`` are the default run's, from
+    default_run_pins."""
+    composition = composition_of(job) or {}
+    unscorable = frozenset(
+        registration_key(str(one["scenario_key"]))
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+        if one.get("scenario_key")
+    )
     if not actors_enabled():
-        return frozenset()
-    return frozenset(
+        return unscorable
+    return unscorable | frozenset(
         registration_key(scenario["key"])
         for entry in blocked_tools(job, pins)
         for scenario in entry["scenarios"]
@@ -312,6 +324,38 @@ def _assigned(tasks: list[Task]) -> dict[UUID, str]:
     )
 
 
+def _chosen(tasks: list[Task], assigned: Mapping[UUID, str]) -> dict[UUID, str]:
+    """The splits users picked for these tasks before a lock fixed them. A task that
+    already has a fixed split ignores any choice."""
+    return {
+        scenario_id: split
+        for scenario_id, split in HarnessTaskSplitChoice.no_workspace_objects.filter(
+            scenario_id__in=[task.scenario_id for task in tasks]
+        ).values_list("scenario_id", "split")
+        if scenario_id not in assigned
+    }
+
+
+def plan_with_choices(tasks: list[Task], seed: str) -> SplitPlan:
+    """``plan_splits`` with users' choices in place of the planned split. Moving one
+    task moves only that task: every other task keeps the pick it had, and the lock
+    fixes the chosen ones like the rest."""
+    assigned = _assigned(tasks)
+    chosen = _chosen(tasks, assigned)
+    plan = plan_splits(tasks, assigned, seed)
+    if not chosen:
+        return plan
+    splits = {**plan.splits, **chosen}
+    counts = list(splits.values())
+    return SplitPlan(
+        train=counts.count(TaskSplit.TRAIN),
+        test=counts.count(TaskSplit.TEST),
+        test_target=plan.test_target,
+        assign={**plan.assign, **chosen},
+        splits=splits,
+    )
+
+
 class _PairNumbers(TypedDict):
     """A locked version's pair, by version number."""
 
@@ -365,8 +409,19 @@ def select_split(
     production follows the run's bundle, which the lock doesn't freeze. A split with
     none left to play is refused. A repeated request passes the ``locked_version`` its
     run recorded, which counts even once unlocked or relocked."""
+    if split == TaskSplit.TRAIN:
+        from simulate.services.public_benchmarks import assert_benchmark_rl_allowed
+
+        assert_benchmark_rl_allowed(environment)
+
     environment_version = pins.environment_version if pins is not None else None
     suite_version = pins.suite_version if pins is not None else None
+    if pins is None and composition_of(environment) is not None:
+        # A run of an environment started from a prebuilt one has no pins: it plays
+        # its current releases, whose versions are its default pair.
+        current = default_pair(environment)
+        if current is not None:
+            environment_version, suite_version = current
     if (
         locked_version is None
         and environment_version is not None
@@ -465,6 +520,33 @@ def run_locked_version(run: HostedHarnessJob) -> LockedVersionSplits | None:
     return pair_locked_version(run.environment_version_id, run.suite_version_id)
 
 
+def earlier_test_keys(run: HostedHarnessJob) -> frozenset[str]:
+    """The run's scenarios an earlier lock put in its test split. A scenario keeps the
+    split it got at the first lock that included it, and a later lock tests it again,
+    so on a run whose own pair isn't locked these still stay out of what an Epoch
+    learns from."""
+    if run.suite_version_id is None:
+        return frozenset()
+    return frozenset(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=run.suite_version_id,
+            scenario_id__in=HarnessTaskSplit.no_workspace_objects.filter(
+                split=TaskSplit.TEST
+            ).values("scenario_id"),
+        ).values_list("scenario_key", flat=True)
+    )
+
+
+def run_test_keys(
+    run: HostedHarnessJob, locked_version: LockedVersionSplits | None
+) -> frozenset[str]:
+    """The run's scenarios an Epoch must never learn from: its locked version's test
+    split, or off one, those an earlier lock tested."""
+    if locked_version is not None:
+        return locked_version.test_keys
+    return earlier_test_keys(run)
+
+
 def locked_version_splits(locked_version_id: UUID) -> LockedVersionSplits:
     """The locked version, with its splits."""
     return _splits(HarnessLockedVersion.no_workspace_objects.get(id=locked_version_id))
@@ -494,31 +576,30 @@ def _splits(locked_version: HarnessLockedVersion) -> LockedVersionSplits:
     )
 
 
-def _require_not_composition(job: HostedHarnessJob) -> None:
-    """An environment started from a prebuilt one runs its sealed releases, which have
-    no version pair to lock yet."""
-    if composition_of(job) is not None:
-        raise HostedHarnessError(
-            "lock_not_ready",
-            "Locking isn't available yet for an environment started from a prebuilt one.",
-            status_code=409,
-        )
+def _ready_pair(job: HostedHarnessJob, pair: DefaultPair | None) -> DefaultPair:
+    """``pair``, the job's default_pair, or the reason there is none to lock. An
+    environment started from a prebuilt one lacks it only when its versions weren't
+    indexed: the backfill command indexes them again."""
+    if pair is not None:
+        return pair
+    raise HostedHarnessError(
+        "lock_not_ready",
+        "This environment's versions aren't ready to lock yet."
+        if composition_of(job) is not None
+        else "Build this environment before you lock it.",
+        status_code=409,
+    )
 
 
-def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
-    """What locking the default pair would give, or the reason it can't be locked. The
-    lock and its preview both plan here, so a lock never disagrees with its preview."""
+def _plan_lock(job: HostedHarnessJob, pair: DefaultPair | None) -> SplitPlan:
+    """What locking the default pair, ``pair`` from default_pair, would give, or the
+    reason it can't be locked. The lock and its preview both plan here, so a lock
+    never disagrees with its preview."""
     from simulate.services.harness_agent_versions import _busy
     from simulate.services.harness_versioning.read import _label, require_versioning
 
     require_versioning()
-    _require_not_composition(job)
-    if job.environment_version_id is None or job.suite_version_id is None:
-        raise HostedHarnessError(
-            "lock_not_ready",
-            "Build this environment before you lock it.",
-            status_code=409,
-        )
+    pair = _ready_pair(job, pair)
     if _busy(job):
         raise HostedHarnessError(
             "lock_not_ready",
@@ -528,7 +609,7 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
         )
     # An update's rebuild moves the default when it lands.
     require_no_rebuild(job)
-    current = _locked_version(job.environment_version_id, job.suite_version_id)
+    current = _locked_version(pair.environment.id, pair.suite.id)
     if current is not None:
         raise HostedHarnessError(
             "version_already_locked",
@@ -539,15 +620,11 @@ def _plan_lock(job: HostedHarnessJob) -> SplitPlan:
         )
     pins = default_run_pins(job)
     tasks = scorable_tasks(
-        job.suite_version_id,
-        environment_version_id=job.environment_version_id,
+        pair.suite.id,
+        environment_version_id=pair.environment.id,
         blocked=production_bound(job, pins),
     )
-    plan = plan_splits(
-        tasks,
-        _assigned(tasks),
-        str(job.id),
-    )
+    plan = plan_with_choices(tasks, str(job.id))
     if plan.test < MIN_TEST_TASKS:
         raise HostedHarnessError(
             "lock_too_few_test",
@@ -584,15 +661,14 @@ def lock_version(
     """Lock the default pair the caller saw. A newer default refuses the lock."""
     with transaction.atomic():
         locked = lock_environment(environment)
-        # Before the pair check: a copy of a prebuilt environment has no pair to match.
-        _require_not_composition(locked)
+        pair = _ready_pair(locked, default_pair(locked))
         for piece, seen in (
             ("environment", environment_version_id),
             ("suite", suite_version_id),
         ):
-            if getattr(locked, f"{piece}_version_id") != seen:
-                raise _conflict(piece, getattr(locked, f"{piece}_version"))
-        plan = _plan_lock(locked)
+            if getattr(pair, piece).id != seen:
+                raise _conflict(piece, getattr(pair, piece))
+        plan = _plan_lock(locked, pair)
         now = timezone.now()
         locked_version = HarnessLockedVersion.no_workspace_objects.create(
             environment=locked,
@@ -664,6 +740,14 @@ def unlock_version(
     environment: HostedHarnessJob, locked_version_id: UUID, *, user: User
 ) -> HostedHarnessJob:
     """Unlock a locked version. Its versions, its splits and the scores on it stay as they are."""
+    from simulate.services.public_benchmarks import is_public_benchmark_environment
+
+    if is_public_benchmark_environment(environment):
+        raise HostedHarnessError(
+            "benchmark_release_immutable",
+            "Public benchmark releases are locked and immutable.",
+            status_code=409,
+        )
     require_unlock_admin(environment, user)
     with transaction.atomic():
         locked = lock_environment(environment)
@@ -803,14 +887,20 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     get. It reads what the lock reads, the default run's contract and scenario
     documents included, so it has its own read, apart from the versions list. The
     agent version's credential blob is never read."""
-    proved = HarnessSuiteValidation.no_workspace_objects.filter(
-        suite_version_id=job.suite_version_id,
-        environment_version_id=job.environment_version_id,
-        status=HarnessSuiteValidation.Status.PASSED,
-    ).exists()
+    pair = default_pair(job)
+    # A release-backed pair is proved by its seal: the sealer proves every scenario of
+    # a suite release against its environment (harness_releases._checked_suite).
+    proved = pair is not None and (
+        pair.suite.hash_kind == HashKind.RELEASE
+        or HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=pair.suite.id,
+            environment_version_id=pair.environment.id,
+            status=HarnessSuiteValidation.Status.PASSED,
+        ).exists()
+    )
     preview = LockPreview(
-        environment_version_id=job.environment_version_id,
-        suite_version_id=job.suite_version_id,
+        environment_version_id=pair.environment.id if pair is not None else None,
+        suite_version_id=pair.suite.id if pair is not None else None,
         proved=proved,
         can_lock=False,
         refusal=None,
@@ -819,7 +909,7 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         test_target=None,
     )
     try:
-        plan = _plan_lock(job)
+        plan = _plan_lock(job, pair)
     except HostedHarnessError as refused:
         details = refused.details or {}
         preview["refusal"] = LockRefusal(code=refused.code, message=refused.message)
@@ -831,3 +921,160 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     preview["test"] = plan.test
     preview["test_target"] = plan.test_target
     return preview
+
+
+class SplitBoardTask(TypedDict):
+    """One task of the default pair and the split it has or would get."""
+
+    scenario_id: UUID
+    key: str
+    name: str
+    category: str
+    split: str
+    # fixed: an earlier lock fixed it and it can't move; chosen: a user picked it;
+    # planned: the lock's own pick, which a user can still change.
+    source: str
+
+
+class SplitBoard(TypedDict):
+    """The default pair's tasks with their splits, before a lock, and the lock preview."""
+
+    locked_version: str | None
+    tasks: list[SplitBoardTask]
+    preview: LockPreview
+
+
+def _board_names(suite_version_id: UUID) -> dict[UUID, str]:
+    return {
+        scenario_id: str(name or "")
+        for scenario_id, name in HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=suite_version_id
+        ).values_list("scenario_id", "content__name")
+    }
+
+
+def _board_tasks(job: HostedHarnessJob, pair: DefaultPair) -> list[Task]:
+    return scorable_tasks(
+        pair.suite.id,
+        environment_version_id=pair.environment.id,
+        blocked=production_bound(job, default_run_pins(job)),
+    )
+
+
+def split_board(job: HostedHarnessJob) -> SplitBoard:
+    """Which tasks of the default pair go to train and which to test, before it is
+    locked: the fixed ones, the ones a user picked and the lock's own picks. Once the
+    pair is locked, its members, all fixed."""
+    from simulate.services.harness_versioning.read import require_versioning
+
+    require_versioning()
+    pair = _ready_pair(job, default_pair(job))
+    names = _board_names(pair.suite.id)
+    tasks = _board_tasks(job, pair)
+    current = _locked_version(pair.environment.id, pair.suite.id)
+    if current is not None:
+        members = locked_version_members(current.id)
+        rows = [
+            SplitBoardTask(
+                scenario_id=task.scenario_id,
+                key=task.key,
+                name=names.get(task.scenario_id, ""),
+                category=task.category,
+                split=members[task.scenario_id],
+                source="fixed",
+            )
+            for task in tasks
+            if task.scenario_id in members
+        ]
+        return SplitBoard(
+            locked_version=current.label, tasks=rows, preview=lock_preview(job)
+        )
+    assigned = _assigned(tasks)
+    chosen = _chosen(tasks, assigned)
+    plan = plan_with_choices(tasks, str(job.id))
+    rows = [
+        SplitBoardTask(
+            scenario_id=task.scenario_id,
+            key=task.key,
+            name=names.get(task.scenario_id, ""),
+            category=task.category,
+            split=plan.splits[task.scenario_id],
+            source=(
+                "fixed"
+                if task.scenario_id in assigned
+                else "chosen"
+                if task.scenario_id in chosen
+                else "planned"
+            ),
+        )
+        for task in tasks
+    ]
+    return SplitBoard(locked_version=None, tasks=rows, preview=lock_preview(job))
+
+
+def choose_split(
+    job: HostedHarnessJob,
+    scenario_id: UUID,
+    split: str | None,
+    *,
+    user: User | None = None,
+) -> SplitBoard:
+    """Move one task of the default pair to train or test before it is locked, or give
+    it back to the lock's own pick with ``split`` None. A task an earlier lock fixed
+    never moves, and a locked pair refuses every move."""
+    from simulate.services.harness_versioning.read import require_versioning
+
+    require_versioning()
+    if split is not None and split not in TaskSplit.values:
+        raise HostedHarnessError(
+            "invalid_split", "A task goes to train or test.", status_code=400
+        )
+    with transaction.atomic():
+        locked = lock_environment(job)
+        pair = _ready_pair(locked, default_pair(locked))
+        current = _locked_version(pair.environment.id, pair.suite.id)
+        if current is not None:
+            raise HostedHarnessError(
+                "version_already_locked",
+                f"Lock {current.label} already fixed these splits. Edit the "
+                "environment or its scenarios to make a new version, then choose.",
+                status_code=409,
+            )
+        tasks = _board_tasks(locked, pair)
+        if scenario_id not in {task.scenario_id for task in tasks}:
+            raise HostedHarnessError(
+                "task_not_found",
+                "That task isn't one this version can run.",
+                status_code=404,
+            )
+        if HarnessTaskSplit.no_workspace_objects.filter(
+            scenario_id=scenario_id
+        ).exists():
+            raise HostedHarnessError(
+                "split_fixed",
+                "An earlier lock fixed this task's split, so scores stay comparable. "
+                "It can't move.",
+                status_code=409,
+            )
+        if split is None:
+            HarnessTaskSplitChoice.no_workspace_objects.filter(
+                scenario_id=scenario_id
+            ).delete()
+        else:
+            HarnessTaskSplitChoice.no_workspace_objects.update_or_create(
+                scenario_id=scenario_id,
+                defaults={
+                    "split": split,
+                    "chosen_by": (
+                        user if getattr(user, "is_authenticated", False) else None
+                    ),
+                },
+            )
+    logger.info(
+        "harness_task_split_chosen",
+        environment_id=str(job.id),
+        scenario_id=str(scenario_id),
+        split=split,
+        actor=getattr(user, "id", None),
+    )
+    return split_board(job)

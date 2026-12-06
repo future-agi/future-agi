@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SimulateApiHarnessEnvironmentsCompareRunsResponse,
   SimulateApiHarnessEnvironmentsRunPlanResponse,
   SimulateRunTestsExecutionsListResponse,
+  SimulateV3TestExecutionAnalyticsResponse,
   SimulateV3TestExecutionCallsResponse,
 } from "src/generated/api-contracts/api.zod";
 
@@ -23,6 +25,17 @@ const plan = (versions: Record<string, unknown>) => ({
   runnable: true,
   blocked_code: null,
   held_back: 0,
+  cost: {
+    available: false,
+    reason: "billing_off",
+    low: null,
+    high: null,
+    per_call_low: null,
+    per_call_high: null,
+    basis_runs: 0,
+    assumptions: [],
+    max_allowed: null,
+  },
 });
 
 describe("generated run-plan response", () => {
@@ -47,6 +60,50 @@ describe("generated run-plan response", () => {
 });
 
 describe.each([
+  [
+    "analytics scenario risk",
+    SimulateV3TestExecutionAnalyticsResponse.shape.scenario_risk.element.shape,
+  ],
+  [
+    "analytics reliability row",
+    SimulateV3TestExecutionAnalyticsResponse.shape.reliability.shape.rows
+      .element.shape,
+  ],
+  [
+    "analytics evaluation",
+    SimulateV3TestExecutionAnalyticsResponse.shape.evaluations.element.shape,
+  ],
+  [
+    "analytics provider",
+    SimulateV3TestExecutionAnalyticsResponse.shape.provider_breakdown.element
+      .shape,
+  ],
+  [
+    "analytics modality",
+    SimulateV3TestExecutionAnalyticsResponse.shape.modality_breakdown.element
+      .shape,
+  ],
+  [
+    "analytics trend",
+    SimulateV3TestExecutionAnalyticsResponse.shape.trends.element.shape,
+  ],
+  ["calls summary", SimulateV3TestExecutionCallsResponse.shape.summary.shape],
+])("generated analytics rate fields", (_name, shape) => {
+  it("accepts null and zero but rejects strings", () => {
+    expect(shape.pass_rate.safeParse(null).success).toBe(true);
+    expect(shape.pass_rate.safeParse(0).success).toBe(true);
+    expect(shape.pass_rate.safeParse("0").success).toBe(false);
+  });
+});
+
+// Both roles now use runs[].execution rather than versions.current/against.
+const comparedExecution =
+  SimulateApiHarnessEnvironmentsCompareRunsResponse.shape.runs.element.shape
+    .execution.shape;
+
+describe.each([
+  ["compare, current run", comparedExecution],
+  ["compare, against run", comparedExecution],
   [
     "executions list",
     SimulateRunTestsExecutionsListResponse.shape.results.unwrap().element.shape,

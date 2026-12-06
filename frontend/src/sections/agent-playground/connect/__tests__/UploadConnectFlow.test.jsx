@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   renderWithRouter,
   screen,
@@ -53,6 +55,10 @@ const checkState = vi.hoisted(() => ({
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
 
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: () => Promise.resolve([]),
+}));
+
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
   useAuthContext: () => ({ role: "Member" }),
@@ -60,17 +66,28 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
 
 const FOLDER = { name: "support-agent", sourceId: "src-1", files: 3 };
 
-const startAt = (scan) => {
+const renderUpload = (props = {}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return renderWithRouter(
+    <QueryClientProvider client={client}>
+      <UploadConnectFlow {...props} />
+    </QueryClientProvider>,
+  );
+};
+
+const startAt = (scan, props = {}) => {
   scanState.data = scan;
   sessionStorage.setItem(
     "agents.connect.upload.draft",
-    JSON.stringify({ stage: "agents", folder: FOLDER, scanId: "scan-1" }),
+    JSON.stringify({ stage: "pick", folder: FOLDER, scanId: "scan-1" }),
   );
-  renderWithRouter(<UploadConnectFlow />);
+  renderUpload(props);
 };
 
 const connectBody = () => {
-  fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
   return mockConnect.mock.calls[0][0];
 };
@@ -111,6 +128,25 @@ describe("UploadConnectFlow", () => {
     expect(
       screen.getByText("Connect the uploaded folder anyway"),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-support")).toHaveTextContent(
+      "the whole folder · agent.py",
+    );
+    expect(screen.queryByText(/repository root/)).toBeNull();
+  });
+
+  it("sends one connect for two clicks until the first settles", () => {
+    startAt({ status: "completed", agents: [] });
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+    const button = screen.getByRole("button", { name: /^Connect agent/ });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+
+    act(() => mockConnect.mock.calls[0][1].onSettled());
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(2);
   });
 
   it("connects the whole upload when the agent isn't listed", () => {
@@ -126,6 +162,7 @@ describe("UploadConnectFlow", () => {
       archive_artifact_id: "src-1",
       name: "support-agent",
       env_values: {},
+      reserve_project: true,
     });
   });
 
@@ -196,7 +233,7 @@ describe("UploadConnectFlow", () => {
     });
 
     pick("x");
-    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
     fireEvent.change(screen.getByTestId("env-value-X_KEY"), {
       target: { value: "secret-x" },
     });
@@ -212,7 +249,7 @@ describe("UploadConnectFlow", () => {
       "agents.connect.upload.draft",
       JSON.stringify({ stage: "source", folder: FOLDER }),
     );
-    renderWithRouter(<UploadConnectFlow />);
+    renderUpload();
 
     expect(screen.getByTestId("connect-upload-dropzone")).toBeDisabled();
   });
@@ -221,19 +258,82 @@ describe("UploadConnectFlow", () => {
     mockUpload
       .mockResolvedValueOnce({ source_id: "src-1" })
       .mockRejectedValueOnce(new Error("rejected"));
-    renderWithRouter(<UploadConnectFlow />);
-    const findAgents = () =>
-      screen.getByRole("button", { name: "Find agents" });
+    renderUpload();
 
     pickFolder("first");
-    await waitFor(() => expect(findAgents()).toBeEnabled());
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
     pickFolder("second");
     expect(
       await screen.findByTestId("connect-upload-dropzone-error"),
     ).toHaveTextContent("The upload failed");
 
-    expect(findAgents()).toBeDisabled();
-    fireEvent.click(findAgents());
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
+    expect(startScanState.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists the agents under the folder as soon as it is uploaded", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    const [source, callbacks] = startScanState.mutate.mock.calls[0];
+    expect(source).toEqual({ kind: "archive", archive_artifact_id: "src-9" });
+    expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
+
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    act(() => callbacks.onSuccess({ id: "scan-9" }));
+
+    expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
+    const next = screen.getByRole("button", { name: /^Continue/ });
+    expect(next).toBeDisabled();
+    pick("support");
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    expect(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("says why the scan couldn't start and tries it again", async () => {
+    mockUpload.mockResolvedValueOnce({ source_id: "src-9" });
+    renderUpload();
+
+    pickFolder("support-agent");
+    await waitFor(() => expect(startScanState.mutate).toHaveBeenCalledTimes(1));
+    act(() =>
+      startScanState.mutate.mock.calls[0][1].onError({
+        response: { data: { detail: "The scan service is busy." } },
+      }),
+    );
+
+    expect(screen.getByTestId("scan-start-error")).toHaveTextContent(
+      "The scan service is busy.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(startScanState.mutate).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a draft saved on the old agents step on the same screen", () => {
+    scanState.data = {
+      status: "completed",
+      agents: [
+        { name: "support", subfolder: "", entry: "agent.py", envNames: [] },
+      ],
+    };
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({ stage: "agents", folder: FOLDER, scanId: "scan-1" }),
+    );
+    renderUpload();
+
     expect(startScanState.mutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
+    expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
   });
 });

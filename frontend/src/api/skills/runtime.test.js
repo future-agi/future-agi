@@ -1,16 +1,18 @@
 import { createElement } from 'react';
 import PropTypes from 'prop-types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import axios from 'src/utils/axios';
+import { skillsKeys } from './keys';
+import { useExecuteReleaseRequest } from './review-production';
 import {
   camelizeRuntime, normalizeMoveWindow, runtimeErrorKind, runtimeWindow,
-  useContextLinkLoads, useContextRuntime, useLatestLoad, useSkillComparison, useSkillRuntime, useRuntimeAgent, useRuntimeFilterValues,
+  useContextComparison, useContextLinkLoads, useContextRuntime, useLatestLoad, useSkillComparison, useSkillRuntime, useRuntimeAgent, useRuntimeFilterValues,
 } from './runtime';
 
 const routes = vi.hoisted(() => ({ pending: false }));
-vi.mock('src/utils/axios', () => ({ default: { get: vi.fn() } }));
+vi.mock('src/utils/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('src/auth/hooks', () => ({ useAuthContext: () => ({ authenticated: true, user: { id: 'user-a' } }) }));
 vi.mock('src/contexts/OrganizationContext', () => ({ useOrganization: () => ({ currentOrganizationId: 'org-a', isReady: true }) }));
 vi.mock('src/contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ currentWorkspaceId: 'ws-a', isReady: true }) }));
@@ -37,8 +39,7 @@ const wire = {
   rows: [{ version_id: 'v-id', requested_labels: { production: 4 }, requested_versions: { 3: 1 }, failed_requests: { count: 1, rate: 0.1 }, links: { project_id: 'project-a', all: { project_id: 'project-a', filters: items }, eval_failed: { 'config_a': { filters: items } } } }],
   next_cursor: 'cursor-2',
 };
-const wrapper = () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+const wrapper = (client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) => {
   function QueryWrapper({ children }) { return createElement(QueryClientProvider, { client }, children); }
   QueryWrapper.propTypes = { children: PropTypes.node };
   return QueryWrapper;
@@ -141,7 +142,7 @@ describe('runtime hooks', () => {
   it('asks for one move by event id and window', async () => {
     const { result } = renderHook(() => useSkillComparison('skill-a', { eventId: 'event-a', window: '6h' }), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get.mock.calls[0][1].params).toEqual({ resource_id: 'skill-a', label: 'production', event_id: 'event-a', window: '6h', as_of: expect.any(String) });
+    expect(axios.get.mock.calls[0][1].params).toEqual({ resource_id: 'skill-a', label: 'production', event_id: 'event-a', window: '6h' });
   });
 
   it('indexes the 7-day link summary by skill id', async () => {
@@ -169,6 +170,7 @@ describe('runtime paging boundaries', () => {
     ['skill', useSkillRuntime, 'skill-a'],
     ['context', useContextRuntime, 'context-a'],
     ['comparison', useSkillComparison, 'skill-a'],
+    ['context comparison', useContextComparison, 'context-a'],
   ])('keeps the %s bounds unchanged between pages', async (_kind, useRuntime, id) => {
     const { result, rerender } = renderHook(({ cursor }) => useRuntime(id, { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
@@ -176,5 +178,71 @@ describe('runtime paging boundaries', () => {
     rerender({ cursor: 'page-two' });
     await waitFor(() => expect(axios.get.mock.calls.at(-1)[1].params.cursor).toBe('page-two'));
     expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ ...first, cursor: 'page-two' });
+  });
+
+  it('sends a latest-move cursor page with the first page query, not the event id it returned', async () => {
+    // The server binds the cursor to the query it came from; adding event_id would reject it.
+    axios.get.mockResolvedValue({ data: { result: { ...wire, event_id: 'event-a' } } });
+    const { result, rerender } = renderHook(({ cursor }) => useSkillComparison('skill-a', { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.eventId).toBe('event-a');
+    const first = axios.get.mock.calls.at(-1)[1].params;
+    rerender({ cursor: result.current.data.nextCursor });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ ...first, cursor: 'cursor-2' });
+    expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('event_id');
+  });
+
+  it('reads the latest move again after a label move, on the server clock, without as_of on any page', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const { result, rerender } = renderHook(({ cursor }) => useSkillComparison('skill-a', { label: 'production', cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    // Subscribe to data before the refetch, as the header chip does.
+    expect(result.current.data).toBeDefined();
+    // The prefix a label move invalidates (useSetSkillLabel).
+    await act(async () => { await client.invalidateQueries({ queryKey: skillsKeys.v11({ organizationId: 'org-a', workspaceId: 'ws-a', userId: 'user-a' }, 'skill-a', 'runtimeComparison') }); });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    axios.get.mock.calls.forEach(([, config]) => {
+      expect(config.params).toMatchObject({ resource_id: 'skill-a', label: 'production' });
+      expect(config.params).not.toHaveProperty('as_of');
+    });
+    rerender({ cursor: 'page-two' });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    expect(axios.get.mock.calls.at(-1)[1].params).toMatchObject({ cursor: 'page-two' });
+    expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('as_of');
+  });
+
+  it('reads the latest context release again after an executed release request, on the server clock, without as_of on any page', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+    const { result, rerender } = renderHook(({ cursor }) => useContextComparison('context-a', { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toBeDefined();
+    axios.post.mockResolvedValue({ data: { result: { request_id: 'request', revision: 2, decision_id: 'decision', executed_at: '2026-12-02T10:00:00Z', name: 'context', subject_id: 'context-a', subject_kind: 'agent_context', previous_version: 3, currentness_at_action: {}, post_move_state: { label: 'production', version: 4, release_revision: 3, event_id: 'event' } } } });
+    const execute = renderHook(() => useExecuteReleaseRequest(), { wrapper: wrapper(client) });
+    await act(() => execute.result.current.mutateAsync({ requestId: 'request', revision: 2, expectedFingerprint: 'fingerprint', idempotencyKey: '00000000-0000-4000-8000-000000000001' }));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    axios.get.mock.calls.forEach(([, config]) => {
+      expect(config.params).toMatchObject({ resource_id: 'context-a', kind: 'agent_context' });
+      expect(config.params).not.toHaveProperty('as_of');
+    });
+    rerender({ cursor: 'page-two' });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    expect(axios.get.mock.calls.at(-1)[1].params).toMatchObject({ cursor: 'page-two' });
+    expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('as_of');
+  });
+
+  it.each([
+    ['a skill', 'skill', 'context-a'],
+    ['another context', 'agent_context', 'context-b'],
+  ])('leaves this context comparison alone after executing a release request for %s', async (_subject, kind, subjectId) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } });
+    const { result } = renderHook(() => useContextComparison('context-a'), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    axios.post.mockResolvedValue({ data: { result: { request_id: 'request', revision: 2, decision_id: 'decision', executed_at: '2026-12-02T10:00:00Z', name: 'subject', subject_id: subjectId, subject_kind: kind, previous_version: 3, currentness_at_action: {}, post_move_state: { label: 'production', version: 4, release_revision: 3, event_id: 'event' } } } });
+    const execute = renderHook(() => useExecuteReleaseRequest(), { wrapper: wrapper(client) });
+    await act(() => execute.result.current.mutateAsync({ requestId: 'request', revision: 2, expectedFingerprint: 'fingerprint', idempotencyKey: '00000000-0000-4000-8000-000000000001' }));
+    // Give a would-be refetch the same chance to start as in the positive case.
+    await act(() => new Promise((resolve) => { setTimeout(resolve, 50); }));
+    expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,9 @@ package clickhouse25exporter
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -1483,5 +1486,263 @@ func TestLiveKitJobRootIsAVoiceCallOnlyWithAttachments(t *testing.T) {
 	typed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("gen_ai.span.kind", "AGENT")
 	if got := types(typed); got[0] != "agent" {
 		t.Errorf("typed root: observation type %q want agent", got[0])
+	}
+}
+
+func testSignSimHeader(runID, secret string) string {
+	id := runID
+	if id == "" {
+		id = simulationOriginValue
+	}
+	payload := signedHeaderPrefix + id
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil))[:signedHeaderHexLen]
+}
+
+func TestForwardedSimulationHeaderFailsClosedByDefault(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+	const user, sess = "public-endpoint-user", "public-endpoint-sess"
+
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	attrs := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr(headerAttrSimulation, "true")
+	attrs.PutStr(headerAttrSimulationRunID, "spoofed-run")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotAttrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := gotAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("unsigned header must fail closed by default, got %q", gotAttrs[resAttrSimulationOrigin])
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("rejected unsigned header must not suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+}
+
+func TestForwardedSimulationHeaderPromotesMarkAndSkipsIdentity(t *testing.T) {
+	t.Setenv(simulationHeaderSecretEnv, "")
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "true")
+	const user, sess = "sim-endpoint-user", "sim-endpoint-sess"
+
+	cases := []struct {
+		name      string
+		setAttrs  func(pcommon.Map)
+		wantRunID string
+	}{
+		{
+			name: "scalar string header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutStr(headerAttrSimulation, "true")
+				m.PutStr(headerAttrSimulationRunID, "run-scalar-1")
+			},
+			wantRunID: "run-scalar-1",
+		},
+		{
+			name: "otel semconv slice header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulation)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunID)
+				rsl.AppendEmpty().SetStr("run-slice-2")
+			},
+			wantRunID: "run-slice-2",
+		},
+		{
+			name: "hyphenated otel semconv header",
+			setAttrs: func(m pcommon.Map) {
+				sl := m.PutEmptySlice(headerAttrSimulationHyphen)
+				sl.AppendEmpty().SetStr("true")
+				rsl := m.PutEmptySlice(headerAttrSimulationRunIDHyphen)
+				rsl.AppendEmpty().SetStr("run-hyphen-3")
+			},
+			wantRunID: "run-hyphen-3",
+		},
+		{
+			name: "bool header",
+			setAttrs: func(m pcommon.Map) {
+				m.PutBool(headerAttrSimulation, true)
+			},
+			wantRunID: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := buildObserveSpanWith(user, true, "", false, sess, true)
+			tc.setAttrs(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+
+			rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 {
+				t.Fatalf("rows=%d want 1", len(rows))
+			}
+			attrs := rows[0]["attrs_string"].(map[string]string)
+			if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+				t.Errorf("attrs_string[%q] = %q, want %q", resAttrSimulationOrigin, attrs[resAttrSimulationOrigin], simulationOriginValue)
+			}
+			if attrs[spanAttrSimulationRunID] != tc.wantRunID {
+				t.Errorf("attrs_string[%q] = %q, want %q", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID], tc.wantRunID)
+			}
+			if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+				t.Errorf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+			}
+			if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+				t.Errorf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+			}
+		})
+	}
+}
+
+func TestForwardedSimulationHeaderHMACRejectsSpoofing(t *testing.T) {
+	const secret = "test-sim-signing-secret"
+	const user, sess = "real-prod-user", "real-prod-sess"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	// Spoofed unsigned header must be ignored when secret is configured.
+	spoofed := buildObserveSpanWith(user, true, "", false, sess, true)
+	spoofed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(headerAttrSimulation, "true")
+	rows, ids, err := ConvertWithIdentities(context.Background(), spoofed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs := rows[0]["attrs_string"].(map[string]string)
+	if _, marked := attrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("spoofed header must not promote %q", resAttrSimulationOrigin)
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("spoofed header must not skip identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Valid HMAC-signed slice header must be accepted and populate run_id from signed token.
+	signed := buildObserveSpanWith(user, true, "", false, sess, true)
+	sl := signed.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptySlice(headerAttrSimulation)
+	sl.AppendEmpty().SetStr(testSignSimHeader("run-hmac-42", secret))
+	rows, ids, err = ConvertWithIdentities(context.Background(), signed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if attrs[spanAttrSimulationRunID] != "run-hmac-42" {
+		t.Fatalf("attrs_string[%q] = %q, want run-hmac-42", spanAttrSimulationRunID, attrs[spanAttrSimulationRunID])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("signed header must suppress identity rows: eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+
+	// Signed token without run_id must NOT fall back to unsigned X-FI-Simulation-Run-Id.
+	signedNoRun := buildObserveSpanWith(user, true, "", false, sess, true)
+	noRunAttrs := signedNoRun.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes()
+	noRunAttrs.PutStr(headerAttrSimulation, testSignSimHeader("", secret))
+	noRunAttrs.PutStr(headerAttrSimulationRunID, "forged-run-id")
+	rows, _, err = ConvertWithIdentities(context.Background(), signedNoRun, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrs = rows[0]["attrs_string"].(map[string]string)
+	if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+		t.Fatalf("signed origin-only header failed to promote %q", resAttrSimulationOrigin)
+	}
+	if got := attrs[spanAttrSimulationRunID]; got != "" {
+		t.Fatalf("signed mode must ignore unsigned run-id header, got %q", got)
+	}
+}
+
+func TestForwardedSimulationHeaderPropagatesAcrossTraceSpansInBatch(t *testing.T) {
+	const secret = "test-batch-sim-secret"
+	t.Setenv(simulationHeaderSecretEnv, secret)
+	t.Setenv(simulationHeaderAllowUnsignedEnv, "")
+
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", stampProject)
+	rs.Resource().Attributes().PutStr("fi.org_id", stampOrg)
+	rs.Resource().Attributes().PutStr("project_type", "observe")
+	ss := rs.ScopeSpans().AppendEmpty().Spans()
+
+	simTraceID := pcommon.TraceID([16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+	prodTraceID := pcommon.TraceID([16]byte{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1})
+
+	// Simulated HTTP SERVER root span carries signed hyphenated header, no user/session.
+	httpRoot := ss.AppendEmpty()
+	httpRoot.SetTraceID(simTraceID)
+	httpRoot.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	httpRoot.SetName("POST /chat")
+	httpRoot.Attributes().PutStr(headerAttrSimulationHyphen, testSignSimHeader("run-multi-1", secret))
+
+	// Child LLM span inside route handler carries user.id + session.id, NO HTTP header.
+	llmChild := ss.AppendEmpty()
+	llmChild.SetTraceID(simTraceID)
+	llmChild.SetParentSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 1}))
+	llmChild.SetSpanID(pcommon.SpanID([8]byte{1, 0, 0, 0, 0, 0, 0, 2}))
+	llmChild.SetName("llm.chat")
+	llmChild.Attributes().PutStr(attrUserID, "sim-child-user")
+	llmChild.Attributes().PutStr(attrSessionID, "sim-child-sess")
+
+	// Unrelated production trace in the same batch must keep its identity.
+	prodSpan := ss.AppendEmpty()
+	prodSpan.SetTraceID(prodTraceID)
+	prodSpan.SetSpanID(pcommon.SpanID([8]byte{2, 0, 0, 0, 0, 0, 0, 1}))
+	prodSpan.SetName("POST /prod")
+	prodSpan.Attributes().PutStr(attrUserID, "prod-user")
+	prodSpan.Attributes().PutStr(attrSessionID, "prod-sess")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows=%d want 3", len(rows))
+	}
+	// Both root and child of sim trace must carry promoted marks and nil identity.
+	for _, idx := range []int{0, 1} {
+		attrs := rows[idx]["attrs_string"].(map[string]string)
+		if attrs[resAttrSimulationOrigin] != simulationOriginValue {
+			t.Errorf("row %d missing promoted %q", idx, resAttrSimulationOrigin)
+		}
+		if attrs[spanAttrSimulationRunID] != "run-multi-1" {
+			t.Errorf("row %d run_id = %q, want run-multi-1", idx, attrs[spanAttrSimulationRunID])
+		}
+		if rows[idx]["end_user_id"] != nil || rows[idx]["trace_session_id"] != nil {
+			t.Errorf("row %d leaked identity columns: eu=%#v sess=%#v", idx, rows[idx]["end_user_id"], rows[idx]["trace_session_id"])
+		}
+	}
+	// Production trace must remain unmarked and retain its identity.
+	prodAttrs := rows[2]["attrs_string"].(map[string]string)
+	if _, marked := prodAttrs[resAttrSimulationOrigin]; marked {
+		t.Fatalf("production span unexpectedly marked simulated")
+	}
+	if len(ids.EndUsers()) != 1 || len(ids.Sessions()) != 1 {
+		t.Fatalf("expected exactly 1 production user & session, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
+	}
+	wantProdEU := detid.EndUserID(stampProject, stampOrg, "prod-user", "").String()
+	if ids.EndUsers()[0].EndUserID != wantProdEU {
+		t.Fatalf("unexpected end user id: got %s want %s", ids.EndUsers()[0].EndUserID, wantProdEU)
+	}
+}
+
+func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
+	const user, sess = "voice-sim-user", "voice-sim-sess"
+	traces := buildObserveSpanWith(user, true, "", false, sess, true)
+	traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(spanAttrSimulationCallID, "call-exec-123")
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows[0]["end_user_id"] != nil || rows[0]["trace_session_id"] != nil {
+		t.Fatalf("expected nil identity columns, got eu=%#v sess=%#v", rows[0]["end_user_id"], rows[0]["trace_session_id"])
+	}
+	if len(ids.EndUsers()) != 0 || len(ids.Sessions()) != 0 {
+		t.Fatalf("expected zero identity rows, got eu=%d sess=%d", len(ids.EndUsers()), len(ids.Sessions()))
 	}
 }

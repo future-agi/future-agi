@@ -31,6 +31,8 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     message = serializers.CharField(allow_blank=True)
     retryable = serializers.BooleanField()
     missing = serializers.ListField(child=serializers.CharField(), required=False)
+    invalid = serializers.ListField(child=serializers.CharField(), required=False)
+    files = serializers.ListField(child=serializers.CharField(), required=False)
 
 
 class VersionCheckFields(serializers.Serializer):
@@ -338,6 +340,36 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     version = AgentVersionResponseSerializer(read_only=True)
     created = serializers.BooleanField(read_only=True)
     up_to_date = serializers.BooleanField(read_only=True)
+    # Names the reading lists as required that the version has no value for: a
+    # build and a run each warn of them.
+    missing_required_names = serializers.ListField(
+        child=serializers.CharField(), read_only=True
+    )
+    # For a values change: how many environments that follow production keep their
+    # values until they are rebuilt, because nothing can be prepared for them here.
+    followers_to_rebuild = serializers.IntegerField(read_only=True)
+
+
+class AgentValueNameSerializer(serializers.Serializer):
+    name = serializers.CharField(read_only=True)
+    # The reading lists it as a value the agent needs.
+    required = serializers.BooleanField(read_only=True)  # type: ignore[assignment]  # the API field is named required, as Field's own
+    # The test environment makes this value itself; a value of the user's is refused.
+    made_by_environment = serializers.BooleanField(read_only=True)
+    # A voice provider's key this agent is reached with: changed, never removed.
+    provider_key = serializers.BooleanField(read_only=True)
+
+
+class AgentVersionValuesResponseSerializer(serializers.Serializer):
+    """A version's value names; never a value."""
+
+    names = AgentValueNameSerializer(many=True, read_only=True)
+    missing_required_names = serializers.ListField(
+        child=serializers.CharField(), read_only=True
+    )
+    made_by_environment = serializers.ListField(
+        child=serializers.CharField(), read_only=True
+    )
 
 
 class AgentVersionProductionResponseSerializer(serializers.Serializer):
@@ -402,7 +434,9 @@ class AgentVersionCompatibilityResponseSerializer(serializers.Serializer):
 
 class AgentBuildPreflightCheckSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
-    status = serializers.ChoiceField(choices=("ok", "blocked"), read_only=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "warning", "blocked"), read_only=True
+    )
     message = serializers.CharField(read_only=True)
 
 
@@ -412,6 +446,15 @@ class AgentBuildPreflightResponseSerializer(serializers.Serializer):
     ok = serializers.BooleanField(read_only=True)
     version_id = serializers.CharField(read_only=True, allow_null=True)
     checks = AgentBuildPreflightCheckSerializer(many=True, read_only=True)
+    invalid = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
+    missing = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
+    credential_files = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
 
 
 class AgentCodeEntrySerializer(serializers.Serializer):

@@ -120,3 +120,47 @@ export async function fetchAllObserveProjects({ signal, params = {} } = {}) {
     { timeoutMs: OBSERVE_PROJECT_REQUEST_TIMEOUT_MS, signal },
   );
 }
+
+/** The Observe projects grid's first view: page 1, 25 rows, latest first. */
+export const OBSERVE_PROJECTS_DEFAULT_VIEW = Object.freeze({
+  search: "",
+  page: 0,
+  pageSize: 25,
+  sortBy: "updated_at",
+  sortOrder: "desc",
+  apiFilters: null,
+});
+
+/**
+ * Query options for one page of the Observe projects grid.
+ *
+ * The page wrapper (which only needs the total, to choose first-run or list)
+ * and the grid both build their first query from here with the default view,
+ * so they share one cache entry and one request instead of two.
+ */
+export const observeProjectsPageQuery = (view = {}) => {
+  const { search, page, pageSize, sortBy, sortOrder, apiFilters } = {
+    ...OBSERVE_PROJECTS_DEFAULT_VIEW,
+    ...view,
+  };
+  return {
+    queryKey: [
+      "observe-projects",
+      { search, page, pageSize, sortBy, sortOrder, apiFilters },
+    ],
+    queryFn: ({ signal }) =>
+      readObserveProjectPage({
+        signal,
+        params: {
+          name: search || null,
+          page_number: page,
+          page_size: pageSize,
+          sort_by: sortBy,
+          sort_direction: sortOrder,
+          ...(apiFilters && { filters: apiFilters }),
+        },
+      }),
+    retry: false,
+    staleTime: 30_000,
+  };
+};

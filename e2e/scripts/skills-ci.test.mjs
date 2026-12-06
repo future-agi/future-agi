@@ -14,6 +14,7 @@ const SHARED = [
   "actions/checkout@v4",
   "Tag for the images built below",
   "Reclaim runner disk",
+  "Pull pinned BuildKit image (mirror, then Docker Hub)",
   "docker/setup-buildx-action@v3",
   "ghcr login for read-only cache imports",
   "Place this run's verified lock wheels in the backend build context",
@@ -68,6 +69,19 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.match(hcl, /^variable "VITE_SKILL_TRACES" \{\n {2}default = ""\n\}$/m);
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
   assert.match(frontend, /VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" \? VITE_SKILL_TRACES : null/);
+  // The ordinary leg builds the frontend with the Insights hub through the same bake step, so
+  // the hub flows run there. The cohorts and the report job leave it unset (Dockerfile default off).
+  assert.equal(jobs.e2e.env.VITE_INSIGHTS_HUB, "on");
+  for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
+  assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
+  assert.match(frontend, /VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/);
+  // Its bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
+  // that release-images.yml and standalone-ci.yml read.
+  assert.match(frontend, /VITE_INSIGHTS_HUB == "on" \? \["type=registry,ref=\$\{CACHE_REPO\}:frontend-insights-hub"\] : \[\]/);
+  const cacheRows = parse(readFileSync(new URL("../../.github/workflows/e2e-cache.yml", import.meta.url), "utf8"))
+    .jobs.publish.strategy.matrix.include;
+  assert.equal(cacheRows.find((row) => row.tag === "frontend").args, undefined);
+  assert.equal(cacheRows.find((row) => row.tag === "frontend-insights-hub").args, "VITE_INSIGHTS_HUB=on");
   assert.ok(!cohort.some((name) => /^Build .* image/.test(name) && !SHARED.includes(name)),
     "cohorts build only through the shared bake");
   for (const name of ["Install the local SAML IdP's dependencies", "Start Redis diagnostics", "Upload blob report",

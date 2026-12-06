@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 import time
-import traceback
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -37,6 +36,8 @@ from accounts.models.auth_token import (
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
@@ -304,8 +305,37 @@ def is_browser_session(request) -> bool:
 
 
 class APIKeyAuthentication(BaseAuthentication):
+    # Only the RL front door's authenticator turns this on: a trainer key is refused
+    # everywhere else, so a trainer holding one cannot reach the held-out test split.
+    accepts_rl_trainer_keys = False
+
     def authenticate_header(self, request):
         return "ApiKey"
+
+    def _refuse_key_type(self, request, org_api_key):
+        """Raise if ``org_api_key``'s type may not make ``request``."""
+        # An ingest key lives inside a customer's untrusted process and may
+        # only write spans to the collector; refused before a user is chosen
+        # so it can never act as the organisation's system user.
+        if org_api_key.type == "ingest":
+            raise AuthenticationFailed("ingest keys cannot call the API")
+        # The platform's own per-workspace key only sends spans to the
+        # collector.
+        if org_api_key.type == "platform_emit":
+            raise AuthenticationFailed("platform emit keys cannot call the API")
+        # A coding agent's key runs on the developer's machine beside the
+        # agent being fixed; it may make only its loop's calls, on its own
+        # environment.
+        if org_api_key.type == "coding_agent":
+            # Imported here: accounts cannot depend on simulate at load.
+            from simulate.authentication import refuse_coding_agent_request
+
+            refuse_coding_agent_request(request, org_api_key)
+        if org_api_key.type == "rl_trainer" and not self.accepts_rl_trainer_keys:
+            raise PermissionDenied(
+                "An RL trainer key cannot make this call",
+                code="rl_trainer_route_refused",
+            )
 
     def _bind_user_context(self, user, auth_scope=None):
         """Bind user context to structlog for all subsequent logs in this request."""
@@ -384,8 +414,13 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise
             except (PermissionDenied, *INFRASTRUCTURE_ERRORS):
                 raise  # Authorization denials and database or cache failures are not bad tokens.
+            except AuthenticationFailed:
+                # A refused token already carries its message; decode_token logs it.
+                raise
             except Exception as e:
-                traceback.print_exc()
+                logger.warning(
+                    "auth_bearer_unexpected_error", error_type=type(e).__name__
+                )
                 raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
         # Fallback to API key authentication
@@ -394,9 +429,12 @@ class APIKeyAuthentication(BaseAuthentication):
 
         if not api_key or not secret_key:
             return None
+        return self._authenticate_key_pair(request, api_key, secret_key)
+
+    def _authenticate_key_pair(self, request, api_key, secret_key):
+        """The user an organization API key pair acts as, with every key refusal applied."""
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
-
         try:
             org_api_key = OrgApiKey.objects.select_related(
                 "organization", "workspace", "minted_by"
@@ -408,19 +446,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
             self._reject_if_expired(org_api_key)
 
-            # An ingest key lives inside a customer's untrusted process and may
-            # only write spans to the collector; refused before a user is chosen
-            # so it can never act as the organisation's system user.
-            if org_api_key.type == "ingest":
-                raise AuthenticationFailed("ingest keys cannot call the API")
-            # A coding agent's key runs on the developer's machine beside the
-            # agent being fixed; it may make only its loop's calls, on its own
-            # environment.
-            if org_api_key.type == "coding_agent":
-                # Imported here: accounts cannot depend on simulate at load.
-                from simulate.authentication import refuse_coding_agent_request
-
-                refuse_coding_agent_request(request, org_api_key)
+            self._refuse_key_type(request, org_api_key)
 
             # Validate that the API key has a valid organization
             if not org_api_key.organization:
@@ -430,21 +456,14 @@ class APIKeyAuthentication(BaseAuthentication):
             if not org_api_key.enabled:
                 raise AuthenticationFailed("API key is disabled")
 
-            # Get or create a system user for this organization
-            if org_api_key.type == "system":
-                user = (
-                    User.objects.select_related("organization")
-                    .filter(organization=org_api_key.organization)
-                    .order_by("created_at")
-                    .first()
-                )
-            elif org_api_key.type == "coding_agent":
-                # Its user is null, so an older build refuses it; its minter acts.
-                user = org_api_key.minted_by
-            else:
-                user = org_api_key.user
+            # A system key acts as its organization's earliest linked user and is
+            # refused if that user is deactivated or not an active member; it never
+            # acts as a later user. A coding agent or RL trainer key's user is null,
+            # so an older build refuses it; its minter acts. A key whose user is missing or
+            # deactivated is refused like a wrong key pair.
+            user = api_key_user(org_api_key, minter_acts=True)
             if user is None:
-                raise AuthenticationFailed("No user found for API key")
+                raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             # Store the API key info in request for workspace context
             request.org_api_key = org_api_key
@@ -454,6 +473,11 @@ class APIKeyAuthentication(BaseAuthentication):
 
             # Set workspace context after API key authentication
             self._set_workspace_context(request, user)
+            record_client_seen(
+                getattr(request, "workspace", None),
+                request.headers.get("User-Agent"),
+                api_key_type=org_api_key.type,
+            )
             return user, None
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
@@ -914,28 +938,13 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         if not org_api_key.enabled:
             raise AuthenticationFailed("API key is disabled")
 
-        # Same refusal as the parent class: an ingest key may only write spans
-        # to the collector, even if a user was attached to it.
-        if org_api_key.type == "ingest":
-            raise AuthenticationFailed("ingest keys cannot call the API")
-        if org_api_key.type == "coding_agent":
-            from simulate.authentication import refuse_coding_agent_request
+        self._refuse_key_type(request, org_api_key)
 
-            refuse_coding_agent_request(request, org_api_key)
-
-        # Resolve user (same logic as parent class)
-        if org_api_key.type == "system":
-            user = (
-                User.objects.select_related("organization")
-                .filter(organization=org_api_key.organization)
-                .order_by("created_at")
-                .first()
-            )
-        else:
-            user = org_api_key.user
-
-        if not user:
-            raise AuthenticationFailed("No user found for API key")
+        # Same resolution as the parent class, except a coding agent key, whose
+        # user is null, is never accepted here.
+        user = api_key_user(org_api_key)
+        if user is None:
+            raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)
@@ -1308,7 +1317,21 @@ def decode_token(token: str, *, transport: str = "http"):
         if not token:
             raise AuthenticationFailed("empty token")
 
-        decrypted_token_obj = decrypt_message(token)
+        try:
+            decrypted_token_obj = decrypt_message(token)
+        except AuthenticationFailed as exc:
+            # One bounded event per bearer that cannot be read; only a fixed
+            # reason class is logged, never the token or the exception text.
+            logger.warning(
+                "auth_bearer_undecryptable",
+                reason={
+                    "Invalid token encryption": "invalid_encryption",
+                    "Malformed token data": "malformed_data",
+                    "Invalid token format": "invalid_format",
+                }.get(str(exc.detail), "unknown"),
+                transport=transport,
+            )
+            raise
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
         if not user_id:
@@ -1418,7 +1441,16 @@ def decode_token(token: str, *, transport: str = "http"):
         raise
     except (*INFRASTRUCTURE_ERRORS, SamlCredentialInvalid):
         raise
+    except AuthenticationFailed:
+        # Already a credential refusal with its own message; do not wrap it.
+        raise
     except Exception as e:
+        # An unexpected fault, not a bad token: record its type before refusing.
+        logger.warning(
+            "auth_bearer_unexpected_error",
+            error_type=type(e).__name__,
+            transport=transport,
+        )
         raise AuthenticationFailed(f"Invalid Token parsed: {e}") from e
 
     finally:

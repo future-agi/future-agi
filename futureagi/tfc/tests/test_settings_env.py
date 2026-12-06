@@ -4,6 +4,7 @@ Each case loads the settings module in a fresh interpreter with the variable
 set, since the value is fixed once the module has been imported.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -59,6 +60,67 @@ def test_any_other_usage_stream_cap_refuses_to_load(value):
     loaded = _load_settings(["USAGE_EVENTS_MAX_LEN"], USAGE_EVENTS_MAX_LEN=value)
     assert loaded.returncode != 0
     assert "ImproperlyConfigured: USAGE_EVENTS_MAX_LEN must be" in loaded.stderr
+
+
+# SKILLS_MAX_*: the Skills content bounds a self-hosted deployment may tune.
+# Blank keeps today's bound; a value outside its range refuses to start, as
+# does a file bound above the version bound or a version bound above the ZIP
+# bound. env_int's parsing of text and negatives is tested in test_env.py.
+_SKILLS_LIMITS = {
+    "SKILLS_MAX_FILES": (1, 1000),
+    "SKILLS_MAX_FILE_BYTES": (1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_VERSION_BYTES": (64 * 1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_ZIP_BYTES": (1024 * 1024, 25 * 1024 * 1024),
+    "SKILLS_MAX_IMPORT_SKILLS": (1, 100),
+    "SKILLS_MAX_TAGS": (1, 100),
+}
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_blank_skills_limits_are_the_defaults(value):
+    loaded = _load_settings(
+        list(_SKILLS_LIMITS), **dict.fromkeys(_SKILLS_LIMITS, value)
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "200 524288 2097152 10485760 50 20"
+
+
+def test_skills_limits_at_the_top_of_their_range_are_used():
+    env = {name: str(maximum) for name, (_, maximum) in _SKILLS_LIMITS.items()}
+    loaded = _load_settings(list(env), **env)
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == " ".join(env.values())
+
+
+# One interpreter per name; the message pins both ends of the range.
+@pytest.mark.parametrize("name", list(_SKILLS_LIMITS))
+def test_a_skills_limit_above_its_range_refuses_to_load(name):
+    minimum, maximum = _SKILLS_LIMITS[name]
+    loaded = _load_settings([name], **{name: str(maximum + 1)})
+    assert loaded.returncode != 0
+    assert (
+        f"ImproperlyConfigured: {name} must be between {minimum} and {maximum}"
+        in loaded.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "env, name",
+    [
+        (
+            {"SKILLS_MAX_FILE_BYTES": "1048576", "SKILLS_MAX_VERSION_BYTES": "524288"},
+            "SKILLS_MAX_FILE_BYTES",
+        ),
+        (
+            {"SKILLS_MAX_VERSION_BYTES": "2097152", "SKILLS_MAX_ZIP_BYTES": "1048576"},
+            "SKILLS_MAX_VERSION_BYTES",
+        ),
+    ],
+)
+def test_skills_limits_that_cannot_hold_each_other_refuse_to_load(env, name):
+    loaded = _load_settings([name], **env)
+    assert loaded.returncode != 0
+    assert f"ImproperlyConfigured: {name} must be at most" in loaded.stderr
 
 
 # FRONTEND_BASE_URL: the UI that links leaving the app point at (annotation
@@ -300,3 +362,55 @@ def test_invalid_enabled_attachment_number_refuses_startup(name, invalid):
     )
     assert loaded.returncode != 0
     assert f"{name} must be" in loaded.stderr
+
+
+# SKILLS_LOAD_VIA_DENYLIST is the B7 kill switch for skill loads: "*" or a
+# workspace UUID mapped to fi.skill.load.via values every reader drops. Blank
+# denies nothing. Anything unreadable refuses to start, so a typo cannot
+# silently leave a bad emitter's loads in every verdict.
+
+_WORKSPACE = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+
+
+@pytest.mark.parametrize("value", ["", " ", "{}"])
+def test_unset_load_via_denylist_is_empty(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "{}"
+
+
+def test_load_via_denylist_normalises_workspace_ids_and_values():
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"],
+        SKILLS_LOAD_VIA_DENYLIST=json.dumps(
+            {_WORKSPACE: ["lock", "host.codex", "lock"], "*": ["explicit"]}
+        ),
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == (
+        "{'*': ('explicit',), "
+        "'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa': ('host.codex', 'lock')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not json",
+        "[]",
+        '{"*": "host.codex"}',
+        '{"*": ["host.cursor"]}',
+        '{"*": [1]}',
+        '{"team": ["lock"]}',
+        '{"*": ["lock"], "*": ["explicit"]}',
+        f'{{"{_WORKSPACE}": ["lock"], "{_WORKSPACE.lower()}": ["explicit"]}}',
+    ],
+)
+def test_invalid_load_via_denylist_refuses_to_load(value):
+    loaded = _load_settings(
+        ["SKILLS_LOAD_VIA_DENYLIST"], SKILLS_LOAD_VIA_DENYLIST=value
+    )
+    assert loaded.returncode != 0
+    assert "ImproperlyConfigured: SKILLS_LOAD_VIA_DENYLIST must be" in loaded.stderr

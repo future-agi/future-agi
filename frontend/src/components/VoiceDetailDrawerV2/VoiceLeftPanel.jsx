@@ -46,6 +46,8 @@ const VoiceLeftPanel = ({
   extraTabs = NO_EXTRA_TABS,
   tab,
   onTabChange,
+  errorTurns = null,
+  onOpenLogLine = null,
   recordingVariant,
   // Background activity (tool calls) of a traced call; absent elsewhere.
   activity,
@@ -210,6 +212,8 @@ const VoiceLeftPanel = ({
                       participants={data?.participants}
                       hasCustomer={data?.has_customer}
                       embedded={embedded}
+                      errorTurns={errorTurns}
+                      onOpenLogLine={onOpenLogLine}
                       activity={activity}
                       onSelectActivity={onSelectActivity}
                     />
@@ -267,6 +271,8 @@ VoiceLeftPanel.propTypes = {
   extraTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
   tab: PropTypes.string,
   onTabChange: PropTypes.func,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
   // Player for an attachment recording; Voice Observability keeps its default.
   recordingVariant: PropTypes.oneOf(["voice", "trace"]),
   activity: PropTypes.arrayOf(ACTIVITY_SHAPE),

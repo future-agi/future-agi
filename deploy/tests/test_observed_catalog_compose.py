@@ -490,6 +490,53 @@ class ComposeContractTests(unittest.TestCase):
         base = compose()["services"]["temporal"]["environment"]
         self.assertTrue(settings.keys().isdisjoint(base))
 
+    def test_hosted_simulator_google_credentials_fall_back_to_worker_values(self):
+        # Synthetic host paths only; 'config' never reads the files.
+        key_target = "/app/backend/Hosted_Simulator_Creds.json"
+        worker_target = "/app/backend/Vertex_AI_Creds.json"
+        worker_key = "/compose-contract/google/worker.json"
+        simulator_key = "/compose-contract/google/simulator.json"
+        worker = {
+            "GOOGLE_APPLICATION_CREDENTIALS": worker_key,
+            "GOOGLE_CLOUD_PROJECT": "compose-contract-worker-project",
+        }
+        explicit = {
+            "HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS": simulator_key,
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT": "compose-contract-simulator-project",
+            "HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION": "europe-west4",
+        }
+        # (case, overrides, simulator mount source, project, location, worker mount source)
+        for name, overrides, source, project, location, worker_source in (
+            ("fallback", worker, worker_key,
+             "compose-contract-worker-project", "global", worker_key),
+            # Worker values are set too, so 'explicit wins' cannot pass by fallback.
+            ("explicit", {**worker, **explicit}, simulator_key,
+             "compose-contract-simulator-project", "europe-west4", worker_key),
+            ("unset", {}, "/dev/null", "", "global", "/dev/null"),
+        ):
+            with self.subTest(case=name):
+                runner = compose(COMPOSE_PROFILES="workers", **overrides)["services"][
+                    "worker-simulation-runner"
+                ]
+                env = runner["environment"]
+                # The child always gets the in-container path, never the host path.
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"], key_target
+                )
+                self.assertEqual(env["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"], project)
+                self.assertEqual(
+                    env["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"], location
+                )
+                mounts = {mount["target"]: mount for mount in runner["volumes"]}
+                for target, expected in (
+                    (key_target, source),
+                    (worker_target, worker_source),
+                ):
+                    mount = mounts[target]
+                    self.assertEqual(mount["type"], "bind")
+                    self.assertEqual(mount["source"], expected)
+                    self.assertTrue(mount["read_only"])
+
 
 class ProductionCatalogContractTests(unittest.TestCase):
     def setUp(self):

@@ -9,11 +9,13 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 
 class BackendOutputTest(unittest.TestCase):
@@ -55,6 +57,7 @@ class MetricsShardTest(unittest.TestCase):
             for line in ini["pytest"]["markers"].splitlines()
         ]
         self.assertIn("metrics", registered)  # --strict-markers
+        self.assertIn("agentic_eval", registered)
         shard = self.workflow.split("      - name: Run shard\n", 1)[1].split(
             "      - name:", 1
         )[0]
@@ -68,9 +71,17 @@ class MetricsShardTest(unittest.TestCase):
         changes = self.workflow.split("  changes:\n", 1)[1].split(
             "\n  update-safety:", 1
         )[0]
-        self.assertIn('legs main pytest "not metrics" 60 "$SPLITS"', changes)
+        self.assertIn(
+            'legs main pytest "not metrics and not agentic_eval" 60 "$SPLITS"',
+            changes,
+        )
         self.assertIn('legs metrics metrics metrics 50 "$METRICS_SPLITS"', changes)
+        self.assertIn(
+            'legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS"',
+            changes,
+        )
         self.assertIn("metrics: ${{ steps.filter.outputs.metrics }}", changes)
+        self.assertIn("agentic_eval: ${{ steps.filter.outputs.backend }}", changes)
         job = self.workflow.split("  test:\n", 1)[1].split("\n  saml-multiworker:", 1)[
             0
         ]
@@ -89,7 +100,7 @@ class MetricsShardTest(unittest.TestCase):
         script = textwrap.dedent(
             planner.split("        run: |\n", 1)[1].split("\n  update-safety:", 1)[0]
         )
-        for backend, expected in [("false", 0), ("true", 40)]:
+        for backend, expected in [("false", 0), ("true", 42)]:
             with (
                 self.subTest(backend=backend),
                 tempfile.TemporaryDirectory() as root,
@@ -103,8 +114,10 @@ class MetricsShardTest(unittest.TestCase):
                         "GITHUB_OUTPUT": str(output),
                         "BACKEND": backend,
                         "METRICS": backend,
+                        "AGENTIC_EVAL": backend,
                         "SPLITS": "24",
                         "METRICS_SPLITS": "16",
+                        "AGENTIC_EVAL_SPLITS": "2",
                     },
                 )
                 matrices = dict(

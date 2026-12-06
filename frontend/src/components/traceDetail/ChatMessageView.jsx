@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import { ToolCallCard } from "src/components/tool-call/ToolCallCard";
 import { MessageAttachments } from "src/components/attachments/SpanAttachments";
 import { normalizeMessageRole } from "src/utils/message-role";

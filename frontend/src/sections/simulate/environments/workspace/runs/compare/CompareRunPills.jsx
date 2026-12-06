@@ -78,6 +78,7 @@ export default function CompareRunPills({
           {(run.split || run.lockedVersion) && (
             <Typography
               noWrap
+              data-testid="run-pill-lock"
               sx={{
                 typography: "s3",
                 fontWeight: 600,

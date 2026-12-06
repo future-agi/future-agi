@@ -3,20 +3,22 @@
 The real agent/retry integration is covered by test_grading_errors.py.
 """
 
-import asyncio
-import re
-from unittest.mock import patch, MagicMock, AsyncMock
+import base64
+import wave
+from io import BytesIO
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import structlog
 from structlog.testing import LogCapture
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from ee.evals.llm.agent_evaluator.evaluator import (
-    AgentEvaluator,
     USER_FACING_EVAL_FAILED,
+    AgentEvaluator,
     GradingError,
+    _build_openai_media_blocks,
 )
-
 
 # ──────────────────────────────────────────────────────────────────────────
 # Fixtures
@@ -279,14 +281,14 @@ def test_build_result_invalid_content_is_grading_error(evaluator, log_capture, c
 # ──────────────────────────────────────────────────────────────────────────
 
 
-def test_rebuild_user_anchor_orders_gt_then_text_then_media():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_orders_gt_then_text_then_media():
+    from ee.falcon_ai.user_content import join_user_content
 
     gt = [{"type": "text", "text": "Reference example 1"}]
     media = [
         {"type": "image_url", "image_url": {"url": "https://example.com/x.png"}},
     ]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, media)
+    out = join_user_content("CASE", gt, media)
     assert out == [
         {"type": "text", "text": "Reference example 1"},
         {"type": "text", "text": "CASE"},
@@ -294,28 +296,28 @@ def test_rebuild_user_anchor_orders_gt_then_text_then_media():
     ]
 
 
-def test_rebuild_user_anchor_text_only_gt_stays_string_so_truncation_applies():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_text_only_gt_stays_string_so_truncation_applies():
+    from ee.falcon_ai.user_content import join_user_content
 
     gt = [
         {"type": "text", "text": "Reference example 1"},
         {"type": "text", "text": "Reference example 2"},
     ]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, None)
+    out = join_user_content("CASE", gt, None)
     assert isinstance(out, str)
     assert out == "Reference example 1\n\nReference example 2\n\nCASE"
 
 
-def test_rebuild_user_anchor_text_only_gt_gets_capped_by_eval_client_l1():
+def test_join_user_content_text_only_gt_gets_capped_by_eval_client_l1():
     from ee.evals.llm.agent_evaluator.context.client import (
         PER_MESSAGE_CHARS_CAP,
         EvalLLMClient,
     )
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+    from ee.falcon_ai.user_content import join_user_content
 
     huge_text = "X" * (PER_MESSAGE_CHARS_CAP * 3)
     gt = [{"type": "text", "text": huge_text}]
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", gt, None)
+    out = join_user_content("CASE", gt, None)
     assert isinstance(out, str)
     assert len(out) > PER_MESSAGE_CHARS_CAP
     capped = EvalLLMClient._cap_single_message({"role": "user", "content": out})
@@ -324,10 +326,10 @@ def test_rebuild_user_anchor_text_only_gt_gets_capped_by_eval_client_l1():
     assert "truncated" in capped["content"]
 
 
-def test_rebuild_user_anchor_no_gt_no_media_keeps_string():
-    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+def test_join_user_content_no_gt_no_media_keeps_string():
+    from ee.falcon_ai.user_content import join_user_content
 
-    out = AgentEvaluator._rebuild_user_anchor_content("CASE", None, None)
+    out = join_user_content("CASE", None, None)
     assert out == "CASE"
 
 
@@ -530,7 +532,7 @@ def test_build_result_out_of_range_emits_warning(evaluator):
 # ──────────────────────────────────────────────────────────────────────────
 
 
-def _drive_run_agent(evaluator, *, agent_run_result, finalize_text):
+def _drive_run_agent(evaluator, *, agent_run_result, finalize_text, **run_kwargs):
     """Run ``_run_agent`` with AgentLoop + the eval LLM client mocked.
 
     The mocked AgentLoop returns ``agent_run_result`` (simulating how the
@@ -568,6 +570,7 @@ def _drive_run_agent(evaluator, *, agent_run_result, finalize_text):
             "Judge whether the trace shows a hallucination.",
             include_trace_explorer=True,
             llm_override={"provider": "bedrock", "model": "x"},
+            **run_kwargs,
         )
     return result, mock_agent, [e["event"] for e in captured]
 
@@ -646,3 +649,57 @@ def test_auto_mode_exhaustion_without_verdict_is_ungraded(
         evaluator._build_result(result, runtime_ms=10)
     assert exc.value.code == code
     assert exc.value.__cause__ is None
+
+
+def _strict_audio_blocks(evaluator, mime, payload):
+    pytest.importorskip("av")
+    # Surrounding whitespace: the key must still resolve after stripping.
+    url = f" data:{mime};base64,{base64.b64encode(payload).decode()} "
+    _, agent, _ = _drive_run_agent(
+        evaluator,
+        agent_run_result={"content": '{"result": "Pass"}', "tool_calls": []},
+        finalize_text="",
+        image_urls=[url],
+        url_media_types={url: "audio"},
+        url_to_key={url: "input_audio"},
+    )
+    return agent.run.call_args.kwargs["file_images"]
+
+
+@pytest.mark.parametrize("mime", ["audio/wav", "audio/wav;codecs=1"])
+def test_readable_audio_input_reaches_the_judge(evaluator, mime):
+    buf = BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "NONE"))
+        wav.writeframes(b"\x00\x00" * 800)
+    blocks = _strict_audio_blocks(evaluator, mime, buf.getvalue())
+    assert [b["type"] for b in blocks] == ["input_audio"]
+
+
+@pytest.mark.parametrize(
+    ("mime", "payload"),
+    [("audio/wav", b"junk"), ("audio/webm;codecs=opus", b"junk"), ("audio/wav", b"")],
+)
+def test_unreadable_audio_input_fails_with_a_clear_message(evaluator, mime, payload):
+    with pytest.raises(EvalConfigError, match="'input_audio' could not be read"):
+        _strict_audio_blocks(evaluator, mime, payload)
+
+
+def test_run_passes_the_unreadable_audio_error_through(evaluator):
+    with (
+        patch("ee.falcon_ai.agent.AgentLoop"),
+        patch("ee.evals.llm.agent_evaluator.evaluator.EvalLLMClient"),
+        patch("ai_tools.registry.registry"),
+        patch.object(evaluator, "_build_tool_context"),
+        patch.object(evaluator, "_build_llm_override", return_value={"model": "x"}),
+        pytest.raises(EvalConfigError, match="'input_audio' could not be read"),
+    ):
+        evaluator.run(
+            input_audio="data:audio/wav;base64,", required_keys=["input_audio"]
+        )
+
+
+def test_lenient_audio_blocks_keep_junk_and_skip_empty_payloads():
+    urls = ["data:audio/wav;base64,anVuaw==", "data:audio/wav;base64,"]
+    blocks = _build_openai_media_blocks(urls, dict.fromkeys(urls, "audio"))
+    assert [b["type"] for b in blocks] == ["input_audio"]

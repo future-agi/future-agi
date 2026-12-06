@@ -106,7 +106,10 @@ Score.propTypes = { result: PropTypes.object, adornment: PropTypes.node };
 // How a scoring state that ended without a value reads in a cell, and the tip
 // to fall back on when the server sent no reason.
 const ENDED_UNSCORED = {
-  [SCORING_STATUS.FAILED]: { text: "Failed", color: "status.danger.fg" },
+  [SCORING_STATUS.FAILED]: {
+    text: "Couldn't score",
+    color: "status.warning.fg",
+  },
   [SCORING_STATUS.TIMED_OUT]: { text: "Timed out", color: "status.warning.fg" },
   [SCORING_STATUS.SKIPPED]: { text: "Not scored", color: "text.disabled" },
 };
@@ -166,7 +169,11 @@ export function UnscoredEval({ result, callLive, callStatus }) {
   const status = result?.status;
   const reason = result?.reason;
   if (status === SCORING_STATUS.FAILED || status === SCORING_STATUS.ERROR) {
-    const tip = reason ? `Evaluation failed: ${reason}` : "Evaluation failed";
+    const tip = reason
+      ? /^evaluation failed\b/i.test(reason)
+        ? reason
+        : `Evaluation failed: ${reason}`
+      : "Evaluation failed";
     return (
       <EndedUnscored
         state={SCORING_STATUS.FAILED}

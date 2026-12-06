@@ -1080,7 +1080,26 @@ type OrgProvidersConfig struct {
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
 	// unspecified addresses stay refused regardless.
+	//
+	// The same setting governs every other outbound address an org or API
+	// caller chooses: org guardrail endpoints (futureagi base_url, webhook
+	// url, external provider endpoints), org alert channel URLs, and the
+	// webhook_url of a scheduled completion. With it off, an org config
+	// pointing at an in-cluster service is refused; an org presidio config
+	// without an endpoint (default http://localhost:5001) is refused either
+	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
+
+	// PlatformEvalOrigins are the origins (scheme://host[:port]) of this
+	// platform's own evaluation API. The control plane fills an organization's
+	// Future AGI check with its own base URL (often http://localhost:8000 on a
+	// self-hosted install), so a check whose base_url is exactly one of these
+	// origins connects like the operator's checks do, with the organization's
+	// own keys only. The control plane URL and https://api.futureagi.com are
+	// always included, and so is BASE_URL when set: the API's own address,
+	// which a Docker install's gateway reads from the same .env. Set with
+	// AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
+	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
 // EdgeRegionConfig defines a backend region for edge routing.
@@ -1509,6 +1528,18 @@ func loadFromEnv(cfg *Config) {
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
+	}
+	if v := os.Getenv("AGENTCC_PLATFORM_EVAL_ORIGINS"); v != "" {
+		for _, origin := range strings.Split(v, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
+			}
+		}
+	}
+	// The API's BASE_URL, which it names in each organization's Future AGI
+	// check. Docker installs set it in .env, which their gateway reads too.
+	if v := strings.TrimSpace(os.Getenv("BASE_URL")); v != "" {
+		cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, v)
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.

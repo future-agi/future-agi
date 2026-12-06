@@ -33,17 +33,23 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Indexes a sealed release of an environment started from a prebuilt one.
+    RELEASE = "release", "Release"
 
 
 class HashKind(models.TextChoices):
     TREE_V1 = "tree_v1", "Tree v1"
     LEGACY_COMBINED = "legacy_combined", "Legacy combined"
     LEGACY_KEY = "legacy_key", "Legacy key"
+    # A sealed release's digest.
+    RELEASE = "release", "Release"
 
 
 class ArchiveLayout(models.TextChoices):
     SPLIT = "split", "Split"
     COMBINED = "combined", "Combined"
+    # No archive of its own: the sealed release holds the bytes.
+    RELEASE = "release", "Release"
 
 
 class DiscardReason(models.TextChoices):
@@ -369,6 +375,28 @@ class HarnessTaskSplit(BaseModel):
 
     class Meta:
         db_table = "simulate_harness_task_split"
+
+
+class HarnessTaskSplitChoice(BaseModel):
+    """The split a user picked for a scenario before its first lock. A lock uses it in
+    place of the planned one and then fixes it as the scenario's HarnessTaskSplit; a
+    scenario that already has one can't be chosen for."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scenario = models.OneToOneField(
+        "simulate.HostedHarnessScenario", on_delete=models.CASCADE, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+    chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "simulate_harness_task_split_choice"
 
 
 class HarnessLockedVersionMember(BaseModel):

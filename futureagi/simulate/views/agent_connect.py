@@ -11,6 +11,10 @@ from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
     AgentSourceRequestSerializer,
+    ConnectedAgentQuerySerializer,
+)
+from simulate.serializers.requests.production_project import (
+    PRODUCTION_PROJECT_FIELD_NAMES,
 )
 from simulate.serializers.response.agent_connect import (
     AgentConnectAvailabilityResponseSerializer,
@@ -18,11 +22,21 @@ from simulate.serializers.response.agent_connect import (
     AgentFoundCheckResponseSerializer,
     AgentScanResponseSerializer,
     AgentScanStartedResponseSerializer,
+    ConnectedAgentResponseSerializer,
+)
+from simulate.serializers.response.agent_definition import (
+    ProductionProjectConflictResponseSerializer,
 )
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
 from simulate.services.agent_version_steps import reading_enabled
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.production_project import (
+    ProductionProjectConflict,
+    ProductionProjectError,
+    conflict_body,
+    extract_project_selection,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.api_serializers import (
@@ -44,6 +58,13 @@ class _ConnectView(APIView):
                 extra={"retryable": exc.retryable},
             )
             return Response(body, status=exc.status_code, headers=exc.headers())
+        if isinstance(exc, ProductionProjectConflict):
+            return Response(conflict_body(exc), status=status.HTTP_409_CONFLICT)
+        if isinstance(exc, ProductionProjectError):
+            return Response(
+                build_error_envelope(str(exc), status_code=status.HTTP_400_BAD_REQUEST),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return super().handle_exception(exc)
 
     @staticmethod
@@ -57,6 +78,23 @@ class _ConnectView(APIView):
         return organization, workspace
 
 
+def _with_connected(scan: AgentScan, agents: list) -> list:
+    """Each agent found, with the agent already connected from it, if any."""
+    matches = agent_connect.existing_connected_agents(
+        scan.organization_id,
+        scan.workspace_id,
+        scan.source or {},
+        agents,
+    )
+    return [
+        {
+            **found,
+            "connected_agent_id": (connected[0].id if connected is not None else None),
+        }
+        for found, connected in zip(agents, matches, strict=True)
+    ]
+
+
 def _scan_body(scan: AgentScan) -> dict:
     source = scan.source or {}
     report = scan.report or {}
@@ -68,7 +106,7 @@ def _scan_body(scan: AgentScan) -> dict:
         "repository": source.get("repository"),
         "ref": source.get("ref"),
         "commit_sha": report.get("commit_sha") or source.get("commit_sha"),
-        "agents": report.get("agents") or [],
+        "agents": _with_connected(scan, report.get("agents") or []),
         "truncated": bool(report.get("truncated")),
         "error": report.get("error"),
         "failure": (
@@ -142,6 +180,7 @@ class AgentConnectView(_ConnectView):
             200: AgentConnectResponseSerializer,
             201: AgentConnectResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
             422: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -151,6 +190,9 @@ class AgentConnectView(_ConnectView):
         data = dict(request.validated_data)
         name = data.pop("name")
         env_values = data.pop("env_values", None)
+        project_selection = extract_project_selection(data, request.data)
+        for field_name in PRODUCTION_PROJECT_FIELD_NAMES:
+            data.pop(field_name, None)
         connected = agent_connect.connect_agent(
             organization=organization,
             workspace=workspace,
@@ -158,6 +200,7 @@ class AgentConnectView(_ConnectView):
             source=data,
             name=name,
             env_values=env_values,
+            project_selection=project_selection,
         )
         body = {
             "agent_id": connected.definition.id,
@@ -168,6 +211,63 @@ class AgentConnectView(_ConnectView):
             AgentConnectResponseSerializer(body).data,
             status=status.HTTP_201_CREATED if connected.created else status.HTTP_200_OK,
         )
+
+
+class ConnectedAgentView(_ConnectView):
+    """GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+    would run on, so the build form stops asking for its keys."""
+
+    @validated_request(
+        query_serializer=ConnectedAgentQuerySerializer,
+        responses={
+            200: ConnectedAgentResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def get(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import (
+            agent_version_secret_ref,
+            reused_agent_runtime,
+            version_credential_names,
+        )
+
+        organization, workspace = self._scope(request)
+        query = request.validated_query_data
+        config = {
+            "assistant_id": query.get("assistant_id") or "",
+            "agent_name": query.get("agent_name") or "",
+            "livekit_url": query.get("livekit_url") or "",
+            "phone_number": query.get("phone_number") or "",
+        }
+        runtime = reused_agent_runtime(
+            organization.id,
+            getattr(workspace, "id", None),
+            {
+                "source": {"kind": "provider"},
+                "agent": {"connector": query["connector"], "config": config},
+                "metadata": {},
+            },
+        )
+        definition = (
+            AgentDefinition.no_workspace_objects.filter(
+                id=runtime.agent_definition_id
+            ).first()
+            if runtime is not None
+            else None
+        )
+        body = {
+            "agent_id": getattr(definition, "id", None),
+            "agent_name": getattr(definition, "agent_name", None),
+            "secret_refs": (
+                {
+                    name: agent_version_secret_ref(name)
+                    for name in version_credential_names(runtime)
+                }
+                if definition is not None and runtime is not None
+                else {}
+            ),
+        }
+        return Response(ConnectedAgentResponseSerializer(body).data)
 
 
 class AgentConnectAvailabilityView(_ConnectView):

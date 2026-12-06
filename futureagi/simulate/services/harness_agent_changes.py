@@ -709,6 +709,9 @@ def _observe_one(
         .first()
     ) or {}
     installation_id = access.get("installation_id")
+    # Only the revision moves with a push: everything else the parent's source names
+    # (the folder of a repository holding several agents, say) is kept.
+    inherited = _parent_github_source(environment, parent, watched.repository)
     # No transaction or lock around it: its activation takes the environment's lock
     # after releasing the definition's.
     version = create_agent_version(
@@ -716,6 +719,7 @@ def _observe_one(
         parent=parent,
         env=environment,
         source={
+            **inherited,
             "kind": "github",
             "repository": watched.repository,
             "ref": watched.ref,
@@ -731,6 +735,26 @@ def _observe_one(
         explicit_reuse=False,
     )
     return ("created" if version.version_number >= first_new else "reused"), version
+
+
+def _parent_github_source(
+    environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
+) -> dict[str, Any]:
+    """The source facts ``parent`` stands for in ``environment``'s runs, when it is
+    a GitHub source on ``repository``; empty otherwise, so nothing of another
+    repository's source is carried over."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if parent is None:
+        return {}
+    # A shared legacy row records the first environment's facts: read this one's.
+    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
+    if facts is None or facts.source_kind != SourceKind.GITHUB:
+        return {}
+    source = dict(facts.source or {})
+    if str(source.get("repository") or "").lower() != repository.lower():
+        return {}
+    return source
 
 
 def _observe_connected(
@@ -1024,7 +1048,8 @@ def validate_github_source(
     if found is None or found.status == "not_found":
         raise HostedHarnessError(
             "github_repository_not_found",
-            "That GitHub repository wasn't found; check its name and that it's public",
+            "That GitHub repository wasn't found. Check the name, and for private"
+            " repositories confirm the Future AGI GitHub App has access to it.",
             status_code=422,
         )
     if found.status != "ok":

@@ -333,9 +333,14 @@ jobs:
         with:
           context: frontend
           file: frontend/Dockerfile
+          # The ordinary suite runs the Insights hub flows, as E2E CI's
+          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB).
+          build-args: VITE_INSIGHTS_HUB=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
-          cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
+          cache-from: |
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend-insights-hub', env.CACHE_REPO) || '' }}
+            ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}
 
       - name: Add local editor assets to the E2E frontend
         if: env.BUILD_FRONTEND == 'true'
@@ -778,7 +783,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/once-per-stack"
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
-          [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          # A failure earlier on this shard, such as the catalog check, skips the
+          # stack boot, so the SDK ref and both suites are skipped and there is
+          # no SDK ref to pin. The record still says so, and the report job
+          # refuses any outcome that is not success.
+          if [[ -n $SDK_SHA || $SDK_PYTHON != skipped || $SDK_TYPESCRIPT != skipped ]]; then
+            [[ $SDK_SHA =~ ^[0-9a-f]{40}$ && $(git -C futureagi-sdk rev-parse HEAD) == "$SDK_SHA" ]]
+          fi
           jq -n --arg catalog "$CATALOG" --arg python "$SDK_PYTHON" --arg typescript "$SDK_TYPESCRIPT" \
             --arg run "$GITHUB_RUN_ID" --arg sha "$GITHUB_SHA" --arg sdk "$SDK_SHA" --arg stack "$E2E_STACK" \
             --arg date "$E2E_QUARANTINE_TODAY" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson total "$TOTAL" \
@@ -868,7 +879,8 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # As e2e-ci.yml's report: room for the receipts step's API retries.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: e2e
@@ -892,6 +904,8 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
+        # A hang fails here, not on the job timeout (as in e2e-ci.yml).
+        timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
