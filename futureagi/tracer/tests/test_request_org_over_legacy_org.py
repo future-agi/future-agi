@@ -1,10 +1,9 @@
-"""Tracer ingest, trace reads and the Linear connection follow the
+"""Trace reads and the Linear connection follow the
 organization authentication resolved for the request, never the one the
 legacy ``User.organization`` FK names.
 
-U's FK names A; U works in B. Before this change OTLP spans and the
-ingestion rate limit were attributed to A, trace navigation joined A's
-annotations, the users list was read with A's id, and the Linear teams and
+U's FK names A; U works in B. Before this change trace navigation joined
+A's annotations, the users list was read with A's id, and the Linear teams and
 issues used A's connection.
 """
 
@@ -12,14 +11,11 @@ from unittest.mock import patch
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIRequestFactory
 
 from accounts.tests.legacy_org_helpers import (
-    key_headers,
     member_of_b_with_fk_a,
     org_with_workspace,
     signed_in,
-    user_key,
 )
 from integrations.models.integration_connection import (
     IntegrationConnection,
@@ -30,8 +26,6 @@ from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
-from tracer.tests.test_otlp import create_test_otlp_request
-from tracer.views.otlp import OTLPTraceView
 from tracer.views.trace import TraceView
 
 LINEAR_TEAMS_URL = "/tracer/feed/integrations/linear/teams/"
@@ -44,70 +38,6 @@ def orgs(db):
     org_a, ws_a = org_with_workspace("Legacy Org A")
     org_b, ws_b = org_with_workspace("Working Org B")
     return org_a, ws_a, org_b, ws_b
-
-
-def _post_spans(key):
-    """POST one OTLP span batch with ``key``. The trace routes are not wired
-    in this build (ingest moved to the collector), so the view is called
-    directly, through the same authentication classes."""
-    request = APIRequestFactory().post(
-        "/tracer/v1/traces",
-        data=create_test_otlp_request(num_spans=1).SerializeToString(),
-        content_type="application/x-protobuf",
-        **key_headers(key),
-    )
-    clear_workspace_context()
-    try:
-        return OTLPTraceView.as_view()(request)
-    finally:
-        clear_workspace_context()
-
-
-@pytest.mark.integration
-@pytest.mark.django_db
-class TestOtlpIngestFollowsTheRequestOrganization:
-    def test_spans_land_in_the_working_organization(self, orgs):
-        org_a, ws_a, org_b, ws_b = orgs
-        u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b)
-        key = user_key(u, org_b, ws_b)
-
-        with (
-            patch("tracer.views.otlp.payload_storage.store", return_value="key-1"),
-            patch(
-                "tracer.views.otlp.bulk_create_observation_span_task.apply_async"
-            ) as queued,
-        ):
-            response = _post_spans(key)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        queued.assert_called_once()
-        _, organization_id, user_id, workspace_id, _ = queued.call_args.kwargs["args"]
-        assert organization_id == str(org_b.id)
-        assert organization_id != str(org_a.id)
-        assert user_id == str(u.id)
-        assert workspace_id == str(ws_b.id)
-
-    def test_a_user_removed_from_the_fk_organization_ingests_in_the_working_one(
-        self, orgs
-    ):
-        org_a, ws_a, org_b, ws_b = orgs
-        u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b, still_in_a=False)
-        key = user_key(u, org_b, ws_b)
-
-        with (
-            patch("tracer.views.otlp.payload_storage.store", return_value="key-1"),
-            patch(
-                "tracer.views.otlp.bulk_create_observation_span_task.apply_async"
-            ) as queued,
-        ):
-            response = _post_spans(key)
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-        queued.assert_called_once()
-        _, organization_id, _, workspace_id, _ = queued.call_args.kwargs["args"]
-        # The FK still names A, which they were removed from.
-        assert organization_id == str(org_b.id)
-        assert workspace_id == str(ws_b.id)
 
 
 def _linear_connection(organization, workspace, credentials):

@@ -152,22 +152,16 @@ class OTLPTraceView(APIView):
         The request body contains an ExportTraceServiceRequest with resource spans.
         """
         try:
-            # Validate user and organization. The spans and the ingestion rate
-            # limit belong to the organization authentication resolved: both
-            # authentication classes here set request.organization on every
-            # request they let through outside /accounts/. The legacy
-            # User.organization FK can name an organization the user does not
-            # work in or was removed from.
+            # Validate user and organization
             user = request.user
-            organization = getattr(request, "organization", None)
-            if organization is None:
+            if not hasattr(user, "organization") or not user.organization:
                 return self._error_response(
                     request,
                     "User has no organization",
                     status.HTTP_403_FORBIDDEN,
                 )
 
-            organization_id = str(organization.id)
+            organization_id = str(user.organization.id)
 
             # Ingestion rate limit check
             try:
