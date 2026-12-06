@@ -125,7 +125,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     futureagi_checks(previous),
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
                 )
-                prepare_inline_policy_eval_ids(previous, guardrails, str(org.id))
+                prepare_inline_policy_eval_ids(previous, guardrails)
 
                 if policy is not None:
                     # The checks map key is the name the gateway and validation use.

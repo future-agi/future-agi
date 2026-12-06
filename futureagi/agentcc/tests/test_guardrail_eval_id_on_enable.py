@@ -329,33 +329,68 @@ def test_inline_policy_disable_and_removal_do_not_require_templates(
     _post(auth_client, organization, ORG, {"guardrails": result})
 
 
-@pytest.mark.parametrize("shadow", ["checks", "rules", "db"])
-def test_inline_policy_is_not_validated_when_push_replaces_it(
+@pytest.mark.parametrize("shadow", ["checks", "rules"])
+def test_inline_policy_is_not_validated_when_push_drops_it(
     auth_client: APIClient, organization: Organization, shadow: str
 ) -> None:
     _seed(organization, {})
     on = {"enabled": True, "config": {"provider": "futureagi"}}
-    guardrails = {"key_policies": [_inline("inline", on)]}
-    if shadow == "db":
-        key = AgentccAPIKey.no_workspace_objects.create(
-            organization=organization, name="assigned", gateway_key_id="assigned"
-        )
-        AgentccGuardrailPolicy.no_workspace_objects.create(
-            organization=organization,
-            name="assigned",
-            scope="key",
-            runs_on_gateway=True,
-            applied_keys=[str(key.pk)],
-            checks=[{"name": "secret-detection", "enabled": False}],
-        )
-    else:
-        guardrails[shadow] = [{"name": "secret-detection", "enabled": False}]
+    guardrails = {
+        "key_policies": [_inline("inline", on)],
+        shadow: [{"name": "secret-detection", "enabled": False}],
+    }
     _post(auth_client, organization, ORG, {"guardrails": guardrails})
     active = AgentccOrgConfig.no_workspace_objects.get(
         organization=organization, is_active=True
     )
     wire = _build_payload(str(organization.id), active)["guardrails"]
     assert all(policy["id"] != "inline" for policy in wire.get("key_policies", []))
+
+
+def test_inline_policy_is_validated_while_a_stored_policy_replaces_it(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    # The stored inline list is pushed again once the DB assignment ends.
+    _seed(organization, {})
+    key = AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, name="assigned", gateway_key_id="assigned"
+    )
+    AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="assigned",
+        scope="key",
+        runs_on_gateway=True,
+        applied_keys=[str(key.pk)],
+        checks=[{"name": "secret-detection", "enabled": False}],
+    )
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {"key_policies": [_inline("inline", on)]}},
+        error_at="guardrails.key_policies[0].checks.custom.config.eval_ids",
+    )
+
+
+def test_reordering_inline_policies_with_one_id_keeps_each_identity(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    on = {"enabled": True, "config": {"provider": "futureagi"}}
+    off = {**on, "enabled": False}
+    first = {**_inline("dup", on), "key_ids": ["key-a"]}
+    second = {**_inline("dup", off), "key_ids": ["key-b"]}
+    _seed(organization, {"key_policies": [first, second]})
+    # Moving key-b to the front and enabling it must not inherit key-a's
+    # already-enabled state from the same position.
+    reordered = [{**second, "checks": first["checks"]}, {**first, "checks": second["checks"]}]
+    _post(
+        auth_client,
+        organization,
+        ORG,
+        {"guardrails": {"key_policies": reordered}},
+        error_at="guardrails.key_policies[0].checks.custom.config.eval_ids",
+    )
 
 
 @pytest.mark.parametrize("url", [UPDATE, TOGGLE])
@@ -472,3 +507,26 @@ def test_repeated_inline_policy_id_is_checked_per_policy(
         {"guardrails": {"key_policies": [_inline("dup", on), second]}},
         error_at="guardrails.key_policies[1].checks.custom.config.eval_ids",
     )
+
+
+@pytest.mark.parametrize("url", [UPDATE, TOGGLE])
+def test_gateway_edit_writes_into_a_checks_list(
+    auth_client: APIClient, organization: Organization, url: str
+) -> None:
+    config = {"eval_ids": ["7"]}
+    row = {"name": NAME, "enabled": False, "config": config}
+    _seed(organization, {"checks": [row], "rules": [{"name": "unused"}]})
+    _post(
+        auth_client,
+        organization,
+        url,
+        _request(url, NAME, {"enabled": True, "config": config}, {}),
+    )
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    assert active.guardrails["checks"] == [{**row, "enabled": True}]
+    assert active.guardrails["rules"] == [{"name": "unused"}]
+    wire = _transform_guardrails(active.guardrails)["checks"][NAME]
+    assert wire["enabled"] is True
+    assert wire["config"]["eval_ids"] == ["7"]

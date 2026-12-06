@@ -20,7 +20,6 @@ from agentcc.org_config_defaults import (
     normalize_cache_config,
     normalize_cost_tracking_config,
 )
-from agentcc.services.config_push import _build_key_policies, _load_guardrail_policies
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     alerting_settings_error,
@@ -172,7 +171,7 @@ def prepare_guardrail_eval_ids(
 
 def _inline_policy_checks(
     guardrails: object,
-) -> Iterator[tuple[tuple[str, str, int], _EvalCheck]]:
+) -> Iterator[tuple[tuple[str, tuple[str, ...], str, int], _EvalCheck]]:
     if not isinstance(guardrails, dict):
         return
     field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
@@ -185,7 +184,7 @@ def _inline_policy_checks(
         checks = guardrails.get("rules")
     if isinstance(checks, list):
         return
-    occurrences: Counter[tuple[str, str]] = Counter()
+    occurrences: Counter[tuple[str, tuple[str, ...], str]] = Counter()
     for index, policy in enumerate(policies):
         if (
             isinstance(policy, dict)
@@ -193,19 +192,27 @@ def _inline_policy_checks(
             and isinstance(policy.get("checks"), dict)
         ):
             path = f"guardrails.{field}[{index}]"
+            key_ids = policy.get("key_ids")
+            keys = (
+                tuple(sorted(str(k) for k in key_ids))
+                if isinstance(key_ids, list)
+                else ()
+            )
             for name, check in futureagi_checks(policy, inline_path=path).items():
-                # A repeated policy ID does not shadow the other policy's checks.
-                key = (policy["id"], name)
+                # Keys are part of the identity, so reordering policies that
+                # share an ID cannot move an enabled flag to another policy.
+                key = (policy["id"], keys, name)
                 occurrences[key] += 1
                 yield (*key, occurrences[key]), check
 
 
 def prepare_inline_policy_eval_ids(
-    previous: dict[str, Any], result: dict[str, Any], org_id: str
+    previous: dict[str, Any], result: dict[str, Any]
 ) -> None:
+    # Validated even while a DB-backed assignment replaces the inline list at
+    # push time: the stored list is pushed again once that assignment ends.
     checks = dict(_inline_policy_checks(result))
-    # A live DB-backed assignment replaces the whole inline list at push time.
-    if checks and not _build_key_policies(org_id, _load_guardrail_policies(org_id)):
+    if checks:
         prepare_guardrail_eval_ids(
             dict(_inline_policy_checks(previous)), checks, inline=True
         )
