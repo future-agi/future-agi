@@ -6,6 +6,7 @@ All servers, clients and codes here are synthetic.
 """
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -38,6 +39,8 @@ def remote(monkeypatch):
     def handler(request):
         state.requests.append(str(request.url))
         url = str(request.url)
+        if request.method == "GET" and request.url.path == "/mcp":
+            return httpx.Response(401)
         if url == AUTH_METADATA_URL:
             return httpx.Response(200, json=state.metadata)
         if url == "https://auth.example.com/register":
@@ -197,13 +200,13 @@ class TestStoredMetadata:
 
 @pytest.mark.django_db
 class TestAuthenticateView:
-    def _connector(self, user, workspace):
+    def _connector(self, user, workspace, *, server_url=SERVER_URL, auth_type="oauth"):
         return MCPConnector.objects.create(
             organization=user.organization,
             workspace=workspace,
             name="Synthetic OAuth connector",
-            server_url=SERVER_URL,
-            auth_type="oauth",
+            server_url=server_url,
+            auth_type=auth_type,
             created_by=user,
         )
 
@@ -212,6 +215,23 @@ class TestAuthenticateView:
             f"/falcon-ai/mcp-connectors/{connector.id}/authenticate/",
             {},
             format="json",
+        )
+
+    def test_401_auto_detection_does_not_log_query_key(
+        self, auth_client, user, workspace, remote, monkeypatch
+    ):
+        url = f"{SERVER_URL}?api_key=dummy-query-key"
+        connector = self._connector(user, workspace, server_url=url, auth_type="none")
+        log = Mock()
+        monkeypatch.setattr("ee.falcon_ai.views_connectors.logger", log)
+
+        response = self._authenticate(auth_client, connector)
+
+        assert remote.requests[0] == url
+        assert response.status_code == 200
+        assert response.json()["auth_type"] == "oauth"
+        log.info.assert_called_once_with(
+            "oauth_auto_detected", connector=connector.name
         )
 
     def test_https_metadata_returns_the_authorization_url(

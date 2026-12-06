@@ -452,11 +452,7 @@ class MCPConnectorAuthenticateView(APIView):
                         loaded_target, ["auth_type"]
                     ):
                         return _connector_changed_response()
-                    logger.info(
-                        "oauth_auto_detected",
-                        connector=connector.name,
-                        url=connector.server_url,
-                    )
+                    logger.info("oauth_auto_detected", connector=connector.name)
             except Exception:
                 pass  # Will fall through to test below
 
