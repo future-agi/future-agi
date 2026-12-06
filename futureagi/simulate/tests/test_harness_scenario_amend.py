@@ -5,9 +5,8 @@ import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.utils import timezone
-
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from simulate.models import HostedHarnessJob, HostedHarnessStageOutput
