@@ -338,8 +338,10 @@ def find_pii(
     a reference ID or token (an order number, a tool-call id, a session label)
     is not reported unless the token looks like a secret or a joined name, or
     touches the end of the text, where it may have been cut, or its start when
-    *start_may_be_cut* (a scan window that starts inside a text); see
-    ``_is_reference_id`` and ``_settle_findings``. Every other entity is."""
+    *start_may_be_cut* (a scan window that starts inside a text), or touches a
+    marker a recorded turn put in place of media or a long base64 run, which
+    may have taken part of it; see ``_is_reference_id`` and
+    ``_settle_findings``. Every other entity is."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -456,6 +458,14 @@ _NAME_PART = re.compile(r"(?:Mac|Mc|D[aeiu]|L[ae])?[A-Z][a-z]+")
 _INITIAL = re.compile(r"[A-Z]")
 _TOKEN_PART = re.compile(r"[A-Za-z]+|[0-9]+")
 
+# The markers a recorded turn (``tracer.selectors.observe_evidence``) puts in
+# place of a data URI and of a run of 200 or more base64 characters, before
+# any scan. Neither pattern crosses ``-``, ``_``, ``.`` or ``#``, so a longer
+# token can lose a segment to a marker and leave fragments on either side.
+MEDIA_MARKER = "[media]"
+BINARY_MARKER = "[binary data]"
+_TURN_MARKERS = (MEDIA_MARKER, BINARY_MARKER)
+
 
 def _run(text: str, left: int, right: int, chars: frozenset) -> tuple[int, int]:
     """``text[left:right]`` widened over the *chars* on each side."""
@@ -504,6 +514,25 @@ def _in_joined_name(token: str, start: int, end: int) -> bool:
     )
 
 
+def _touches_marker(
+    text: str, left: int, right: int, *, start_may_be_cut: bool = False
+) -> bool:
+    """Whether the run ``text[left:right]`` touches a marker a recorded turn
+    put in place of a long base64 run or a data URI (``_TURN_MARKERS``): one
+    ends at *left* or starts at *right*. A cut can split a marker too, so the
+    run also touches one when the text after it is a start of a marker that
+    reaches the end of *text*, or, when *start_may_be_cut*, the text before it
+    is an end of a marker. Only these exact strings count."""
+    for marker in _TURN_MARKERS:
+        if text.endswith(marker, 0, left) or text.startswith(marker, right):
+            return True
+        if len(text) - right < len(marker) and marker.startswith(text[right:]):
+            return True
+        if start_may_be_cut and left < len(marker) and marker.endswith(text[:left]):
+            return True
+    return False
+
+
 def _is_reference_id(
     text: str, entity: str, start: int, end: int, *, start_may_be_cut: bool = False
 ) -> bool:
@@ -527,7 +556,14 @@ def _is_reference_id(
     ``cut_clear`` sets *start_may_be_cut*, for a window that does not start
     the text. A run that touches no edge that may be a cut is bounded there
     by the same characters as in the text it was cut from, so every check
-    here and in ``_keeps_name`` reads it the same in both."""
+    here and in ``_keeps_name`` reads it the same in both.
+
+    A run that touches a marker a recorded turn put in place of a long base64
+    run or a data URI (``_touches_marker``) is never an ID either: the marker
+    may have taken a segment of the token (a ``-`` or ``_`` joined key, a JWT
+    segment of 200 or more characters), so it is read as cut there. A marker
+    that a cut split counts at the text's end, and at its start when
+    *start_may_be_cut*."""
     if entity != _ID_RULE_ENTITY or start >= end:
         return False
     if not all(ch in _ID_CHARS for ch in text[start:end]):
@@ -535,6 +571,8 @@ def _is_reference_id(
     left, right = _run(text, start, end, _ID_CHARS)
     run_left, run_right = _run(text, left, right, _JWT_CHARS)
     if run_right == len(text) or (start_may_be_cut and run_left == 0):
+        return False
+    if _touches_marker(text, run_left, run_right, start_may_be_cut=start_may_be_cut):
         return False
     token = text[left:right].strip(_ID_JOINERS)
     if any(token.startswith(p) and len(token) > len(p) for p in _ID_PREFIXES):
@@ -708,7 +746,8 @@ def cut_clear(text: str, limit: int) -> str:
     STRADDLE_CHARS on each side of the cut are scanned. That window is the text
     ``find_pii`` sees, so a token at its end, or at its start when the window
     does not start the text, may have been cut by it and is never read as an
-    ID (``_is_reference_id``)."""
+    ID (``_is_reference_id``); so is one beside a turn marker, whole or split
+    by the window's edge (``_touches_marker``)."""
     if len(text) <= limit:
         return text
     if limit <= 0:

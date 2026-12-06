@@ -9,7 +9,9 @@ overlaps a joined capitalized name, and then only adds the characters that no
 other reported finding holds. A token at the end of the text, its dot-joined
 run included, may have been cut there and is never read as an ID; so is one at
 the start of the window ``cut_clear`` scans when that window starts inside the
-text. The start of any other scanned text is never a cut."""
+text. The start of any other scanned text is never a cut. A token beside a
+marker a recorded turn put in place of media or a long base64 run may have
+lost part of itself to it and is never read as an ID either."""
 
 import sys
 from itertools import pairwise
@@ -43,7 +45,8 @@ SIM_TEXT = (
 def _find_spans(text, *hits, start_may_be_cut=False):
     """``find_pii`` on *text* with a stand-in analyzer that reports each hit
     ``(entity, start, end, score)``, as ``(entity, start, end)`` findings.
-    *start_may_be_cut* goes to ``find_pii``."""
+    *start_may_be_cut* goes to ``find_pii`` only when set, so a test that is
+    not about it calls ``find_pii`` with the text alone."""
     from tracer.utils import pii_scrubber
 
     results = [
@@ -53,11 +56,12 @@ def _find_spans(text, *hits, start_may_be_cut=False):
     engine = mock.Mock()
     engine.analyze_iterator.return_value = [results]
     presidio = SimpleNamespace(BatchAnalyzerEngine=mock.Mock(return_value=engine))
+    flag = {"start_may_be_cut": True} if start_may_be_cut else {}
     with (
         mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
         mock.patch.dict(sys.modules, {"presidio_analyzer": presidio}),
     ):
-        (found,) = pii_scrubber.find_pii([text], start_may_be_cut=start_may_be_cut)
+        (found,) = pii_scrubber.find_pii([text], **flag)
     assert all(text[f.start : f.end] == f.value for f in found)
     # In order and without overlaps.
     assert all(a.end <= b.start for a, b in pairwise(found))
@@ -887,11 +891,12 @@ def _missed_after_cuts(text, cuts, *hits, start_may_be_cut=False):
     """The ``(lo, hi)`` of *cuts* where ``find_pii`` on ``text[lo:hi]``, with a
     stand-in analyzer that reports *hits* clipped to it, leaves a character
     unredacted that the settle without the ID rule redacts. *start_may_be_cut*
-    goes to ``find_pii``."""
+    goes to ``find_pii`` only when set."""
+    flag = {"start_may_be_cut": True} if start_may_be_cut else {}
     missed = []
     for lo, hi in cuts:
         clipped = _clip(hits, lo, hi)
-        found = _find_spans(text[lo:hi], *clipped, start_may_be_cut=start_may_be_cut)
+        found = _find_spans(text[lo:hi], *clipped, **flag)
         if not _chars(_settle_as_before(clipped)) <= _chars(found):
             missed.append((lo, hi))
     return missed
@@ -1102,6 +1107,167 @@ class TestATruncatedTokenKeepsItsName:
         assert _find(text, ("PERSON", tag)) == [("PERSON", tag)]
 
 
+# A run long enough for a recorded turn to replace it with a marker, a JWT
+# whose middle segment is that long, and a data URI whose payload stops at a
+# joiner, as a base64url payload can, all built at run time. The fragments a
+# marker leaves of a joined token are each ID-shaped and not secret-shaped on
+# their own, as are the JWT's header and signature without the dots between.
+LONG_RUN = (BODY + RANDOM_KEY) * 3
+LONG_JWT = ".".join((JWT_HEADER, LONG_RUN, JWT_SIGNATURE))
+DATA_URI = "data:image/png;base64," + BODY
+FRAGMENT_BEFORE = "e2e-sim55"
+FRAGMENT_AFTER = "refund-4kq8zt"
+FRAGMENTS = {"before": FRAGMENT_BEFORE, "after": FRAGMENT_AFTER}
+JWT_SEGMENTS = {"header": JWT_HEADER, "signature": JWT_SIGNATURE}
+MARKED = {"binary run": LONG_RUN, "data URI": DATA_URI}
+
+
+def _turn_text(value):
+    """The text a recorded turn keeps of *value*, which is short enough that
+    the turn is not cut (so no scan runs while the turn is built)."""
+    from tracer.selectors.observe_evidence import recorded_turn
+
+    turn = recorded_turn("user", value, "", None)
+    assert not turn.truncated
+    return turn.text
+
+
+def _name_on(text, value, **flag):
+    """``find_pii`` on *text* with a name tagged on all of *value*, and that
+    name's span, which is what the settle without the ID rule reports."""
+    start = text.index(value)
+    span = ("PERSON", start, start + len(value))
+    found = _find_spans(text, (*span, 0.85), **flag)
+    assert _settle_as_before([(*span, 0.85)]) == [span]
+    return found, span
+
+
+class TestAFragmentBesideATurnMarkerKeepsItsName:
+    """A recorded turn replaces every run of 200 or more base64 characters and
+    every data URI with a marker before any scan. Neither pattern crosses
+    ``-``, ``_``, ``.`` or ``#``, so a joined key, or a JWT with a long
+    segment, loses that segment and leaves fragments beside the marker. A
+    fragment can be ID-shaped where the whole token was a secret, so one that
+    touches a marker is read as possibly cut there: a name on it is settled as
+    without the ID rule and every character of it stays redacted. Only the
+    exact markers count, and a token apart from one keeps the rule."""
+
+    def test_the_turn_puts_markers_in_place_of_media_and_long_runs(self):
+        assert len(LONG_RUN) >= 200
+        binary, media = _turn_text(LONG_RUN), _turn_text(DATA_URI)
+        assert LONG_RUN not in binary
+        assert BODY not in media
+        assert binary != media
+
+    @pytest.mark.parametrize("side", list(FRAGMENTS))
+    @pytest.mark.parametrize("joiner", ["-", "_"])
+    def test_a_joined_token_that_lost_a_segment_keeps_its_name(self, joiner, side):
+        fragment = FRAGMENTS[side]
+        binary = _turn_text(LONG_RUN)
+        token = joiner.join((FRAGMENT_BEFORE, LONG_RUN, FRAGMENT_AFTER))
+        text = _turn_text(f"Run {token} passed")
+        assert text == f"Run {token.replace(LONG_RUN, binary)} passed"
+
+        found, span = _name_on(text, fragment)
+        # As the settle without the ID rule: the whole fragment is redacted.
+        assert found == [span]
+
+        # Twin: the same fragment beside another bracketed word is an ID.
+        twin = text.replace(binary, "[note]")
+        assert _name_on(twin, fragment)[0] == []
+
+    @pytest.mark.parametrize("which", list(JWT_SEGMENTS))
+    def test_a_jwt_that_lost_its_long_segment_keeps_its_name(self, which):
+        segment = JWT_SEGMENTS[which]
+        binary = _turn_text(LONG_RUN)
+        text = _turn_text(f"Bearer {LONG_JWT} sent")
+        assert text == f"Bearer {JWT_HEADER}.{binary}.{JWT_SIGNATURE} sent"
+
+        found, span = _name_on(text, segment)
+        assert found == [span]
+
+        # Twin: without the marker, the segment alone has lost its JWT shape.
+        twin = text.replace(binary, "[note]")
+        assert _name_on(twin, segment)[0] == []
+
+    @pytest.mark.parametrize("side", list(FRAGMENTS))
+    def test_a_fragment_beside_a_media_marker_keeps_its_name(self, side):
+        fragment = FRAGMENTS[side]
+        media = _turn_text(DATA_URI)
+        text = _turn_text(f"see {FRAGMENT_BEFORE}-{DATA_URI}-{FRAGMENT_AFTER} sent")
+        assert text == f"see {FRAGMENT_BEFORE}-{media}-{FRAGMENT_AFTER} sent"
+
+        found, span = _name_on(text, fragment)
+        assert found == [span]
+
+        twin = text.replace(media, "[note]")
+        assert _name_on(twin, fragment)[0] == []
+
+    def test_an_id_apart_from_a_marker_still_drops_its_name(self):
+        """Control: in a turn with both markers, an ID and fragments that a
+        space keeps from each marker keep the ID rule."""
+        binary, media = _turn_text(LONG_RUN), _turn_text(DATA_URI)
+        token = CHAIN_TOKENS["dropped"]
+        text = _turn_text(
+            f"Ref {token} then {LONG_RUN} {FRAGMENT_AFTER}"
+            f" and {DATA_URI} {FRAGMENT_BEFORE} sent"
+        )
+        assert text == (
+            f"Ref {token} then {binary} {FRAGMENT_AFTER}"
+            f" and {media} {FRAGMENT_BEFORE} sent"
+        )
+        for value in (token, FRAGMENT_AFTER, FRAGMENT_BEFORE):
+            assert _name_on(text, value)[0] == []
+
+    @pytest.mark.parametrize("marked", list(MARKED))
+    def test_a_marker_split_by_a_cut_still_counts(self, marked):
+        """A cut can land inside a marker: a turn cut to its size can end in a
+        start of one (so a fragment that a lone ``[`` follows at the end of a
+        text keeps its name too), and the window ``cut_clear`` scans can start
+        in an end of one. The start counts only when the scan is told the
+        start may be a cut; the start of any other text is never one."""
+        marker = _turn_text(MARKED[marked])
+        # The split offsets where a name is not settled as expected.
+        missed_at_end = []
+        missed_at_start = []
+        kept_without_flag = []
+        for i in range(1, len(marker)):
+            text = f"Run {FRAGMENT_BEFORE}-{marker[:i]}"
+            found, span = _name_on(text, FRAGMENT_BEFORE)
+            if found != [span]:
+                missed_at_end.append(i)
+            text = f"{marker[i:]}-{FRAGMENT_AFTER} sent"
+            found, span = _name_on(text, FRAGMENT_AFTER, start_may_be_cut=True)
+            if found != [span]:
+                missed_at_start.append(i)
+            if _name_on(text, FRAGMENT_AFTER)[0] != []:
+                kept_without_flag.append(i)
+        assert missed_at_end == []
+        assert missed_at_start == []
+        assert kept_without_flag == []
+
+
+# Joined capitalized names in ID-shaped tokens, as (text, the part the model
+# tags as a name). Text follows each token, so the token touches no edge of the
+# text and the joined-name guard alone keeps the name.
+JOINED_NAMES = [
+    ("attached Jane_Doe_2024.pdf today", "Jane_Doe"),
+    ("attached Jane_Doe_2024.pdf today", "Jane"),
+    ("attached Jane_Doe_2024.pdf today", "Jane_Doe_2024"),
+    ("see Mary-Jane-Watson-4b2a1c9 today", "Mary-Jane-Watson"),
+    ("see Mary-Jane-Watson-4b2a1c9 today", "Watson"),
+    ("ticket Order-Status-8841 shipped", "Status"),
+    ("from Jane_Doe1985 today", "Jane_Doe1985"),
+    ("from Jane_Doe1985 today", "Doe"),
+    ("file John-Smith2024_cv.pdf today", "John-Smith"),
+    ("from Jane_McDonald_42 today", "Jane_McDonald"),
+    ("from Jane_McDonald_42 today", "McDonald"),
+    ("from Ann-DeLuca-7 today", "Ann-DeLuca"),
+    ("from J_Smith_2024 today", "J_Smith"),
+    ("from J_Smith_2024 today", "J_Smith_2024"),
+]
+
+
 class TestRealNamesAreStillFound:
     @pytest.mark.parametrize(
         ("text", "name"),
@@ -1161,32 +1327,25 @@ class TestRealNamesAreStillFound:
         with nothing after it is a word, not an ID."""
         assert _find(text, ("PERSON", name)) == [("PERSON", name)]
 
-    @pytest.mark.parametrize(
-        ("text", "name"),
-        [
-            ("attached Jane_Doe_2024.pdf", "Jane_Doe"),
-            ("attached Jane_Doe_2024.pdf", "Jane"),
-            ("attached Jane_Doe_2024.pdf", "Jane_Doe_2024"),
-            ("see Mary-Jane-Watson-4b2a1c9", "Mary-Jane-Watson"),
-            ("see Mary-Jane-Watson-4b2a1c9", "Watson"),
-            ("ticket Order-Status-8841 shipped", "Status"),
-            ("from Jane_Doe1985 today", "Jane_Doe1985"),
-            ("from Jane_Doe1985 today", "Doe"),
-            ("file John-Smith2024_cv.pdf", "John-Smith"),
-            ("from Jane_McDonald_42 today", "Jane_McDonald"),
-            ("from Jane_McDonald_42 today", "McDonald"),
-            ("from Ann-DeLuca-7 today", "Ann-DeLuca"),
-            ("from J_Smith_2024 today", "J_Smith"),
-            ("from J_Smith_2024 today", "J_Smith_2024"),
-        ],
-    )
+    @pytest.mark.parametrize(("text", "name"), JOINED_NAMES)
     def test_a_joined_capitalized_name_in_an_id_is_kept(self, text, name):
         """Two capitalized words joined by ``_`` or ``-`` stay a name inside an
         ID-shaped token, so a word pair in an ID (``Order-Status``) is kept
         too. A part ends where letters meet digits (``Doe1985``), the second
         word may start with a surname particle (``McDonald``, ``DeLuca``), and
-        the first may be an initial (``J_Smith``)."""
+        the first may be an initial (``J_Smith``). Text follows every token, so
+        the end-of-text rule does not keep it."""
         assert _find(text, ("PERSON", name)) == [("PERSON", name)]
+
+    @pytest.mark.parametrize(("text", "name"), JOINED_NAMES)
+    def test_the_joined_name_guard_is_what_keeps_it(self, text, name):
+        """With the joined-name guard forced off, each of those names is
+        dropped: the token is ID-shaped, not secret-shaped, and not at an edge,
+        so only the guard keeps it."""
+        from tracer.utils import pii_scrubber
+
+        with mock.patch.object(pii_scrubber, "_in_joined_name", return_value=False):
+            assert _find(text, ("PERSON", name)) == []
 
     @pytest.mark.parametrize(
         ("text", "place"),

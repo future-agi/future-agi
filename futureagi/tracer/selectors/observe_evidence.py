@@ -29,7 +29,12 @@ from tracer.services.clickhouse.v2.span_reader import (
     merge_span_attributes,
 )
 from tracer.services.instant_eval_rows import agent_text, message_text
-from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
+from tracer.utils.pii_scrubber import (
+    BINARY_MARKER,
+    MEDIA_MARKER,
+    STRADDLE_CHARS,
+    cut_clear,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -331,8 +336,9 @@ def _call_turns(roots: list[CHSpan]) -> tuple[list[Turn], bool]:
 
 def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn | None:
     """A turn's text without media or binary runs, cut to TURN_CHARS; None
-    when nothing is left."""
-    text = _BASE64_RUN.sub("[binary data]", _DATA_URI.sub("[media]", value or ""))
+    when nothing is left. The markers put in their place come from the PII
+    scrubber, which reads a token beside one as possibly cut there."""
+    text = _BASE64_RUN.sub(BINARY_MARKER, _DATA_URI.sub(MEDIA_MARKER, value or ""))
     text = text.strip()
     if not text:
         return None
