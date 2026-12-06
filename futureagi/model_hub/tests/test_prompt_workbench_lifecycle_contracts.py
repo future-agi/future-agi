@@ -1154,6 +1154,35 @@ def test_run_template_prompt_run_submits_organization_id(
 
 
 @pytest.mark.django_db
+def test_run_result_save_preserves_new_default(auth_client, prompt_template):
+    running = _create_prompt_version(
+        prompt_template, "v1", is_default=True, is_draft=False
+    )
+    selected = _create_prompt_version(prompt_template, "v2", is_draft=False)
+    _create_prompt_version(prompt_template, "v3", is_draft=False)
+
+    selected.is_default = True
+    selected.save(update_fields=["is_default"])
+
+    # Finish the run with the v1 instance loaded before the selection.
+    running.output = ["Hello from v1"]
+    running.metadata = [{"usage": {"total_tokens": 5}}]
+    running.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
+
+    running.refresh_from_db()
+    assert running.output == ["Hello from v1"]
+    assert running.metadata == [{"usage": {"total_tokens": 5}}]
+    assert not running.is_default
+    lookup = auth_client.get(
+        "/model-hub/prompt-templates/get-template-by-name/",
+        {"name": prompt_template.name},
+    )
+    assert lookup.status_code == 200
+    assert lookup.json()["version"] == "v2"
+    assert lookup.json()["is_default"] is True
+
+
+@pytest.mark.django_db
 def test_prompt_default_version_is_exclusive_for_set_default_and_commit(
     auth_client, organization, workspace, user
 ):

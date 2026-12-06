@@ -287,13 +287,23 @@ class PromptVersion(BaseModel):
         unique_together = [("original_template", "template_version")]
         ordering = ["-created_at"]
 
-    def save(self, *args, **kwargs):
-        if self.is_default:
+    def save(
+        self, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+        # A run saving its results may still hold the old default flag.
+        if (update_fields is None or "is_default" in update_fields) and self.is_default:
             PromptVersion.objects.filter(
                 original_template=self.original_template
             ).exclude(id=self.id).update(is_default=False)
 
-        super().save(*args, **kwargs)
+        super().save(
+            force_insert=force_insert,
+            force_update=force_update,
+            using=using,
+            update_fields=update_fields,
+        )
 
     def add_label(self, label):
         """Add a label to this prompt version, preventing duplicates"""
