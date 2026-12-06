@@ -150,35 +150,63 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
     assert not _read(context, "harness.sub_goals[0:1]").is_error
 
 
+# Evals that turned call context on but do not read the hosted context: each gets dev's plain call block.
+OPTED_IN_NON_TAKERS = {
+    "code": ("code", ON),
+    "llm": ("llm", ON),
+    "agent_on_jev": (
+        "agent",
+        {
+            "run_config": {
+                "data_injection": {"call_context": True},
+                "model": "jev-latest",
+            }
+        },
+    ),
+    # The judge reads run_config.data_injection only, but dev's block reads the top-level flag too.
+    "agent_top_level_only": ("agent", {"data_injection": {"call_context": True}}),
+}
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("runner", ["xl", "test_executor"])
-@pytest.mark.parametrize("eval_type", ["code", "llm"])
+@pytest.mark.parametrize("case", sorted(OPTED_IN_NON_TAKERS))
 @patch("simulate.services.test_executor.close_old_connections", lambda: None)
 @patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
-def test_an_eval_that_takes_no_call_context_gets_none_on_a_hosted_call(
+def test_an_opted_in_eval_that_reads_no_hosted_context_gets_dev_s_block(
     runner,
-    eval_type,
+    case,
     run_test,  # noqa: F811
     call_execution,  # noqa: F811
     transcript_data,  # noqa: F811
     eval_template,  # noqa: F811
 ):
-    # A code eval's sandbox passes every input as a keyword, so a call_context it never asked for would break it.
-    call_execution.call_metadata = {**(call_execution.call_metadata or {}), **_hosted()}
-    call_execution.save(update_fields=["call_metadata"])
+    eval_type, config = OPTED_IN_NON_TAKERS[case]
     eval_template.eval_type = eval_type
     eval_template.save(update_fields=["eval_type"])
-    eval_config = SimulateEvalConfig.objects.create(
-        name=f"{eval_type} {runner}",
-        eval_template=eval_template,
-        run_test=run_test,
-        mapping={"t": "call.transcript"},
-        config=ON,
-    )
 
-    kwargs = _single_evaluation(runner, eval_config, call_execution, transcript_data)
+    def handed():
+        eval_config = SimulateEvalConfig.objects.create(
+            name=f"{case} {runner} {uuid4().hex[:6]}",
+            eval_template=eval_template,
+            run_test=run_test,
+            mapping={"t": "call.transcript"},
+            config=config,
+        )
+        return _single_evaluation(runner, eval_config, call_execution, transcript_data)[
+            "call_context"
+        ]
 
-    assert kwargs["call_context"] is None
+    # A native call runs dev's own block, untouched by this change.
+    on_dev = handed()
+    call_execution.call_metadata = {**(call_execution.call_metadata or {}), **_hosted()}
+    call_execution.save(update_fields=["call_metadata"])
+    on_hosted = handed()
+
+    assert on_dev is not None
+    assert type(on_hosted) is dict
+    assert on_hosted == on_dev
+    assert "harness" not in on_hosted
 
 
 # What the picker saves when call context is unticked.
