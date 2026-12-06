@@ -213,21 +213,71 @@ def test_every_pooled_name_is_a_registered_tasks_s_activity():
     assert set(ap.ACTIVITY_POOL.values()) <= set(ap.POOLS)
 
 
-def test_pool_sizes_follow_env_and_never_drop_below_one():
+def test_pool_sizes_follow_env_and_eval_pools_never_get_a_cap():
     specs = ap.load_specs(
         {
             "TEMPORAL_POOL_FEED_SWEEPS_THREADS": "5",
-            "TEMPORAL_POOL_INTEGRATIONS_CAP": "0",
-            "TEMPORAL_POOL_EVAL_RUN_THREADS": "0",
+            "TEMPORAL_POOL_INTEGRATIONS_CAP": " 3 ",
             "TEMPORAL_POOL_EVAL_RUN_CAP": "3",
         }
     )
-    assert specs["feed_sweeps"] == PoolSpec(threads=5, admission_cap=6)
-    assert specs["integrations"].admission_cap == 1
-    assert specs["eval_run"] == PoolSpec(threads=1, admission_cap=None)
+    assert specs["feed_sweeps"] == PoolSpec(
+        threads=5, admission_cap=ap.POOLS["feed_sweeps"].admission_cap
+    )
+    assert specs["integrations"].admission_cap == 3
+    assert specs["eval_run"] == ap.POOLS["eval_run"]
     assert specs["eval_control"] == ap.POOLS["eval_control"]
     assert ap.default_threads({}) is None
     assert ap.default_threads({"TEMPORAL_DEFAULT_ACTIVITY_THREADS": "16"}) == 16
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-2", "1.5", "true", "100000"])
+def test_a_malformed_size_is_logged_and_its_default_kept(bad):
+    from structlog.testing import capture_logs
+
+    env = {
+        "TEMPORAL_POOL_FEED_SWEEPS_THREADS": bad,
+        "TEMPORAL_POOL_FEED_SWEEPS_CAP": bad,
+        "TEMPORAL_POOL_EVAL_RUN_THREADS": bad,
+        "TEMPORAL_DEFAULT_ACTIVITY_THREADS": bad,
+    }
+    with capture_logs() as records:
+        specs = ap.load_specs(env)
+        default = ap.default_threads(env)
+
+    assert specs == dict(ap.POOLS)
+    assert default is None
+    assert sorted(
+        r["setting"] for r in records if r["event"] == "activity_pools_setting_invalid"
+    ) == sorted(env)
+
+
+def test_a_worker_with_malformed_sizes_still_gets_its_pools():
+    loop = _SpyLoop()
+    interceptor = ap.install_from_env(
+        loop,
+        env={
+            "TEMPORAL_POOL_EVAL_RUN_THREADS": "twenty",
+            "TEMPORAL_DEFAULT_ACTIVITY_THREADS": "-1",
+        },
+    )
+    try:
+        assert interceptor is not None
+        assert interceptor.pools["eval_run"].spec == ap.POOLS["eval_run"]
+        assert len(loop.installed) == 1
+    finally:
+        loop.installed[0].shutdown(wait=False)
+
+
+def test_a_failed_set_up_leaves_the_stock_executor_and_no_interceptor(monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("cannot build pools")
+
+    monkeypatch.setattr(ap, "RoutingExecutor", broken)
+    loop = _SpyLoop()
+
+    assert ap.install_from_env(loop, env={}) is None
+    assert loop.installed == []
 
 
 def test_sequential_calls_of_one_activity_all_run_on_its_pool():

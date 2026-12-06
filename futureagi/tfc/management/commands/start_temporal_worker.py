@@ -406,12 +406,17 @@ class Command(BaseCommand):
             # Eval work gets threads no other activity can take, and the
             # background sweeps get capped pools (see activity_pools).
             # TEMPORAL_ACTIVITY_POOLS_ENABLED=false keeps the stock executor
-            # and adds no interceptor.
-            from tfc.temporal.common import activity_pools
+            # and adds no interceptor. Never fatal: a worker without pools
+            # still drains every queue, as it did before them.
+            pool_interceptor = None
+            try:
+                from tfc.temporal.common import activity_pools
 
-            pool_interceptor = activity_pools.install_from_env(
-                asyncio.get_running_loop()
-            )
+                pool_interceptor = activity_pools.install_from_env(
+                    asyncio.get_running_loop()
+                )
+            except Exception:
+                log.exception("activity_pools_unavailable")
 
             # Send reload signal to dispatcher if enabled
             if reload_dispatcher:

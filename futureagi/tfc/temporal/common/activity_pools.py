@@ -25,6 +25,7 @@ import threading
 from typing import NamedTuple
 
 import structlog
+from django.core.exceptions import ImproperlyConfigured
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 from temporalio.worker import (
@@ -238,29 +239,49 @@ class PoolInterceptor(Interceptor):
         return PoolInbound(next, self.pools)
 
 
+# A thread count or cap outside this range is a typo, not a size.
+MAX_POOL_SETTING = 256
+
+
+def _env_count(env, name: str, default: int | None) -> int | None:
+    """``name`` as a whole number from 1 to ``MAX_POOL_SETTING``; unset or
+    blank gives ``default``. Anything else (not a whole number, out of range)
+    is logged and also gives ``default``: a bad override must never stop the
+    worker from starting."""
+    raw = env.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return env_int(name, 1, env=env, minimum=1, maximum=MAX_POOL_SETTING)
+    except ImproperlyConfigured as exc:
+        logger.error("activity_pools_setting_invalid", setting=name, reason=str(exc))
+        return default
+
+
 def load_specs(env=None) -> dict[str, PoolSpec]:
     """``POOLS`` with ``TEMPORAL_POOL_<NAME>_THREADS`` / ``_CAP`` overrides.
 
-    Values below 1 count as 1. A cap can only be overridden on a pool that has
-    one: the eval pools never reject.
+    A malformed or out-of-range value is logged and that setting keeps its
+    default. A cap can only be overridden on a pool that has one: the eval
+    pools never reject.
     """
+    env = os.environ if env is None else env
     specs = {}
     for name, spec in POOLS.items():
         prefix = f"TEMPORAL_POOL_{name.upper()}"
-        threads = max(1, env_int(f"{prefix}_THREADS", spec.threads, env=env))
+        threads = _env_count(env, f"{prefix}_THREADS", spec.threads)
         cap = spec.admission_cap
         if cap is not None:
-            cap = max(1, env_int(f"{prefix}_CAP", cap, env=env))
+            cap = _env_count(env, f"{prefix}_CAP", cap)
         specs[name] = PoolSpec(threads=threads, admission_cap=cap)
     return specs
 
 
 def default_threads(env=None) -> int | None:
-    """None keeps the stdlib default, ``min(32, cpu_count + 4)``, as today."""
+    """None keeps the stdlib default, ``min(32, cpu_count + 4)``, as today;
+    so does a ``TEMPORAL_DEFAULT_ACTIVITY_THREADS`` that cannot be read."""
     env = os.environ if env is None else env
-    if not (env.get("TEMPORAL_DEFAULT_ACTIVITY_THREADS") or "").strip():
-        return None
-    return max(1, env_int("TEMPORAL_DEFAULT_ACTIVITY_THREADS", 1, env=env))
+    return _env_count(env, "TEMPORAL_DEFAULT_ACTIVITY_THREADS", None)
 
 
 ENABLED_SETTING = "TEMPORAL_ACTIVITY_POOLS_ENABLED"
@@ -284,11 +305,21 @@ def pools_enabled(env=None) -> bool:
 def install_from_env(loop, env=None) -> "PoolInterceptor | None":
     """What the worker calls. With the switch off this returns None and never
     touches ``loop``: no routing executor and no interceptor, so every
-    activity runs on the loop's stock default executor exactly as before."""
+    activity runs on the loop's stock default executor exactly as before.
+
+    It never raises: bad sizes fall back to defaults in ``load_specs``, and
+    any other failure to set up is logged and leaves the pools off."""
+    env = os.environ if env is None else env
     if not pools_enabled(env):
         logger.warning("activity_pools_disabled", setting=ENABLED_SETTING)
         return None
-    return install(loop)
+    try:
+        return install(
+            loop, specs=load_specs(env), default_max_workers=default_threads(env)
+        )
+    except Exception:
+        logger.exception("activity_pools_install_failed")
+        return None
 
 
 def install(
@@ -302,10 +333,13 @@ def install(
     if default_max_workers is None:
         default_max_workers = default_threads()
     pools = {name: CountingPool(name, spec) for name, spec in specs.items()}
-    loop.set_default_executor(RoutingExecutor(pools, default_max_workers))
+    executor = RoutingExecutor(pools, default_max_workers)
+    interceptor = PoolInterceptor(pools)
+    # Last, so a failure above leaves the stock executor in place.
+    loop.set_default_executor(executor)
     logger.info(
         "activity_pools_installed",
         default_threads=default_max_workers,
         pools={name: spec._asdict() for name, spec in specs.items()},
     )
-    return PoolInterceptor(pools)
+    return interceptor
