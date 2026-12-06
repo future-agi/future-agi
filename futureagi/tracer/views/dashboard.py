@@ -2763,7 +2763,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     # This POST only reads chart data, so read-only roles may run it; every
     # other dashboard write still requires workspace write access.
-    query._read_query_post = True
+    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
 
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
