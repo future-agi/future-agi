@@ -766,7 +766,9 @@ def test_imagine_fetch_trace_data_full_or_failed_not_retried(
     def fetch(root):
         monkeypatch.setattr(READER, lambda: FakeReader([root]))
         return asyncio.run(
-            activities.fetch_trace_data(FetchTraceInput(trace_id=TRACE_ID, org_id="o"))
+            activities.fetch_trace_data(
+                FetchTraceInput(trace_id=TRACE_ID, org_id="o", project_id=PROJECT_ID)
+            )
         )
 
     assert f"Input: {FULL_INPUT[:300]}" in fetch(full)
