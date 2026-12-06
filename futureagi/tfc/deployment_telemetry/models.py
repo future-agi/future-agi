@@ -76,6 +76,7 @@ class DeploymentAnalyticsState(models.Model):
     last_cycle_at = models.DateTimeField(null=True, blank=True)
     opt_out_at = models.DateTimeField(null=True, blank=True)
     opt_out_reason = models.CharField(max_length=24, null=True, blank=True)
+    license_counts_at = models.DateTimeField(null=True, blank=True)
     credential = FixedCharField(max_length=64, null=True, blank=True)
     key_version = models.IntegerField(null=True, blank=True)
     suppressed_at = models.DateTimeField(null=True, blank=True)
@@ -92,13 +93,19 @@ class DeploymentAnalyticsState(models.Model):
                 condition=models.Q(singleton_key=1), name="analytics_singleton"
             ),
             models.CheckConstraint(
-                condition=models.Q(last_cycle_state__in=("on", "off")),
+                condition=models.Q(last_cycle_state__in=("on", "off", "withheld")),
                 name="analytics_cycle_state",
             ),
         ]
 
 
-RETIRED_REASONS = ("reset", "lost_registration", "unknown_credential", "erased")
+RETIRED_REASONS = (
+    "reset",
+    "lost_registration",
+    "unknown_credential",
+    "erased",
+    "license_entered",
+)
 
 
 class DeploymentAnalyticsRetiredId(models.Model):

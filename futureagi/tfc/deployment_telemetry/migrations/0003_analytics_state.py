@@ -3,7 +3,7 @@ from django.db.models import CharField
 
 from tfc.deployment_telemetry.fields import FixedCharField
 
-RETIRED_REASONS = ("reset", "lost_registration", "unknown_credential", "erased")
+RETIRED_REASONS = ("reset", "lost_registration", "unknown_credential", "erased", "license_entered")
 
 
 class Migration(migrations.Migration):
@@ -27,6 +27,7 @@ class Migration(migrations.Migration):
                 ("last_cycle_at", models.DateTimeField(blank=True, null=True)),
                 ("opt_out_at", models.DateTimeField(blank=True, null=True)),
                 ("opt_out_reason", CharField(blank=True, max_length=24, null=True)),
+                ("license_counts_at", models.DateTimeField(blank=True, null=True)),
                 ("credential", FixedCharField(blank=True, max_length=64, null=True)),
                 ("key_version", models.IntegerField(blank=True, null=True)),
                 ("suppressed_at", models.DateTimeField(blank=True, null=True)),
@@ -49,7 +50,7 @@ class Migration(migrations.Migration):
                         condition=models.Q(singleton_key=1), name="analytics_singleton"
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(last_cycle_state__in=("on", "off")),
+                        condition=models.Q(last_cycle_state__in=("on", "off", "withheld")),
                         name="analytics_cycle_state",
                     ),
                 ],

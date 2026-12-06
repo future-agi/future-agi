@@ -59,7 +59,13 @@ def test_upgrade_creates_empty_tables_without_touching_legacy(
                 cursor, "deployment_analytics_state"
             )
         nullable_columns = {column.name for column in columns if column.null_ok}
-        assert {"last_cycle_at", "opt_out_at", "opt_out_reason"} <= nullable_columns
+        expected_nullable = {
+            "last_cycle_at",
+            "opt_out_at",
+            "opt_out_reason",
+            "license_counts_at",
+        }
+        assert expected_nullable <= nullable_columns
         for name in ("DeploymentAnalyticsState", "DeploymentAnalyticsRetiredId"):
             assert not upgraded.get_model(APP, name).objects.exists()
         upgraded_legacy = upgraded.get_model(APP, "DeploymentTelemetryState")
