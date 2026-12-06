@@ -55,7 +55,7 @@ class FakeConnection:
         self.connected = False
 
 
-def _run(connections, *, read_alias="default", create_side_effect=None):
+def _run(connections, *, read_alias="default", create_side_effect=None, billing=False):
     """Call the logger with ORM statements faked on top of `connections`."""
     call_type = SimpleNamespace(name=CALL_TYPE)
     row = SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
@@ -97,11 +97,26 @@ def _run(connections, *, read_alias="default", create_side_effect=None):
                 usage_entries.APICallLog.objects, "create", side_effect=create
             )
         )
+        stack.enter_context(
+            patch.object(
+                usage_entries,
+                "check_if_api_call_is_billing_api_call",
+                return_value=billing,
+            )
+        )
+        deduct = stack.enter_context(
+            patch.object(usage_entries, "deduct_cost_for_request", return_value=row)
+        )
         result = usage_entries.log_and_deduct_cost_for_api_request(
             ORGANIZATION, CALL_TYPE, config={"input_tokens": 7}
         )
     return SimpleNamespace(
-        result=result, row=row, call_type=call_type, create=create_mock, sleep=sleep
+        result=result,
+        row=row,
+        call_type=call_type,
+        create=create_mock,
+        deduct=deduct,
+        sleep=sleep,
     )
 
 
@@ -119,6 +134,26 @@ def test_connect_timeout_once_then_success_logs_the_row_once():
     assert kwargs["deducted_cost"] == 0
     assert kwargs["input_token_count"] == 7
     assert kwargs["status"] == APICallStatusChoices.PROCESSING.value
+
+
+def test_connect_timeout_retry_charges_a_billing_call_exactly_once():
+    # The retry happens before any statement, so the charge runs once, with
+    # the same arguments a call with no timeout would have passed.
+    default = FakeConnection(timeouts=1)
+    run = _run({"default": default}, billing=True)
+
+    assert run.result is run.row
+    run.sleep.assert_called_once()
+    run.create.assert_not_called()
+    run.deduct.assert_called_once()
+    args = run.deduct.call_args.args
+    assert args[0] is ORGANIZATION
+    assert args[1] == CALL_TYPE
+    assert args[2] is run.call_type
+    assert args[3] == 7
+
+    no_timeout = _run({"default": FakeConnection()}, billing=True)
+    assert no_timeout.deduct.call_args == run.deduct.call_args
 
 
 def test_write_alias_connect_timeout_is_retried_before_any_statement():
