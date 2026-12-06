@@ -2,6 +2,7 @@ import { intervalToDuration } from "date-fns";
 
 import axios, { endpoints } from "src/utils/axios";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { clearAllBatchSubmissions } from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 
 // ----------------------------------------------------------------------
 
@@ -77,11 +78,19 @@ export const getRefreshToken = () => {
   return localStorage.getItem("refreshToken");
 };
 
+// The logout button and the API client's forced sign-outs (a 401 with no
+// refresh token or remember-me off, a refused token refresh, a 403 from an
+// auth route, a dead token on a shared link) end here. The session check at
+// page load, the cross-tab sign-outs and the SAML bootstrap do not call this;
+// they clear the pending batch submissions themselves.
 export const clearTokens = () => {
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
   localStorage.removeItem("rememberMe");
   localStorage.removeItem("sosMode");
+  // The gateway Batch Jobs dialog's pending submissions hold request bodies in
+  // this tab's sessionStorage and memory; they must not outlast the session.
+  clearAllBatchSubmissions();
 };
 
 export const refreshTokenRequest = async () => {

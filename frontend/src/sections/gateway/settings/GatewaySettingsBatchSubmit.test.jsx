@@ -48,6 +48,11 @@ vi.mock("../context/useGatewayContext", () => ({
 vi.mock("./OrgConfigSection", () => ({ default: () => null }));
 vi.mock("./EmailAlertsCard", () => ({ default: () => null }));
 
+// The organization and signed-in user the Batch Jobs tab is keyed by.
+vi.mock("./hooks/useBatchSubmissionOwner", () => ({
+  useBatchSubmissionOwner: () => ({ organizationId: "org-1", userId: "user-1" }),
+}));
+
 vi.mock("./hooks/useBatchJobs", () => ({
   useSubmitBatch: () => ({
     mutate: mockSubmitMutate,
@@ -117,6 +122,8 @@ describe("Batch submit dialog", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Submit" }));
+    // As the hook reports after that answer.
+    mockSubmitState.hasUnknownOutcome = true;
 
     expect(mockSubmitMutate).toHaveBeenCalledWith(
       { gatewayId: "gateway-1", requests: EDITED_REQUESTS, maxConcurrency: 5 },
@@ -213,6 +220,8 @@ describe("Batch submit dialog", () => {
     await openDialogAndEdit(user);
     answerWith({ error: { transportCode: "ECONNABORTED" } });
     await user.click(screen.getByRole("button", { name: "Submit" }));
+    // As the hook reports after that answer.
+    mockSubmitState.hasUnknownOutcome = true;
     answerWith({ error: { statusCode: 422, result: "Key used" } });
 
     await user.click(screen.getByRole("button", { name: "Retry" }));

@@ -10,16 +10,36 @@ import { handleError } from "src/utils/queryErrorHandler";
 import { useSubmitBatch } from "./useBatchJobs";
 import { BATCH_OUTCOME_UNKNOWN_MESSAGE } from "./batchSubmitOutcome";
 import {
+  batchSubmissionScope,
+  clearAllBatchSubmissions,
   forgetBatchSubmissionsInMemory,
   loadBatchSubmission,
   saveBatchSubmission,
 } from "./batchSubmissionStore";
 
-const { post, enqueueSnackbar } = vi.hoisted(() => ({
+const ORG = "org-1";
+const USER = "user-1";
+
+const { post, enqueueSnackbar, owner } = vi.hoisted(() => ({
   post: vi.fn(),
   enqueueSnackbar: vi.fn(),
+  // The organization and the signed-in user the page has; a test switches
+  // them as an organization switch or a sign-in as another account does.
+  owner: { organizationId: "org-1", userId: "user-1" },
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar }));
+// The two sources the hook reads its owner from, answering as the app's
+// providers do.
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationId: owner.organizationId }),
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => {
+  const auth = () =>
+    owner.userId
+      ? { authenticated: true, user: { id: owner.userId } }
+      : { authenticated: false, user: null };
+  return { useAuthContext: auth, useSafeAuthContext: auth };
+});
 vi.mock("src/utils/axios", () => ({
   default: { post },
   endpoints: {
@@ -74,8 +94,19 @@ function renderSubmit(gatewayId = VARIABLES.gatewayId) {
   });
 }
 
-const storedSubmission = (gatewayId = "gateway-1") =>
-  loadBatchSubmission(gatewayId);
+// The store's scope for a gateway, by default under the test's organization
+// and user.
+const scopeOf = (gatewayId, organizationId = ORG, userId = USER) =>
+  batchSubmissionScope(organizationId, userId, gatewayId);
+
+const storedSubmission = (gatewayId = "gateway-1", organizationId, userId) =>
+  loadBatchSubmission(scopeOf(gatewayId, organizationId, userId));
+
+// The names of the sessionStorage entries the store wrote.
+const storedEntryNames = () =>
+  Array.from({ length: sessionStorage.length }, (_, i) =>
+    sessionStorage.key(i),
+  ).filter((name) => name.startsWith("agentcc-batch-submission:"));
 
 // Submit once, as the dialog does; a failed submission is not rethrown here.
 async function submit(result, variables = VARIABLES) {
@@ -91,7 +122,8 @@ const sentUrls = () => post.mock.calls.map(([url]) => url);
 
 // Stubs the object the submission store reads, globalThis.sessionStorage, with
 // one that refuses every access, as blocked or full storage does. Restored by
-// vi.unstubAllGlobals().
+// vi.unstubAllGlobals(). It reports one entry, so a walk over its entries
+// (clearAllBatchSubmissions) does call key() and is refused too.
 function refuseSessionStorage() {
   const refuse = () => {
     throw new Error("storage denied");
@@ -102,7 +134,7 @@ function refuseSessionStorage() {
     removeItem: vi.fn(refuse),
     clear: vi.fn(refuse),
     key: vi.fn(refuse),
-    length: 0,
+    length: 1,
   };
   vi.stubGlobal("sessionStorage", denied);
   return denied;
@@ -121,6 +153,8 @@ function expectStorageRefused(denied) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  owner.organizationId = ORG;
+  owner.userId = USER;
   // Each test starts without a stored submission: none in sessionStorage and
   // none in the store's in-memory copy, which outlives sessionStorage.clear().
   sessionStorage.clear();
@@ -303,7 +337,7 @@ describe("useSubmitBatch across a remount", () => {
   it("resumes a submission stored while its request was in flight as an unknown outcome", async () => {
     // A reload while the request is in flight leaves the record as it was
     // written at send time.
-    saveBatchSubmission("gateway-1", {
+    saveBatchSubmission(scopeOf("gateway-1"), {
       key: "stored-key",
       createdAt: Date.now(),
       hadUnknownOutcome: false,
@@ -464,7 +498,7 @@ describe("useSubmitBatch across a gateway change", () => {
   });
 
   it("loads the stored submission once the gateway becomes known", async () => {
-    saveBatchSubmission("gateway-1", {
+    saveBatchSubmission(scopeOf("gateway-1"), {
       key: "stored-key",
       createdAt: Date.now(),
       hadUnknownOutcome: true,
@@ -489,7 +523,7 @@ describe("useSubmitBatch across a gateway change", () => {
     await submit(result);
     // The gateway's record now holds another submission's key (written by
     // another mount of the dialog in this tab).
-    saveBatchSubmission("gateway-1", {
+    saveBatchSubmission(scopeOf("gateway-1"), {
       key: "other-key",
       createdAt: Date.now(),
       hadUnknownOutcome: true,
@@ -553,7 +587,7 @@ describe("useSubmitBatch across a gateway change", () => {
     await submit(result);
     const keyOne = sentKeys()[0];
     // gateway-2 has a submission of its own whose outcome is unknown.
-    saveBatchSubmission("gateway-2", stored);
+    saveBatchSubmission(scopeOf("gateway-2"), stored);
 
     // A submit naming gateway-2 from gateway-1's hook, with other requests.
     await submit(result, {
@@ -583,7 +617,7 @@ describe("useSubmitBatch across a gateway change", () => {
   it("resends another gateway's stored in-flight key from memory when session storage throws", async () => {
     const denied = refuseSessionStorage();
     try {
-      saveBatchSubmission("gateway-2", {
+      saveBatchSubmission(scopeOf("gateway-2"), {
         key: "gateway-2-key",
         createdAt: Date.now(),
         hadUnknownOutcome: false,
@@ -608,5 +642,263 @@ describe("useSubmitBatch across a gateway change", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// The gateway id is the same in every organization (the control plane names
+// its one gateway "default"), so a submission must be kept, and found, under
+// its organization and user as well. These tests switch the owner without the
+// sign-out or organization-switch clear, so they show the keying on its own.
+describe("useSubmitBatch across an organization or account change", () => {
+  it("does not resume or resend another organization's submission after an organization switch", async () => {
+    post
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN)
+      .mockResolvedValueOnce(ACCEPTED)
+      .mockResolvedValueOnce(ACCEPTED);
+    const onOrgOne = renderSubmit("gateway-1");
+    await submit(onOrgOne.result);
+    const keyOne = sentKeys()[0];
+    onOrgOne.unmount();
+
+    // Same tab, same gateway id, another organization. Both the
+    // sessionStorage record and the in-memory copy of org-1 are still there.
+    owner.organizationId = "org-2";
+    const onOrgTwo = renderSubmit("gateway-1");
+    expect(onOrgTwo.result.current.hasUnknownOutcome()).toBe(false);
+    expect(onOrgTwo.result.current.pendingSubmission()).toBeNull();
+    await submit(onOrgTwo.result);
+    expect(sentKeys()[1]).toBeTruthy();
+    expect(sentKeys()[1]).not.toBe(keyOne);
+    // org-1's record is left as it was, and org-2's success removed its own.
+    expect(storedSubmission("gateway-1", ORG)).toMatchObject({
+      key: keyOne,
+      hadUnknownOutcome: true,
+    });
+    expect(storedSubmission("gateway-1", "org-2")).toBeNull();
+    onOrgTwo.unmount();
+
+    // Back in org-1 with the same user: resumed and resent as before.
+    owner.organizationId = ORG;
+    const backOnOrgOne = renderSubmit("gateway-1");
+    expect(backOnOrgOne.result.current.hasUnknownOutcome()).toBe(true);
+    expect(backOnOrgOne.result.current.pendingSubmission()).toMatchObject({
+      requests: VARIABLES.requests,
+      maxConcurrency: VARIABLES.maxConcurrency,
+    });
+    await submit(backOnOrgOne.result);
+    expect(sentKeys()[2]).toBe(keyOne);
+    expect(storedSubmission("gateway-1", ORG)).toBeNull();
+  });
+
+  it("does not resume another account's submission after a sign-in as another user in the same tab", async () => {
+    post.mockResolvedValueOnce(OUTCOME_UNKNOWN).mockResolvedValueOnce(ACCEPTED);
+    const { result, rerender } = renderSubmit("gateway-1");
+    await submit(result);
+    const keyOne = sentKeys()[0];
+
+    // The owner changes under the same mount: the hook loads the new scope.
+    owner.userId = "user-2";
+    rerender({ gatewayId: "gateway-1" });
+    expect(result.current.hasUnknownOutcome()).toBe(false);
+    expect(result.current.pendingSubmission()).toBeNull();
+    await submit(result);
+    expect(sentKeys()[1]).not.toBe(keyOne);
+    expect(storedSubmission("gateway-1", ORG, USER)).toMatchObject({
+      key: keyOne,
+    });
+  });
+
+  it("does not resume another organization's submission from memory when session storage throws", async () => {
+    const denied = refuseSessionStorage();
+    try {
+      post
+        .mockResolvedValueOnce(OUTCOME_UNKNOWN)
+        .mockResolvedValueOnce(ACCEPTED);
+      const onOrgOne = renderSubmit("gateway-1");
+      await submit(onOrgOne.result);
+      const keyOne = sentKeys()[0];
+      onOrgOne.unmount();
+
+      owner.organizationId = "org-2";
+      const onOrgTwo = renderSubmit("gateway-1");
+      expect(onOrgTwo.result.current.hasUnknownOutcome()).toBe(false);
+      expect(onOrgTwo.result.current.pendingSubmission()).toBeNull();
+      await submit(onOrgTwo.result);
+      expect(sentKeys()[1]).not.toBe(keyOne);
+      expect(storedSubmission("gateway-1", ORG)).toMatchObject({
+        key: keyOne,
+      });
+      expectStorageRefused(denied);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stores and resumes nothing while the organization or the user is not known", async () => {
+    owner.userId = null;
+    post
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN)
+      .mockResolvedValueOnce(ACCEPTED)
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN);
+    const first = renderSubmit("gateway-1");
+    await submit(first.result);
+
+    // Nothing was written, but the mount keeps the key for its retry.
+    expect(storedEntryNames()).toEqual([]);
+    expect(first.result.current.hasUnknownOutcome()).toBe(true);
+    await submit(first.result);
+    expect(sentKeys()[1]).toBe(sentKeys()[0]);
+    first.unmount();
+
+    owner.userId = USER;
+    owner.organizationId = null;
+    const second = renderSubmit("gateway-1");
+    expect(second.result.current.hasUnknownOutcome()).toBe(false);
+    await submit(second.result);
+    expect(sentKeys()[2]).not.toBe(sentKeys()[0]);
+    // An unknown outcome would keep a record, were the scope known: none is
+    // written, while the mount keeps the key.
+    expect(second.result.current.hasUnknownOutcome()).toBe(true);
+    expect(storedEntryNames()).toEqual([]);
+  });
+});
+
+// Sign-out and an organization switch call clearAllBatchSubmissions (their
+// own tests cover those paths); this covers what it removes, and that a hook
+// still mounted when it runs drops its submission too.
+describe("clearAllBatchSubmissions", () => {
+  const record = (key) => ({
+    key,
+    createdAt: Date.now(),
+    hadUnknownOutcome: true,
+    requests: VARIABLES.requests,
+    maxConcurrency: VARIABLES.maxConcurrency,
+  });
+
+  it("removes every stored submission from sessionStorage and from memory", () => {
+    saveBatchSubmission(scopeOf("gateway-1"), record("key-1"));
+    saveBatchSubmission(scopeOf("gateway-1", "org-2", "user-2"), record("k2"));
+    // Any other key in the store's family goes too.
+    sessionStorage.setItem(
+      "agentcc-batch-submission:v1:gateway-1",
+      JSON.stringify(record("old-key")),
+    );
+    sessionStorage.setItem("unrelated", "kept");
+    expect(storedEntryNames()).toHaveLength(3);
+
+    clearAllBatchSubmissions();
+
+    expect(storedEntryNames()).toEqual([]);
+    expect(sessionStorage.getItem("unrelated")).toBe("kept");
+    // sessionStorage is empty of them, so these loads would fall back to the
+    // in-memory copy: it is gone too.
+    expect(storedSubmission("gateway-1")).toBeNull();
+    expect(storedSubmission("gateway-1", "org-2", "user-2")).toBeNull();
+  });
+
+  it("empties the in-memory copy when session storage throws", () => {
+    const denied = refuseSessionStorage();
+    try {
+      saveBatchSubmission(scopeOf("gateway-1"), record("key-1"));
+      // Kept in memory only.
+      expect(storedSubmission("gateway-1")).toMatchObject({ key: "key-1" });
+
+      expect(() => clearAllBatchSubmissions()).not.toThrow();
+
+      // The walk over the storage's entries was tried and refused.
+      expect(denied.key).toHaveBeenCalled();
+      expect(
+        denied.key.mock.results.every(({ type }) => type === "throw"),
+      ).toBe(true);
+      // The in-memory copy is emptied all the same.
+      expect(storedSubmission("gateway-1")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("is not undone by a late answer to a submission sent before it", async () => {
+    let answer;
+    post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    post.mockResolvedValueOnce(ACCEPTED);
+    const { result } = renderSubmit("gateway-1");
+    let inFlight;
+    act(() => {
+      inFlight = result.current.mutateAsync(VARIABLES).catch(() => {});
+    });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    const oldKey = sentKeys()[0];
+    expect(storedSubmission()).not.toBeNull();
+
+    clearAllBatchSubmissions();
+    await act(async () => {
+      answer(OUTCOME_UNKNOWN);
+      await inFlight;
+    });
+
+    expect(storedSubmission()).toBeNull();
+    expect(storedEntryNames()).toEqual([]);
+    // The still-mounted hook did not take the late answer as its own: it has
+    // no unknown outcome, and its next submit is a new submission.
+    expect(result.current.hasUnknownOutcome()).toBe(false);
+    expect(result.current.pendingSubmission()).toBeNull();
+    await submit(result);
+    expect(sentKeys()[1]).toBeTruthy();
+    expect(sentKeys()[1]).not.toBe(oldKey);
+  });
+
+  // An organization switch clears the store and moves the API client's
+  // organization header, but the page keeps its organization, and so the
+  // hook its scope, until the reload that follows (or for good, when the
+  // switch fails after the clear). The hook is not rendered again in between.
+  const storedKeys = () =>
+    storedEntryNames().map(
+      (name) => JSON.parse(sessionStorage.getItem(name)).key,
+    );
+
+  it("a mounted hook does not resend after clearAllBatchSubmissions with its scope unchanged", async () => {
+    post
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN)
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN);
+    const { result } = renderSubmit("gateway-1");
+    await submit(result);
+    const oldKey = sentKeys()[0];
+    expect(oldKey).toBeTruthy();
+    expect(storedKeys()).toEqual([oldKey]);
+
+    clearAllBatchSubmissions();
+    // A submit through the hook straight away, with the same requests (the
+    // dialog itself sends nothing then; its own test covers that).
+    await submit(result);
+
+    expect(post).toHaveBeenCalledTimes(2);
+    const retryKey = sentKeys()[1];
+    expect(retryKey).toBeTruthy();
+    expect(retryKey).not.toBe(oldKey);
+    // The old record is not stored again, in sessionStorage or in memory:
+    // only the new submission's is there.
+    expect(storedKeys()).toEqual([retryKey]);
+    sessionStorage.clear();
+    expect(storedSubmission()).toMatchObject({ key: retryKey });
+  });
+
+  it("a mounted hook shows no pending submission after clearAllBatchSubmissions with its scope unchanged", async () => {
+    post.mockResolvedValueOnce(OUTCOME_UNKNOWN);
+    const { result } = renderSubmit("gateway-1");
+    await submit(result);
+    expect(result.current.hasUnknownOutcome()).toBe(true);
+    expect(result.current.pendingSubmission()).not.toBeNull();
+
+    clearAllBatchSubmissions();
+
+    expect(result.current.pendingSubmission()).toBeNull();
+    expect(result.current.hasUnknownOutcome()).toBe(false);
+    expect(storedEntryNames()).toEqual([]);
+    expect(storedSubmission()).toBeNull();
   });
 });

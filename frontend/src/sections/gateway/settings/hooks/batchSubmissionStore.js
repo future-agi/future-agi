@@ -1,24 +1,56 @@
 // The Batch Jobs dialog's current submission, kept in sessionStorage per
-// gateway so that a tab switch, browser back/forward or a reload (which
-// remount the dialog) resumes it with the same Idempotency-Key instead of
-// starting a new one. A record is written when an attempt is sent and is
-// removed after a success, a definite error with no earlier unknown outcome,
-// or an explicit discard: one that survives means an attempt may have been
-// accepted.
+// organization, user and gateway so that a tab switch, browser back/forward or
+// a reload (which remount the dialog) resumes it with the same Idempotency-Key
+// instead of starting a new one. A record is written when an attempt is sent
+// and is removed after a success, a definite error with no earlier unknown
+// outcome, or an explicit discard: one that survives means an attempt may have
+// been accepted.
+//
+// Every record belongs to a scope: the organization, the signed-in user and the
+// gateway (batchSubmissionScope). The gateway id alone is not enough: it is the
+// same ("default") in every organization, so after an organization switch or a
+// sign-in as another account in the same tab, a record kept by gateway id only
+// would be resumed, and retried as a new batch, under the wrong organization.
+// Without a complete scope nothing is read or written. Sign-out and an
+// organization switch also remove every record (clearAllBatchSubmissions).
 //
 // Storage can be missing or refuse access (private modes, blocked storage,
 // quota): every access is wrapped. Every save and clear is also mirrored in a
 // module-level copy, kept for the page session, which a load reads when the
-// storage refuses access or holds no record for the gateway. Without storage,
+// storage refuses access or holds no record for the scope. Without storage,
 // a remount within the page session (a gateway switch, a settings tab switch,
 // in-app back/forward) still resumes the submission; a reload loses it.
+//
+// This module imports nothing: sign-out and the organization switch import it.
 
-const PREFIX = "agentcc-batch-submission:v1:";
+// Every key this store writes starts with this; clearAllBatchSubmissions
+// removes every key in this family, of any version.
+const FAMILY = "agentcc-batch-submission:";
+const PREFIX = `${FAMILY}v2:`;
 
-const storageKey = (gatewayId) => `${PREFIX}${gatewayId}`;
+// The scope a submission is kept under: organization, user and gateway, or
+// null when any of them is not known (nothing is then read or written).
+export function batchSubmissionScope(organizationId, userId, gatewayId) {
+  const parts = [organizationId, userId, gatewayId];
+  if (parts.some((part) => part === null || part === undefined || part === ""))
+    return null;
+  return parts.map((part) => encodeURIComponent(String(part))).join(":");
+}
 
-// The page session's copy of every gateway's stored submission, by gateway id.
+const storageKey = (scope) => `${PREFIX}${scope}`;
+
+// The page session's copy of every stored submission, by scope.
 const inMemory = new Map();
+
+// Counts the clearAllBatchSubmissions calls of the page session. A mounted
+// hook records the value it loaded its submission at; when the value has moved
+// on, that submission was removed under it (an organization switch keeps the
+// page's scope until its reload), so the hook drops it and loads again.
+let generation = 0;
+
+export function batchSubmissionsGeneration() {
+  return generation;
+}
 
 // Reading the property itself can throw (a SecurityError where storage is
 // blocked), so it is read inside the callers' try blocks.
@@ -49,9 +81,9 @@ function normalize(record) {
   };
 }
 
-function loadFromStorage(gatewayId) {
+function loadFromStorage(scope) {
   try {
-    const raw = session().getItem(storageKey(gatewayId));
+    const raw = session().getItem(storageKey(scope));
     if (!raw) return null;
     return normalize(JSON.parse(raw));
   } catch {
@@ -59,22 +91,22 @@ function loadFromStorage(gatewayId) {
   }
 }
 
-export function loadBatchSubmission(gatewayId) {
-  if (!gatewayId) return null;
-  const stored = loadFromStorage(gatewayId);
+export function loadBatchSubmission(scope) {
+  if (!scope) return null;
+  const stored = loadFromStorage(scope);
   if (stored) return stored;
-  const kept = inMemory.get(gatewayId);
+  const kept = inMemory.get(scope);
   return kept ? { ...kept } : null;
 }
 
-export function saveBatchSubmission(gatewayId, record) {
-  if (!gatewayId) return;
+export function saveBatchSubmission(scope, record) {
+  if (!scope) return;
   const normalized = normalize(record);
-  if (normalized) inMemory.set(gatewayId, normalized);
-  else inMemory.delete(gatewayId);
+  if (normalized) inMemory.set(scope, normalized);
+  else inMemory.delete(scope);
   try {
     session().setItem(
-      storageKey(gatewayId),
+      storageKey(scope),
       JSON.stringify({
         key: record.key,
         createdAt: record.createdAt,
@@ -91,25 +123,52 @@ export function saveBatchSubmission(gatewayId, record) {
 // Marks the stored submission as having had an unknown outcome, only if it is
 // still the one with this key: a late answer never recreates a discarded
 // record or touches a newer submission's.
-export function markBatchSubmissionUnknown(gatewayId, key) {
-  const record = loadBatchSubmission(gatewayId);
+export function markBatchSubmissionUnknown(scope, key) {
+  const record = loadBatchSubmission(scope);
   if (!record || record.key !== key || record.hadUnknownOutcome) return;
-  saveBatchSubmission(gatewayId, { ...record, hadUnknownOutcome: true });
+  saveBatchSubmission(scope, { ...record, hadUnknownOutcome: true });
 }
 
 // Removes the stored submission. With a key, only if it is still the one with
 // that key; with keepIfUnknown, not if any attempt of it had an unknown
 // outcome.
-export function clearBatchSubmission(gatewayId, key, { keepIfUnknown } = {}) {
-  if (!gatewayId) return;
+export function clearBatchSubmission(scope, key, { keepIfUnknown } = {}) {
+  if (!scope) return;
   if (key !== undefined) {
-    const record = loadBatchSubmission(gatewayId);
+    const record = loadBatchSubmission(scope);
     if (!record || record.key !== key) return;
     if (keepIfUnknown && record.hadUnknownOutcome) return;
   }
-  inMemory.delete(gatewayId);
+  inMemory.delete(scope);
   try {
-    session().removeItem(storageKey(gatewayId));
+    session().removeItem(storageKey(scope));
+  } catch {
+    // Removed from memory only.
+  }
+}
+
+// Removes every stored submission, of every organization, user and gateway,
+// from memory and from sessionStorage. Called on sign-out and on an
+// organization switch: the request bodies must not outlast the session they
+// were entered in. The generation moves on and the memory copy is emptied
+// first, so both happen even when the storage refuses access.
+export function clearAllBatchSubmissions() {
+  generation += 1;
+  inMemory.clear();
+  try {
+    const storage = session();
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const name = storage.key(i);
+      if (typeof name === "string" && name.startsWith(FAMILY)) keys.push(name);
+    }
+    keys.forEach((name) => {
+      try {
+        storage.removeItem(name);
+      } catch {
+        // The others are still removed.
+      }
+    });
   } catch {
     // Removed from memory only.
   }

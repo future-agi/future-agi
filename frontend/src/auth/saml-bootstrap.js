@@ -1,4 +1,5 @@
 import axios from "src/utils/axios";
+import { clearAllBatchSubmissions } from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -60,6 +61,9 @@ export function bootstrapSamlSession() {
 
   SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
   sessionStorage.removeItem(SAML_NEXT_KEY);
+  // The previous session's pending gateway batch submissions (request bodies)
+  // go with it.
+  clearAllBatchSubmissions();
 
   delete axios.defaults.headers.common["X-Organization-Id"];
   delete axios.defaults.headers.common["X-Workspace-Id"];

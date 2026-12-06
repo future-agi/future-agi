@@ -82,6 +82,11 @@ vi.mock("./EmailAlertsCard", () => ({
   default: () => <div>Email alerts card</div>,
 }));
 
+// The organization and signed-in user the Batch Jobs tab is keyed by.
+vi.mock("./hooks/useBatchSubmissionOwner", () => ({
+  useBatchSubmissionOwner: () => ({ organizationId: "org-1", userId: "user-1" }),
+}));
+
 vi.mock("./hooks/useBatchJobs", () => ({
   useSubmitBatch: () => ({
     mutate: vi.fn(),

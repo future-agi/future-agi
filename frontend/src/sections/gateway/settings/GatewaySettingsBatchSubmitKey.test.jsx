@@ -16,21 +16,41 @@ import {
   BATCH_OUTCOME_UNKNOWN_MESSAGE,
 } from "./hooks/batchSubmitOutcome";
 import {
+  batchSubmissionScope,
+  clearAllBatchSubmissions,
   forgetBatchSubmissionsInMemory,
   loadBatchSubmission,
   saveBatchSubmission,
 } from "./hooks/batchSubmissionStore";
 
+const ORG = "org-1";
+const USER = "user-1";
+
 // The Batch Jobs dialog with the real submit hook: on the submit path only the
 // API client is mocked, so these tests read the Idempotency-Key each attempt
 // actually sends.
-const { post, get, currentGateway } = vi.hoisted(() => ({
+const { post, get, currentGateway, owner } = vi.hoisted(() => ({
   post: vi.fn(),
   // A tracked batch is polled; its status never matters here.
   get: vi.fn(() => new Promise(() => {})),
   // The gateway the page shows; a test switches it to another one.
   currentGateway: { id: "gateway-1" },
+  // The page's organization and signed-in user; a test switches them.
+  owner: { organizationId: "org-1", userId: "user-1" },
 }));
+
+// The two sources the submission's owner is read from, answering as the app's
+// providers do.
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationId: owner.organizationId }),
+}));
+vi.mock("src/auth/hooks/use-auth-context", () => {
+  const auth = () =>
+    owner.userId
+      ? { authenticated: true, user: { id: owner.userId } }
+      : { authenticated: false, user: null };
+  return { useAuthContext: auth, useSafeAuthContext: auth };
+});
 
 vi.mock("src/utils/axios", () => ({
   default: { post, get },
@@ -111,9 +131,14 @@ function renderSection() {
   return view;
 }
 
+// The store's scope for a gateway, by default under the test's organization
+// and user.
+const scopeOf = (gatewayId, organizationId = ORG, userId = USER) =>
+  batchSubmissionScope(organizationId, userId, gatewayId);
+
 // The submission the dialog keeps for a gateway across remounts.
-const storedSubmission = (gatewayId = "gateway-1") =>
-  loadBatchSubmission(gatewayId);
+const storedSubmission = (gatewayId = "gateway-1", organizationId, userId) =>
+  loadBatchSubmission(scopeOf(gatewayId, organizationId, userId));
 
 const sentUrls = () => post.mock.calls.map(([url]) => url);
 
@@ -197,6 +222,8 @@ function deferFirstPost() {
 beforeEach(() => {
   vi.clearAllMocks();
   currentGateway.id = "gateway-1";
+  owner.organizationId = ORG;
+  owner.userId = USER;
   // The dialog keeps a submission whose outcome is unknown in sessionStorage
   // and in the store's in-memory copy; each test starts without one.
   sessionStorage.clear();
@@ -336,6 +363,43 @@ describe("Batch submit dialog Idempotency-Key", () => {
     const [first, second] = sentKeys();
     expect(second).toBeTruthy();
     expect(second).not.toBe(first);
+  });
+
+  // An organization switch clears the store before the reload that follows
+  // (and for good when the switch fails after the clear); the page keeps its
+  // organization meanwhile, and the open dialog its Retry state.
+  it("sends nothing on Retry after clearAllBatchSubmissions under the open dialog, and starts a fresh form", async () => {
+    post.mockResolvedValueOnce(OUTCOME_UNKNOWN).mockResolvedValueOnce(ACCEPTED);
+    const user = userEvent.setup();
+    renderSection();
+    await openSubmitDialog(user);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: EDITED } });
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await screen.findByText(BATCH_OUTCOME_UNKNOWN_MESSAGE);
+    expect(storedSubmission()).toMatchObject({ requests: EDITED_REQUESTS });
+
+    clearAllBatchSubmissions();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    // Neither the old key nor the old requests went out, and nothing was
+    // stored again.
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(storedSubmission()).toBeNull();
+    expect(
+      screen.queryByText(BATCH_OUTCOME_UNKNOWN_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+    expect(JSON.parse(screen.getByRole("textbox").value)).toEqual(
+      SAMPLE_REQUESTS,
+    );
+
+    // The next Submit is a new submission of the fresh form, with a new key.
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    const [first, second] = sentKeys();
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(post.mock.calls[1][1].requests).toEqual(SAMPLE_REQUESTS);
   });
 });
 
@@ -592,8 +656,87 @@ describe("Batch submit dialog across a remount", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  // The gateway id is the same in every organization. The organization
+  // switch (and a sign-out) also clears every stored submission; this test
+  // leaves them in place, so it shows the keying on its own.
+  it("shows a fresh form after an organization switch, and the same organization and user get their submission back", async () => {
+    post
+      .mockResolvedValueOnce(OUTCOME_UNKNOWN)
+      .mockResolvedValueOnce(ACCEPTED)
+      .mockResolvedValueOnce(ACCEPTED);
+    const user = userEvent.setup();
+    const view = renderSection();
+    await openSubmitDialog(user);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: EDITED } });
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await screen.findByText(BATCH_OUTCOME_UNKNOWN_MESSAGE);
+    await closeWithEscape();
+    const keyOne = sentKeys()[0];
+
+    // Same tab, same gateway id, another organization: a fresh, editable
+    // form, no Retry, and a new key; org-1's requests are not sent.
+    owner.organizationId = "org-2";
+    view.rerenderSection();
+    await openSubmitDialog(user);
+    expect(
+      screen.queryByText(BATCH_OUTCOME_UNKNOWN_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+    expect(JSON.parse(screen.getByRole("textbox").value)).toEqual(
+      SAMPLE_REQUESTS,
+    );
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(sentKeys()[1]).toBeTruthy();
+    expect(sentKeys()[1]).not.toBe(keyOne);
+    expect(post.mock.calls[1][1].requests).toEqual(SAMPLE_REQUESTS);
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+
+    // Back in org-1 as the same user: its Retry state, form and key.
+    owner.organizationId = ORG;
+    view.rerenderSection();
+    await openSubmitDialog(user);
+    expect(screen.getByText(BATCH_OUTCOME_UNKNOWN_MESSAGE)).toBeInTheDocument();
+    expect(JSON.parse(screen.getByRole("textbox").value)).toEqual(
+      EDITED_REQUESTS,
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(sentKeys()[2]).toBe(keyOne);
+  });
+
+  it("shows a fresh form to another account signed in on the same tab", async () => {
+    post.mockResolvedValueOnce(OUTCOME_UNKNOWN);
+    const user = userEvent.setup();
+    const view = renderSection();
+    await openSubmitDialog(user);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: EDITED } });
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await screen.findByText(BATCH_OUTCOME_UNKNOWN_MESSAGE);
+    await closeWithEscape();
+
+    view.unmount();
+    // As after a reload: only sessionStorage holds the submission.
+    forgetBatchSubmissionsInMemory();
+    owner.userId = "user-2";
+    renderSection();
+    await openSubmitDialog(user);
+
+    expect(
+      screen.queryByText(BATCH_OUTCOME_UNKNOWN_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(JSON.parse(screen.getByRole("textbox").value)).toEqual(
+      SAMPLE_REQUESTS,
+    );
+    expect(storedSubmission("gateway-1", ORG, USER)).toMatchObject({
+      requests: EDITED_REQUESTS,
+    });
+  });
+
   it("resends a stored key from within the safe-retry window", async () => {
-    saveBatchSubmission("gateway-1", {
+    saveBatchSubmission(scopeOf("gateway-1"), {
       key: "stored-key",
       createdAt: Date.now() - 10 * 60 * 1000,
       hadUnknownOutcome: true,
@@ -618,7 +761,7 @@ describe("Batch submit dialog across a remount", () => {
   });
 
   it("past the safe-retry window, stops calling a retry safe and sends a new key only after a confirm", async () => {
-    saveBatchSubmission("gateway-1", {
+    saveBatchSubmission(scopeOf("gateway-1"), {
       key: "stored-key",
       createdAt: Date.now() - 2 * 60 * 60 * 1000,
       hadUnknownOutcome: true,

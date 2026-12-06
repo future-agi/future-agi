@@ -29,8 +29,11 @@ export const BATCH_NEW_KEY_CONFIRM_MESSAGE =
 // earlier attempt may have run, not only the note above it.
 export const BATCH_DISCARD_LABEL = "Discard (the earlier attempt may have run)";
 
+// The Batch Jobs list cannot be relied on here: it shows only batches whose id
+// this page received since it was opened, and an attempt with an unknown
+// outcome may have no id at all, so the note does not send the user there.
 export const BATCH_DISCARD_HINT =
-  "Discard ends this submission so the requests can be edited. The earlier attempt may have run: check the Batch Jobs list before submitting again.";
+  "Discard ends this submission so the requests can be edited. The earlier attempt may have run, or may still run, even if it never appears in the Batch Jobs list: submitting the same requests again may run them twice.";
 
 export const isBatchOutcomeUnknown = (result) =>
   result?.status === BATCH_OUTCOME_UNKNOWN;

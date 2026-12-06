@@ -52,6 +52,7 @@ import {
   useBatchStatus,
   useCancelBatch,
 } from "./hooks/useBatchJobs";
+import { useBatchSubmissionOwner } from "./hooks/useBatchSubmissionOwner";
 import {
   BATCH_DISCARD_HINT,
   BATCH_DISCARD_LABEL,
@@ -372,6 +373,20 @@ const BatchJobsTab = ({ config, gatewayId }) => {
   }, []);
 
   const handleSubmit = () => {
+    // Every stored submission was removed under this dialog (a sign-out, or
+    // an organization switch before its reload): the hook no longer has the
+    // submission this Retry state shows, and its requests belong to the
+    // previous session or organization. The hook would send them under a new
+    // key, so nothing is sent here: the dialog stays open on a fresh, editable
+    // form (the sample requests, concurrency 5).
+    if (outcomeUnknown && !submitBatch.hasUnknownOutcome()) {
+      setOutcomeUnknown(false);
+      setConfirmNewKey(false);
+      setRequestsJson(JSON.stringify([SAMPLE_REQUEST], null, 2));
+      setMaxConcurrency(5);
+      setJsonError("");
+      return;
+    }
     // Checked at click time: the dialog can stay open past the window. Past
     // it, a retry no longer counts as safe, and a new key is used only after
     // an explicit confirm.
@@ -999,6 +1014,7 @@ const GatewaySettingsSection = () => {
   );
 
   const { gateway, gatewayId, isLoading: gwLoading } = useGatewayContext();
+  const batchOwner = useBatchSubmissionOwner();
 
   const { data: config, isLoading: configLoading } =
     useGatewayConfig(gatewayId);
@@ -1083,10 +1099,20 @@ const GatewaySettingsSection = () => {
 
       {tab === 0 && <SettingsTab config={config} gateway={gateway} />}
       {tab === 1 && <OrgConfigSection />}
-      {/* Keyed by gateway: the tab's form and Retry state belong to one
-          gateway's submission, so another gateway starts from its own. */}
+      {/* Keyed by organization, user and gateway: the tab's form and Retry
+          state belong to one submission of one gateway for one organization
+          and user, so another gateway, organization or account starts from
+          its own. */}
       {tab === 2 && (
-        <BatchJobsTab key={gatewayId} config={config} gatewayId={gatewayId} />
+        <BatchJobsTab
+          key={JSON.stringify([
+            batchOwner.organizationId,
+            batchOwner.userId,
+            gatewayId,
+          ])}
+          config={config}
+          gatewayId={gatewayId}
+        />
       )}
       {tab === 3 && <FullConfigTab config={config} />}
     </Box>

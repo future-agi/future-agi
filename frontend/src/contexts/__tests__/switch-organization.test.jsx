@@ -28,6 +28,12 @@ vi.mock("src/auth/hooks", () => ({
 }));
 
 import { OrganizationProvider, useOrganization } from "../OrganizationContext";
+import {
+  batchSubmissionScope,
+  forgetBatchSubmissionsInMemory,
+  loadBatchSubmission,
+  saveBatchSubmission,
+} from "src/sections/gateway/settings/hooks/batchSubmissionStore";
 
 const ORG_A = "org-aaaa";
 const ORG_B = "org-bbbb";
@@ -134,5 +140,66 @@ describe("switchOrganization — workspace permissions do not survive the switch
     ["workspaceId", "workspaceRole", "wsLevel", "workspaceOrgId"].forEach((k) =>
       expect(sessionStorage.getItem(k)).toBe(null),
     );
+  });
+});
+
+// The gateway Batch Jobs dialog keeps a pending submission (its requests,
+// prompts included) in the tab's sessionStorage, which the switch's hard
+// refresh keeps, and in memory. It belongs to the previous organization.
+describe("switchOrganization — pending batch submissions do not survive the switch", () => {
+  const storedNames = () =>
+    Array.from({ length: sessionStorage.length }, (_, i) =>
+      sessionStorage.key(i),
+    ).filter((name) => name.startsWith("agentcc-batch-submission:"));
+
+  const seedSubmission = () => {
+    forgetBatchSubmissionsInMemory();
+    const scope = batchSubmissionScope(ORG_A, "user-a", "default");
+    saveBatchSubmission(scope, {
+      key: "org-a-key",
+      createdAt: Date.now(),
+      hadUnknownOutcome: true,
+      requests: [{ model: "m", messages: [{ role: "user", content: "a" }] }],
+      maxConcurrency: 5,
+    });
+    expect(storedNames()).toHaveLength(1);
+    return scope;
+  };
+
+  it("removes them from sessionStorage and from memory once the switch is accepted", async () => {
+    const scope = seedSubmission();
+    h.post.mockResolvedValue({
+      data: {
+        result: {
+          organization: { id: ORG_B, name: "B", display_name: "B" },
+          org_role: "Member",
+          org_level: 3,
+        },
+      },
+    });
+
+    const { result } = renderHook(() => useOrganization(), { wrapper });
+    await act(async () => {
+      await result.current.switchOrganization(ORG_B);
+    });
+
+    expect(storedNames()).toEqual([]);
+    // With the sessionStorage entry gone a load falls back to the in-memory
+    // copy, which is gone too.
+    expect(loadBatchSubmission(scope)).toBeNull();
+    expect(window.location.assign).toHaveBeenCalledWith("/dashboard/develop");
+  });
+
+  it("keeps them when the switch is refused", async () => {
+    const scope = seedSubmission();
+    h.post.mockRejectedValue(new Error("403 Forbidden"));
+
+    const { result } = renderHook(() => useOrganization(), { wrapper });
+    await act(async () => {
+      await result.current.switchOrganization(ORG_B).catch(() => {});
+    });
+
+    expect(loadBatchSubmission(scope)).toMatchObject({ key: "org-a-key" });
+    expect(window.location.assign).not.toHaveBeenCalled();
   });
 });
