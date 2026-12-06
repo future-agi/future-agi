@@ -2,6 +2,8 @@ package budget
 
 import (
 	"log/slog"
+	"maps"
+	"sync"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
@@ -9,22 +11,83 @@ import (
 )
 
 type spendSeeder interface {
-	SeedSpend(org, level, key, period string, totalSpend float64, modelSpend map[string]float64) bool
+	SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool
 }
 
-// SeedOrgSpend initialises the per-org hierarchy counters from historical
-// spend data retrieved from the control plane.
-func (p *Plugin) SeedOrgSpend(orgID, summaryPeriod string, summary tenant.OrgSpendSummary) {
-	if p.tenantStore == nil {
+// StartupRestore joins a single spend fetch with each org's first config load.
+// Config changes after the restore must not replay the startup balance.
+type StartupRestore struct {
+	plugin  *Plugin
+	mu      sync.Mutex
+	loaded  map[string]bool
+	pending *tenant.SpendSummary
+}
+
+func (p *Plugin) NewStartupRestore() *StartupRestore {
+	return &StartupRestore{plugin: p, loaded: make(map[string]bool)}
+}
+
+// Restore is called once, with nil if the fetch failed. The caller can still
+// read its summary to seed counters that don't depend on tenant config.
+func (r *StartupRestore) Restore(summary *tenant.SpendSummary) {
+	r.mu.Lock()
+	loaded := r.loaded
+	r.loaded = nil
+	if summary != nil && len(summary.Orgs) != 0 {
+		pending := *summary
+		pending.Orgs = maps.Clone(summary.Orgs)
+		r.pending = &pending
+	}
+	r.mu.Unlock()
+	for orgID := range loaded {
+		r.ConfigChanged(orgID)
+	}
+}
+
+// ConfigChanged is called after invalidating the old local counters. The two
+// arrival paths claim a pending org under the same lock, then seed outside it.
+func (r *StartupRestore) ConfigChanged(orgID string) {
+	r.mu.Lock()
+	if r.loaded != nil {
+		if r.plugin.tenantStore.Get(orgID) != nil {
+			r.loaded[orgID] = true
+		} else {
+			delete(r.loaded, orgID)
+		}
+		r.mu.Unlock()
 		return
 	}
-	orgCfg := p.tenantStore.Get(orgID)
-	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
+	snapshot := r.pending
+	if snapshot == nil {
+		r.mu.Unlock()
+		return
+	}
+	now := time.Now().UTC()
+	if !snapshot.CurrentAt(now) {
+		r.pending = nil // none of the remaining orgs can use this snapshot
+		r.mu.Unlock()
+		return
+	}
+	spend, ok := snapshot.Orgs[orgID]
+	orgCfg := r.plugin.tenantStore.Get(orgID)
+	if !ok || orgCfg == nil {
+		r.mu.Unlock()
+		return
+	}
+	delete(snapshot.Orgs, orgID)
+	if len(snapshot.Orgs) == 0 {
+		r.pending = nil
+	}
+	r.mu.Unlock()
+	r.plugin.seedOrgSpend(orgID, orgCfg, snapshot.Period, now, spend)
+}
+
+func (p *Plugin) seedOrgSpend(orgID string, orgCfg *tenant.OrgConfig, summaryPeriod string, now time.Time, summary tenant.OrgSpendSummary) {
+	if orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
 		return
 	}
 
 	hc := p.getOrgHierarchy(orgID)
-	now := time.Now().UTC()
 
 	defaultPeriod := orgCfg.Budgets.DefaultPeriod
 	if defaultPeriod == "" {
@@ -61,7 +124,7 @@ func (p *Plugin) SeedOrgSpend(orgID, summaryPeriod string, summary tenant.OrgSpe
 			seedCounter(bc, period, now, spend, nil)
 		}
 		if seeder != nil {
-			seeder.SeedSpend(orgID, "key", keyName, period, spend, nil)
+			seeder.SeedSpendAt(orgID, "key", keyName, period, now, spend, nil)
 		}
 	}
 
@@ -95,6 +158,9 @@ func seedCounter(bc *orgBudgetCounter, period string, now time.Time, totalSpend 
 	defer bc.mu.Unlock()
 
 	start := budgetpkg.PeriodStart(period, now)
+	if bc.periodStart.After(start) {
+		return // a live request already advanced this counter past the snapshot
+	}
 	bc.periodStart = start
 	bc.totalSpend = totalSpend
 	bc.modelSpend = make(map[string]float64)

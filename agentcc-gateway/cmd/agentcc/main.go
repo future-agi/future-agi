@@ -176,6 +176,7 @@ func main() {
 
 	// Create budget plugin.
 	var budgetPlugin *budgetplugin.Plugin
+	var startupRestore *budgetplugin.StartupRestore
 	if cfg.Budgets.Enabled {
 		tracker := budgetpkg.NewTracker(cfg.Budgets)
 		pricing := budgetplugin.NewPricingLookup(cfg.CostTracking.CustomPricing)
@@ -196,6 +197,7 @@ func main() {
 
 		// Seed budget counters from historical spend in Postgres (with retry).
 		if cfg.ControlPlane.URL != "" {
+			startupRestore = budgetPlugin.NewStartupRestore()
 			go func() {
 				period := cfg.Budgets.DefaultPeriod
 				if period == "" {
@@ -217,24 +219,29 @@ func main() {
 						"attempt", attempt, "max", maxAttempts, "backoff", backoff, "error", err)
 					if attempt == maxAttempts {
 						slog.Error("spend seed exhausted retries (counters start at zero)")
+						startupRestore.Restore(nil)
 						return
 					}
 					time.Sleep(backoff)
 					backoff = time.Duration(float64(backoff) * 1.5)
 				}
 
+				startupRestore.Restore(summary)
 				if summary == nil {
 					return
 				}
 				for orgID, orgSpend := range summary.Orgs {
-					budgetPlugin.SeedOrgSpend(orgID, summary.Period, orgSpend)
+					now := time.Now().UTC()
+					if !summary.CurrentAt(now) {
+						return
+					}
 					// Seed global tracker org level.
 					tracker.SeedSpend("org", orgID, orgSpend.TotalSpend, orgSpend.PerModel)
 					// Also seed Redis if available.
 					if redisBudgetStore != nil {
-						redisBudgetStore.SeedSpend(orgID, "org", "", period, orgSpend.TotalSpend, orgSpend.PerModel)
+						redisBudgetStore.SeedSpendAt(orgID, "org", "", summary.Period, now, orgSpend.TotalSpend, orgSpend.PerModel)
 						for userName, spend := range orgSpend.PerUser {
-							redisBudgetStore.SeedSpend(orgID, "user", userName, period, spend, nil)
+							redisBudgetStore.SeedSpendAt(orgID, "user", userName, summary.Period, now, spend, nil)
 						}
 					}
 				}
@@ -555,6 +562,9 @@ func main() {
 		ipaclPlugin.InvalidateOrg(orgID)
 		if alertingPlugin != nil {
 			alertingPlugin.InvalidateOrg(orgID)
+		}
+		if startupRestore != nil {
+			startupRestore.ConfigChanged(orgID)
 		}
 	}
 

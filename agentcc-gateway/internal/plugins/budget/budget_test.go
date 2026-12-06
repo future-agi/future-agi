@@ -7,6 +7,8 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -441,7 +443,7 @@ type keySeedRecorder struct {
 	seeds map[[4]string]float64
 }
 
-func (r *keySeedRecorder) SeedSpend(org, level, key, period string, spend float64, _ map[string]float64) bool {
+func (r *keySeedRecorder) SeedSpendAt(org, level, key, period string, _ time.Time, spend float64, _ map[string]float64) bool {
 	r.seeds[[4]string{org, level, key, period}] = spend
 	return true
 }
@@ -460,8 +462,14 @@ func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
 	p := New(nil, testPricing(), true, store)
 	ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
 	p.SetRedisBudget(ledger)
-	p.SeedOrgSpend(orgID, "monthly", tenant.OrgSpendSummary{
-		PerKey: map[string]float64{"build-service": 15.75, "batch-service": 24.25, "daily-service": 100},
+	restore := p.NewStartupRestore()
+	restore.ConfigChanged(orgID)
+	restore.Restore(&tenant.SpendSummary{
+		Period:      "monthly",
+		PeriodStart: budgetpkg.PeriodStart("monthly", time.Now().UTC()).Format(time.RFC3339),
+		Orgs: map[string]tenant.OrgSpendSummary{
+			orgID: {PerKey: map[string]float64{"build-service": 15.75, "batch-service": 24.25, "daily-service": 100}},
+		},
 	})
 	wantSeeds := map[[4]string]float64{
 		{orgID, "key", "build-service", "monthly"}: 15.75,
@@ -496,6 +504,76 @@ func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {
 	}
 	if remaining := rc.Metadata["org_budget_remaining"]; remaining != "10.00" {
 		t.Errorf("daily key: got %q remaining, want full budget of 10.00", remaining)
+	}
+}
+
+func TestPerOrg_RestartSummaryBeforeConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rollover bool
+	}{
+		{"same month", false},
+		{"next month", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const orgID, key = "org-1", "build-service"
+				store := tenant.NewStore()
+				p := New(nil, testPricing(), true, store)
+				ledger := &keySeedRecorder{seeds: make(map[[4]string]float64)}
+				p.SetRedisBudget(ledger)
+				restore := p.NewStartupRestore()
+				store.SetOnChange(func(id string) {
+					p.InvalidateOrg(id)
+					restore.ConfigChanged(id)
+				})
+
+				start := budgetpkg.PeriodStart("monthly", time.Now().UTC())
+				midnight := start.AddDate(0, 1, 0)
+				time.Sleep(time.Until(midnight.Add(-time.Second)))
+				restore.Restore(&tenant.SpendSummary{
+					Period:      "monthly",
+					PeriodStart: start.Format(time.RFC3339),
+					Orgs:        map[string]tenant.OrgSpendSummary{orgID: {PerKey: map[string]float64{key: 8}}},
+				})
+				if len(ledger.seeds) != 0 {
+					t.Fatal("seeded before loading org config")
+				}
+				if tc.rollover {
+					time.Sleep(time.Until(midnight))
+				}
+				budgets := &tenant.BudgetsConfig{
+					Enabled: true,
+					Keys:    map[string]*tenant.BudgetLevelConfig{key: {Limit: 10, Period: "monthly"}},
+				}
+				store.MergeBulk(map[string]*tenant.OrgConfig{orgID: {Budgets: budgets}}, map[string]struct{}{orgID: {}})
+
+				want := map[[4]string]float64{}
+				remaining := "10.00"
+				if !tc.rollover {
+					want[[4]string{orgID, "key", key, "monthly"}] = 8
+					remaining = "2.00"
+				}
+				if !maps.Equal(ledger.seeds, want) {
+					t.Errorf("Redis seeds = %v, want %v", ledger.seeds, want)
+				}
+				clear(ledger.seeds)
+				restore.ConfigChanged(orgID)
+				if len(ledger.seeds) != 0 {
+					t.Error("a later config notification replayed the snapshot")
+				}
+				p.SetRedisBudget(nil)
+				rc := makeRC("test-model", "test-provider", map[string]string{
+					tenant.MetadataKeyOrgID: orgID, "auth_key_name": key,
+				})
+				if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+					t.Fatalf("under-budget key: got %v, want continue", result)
+				}
+				if got := rc.Metadata["org_budget_remaining"]; got != remaining {
+					t.Errorf("local balance = %q, want %q", got, remaining)
+				}
+			})
+		})
 	}
 }
 
