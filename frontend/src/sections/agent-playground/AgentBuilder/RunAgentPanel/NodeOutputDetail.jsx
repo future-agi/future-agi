@@ -17,6 +17,8 @@ import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playgr
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import { formatDuration } from "src/utils/format-time";
 import SvgColor from "src/components/svg-color";
+import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
+import NodeErrorAlert from "./NodeErrorAlert";
 
 const tryParseJson = (str) => {
   if (typeof str !== "string") return null;
@@ -229,19 +231,31 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
   }, []);
 
   const nodeStatus = nodeDetail?.status?.toLowerCase();
-  const isNodeRunning = nodeStatus === "running" || nodeStatus === "pending";
+  const isNodeRunning =
+    nodeStatus === EXECUTION_STATUS.RUNNING ||
+    nodeStatus === EXECUTION_STATUS.PENDING;
+  const isNodeSuccess =
+    nodeStatus === EXECUTION_STATUS.SUCCESS || nodeStatus === "completed";
+  const isNodeSkipped = nodeStatus === EXECUTION_STATUS.SKIPPED;
   const nodeExecutionIdentifier =
     nodeDetail?.nodeExecutionId ||
     nodeDetail?.node_execution_id ||
     nodeExecutionId;
-  const errorMessage = nodeDetail?.errorMessage ?? nodeDetail?.error_message;
+  const errorMessage =
+    nodeDetail?.errorMessage ??
+    nodeDetail?.error_message ??
+    nodeDetail?.error ??
+    null;
 
   const inputs = useMemo(() => nodeDetail?.inputs || [], [nodeDetail?.inputs]);
   const outputs = useMemo(
     () => nodeDetail?.outputs || [],
     [nodeDetail?.outputs],
   );
-  const hasErrorMessage = !!errorMessage && outputs.length === 0;
+  const hasOutputs = outputs.length > 0;
+  const hasErrorMessage =
+    Boolean(errorMessage) && !isNodeRunning && !isNodeSuccess;
+  const shouldShowErrorRow = hasErrorMessage && !hasOutputs;
   const isPairedMode = inputs.length > 0 && inputs.length === outputs.length;
 
   const seconds = nodeDetail?.duration_seconds;
@@ -274,7 +288,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       return [{ id: nodeExecutionIdentifier, _running: true }];
     }
 
-    if (hasErrorMessage) {
+    if (shouldShowErrorRow) {
       if (inputs.length > 0) {
         // Has inputs but output errored — one row per input
         return inputs.map((inp, i) => ({
@@ -315,7 +329,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     nodeDetail,
     nodeExecutionIdentifier,
     errorMessage,
-    hasErrorMessage,
+    shouldShowErrorRow,
     isPairedMode,
     isNodeRunning,
     inputs,
@@ -349,7 +363,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     }
 
     const usePairedInput =
-      isPairedMode || (hasErrorMessage && inputs.length > 0);
+      isPairedMode || (shouldShowErrorRow && inputs.length > 0);
     const cols = [];
 
     if (showInputs) {
@@ -372,7 +386,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
       );
     }
 
-    if (hasErrorMessage) {
+    if (shouldShowErrorRow) {
       cols.push({
         field: "output",
         headerName: "Output",
@@ -401,7 +415,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     }
 
     return cols;
-  }, [showInputs, hasErrorMessage, isPairedMode, isNodeRunning, inputs.length]);
+  }, [showInputs, shouldShowErrorRow, isPairedMode, isNodeRunning, inputs.length]);
 
   const PORT_ROW_HEIGHT = 120;
 
@@ -564,6 +578,10 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
           }
         />
       </Box>
+
+      {hasErrorMessage && hasOutputs && (
+        <NodeErrorAlert errorMessage={errorMessage} isSkipped={isNodeSkipped} />
+      )}
 
       {/* AG Grid Table */}
       <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
