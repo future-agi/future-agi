@@ -1443,12 +1443,18 @@ class UserRoleUpdateAPIView(APIView):
                     actor_ws_membership.level_or_legacy if actor_ws_membership else 0
                 )
                 # Below org Admin, only an admin of this workspace may change
-                # its roles, as on the members endpoint. Workspace roles go no
-                # higher than workspace admin, so a caller past this check
-                # never assigns above their own level.
+                # its roles, as on the members endpoint, and only to a role
+                # below workspace admin.
                 if actor_level < Level.ADMIN and actor_ws_level < Level.WORKSPACE_ADMIN:
                     return self._gm.forbidden_response(
                         get_error_message("WS_ADMIN_REQUIRED")
+                    )
+                if (
+                    actor_level < Level.ADMIN
+                    and workspace_level >= Level.WORKSPACE_ADMIN
+                ):
+                    return self._gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
                 actor_effective_level = max(actor_level, actor_ws_level)
 
