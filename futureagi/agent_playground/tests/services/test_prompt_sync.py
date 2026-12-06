@@ -1,5 +1,7 @@
 """Tests for prompt playground → agent playground synchronization."""
 
+from unittest.mock import patch
+
 import pytest
 from django.db import transaction
 
@@ -262,6 +264,8 @@ class TestSyncNodesForPromptVersion:
             "messages": [{"role": "user", "content": [{"type": "text", "text": text}]}],
             "configuration": {"response_format": "text", "template_format": "jinja"},
         }
+        # The sync reads the saved row, not this instance.
+        prompt_version.save()
 
         sync_nodes_for_prompt_version(prompt_version)
 
@@ -272,8 +276,101 @@ class TestSyncNodesForPromptVersion:
         )
         assert input_names == {"items"}
 
+    def test_out_of_order_syncs_keep_newer_edit(
+        self,
+        graph_version,
+        llm_node_template,
+        prompt_template,
+        prompt_version,
+        django_capture_on_commit_callbacks,
+    ):
+        """Edit B's sync runs before edit A's; the node keeps B's variables."""
+        from agent_playground.models.node import Node
+        from agent_playground.models.port import Port, PortDirection
+        from agent_playground.models.prompt_template_node import PromptTemplateNode
+        from agent_playground.services import prompt_sync
+        from model_hub.signals import _sync_committed_prompt_version
+
+        node = Node.no_workspace_objects.create(
+            name="LLM Node",
+            graph_version=graph_version,
+            node_template=llm_node_template,
+        )
+        PromptTemplateNode.no_workspace_objects.create(
+            node=node,
+            prompt_template=prompt_template,
+            prompt_version=prompt_version,
+        )
+
+        def input_names():
+            return set(
+                Port.no_workspace_objects.filter(
+                    node=node, direction=PortDirection.INPUT
+                ).values_list("display_name", flat=True)
+            )
+
+        def commit_edit(variable):
+            # The edit is saved as committed; its post-commit sync is
+            # captured, not run.
+            text = "Hello {{" + variable + "}}"
+            prompt_version.prompt_config_snapshot = {
+                "messages": [
+                    {"role": "user", "content": [{"type": "text", "text": text}]}
+                ],
+                "configuration": {"response_format": "text"},
+            }
+            prompt_version.variable_names = {variable: []}
+            with django_capture_on_commit_callbacks() as callbacks:
+                prompt_version.save()
+            (sync,) = [
+                callback
+                for callback in callbacks
+                if getattr(callback, "func", None) is _sync_committed_prompt_version
+            ]
+            return sync
+
+        sync_a = commit_edit("a")
+        # Edit A's sync reads its version before edit B commits ...
+        read_by_a = PromptVersion._base_manager.get(pk=prompt_version.pk)
+        sync_b = commit_edit("b")
+        assert read_by_a.variable_names == {"a": []}
+        # ... and edit B's sync then runs first.
+        sync_b()
+        assert input_names() == {"b"}
+        # Clear the ports so the late sync has to write them (a sync that
+        # failed and was only logged would leave none).
+        Port.no_workspace_objects.filter(
+            node=node, direction=PortDirection.INPUT
+        ).update(deleted=True)
+
+        # Edit A's sync runs last, continuing from its earlier read.
+        real_sync = prompt_sync.sync_nodes_for_prompt_version
+        late_syncs = []
+
+        def sync_from_a_read(instance, ptn_ids=None):
+            late_syncs.append(instance.pk)
+            real_sync(read_by_a, ptn_ids=ptn_ids)
+
+        with patch.object(
+            prompt_sync, "sync_nodes_for_prompt_version", sync_from_a_read
+        ):
+            sync_a()
+
+        # It re-read the version under the node lock and applied B's
+        # snapshot, not the A snapshot it had read.
+        assert late_syncs == [prompt_version.pk]
+        assert input_names() == {"b"}
+
     @pytest.mark.parametrize(
-        "change", [None, "relink", "delete"], ids=["unchanged", "relinked", "deleted"]
+        "change",
+        [None, "relink", "delete", "node_row_deleted", "version_deleted"],
+        ids=[
+            "unchanged",
+            "relinked",
+            "deleted",
+            "node-row-deleted",
+            "version-deleted",
+        ],
     )
     def test_stale_link_is_rechecked_under_node_lock(
         self,
@@ -301,15 +398,19 @@ class TestSyncNodesForPromptVersion:
             prompt_template=prompt_template,
             prompt_version=prompt_version,
         )
-        prompt_version.prompt_config_snapshot = {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "Hello {{name}}"}],
-                }
-            ],
-            "configuration": {"response_format": "text"},
-        }
+        # The committed edit, written without the save signal so that only
+        # the call below syncs.
+        PromptVersion.no_workspace_objects.filter(pk=prompt_version.pk).update(
+            prompt_config_snapshot={
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Hello {{name}}"}],
+                    }
+                ],
+                "configuration": {"response_format": "text"},
+            }
+        )
         # The deferred sync's read, before the node changes.
         stale_ptn = PromptTemplateNode.no_workspace_objects.get(node=node)
         if change == "relink":
@@ -318,9 +419,21 @@ class TestSyncNodesForPromptVersion:
             )
         elif change == "delete":
             cascade_soft_delete_node(node)
+        elif change == "node_row_deleted":
+            # Only the node row: its link stays live, so the node filter
+            # alone must stop the sync.
+            Node.no_workspace_objects.filter(pk=node.pk).update(deleted=True)
+            assert PromptTemplateNode.no_workspace_objects.filter(
+                pk=stale_ptn.pk
+            ).exists()
+        elif change == "version_deleted":
+            # Only the version row (no delete cascade): the link stays live.
+            PromptVersion.no_workspace_objects.filter(pk=prompt_version.pk).update(
+                deleted=True
+            )
 
         # Called directly so an error fails the test instead of being logged.
-        synced = _sync_single_node(stale_ptn, prompt_version)
+        synced = _sync_single_node(stale_ptn, prompt_version.pk)
 
         input_names = set(
             Port.no_workspace_objects.filter(
@@ -360,16 +473,19 @@ class TestSyncNodesForPromptVersion:
             prompt_template=prompt_template,
             prompt_version=prompt_version,
         )
-        prompt_version.prompt_config_snapshot = {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "Hello {{name}}"}],
-                }
-            ],
-            "configuration": {"response_format": "text"},
-        }
-        # Read by the deferred sync of an earlier, already committed edit.
+        # An earlier, already committed edit, written without the save signal.
+        PromptVersion.no_workspace_objects.filter(pk=prompt_version.pk).update(
+            prompt_config_snapshot={
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "Hello {{name}}"}],
+                    }
+                ],
+                "configuration": {"response_format": "text"},
+            }
+        )
+        # Read by the deferred sync of that edit.
         stale_ptn = PromptTemplateNode.no_workspace_objects.get(node=node)
         city = [{"type": "text", "text": "Hi {{city}}"}]
         data = {
@@ -385,7 +501,7 @@ class TestSyncNodesForPromptVersion:
             update_node(node, data, user, organization, workspace)
 
         synced = _finish_blocked_write(
-            relink_node, lambda: _sync_single_node(stale_ptn, prompt_version)
+            relink_node, lambda: _sync_single_node(stale_ptn, prompt_version.pk)
         )
 
         assert synced is False

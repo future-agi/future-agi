@@ -32,6 +32,7 @@ import concurrent.futures
 from django.core.cache import cache
 from django.db import (
     IntegrityError,
+    OperationalError,
     close_old_connections,
     connection,
     models,
@@ -44,7 +45,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import filters, viewsets
+from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
@@ -155,6 +156,7 @@ from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
 )
+from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -3388,6 +3390,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 self.perform_destroy(template)
 
             return self._gm.success_response("Templates deleted successfully")
+        except OperationalError as e:
+            # Each template is deleted in its own transaction. A deadlock rolls
+            # back the template it hit (and stops the loop); templates deleted
+            # before it stay deleted, so a retry deletes the rest.
+            if not is_deadlock(e):
+                raise
+            logger.warning("prompt_template_bulk_delete_deadlock")
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
+            )
         except Exception as e:
             logger.exception(f"Error in bulk_delete method: {e}")
             return self._gm.internal_server_error_response(str(e))

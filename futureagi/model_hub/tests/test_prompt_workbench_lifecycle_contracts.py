@@ -1,7 +1,9 @@
 import uuid
+from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import OperationalError, connection, transaction
+from psycopg.errors import DeadlockDetected
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -112,6 +114,50 @@ def test_prompt_bulk_delete_stamps_deleted_at_on_template_and_versions(
     assert template.deleted_at is not None
     assert version.deleted is True
     assert version.deleted_at is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["detail", "bulk"])
+def test_prompt_delete_deadlock_is_retryable_and_rolled_back(
+    auth_client, organization, workspace, user, route
+):
+    """A deadlock-aborted template delete answers 409 (bulk) or 503 (detail,
+    global handler), never 500, and leaves the template and version live."""
+    from model_hub.services.prompt_service import delete_prompt_template
+
+    template, version = _create_prompt_template(
+        organization, workspace, user, "Prompt delete deadlock contract"
+    )
+
+    def aborted_delete(target, now=None):
+        # PostgreSQL aborts the deletion transaction after its writes.
+        with transaction.atomic():
+            delete_prompt_template(target, now)
+            driver = DeadlockDetected("deadlock detected")
+            raise OperationalError(str(driver)) from driver
+
+    with patch(
+        "model_hub.views.prompt_template.delete_prompt_template", aborted_delete
+    ):
+        if route == "bulk":
+            response = auth_client.post(
+                "/model-hub/prompt-templates/bulk-delete/",
+                {"ids": [str(template.id)]},
+                format="json",
+            )
+        else:
+            response = auth_client.delete(f"/model-hub/prompt-templates/{template.id}/")
+
+    if route == "bulk":
+        assert response.status_code == 409
+        assert response.data["code"] == "conflict"
+        assert "retry" in response.data["message"].lower()
+    else:
+        assert response.status_code == 503
+    template.refresh_from_db()
+    version.refresh_from_db()
+    assert template.deleted is False
+    assert version.deleted is False
 
 
 @pytest.mark.django_db
