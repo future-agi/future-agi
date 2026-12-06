@@ -5346,11 +5346,12 @@ class TestMemberRoleRankUnderLocks:
             for i in actor_ws_reads
             if any(clause in sql[i] for clause in _ROW_LOCK_CLAUSES)
         ], sql
-        # The actor's rows are read again, once, after the workspace lock and
-        # before the first write, in the workspaces the request can touch,
-        # the named one among them.
+        # The actor's rows are read again after the workspace lock and before
+        # the first write, in the workspaces the request can touch, the named
+        # one among them: once for the scope, and once more by the revoke's
+        # final check.
         rereads = [i for i in actor_ws_reads if ws_locks[0] < i < first_write]
-        assert len(rereads) == 1, sql
+        assert len(rereads) == 2, sql
         assert str(workspace.id) in sql[rereads[0]], sql[rereads[0]]
         assert not any("FOR SHARE" in statement for statement in sql), sql
         # The row outside the actor's workspaces is left as it was.

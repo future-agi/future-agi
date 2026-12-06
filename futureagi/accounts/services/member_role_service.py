@@ -605,7 +605,9 @@ def _lock_and_reread_target(
     again, with a new plain query (no row lock), in the workspaces the
     request can touch: ``named_ws_ids``, those of the rows it locked, those
     the locked invites list and, with ``revokes``, those of the target's
-    rows the seat read found; then the check below. The actor's scope comes
+    rows the seat read found; then the check below, which, with ``revokes``,
+    makes the seat read and the scope read once more after its pick and
+    refuses the update if either changed. The actor's scope comes
     from the scope read, and the revoke takes only the rows locked as ones
     it may take that are in that scope. The actor's rows are read rather
     than locked so that the update adds no lock edge with a writer of the
