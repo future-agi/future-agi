@@ -409,8 +409,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, not product startup.",
-      "sha256": "9917fbc5c3bc0630555485dc37fbf706b0ace207537e9b893c3dd961a2ae324f"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
+      "sha256": "2669f5a2291db1fe6bb7e951e127d079837f3c669bf58963126bcbe86d6f762a"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -449,8 +449,8 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases, not product ClickHouse bootstrap.",
-      "sha256": "bcfd9f8454a26c1ee2bb5f2372c273e04d746f9e097b3ee44d9d913714f49ea4"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker), not product ClickHouse bootstrap.",
+      "sha256": "cc7de3f474f0c59de7397901ab681ac5ab09c02696cb862a20264d8209cb679f"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",

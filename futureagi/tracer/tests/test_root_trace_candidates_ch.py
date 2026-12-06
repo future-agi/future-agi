@@ -17,9 +17,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from tfc.settings.xdist_isolation import worker_scoped_name
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 
-_TEST_DB = "test_root_trace_candidates"
+_TEST_DB = worker_scoped_name("test_root_trace_candidates")
 _COLS = [
     "trace_id",
     "project_id",
