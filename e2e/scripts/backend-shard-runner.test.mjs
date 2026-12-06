@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { parse } from 'yaml';
+import { contexts, evaluate, HOSTED, inner, OFF_POOL, SELECTION, UPSTREAM, wantsOffPool } from './queue-runner-test-helpers.mjs';
 
 // The backend merge-queue shards can run off the hosted pool (Blacksmith),
 // off by default. These pins keep hosted the default, the off-pool label
@@ -18,53 +19,8 @@ const ciText = read(ciFile);
 const ci = parse(ciText);
 const shard = ci.jobs.test;
 const route = ci.jobs['shard-runner'];
-const OFF_POOL = 'blacksmith-4vcpu-ubuntu-2404';
-const HOSTED = 'ubuntu-24.04';
-const UPSTREAM = 'future-agi/future-agi';
-const SELECTION = "(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && "
-  + "(vars.BACKEND_QUEUE_RUNNER == 'blacksmith' || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && "
-  + "needs.shard-runner.outputs.runner == 'blacksmith')))";
 // Raw job text, for comments next to action pins.
 const rawJob = (text, name, next) => text.split(`\n  ${name}:\n`)[1].split(`\n  ${next}:`)[0];
-
-const inner = text => {
-  const match = /^\$\{\{ ([\s\S]*) \}\}$/.exec(text);
-  assert.ok(match, text);
-  return match[1];
-};
-// GitHub expressions use the same && / || value semantics as JavaScript for
-// these operands; identifiers with a hyphen need bracket access. GitHub
-// compares strings ignoring case: every literal in these expressions is lower
-// case (checked here), so folding the context to lower case models that.
-const fold = value => typeof value === 'string' ? value.toLowerCase()
-  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fold(item)]))
-    : value;
-function evaluate(expression, ctx = {}) {
-  for (const [, literal] of expression.matchAll(/'([^']*)'/g)) assert.equal(literal, literal.toLowerCase(), expression);
-  const js = expression
-    .replaceAll(' == ', ' === ').replaceAll(' != ', ' !== ')
-    .replaceAll('needs.shard-runner.', "needs['shard-runner'].")
-    .replaceAll('steps.off-pool-guard.', "steps['off-pool-guard'].");
-  const fn = new Function('github', 'vars', 'needs', 'runner', 'steps', 'cancelled', `return (${js});`);
-  return fn(fold(ctx.github ?? {}), fold(ctx.vars ?? {}), fold(ctx.needs ?? {}), fold(ctx.runner ?? {}), fold(ctx.steps ?? {}),
-    ctx.cancelled ?? (() => false));
-}
-const SWITCH_VALUES = ['', 'hosted', 'blacksmith', 'blacksmith-overflow', 'blacksmith-4vcpu', 'true', 'off',
-  'Blacksmith', 'BLACKSMITH-OVERFLOW', 'HOSTED'];
-const contexts = function* () {
-  for (const event_name of ['merge_group', 'pull_request', 'push', 'workflow_dispatch', 'schedule'])
-    for (const repository of [UPSTREAM, 'someone/future-agi'])
-      for (const BACKEND_QUEUE_RUNNER of SWITCH_VALUES)
-        for (const runner of ['', 'hosted', 'blacksmith', 'unknown'])
-          yield { github: { event_name, repository }, vars: { BACKEND_QUEUE_RUNNER },
-            needs: { 'shard-runner': { outputs: { runner } } } };
-};
-const wantsOffPool = ({ github, vars, needs }) => {
-  const choice = vars.BACKEND_QUEUE_RUNNER.toLowerCase();
-  return github.event_name === 'merge_group' && github.repository === UPSTREAM
-    && (choice === 'blacksmith'
-      || (choice === 'blacksmith-overflow' && needs['shard-runner'].outputs.runner.toLowerCase() === 'blacksmith'));
-};
 
 test('only the test matrix makes pytest, metrics and agentic eval shards', () => {
   const shardJobs = Object.entries(ci.jobs)
@@ -74,18 +30,16 @@ test('only the test matrix makes pytest, metrics and agentic eval shards', () =>
   for (const name of ['legs main pytest ', 'legs metrics metrics ', 'legs agentic_eval "agentic eval" ']) assert.ok(legs.includes(name), name);
   assert.equal(shard.name, '${{ matrix.name }} shard ${{ matrix.group }}');
   assert.equal(shard.strategy.matrix, '${{ fromJSON(needs.changes.outputs.shards) }}');
-  // Every other heavy job stays on the hosted label it had.
-  for (const id of ['plan', 'saml-multiworker', 'migrated-database', 'agentic-eval', 'extended-overlay'])
-    assert.equal(ci.jobs[id]['runs-on'], HOSTED, id);
 });
 
 test('hosted by default; the off-pool label only for an opted-in merge group in this repository', () => {
   const runsOn = shard['runs-on'];
   assert.equal(runsOn, `\${{ ${SELECTION} && '${OFF_POOL}' || '${HOSTED}' }}`);
-  // Only repository variables, the event, the repository and the route job's
-  // output choose the label: nothing a pull request's head or body sets.
+  // Only repository variables, the event, the repository and the two pool
+  // jobs' outputs choose the label: nothing a pull request's head or body sets.
   const refs = new Set(inner(runsOn).match(/\b(?:github|vars|needs|inputs|secrets|env|matrix|steps|runner|job)\.[\w.-]+/g));
-  assert.deepEqual([...refs].sort(), ['github.event_name', 'github.repository', 'needs.shard-runner.outputs.runner', 'vars.BACKEND_QUEUE_RUNNER']);
+  assert.deepEqual([...refs].sort(), ['github.event_name', 'github.repository', 'needs.queue-pool.outputs.pool',
+    'needs.shard-runner.outputs.runner', 'vars.BACKEND_QUEUE_RUNNER']);
   let offPool = 0;
   for (const ctx of contexts()) {
     const label = evaluate(inner(runsOn), ctx);
@@ -95,8 +49,26 @@ test('hosted by default; the off-pool label only for an opted-in merge group in 
   assert.ok(offPool > 0);
   // The switch value is case-insensitive, as GitHub compares it.
   const mixedCase = { github: { event_name: 'merge_group', repository: UPSTREAM }, vars: { BACKEND_QUEUE_RUNNER: 'Blacksmith' },
-    needs: { 'shard-runner': { outputs: { runner: '' } } } };
+    needs: { 'shard-runner': { outputs: { runner: '' } }, 'queue-pool': { outputs: { pool: 'blacksmith' } } } };
   assert.equal(evaluate(inner(runsOn), mixedCase), OFF_POOL);
+  // Plain blacksmith without queue-pool's answer (skipped, failed, or a fork in the candidate) stays hosted.
+  for (const pool of ['', 'hosted'])
+    assert.equal(evaluate(inner(runsOn), { ...mixedCase, needs: { ...mixedCase.needs, 'queue-pool': { outputs: { pool } } } }), HOSTED);
+  // Overflow needs a saturated queue AND queue-pool's no-fork answer. queue-pool
+  // is skipped under overflow (no output), so a saturated queue alone stays hosted.
+  const overflow = (runner, pool) => ({ github: { event_name: 'merge_group', repository: UPSTREAM },
+    vars: { BACKEND_QUEUE_RUNNER: 'blacksmith-overflow' },
+    needs: { 'shard-runner': { outputs: { runner } }, 'queue-pool': { outputs: { pool } } } });
+  for (const runner of ['', 'hosted', 'blacksmith'])
+    for (const pool of ['', 'hosted', 'blacksmith']) {
+      const ctx = overflow(runner, pool);
+      const expected = runner === 'blacksmith' && pool === 'blacksmith' ? OFF_POOL : HOSTED;
+      assert.equal(evaluate(inner(runsOn), ctx), expected, JSON.stringify(ctx));
+      assert.equal(wantsOffPool(ctx), expected === OFF_POOL, JSON.stringify(ctx));
+    }
+  // Every copy of the selection (runs-on, the guard's if and RUNNER_LABEL) carries the pool term on both branches.
+  assert.equal(ciText.split(SELECTION).length - 1, 3);
+  assert.equal(inner(runsOn).match(/needs\.queue-pool\.outputs\.pool == 'blacksmith'/g).length, 2);
   // Kill switch: with the variable unset, every event in every repository is hosted.
   for (const ctx of contexts()) {
     ctx.vars.BACKEND_QUEUE_RUNNER = '';
@@ -104,28 +76,29 @@ test('hosted by default; the off-pool label only for an opted-in merge group in 
   }
 });
 
-test('the shard condition matches a sibling job on implicit success() whatever the route job did', () => {
-  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-runner']);
-  // saml-multiworker needs the same two jobs and keeps GitHub's implicit
-  // success(): it runs only when the run is not cancelled, every needed job
-  // succeeded, and its own if holds.
+test('the shard condition is implicit success() over changes and plan whatever the pool jobs did', () => {
+  assert.deepEqual(shard.needs, ['changes', 'plan', 'shard-runner', 'queue-pool']);
+  // saml-multiworker needs changes and plan too (and queue-pool for its own
+  // label), so it names the same results: it runs only when the run is not
+  // cancelled, both succeeded, and the plan selected the backend suite.
   const sibling = ci.jobs['saml-multiworker'];
-  assert.deepEqual(sibling.needs, ['changes', 'plan']);
-  assert.doesNotMatch(sibling.if, /\b(?:success|failure|always|cancelled)\(/);
+  assert.deepEqual(sibling.needs, ['changes', 'plan', 'queue-pool']);
+  assert.equal(sibling.if, shard.if);
   const condition = inner(shard.if);
   for (const changes of ['success', 'failure', 'cancelled', 'skipped'])
     for (const plan of ['success', 'failure', 'cancelled', 'skipped'])
       for (const routed of ['success', 'failure', 'cancelled', 'skipped'])
-        for (const backend of ['true', 'false', ''])
-          for (const cancelled of [false, true]) {
-            const ctx = { cancelled: () => cancelled, needs: {
-              changes: { result: changes, outputs: { backend } }, plan: { result: plan },
-              'shard-runner': { result: routed, outputs: { runner: '' } } } };
-            const implicitSuccess = !cancelled && changes === 'success' && plan === 'success';
-            const siblingRuns = implicitSuccess && evaluate(sibling.if, ctx);
-            assert.equal(evaluate(condition, ctx), siblingRuns, JSON.stringify(ctx));
-          }
-  assert.doesNotMatch(shard.if, /shard-runner/);
+        for (const pooled of ['success', 'failure', 'skipped'])
+          for (const backend of ['true', 'false', ''])
+            for (const cancelled of [false, true]) {
+              const ctx = { cancelled: () => cancelled, needs: {
+                changes: { result: changes, outputs: { backend } }, plan: { result: plan },
+                'shard-runner': { result: routed, outputs: { runner: '' } },
+                'queue-pool': { result: pooled, outputs: { pool: '' } } } };
+              const implicitSuccess = !cancelled && changes === 'success' && plan === 'success';
+              assert.equal(evaluate(condition, ctx), implicitSuccess && backend === 'true', JSON.stringify(ctx));
+            }
+  assert.doesNotMatch(shard.if, /shard-runner|queue-pool/);
   // The required aggregate does not wait for the route job.
   assert.equal(ci.jobs['backend-tests'].needs.includes('shard-runner'), false);
 });
@@ -320,8 +293,8 @@ test('both legs run the same setup steps, pinned, with no extra Docker access', 
   assert.equal(shard.services, undefined);
   const shardText = rawJob(ciText, 'test', 'saml-multiworker');
   assert.doesNotMatch(shardText, /--privileged|privileged:|docker run|\/var\/run\/docker\.sock/);
-  // Every remote action in the touched jobs and the composites they run is
-  // pinned to a full commit, with the tag in a trailing comment. No exceptions.
+  // Every remote action in the shard, its router and these composites is
+  // pinned to a full commit, with the tag in a trailing comment.
   const allowedUnpinned = new Set();
   const sources = [
     rawJob(ciText, 'test', 'saml-multiworker'),
