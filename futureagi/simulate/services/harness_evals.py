@@ -630,7 +630,9 @@ def _chose_data_injection(config: dict[str, Any]) -> bool:
     )
 
 
-def with_hosted_call_context(run_test_id, config: Any) -> Any:
+def with_hosted_call_context(
+    run_test_id: uuid.UUID | str, config: dict[str, Any] | None
+) -> dict[str, Any] | None:
     """A new binding's config: call context on by default on a harness run, unless the request chose it."""
     if (
         not isinstance(config, dict)
