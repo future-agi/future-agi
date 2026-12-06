@@ -650,6 +650,11 @@ jobs:
             tfc/capabilities/tests/test_service_license_states.py::TestCloudResolverFailure::test_cloud_denies_paid_feature_when_org_id_missing \
             tfc/tests/test_ee_gating.py::TestRequireEEFeatureDecorator::test_sync_fn_passes_in_ee
 
+      - name: Leave the five owned session modules to their required job
+        run: |
+          mapfile -t modules < .ci/owned-session-modules.txt
+          { printf 'PYTEST_ADDOPTS='; printf ' --ignore=%s' "${modules[@]}"; printf '\n'; } >> "$GITHUB_ENV"
+
       - name: Collect the eligible inventory without sharding
         if: matrix.group == 1
         env:
@@ -1005,6 +1010,68 @@ jobs:
             .github/ee-overlay-known-failures.txt \
             .github/ee-overlay-collected-floor.txt \
             .github/ee-overlay-expected-modules.txt >> "$GITHUB_STEP_SUMMARY"
+
+  owned-session:
+    name: Owned CH25 session suites
+    needs: [changes, plan]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      # Only loopback-published ports on this disposable hosted runner. No EE
+      # checkout, environment secrets, or connections to external databases.
+      FI_TEST_COMPOSE_PROJECT: owned-session-ci
+      COMPOSE_PROJECT_NAME: owned-session-ci
+      COMPOSE_FILE: docker-compose.test.yml:docker-compose.test.own-stack.yml:.ci/owned-session-images.yml
+      FI_TEST_PG_PORT: "15432"
+      FI_TEST_REDIS_PORT: "16379"
+      FI_TEST_CH_NATIVE_PORT: "19000"
+      FI_TEST_CH_HTTP_PORT: "18123"
+      FI_TEST_MINIO_PORT: "19005"
+      FI_TEST_MINIO_CONSOLE_PORT: "19006"
+      FI_CH_TEST_SIDECAR_NATIVE_PORT: "19000"
+      FI_CH_TEST_SIDECAR_HTTP_PORT: "18123"
+      FI_OWNED_SESSION_TESTS: "1"
+      LITELLM_MODE: PRODUCTION
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.11.33"
+          enable-cache: true
+          cache-dependency-glob: futureagi/uv.lock
+      - uses: ./.github/actions/backend-test-packages
+      - name: Install frozen backend and test dependencies
+        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
+      - uses: ./.github/actions/backend-test-packages/lock-wheels
+      - name: Check session runner refusals and JUnit acceptance without services
+        run: |
+          bash .ci/test-owned-session-runner.sh
+          python3 .ci/test_owned_sessions.py
+      - name: Start pinned session test services
+        run: |
+          bash "$GITHUB_WORKSPACE/.github/scripts/registry-retry.sh" "Session service image pull" docker compose pull --quiet
+          docker compose up -d --wait --wait-timeout 180
+      - name: Run every owned session module without skips
+        run: |
+          mapfile -t modules < .ci/owned-session-modules.txt
+          [[ ${#modules[@]} == 5 ]] || { printf '%s\n' 'Expected five owned session modules' >&2; exit 1; }
+          bin/test --no-services --create-db -q -ra -m "" --junitxml="$RUNNER_TEMP/sessions.xml" "${modules[@]}"
+          python3 -I .ci/check_owned_sessions.py "$RUNNER_TEMP/sessions.xml"
+      - name: Dump session service logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
 
   slim-smoke:
     # The only leg that exercises the slim (base-only) environment the OSS
@@ -1419,6 +1486,7 @@ jobs:
         test,
         collection,
         terminal-parity,
+        owned-session,
         saml-multiworker,
         migrated-database,
         agentic-eval,
@@ -1444,6 +1512,6 @@ jobs:
             .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
-            ([.plan, .test, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
+            ([.plan, .test, .collection, .["owned-session"], .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
               .["agentic-eval"], .["slim-smoke"]] | all(.result == ($b|status)))
           ' <<<"$NEEDS"

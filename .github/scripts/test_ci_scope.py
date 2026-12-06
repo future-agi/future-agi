@@ -1119,6 +1119,7 @@ class CandidateScope(unittest.TestCase):
             "test",
             "collection",
             "terminal-parity",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",

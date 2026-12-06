@@ -164,7 +164,14 @@ def pytest_configure(config):
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
-    _apply_ch25_schema_for_tests()
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Before pytest-django's db fixture can create or migrate anything.
+        from tracer.tests.owned_session_db import preflight_owned_session_settings
+
+        preflight_owned_session_settings()
+        os.environ["FI_SKIP_CH25_MIGRATION"] = "1"
+    else:
+        _apply_ch25_schema_for_tests()
 
 
 def _strict_ch25_apply() -> bool:
@@ -687,6 +694,10 @@ def _drop_legacy_ch_spans_mvs():
     Runs AFTER Django startup (pytest fixture order guarantees this) so the
     drop sticks; the same MVs are not re-created by anything else.
     """
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Only the owned fixture may write CH schema in this mode.
+        yield
+        return
     try:
         import clickhouse_connect
 
@@ -731,6 +742,10 @@ def _ensure_test_score_tenant_column():
     release. This fixture runs only under pytest and inherits the same
     fail-closed test-target policy as all other ClickHouse test mutations.
     """
+    if os.getenv("FI_OWNED_SESSION_TESTS") == "1":
+        # Only the owned fixture may write CH schema in this mode.
+        yield
+        return
     try:
         import clickhouse_connect
 
