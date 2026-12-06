@@ -160,6 +160,7 @@ from simulate.services.call_rerun import (
 )
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    has_own_mapping,
     update_eval_config,
     visible_eval_template_query,
 )
@@ -5614,6 +5615,27 @@ class UpdateEvalConfigView(APIView):
             run = validated.get("run", False)
 
             try:
+                config_update_fields = {
+                    "config",
+                    "mapping",
+                    "model",
+                    "error_localizer",
+                    "kb_id",
+                    "template_id",
+                    "filters",
+                    "name",
+                }
+
+                if (
+                    config_update_fields.intersection(validated)
+                    and is_harness_run_test(run_test.id)
+                    and not has_own_mapping(eval_config)
+                ):
+                    name = eval_config.name or "This evaluation"
+                    return self._gm.bad_request(
+                        f"{name} is set by the harness and can't be edited here."
+                    )
+
                 update_eval_config(
                     eval_config,
                     validated,
