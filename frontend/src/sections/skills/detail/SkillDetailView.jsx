@@ -162,7 +162,7 @@ function DetailContent({ skill, preview }) {
       );
       enqueueSnackbar("Install command copied", { variant: "success" });
     } catch {
-      enqueueSnackbar("Could not copy. Open Use skill to view the command.", {
+      enqueueSnackbar("Could not copy. Open Install to view the command.", {
         variant: "error",
       });
     }
@@ -323,7 +323,7 @@ function DetailContent({ skill, preview }) {
             color="text.secondary"
             sx={{ px: 2, py: 1, maxWidth: 280, listStyle: "none" }}
           >
-            Assign production, or open Use skill to choose an existing label or
+            Assign production, or open Install to choose an existing label or
             pinned version.
           </Typography>
         )}

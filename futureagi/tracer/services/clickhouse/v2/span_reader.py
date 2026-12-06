@@ -1254,15 +1254,18 @@ class CHSpanReader:
         return {str(sid): str(pid) for sid, pid in rows}
 
     # ─── One trace's curated fields (the `traces` store the list endpoints read)
-    def get_trace_row(
-        self, trace_id: str, *, project_id: str | None = None
-    ) -> dict | None:
-        """Read one trace's curated fields from the CH ``traces`` table by id."""
-        where = ["id = %(tid)s", "is_deleted = 0"]
-        params: dict[str, Any] = {"tid": str(trace_id)}
-        if project_id:
-            where.append("project_id = %(pid)s")
-            params["pid"] = str(project_id)
+    def get_trace_row(self, trace_id: str, *, project_id: str) -> dict | None:
+        """Read one trace's curated fields from the CH ``traces`` table by
+        (project, id).
+
+        ``project_id`` is required: a trace id can be held by several projects
+        and organizations, so an id-only read could return another tenant's
+        row. A missing (``None`` / empty) project reads nothing and returns
+        ``None``."""
+        if not project_id:
+            return None
+        where = ["id = %(tid)s", "is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"tid": str(trace_id), "pid": str(project_id)}
         keys = (
             "id",
             "project_id",
