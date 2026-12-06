@@ -2,9 +2,26 @@ from collections import Counter
 from collections.abc import Container
 
 import numpy as np
+import structlog
 
 from simulate.models import CallExecution, SimulateEvalConfig
 from simulate.selectors.runs import user_executions
+from simulate.utils.numeric_scores import normalized_numeric_score
+
+logger = structlog.get_logger(__name__)
+
+_OUTPUT_TYPES = {
+    "pass/fail": "Pass/Fail",
+    "pass_fail": "Pass/Fail",
+    "score": "score",
+    "percentage": "score",
+    "choices": "choices",
+    "deterministic": "choices",
+}
+
+
+def _normalize_output_type(value):
+    return _OUTPUT_TYPES.get(value.strip().lower()) if isinstance(value, str) else None
 
 
 def iter_live_eval_outputs(eval_outputs, eval_configs: Container[str]):
@@ -104,13 +121,17 @@ def _extract_config_outputs(eval_config, call_executions):
     eval_config_id = str(eval_config.id)
 
     for call_execution in call_executions:
-        eval_data = call_execution.eval_outputs.get(eval_config_id)
-        if eval_data:
+        # Run results skip stored outputs that are not objects; so does the summary.
+        eval_outputs = call_execution.eval_outputs
+        if not isinstance(eval_outputs, dict):
+            continue
+        eval_data = eval_outputs.get(eval_config_id)
+        if isinstance(eval_data, dict) and eval_data:
             output = eval_data.get("output")
             output_type = eval_data.get("output_type")
             reason = eval_data.get("reason", "")
 
-            if output is not None and output_type is not None:
+            if output is not None:
                 config_outputs.append(
                     {
                         "output": output,
@@ -137,25 +158,39 @@ def _calculate_final_template_summaries(template_stats):
 
 def _calculate_config_stats(eval_config, outputs):
     """Calculate statistics for a single evaluation config"""
-    total_calls = len(outputs)
-    if total_calls == 0:
-        return {
-            "name": eval_config.name,
-            "id": str(eval_config.id),
-            "total_cells": 0,
-            "output": {},
-        }
+    # Skip unknown types when computing a rate. If none are recognized, keep
+    # the binding and its cell count, but report no rate rather than zero.
+    known_outputs = []
+    binding_type = None
+    for output in outputs:
+        output_type = _normalize_output_type(output.get("output_type"))
+        if output_type is not None:
+            known_outputs.append(output)
+            binding_type = binding_type or output_type
 
-    output_type = outputs[0].get("output_type") if outputs else None
+    if len(known_outputs) < len(outputs):
+        logger.warning(
+            "unknown_eval_output_type",
+            eval_config_id=str(eval_config.id),
+            skipped_cells=len(outputs) - len(known_outputs),
+        )
 
-    if output_type == "Pass/Fail":
-        return _calculate_pass_fail_stats(eval_config, outputs)
-    elif output_type == "score":
-        return _calculate_score_stats(eval_config, outputs)
-    elif output_type == "choices":
-        return _calculate_choices_stats(eval_config, outputs)
-    else:
-        raise ValueError(f"Invalid output type: {output_type}")
+    if binding_type == "Pass/Fail":
+        return _calculate_pass_fail_stats(eval_config, known_outputs)
+    if binding_type == "score":
+        return _calculate_score_stats(eval_config, known_outputs)
+    if binding_type == "choices":
+        return _calculate_choices_stats(eval_config, known_outputs)
+
+    stats = {
+        "name": eval_config.name,
+        "id": str(eval_config.id),
+        "total_cells": len(outputs),
+        "output": {},
+    }
+    if outputs:
+        stats["output_type"] = "unknown"
+    return stats
 
 
 NOT_APPLICABLE_OUTPUT = "Not applicable"
@@ -166,21 +201,20 @@ UNSCORED_OUTPUTS = frozenset({NOT_APPLICABLE_OUTPUT, INCONCLUSIVE_OUTPUT})
 
 def _calculate_pass_fail_stats(eval_config, outputs):
     """Calculate Pass/Fail statistics"""
-    unscored = Counter(
-        output.get("output")
-        for output in outputs
-        if output.get("output") in UNSCORED_OUTPUTS
-    )
-    total_calls = len(outputs) - sum(unscored.values())
+    unscored: Counter[str] = Counter()
     pass_count = 0
     fail_count = 0
 
     for output in outputs:
         value = output.get("output")
+        if isinstance(value, dict) and isinstance(value.get("failure"), bool):
+            value = not value["failure"]
         if isinstance(value, str):
-            if value.lower() in ["passed", "Passed"]:
+            if value in UNSCORED_OUTPUTS:
+                unscored[value] += 1
+            elif value.lower() == "passed":
                 pass_count += 1
-            elif value.lower() in ["failed", "Failed"]:
+            elif value.lower() == "failed":
                 fail_count += 1
         elif isinstance(value, bool):
             if value:
@@ -188,6 +222,7 @@ def _calculate_pass_fail_stats(eval_config, outputs):
             else:
                 fail_count += 1
 
+    total_calls = pass_count + fail_count
     pass_rate = round((pass_count / total_calls) * 100, 2) if total_calls > 0 else 0
     fail_rate = round((fail_count / total_calls) * 100, 2) if total_calls > 0 else 0
 
@@ -214,18 +249,20 @@ def _calculate_score_stats(eval_config, outputs):
     """
     from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
 
-    total_calls = len(outputs)
     reverse_output = resolve_eval_scoring_spec(eval_config).reverse_output
     valid_scores = []
 
     for output in outputs:
         value = output.get("output")
-        if isinstance(value, int | float) and value is not None:
-            score = float(value)
-            if reverse_output:
-                score = 1 - score
-            valid_scores.append(score * 100)  # convert to percentage
+        if isinstance(value, dict):
+            value = value.get("score")
+        if isinstance(value, int | float):
+            score = normalized_numeric_score(value)
+            if score is not None:
+                valid_scores.append((1 - score if reverse_output else score) * 100)
 
+    # The template average weights bindings by total_cells; count measured scores only.
+    total_calls = len(valid_scores)
     if not valid_scores:
         return {
             "name": eval_config.name,
@@ -299,8 +336,7 @@ def _calculate_percentiles(values):
 
 def _calculate_template_summary(template, config_stats):
     """Calculate overall template summary across all configs"""
-    output_type = template.config.get("output", "unknown")
-    total_calls = sum(config.get("total_cells", 0) for config in config_stats)
+    output_type = _normalize_output_type(template.config.get("output")) or "unknown"
 
     result = {
         "name": template.name,
@@ -309,9 +345,15 @@ def _calculate_template_summary(template, config_stats):
         "result": config_stats,
     }
 
+    # Keep unknown bindings visible without treating their cells as failed or zero.
+    known_configs = [c for c in config_stats if c.get("output_type") != "unknown"]
+    if not known_configs:
+        return result
+
     if output_type == "Pass/Fail":
+        total_calls = sum(config.get("total_cells", 0) for config in known_configs)
         total_pass_count = sum(
-            config.get("output", {}).get("pass_count", 0) for config in config_stats
+            config.get("output", {}).get("pass_count", 0) for config in known_configs
         )
         total_pass_rate = (
             round((total_pass_count / total_calls) * 100, 2) if total_calls > 0 else 0
@@ -322,7 +364,7 @@ def _calculate_template_summary(template, config_stats):
         total_weighted_sum = 0
         total_cells = 0
 
-        for config in config_stats:
+        for config in known_configs:
             config_avg = config.get("avg_score", 0)
             config_cells = config.get("total_cells", 0)
 
@@ -334,7 +376,7 @@ def _calculate_template_summary(template, config_stats):
 
     elif output_type == "choices":
         all_choices = set()
-        config_output = config_stats[0].get("output", {})
+        config_output = known_configs[0].get("output", {})
         all_choices.update(config_output.keys())
 
         total_choices_avg = {}
@@ -342,7 +384,7 @@ def _calculate_template_summary(template, config_stats):
             total_weighted_sum = 0
             total_cells = 0
 
-            for config in config_stats:
+            for config in known_configs:
                 config_cells = config.get("total_cells", 0)
                 config_output = config.get("output", {})
                 choice_percentage = config_output.get(choice, 0)
