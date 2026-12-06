@@ -96,6 +96,13 @@ def saved_key(db, organization, owner):
     )
 
 
+@pytest.fixture
+def second_key(organization, owner):
+    return ApiKey.no_workspace_objects.create(
+        provider="anthropic", organization=organization, user=owner, key=RAW_KEY
+    )
+
+
 class RejectingHandler:
     """The provider answers 401, raised the way the LLM handler raises it."""
 
@@ -560,9 +567,40 @@ class TestProviderKeyRejection:
         saved_key.refresh_from_db()
         assert saved_key.auth_failure_notified_at == newer
 
+    @pytest.mark.parametrize("outcome", ["failure", "zero-reached", "delivered"])
+    def test_transport_takeover_by_another_key_preserves_both_stamps(
+        self, saved_key, second_key, capture_email, outcome
+    ):
+        now = timezone.now()
+        newer = now + timedelta(days=1, minutes=1)
+
+        def finish_after_takeover(*args, **kwargs):
+            clock.return_value = newer
+            record_auth_failure(second_key, "AuthenticationError")
+            clock.return_value = newer + timedelta(seconds=1)
+            if outcome == "failure":
+                raise OSError
+            return int(outcome == "delivered")
+
+        with (
+            patch.object(timezone, "now", return_value=now) as clock,
+            patch("tfc.utils.email.email_helper", side_effect=finish_after_takeover),
+        ):
+            with capture_email(execute=False) as pending:
+                record_auth_failure(saved_key, "AuthenticationError")
+            (first_send,) = pending
+            first_send()
+
+        claim = ProviderKeyAuthEmailClaim.objects.get(pk=saved_key.organization_id)
+        saved_key.refresh_from_db()
+        second_key.refresh_from_db()
+        assert claim.claimed_at == newer
+        assert saved_key.auth_failure_notified_at == now
+        assert second_key.auth_failure_notified_at == newer
+
     @pytest.mark.parametrize("with_history", [False, True])
     def test_delayed_sender_skips_mail_after_newer_claim_delivers(
-        self, saved_key, owner, capture_email, with_history
+        self, saved_key, second_key, capture_email, with_history
     ):
         mail.outbox = []
         now = timezone.now()
@@ -578,21 +616,13 @@ class TestProviderKeyRejection:
         (delayed_send,) = pending
 
         # Another key takes the org claim; the first key's own stamp still matches.
-        second_key = ApiKey.no_workspace_objects.create(
-            organization_id=saved_key.organization_id,
-            user=owner,
-            provider="anthropic",
-            key=RAW_KEY,
-        )
         newer = now + timedelta(days=1, minutes=1)
-        with (
-            patch.object(timezone, "now", return_value=newer),
-            capture_email(execute=True),
-        ):
-            record_auth_failure(second_key, "AuthenticationError")
-        assert len(mail.outbox) == 1
-        assert "anthropic" in mail.outbox[0].subject
-        delayed_send()
+        with patch.object(timezone, "now", return_value=newer):
+            with capture_email(execute=True):
+                record_auth_failure(second_key, "AuthenticationError")
+            assert len(mail.outbox) == 1
+            assert "anthropic" in mail.outbox[0].subject
+            delayed_send()
         assert len(mail.outbox) == 1
         claim = ProviderKeyAuthEmailClaim.objects.get(pk=saved_key.organization_id)
         assert claim.claimed_at == newer
@@ -618,18 +648,32 @@ class TestProviderKeyRejection:
                 assert not mail.outbox
         assert len(mail.outbox) == 1
 
-    def test_organization_email_window_is_rolling(self, saved_key, capture_email):
+    def test_org_email_window_starts_at_delivery(self, saved_key, capture_email):
         mail.outbox = []
         start = timezone.now()
+        with (
+            patch.object(timezone, "now", return_value=start),
+            capture_email(execute=False) as pending,
+        ):
+            record_auth_failure(saved_key, "AuthenticationError")
+        assert not mail.outbox
+        (delayed_send,) = pending
+        sent_at = start + timedelta(hours=23)
+        with patch.object(timezone, "now", return_value=sent_at):
+            delayed_send()
+        assert len(mail.outbox) == 1
+        claim = ProviderKeyAuthEmailClaim.objects.get(pk=saved_key.organization_id)
+        assert claim.claimed_at == sent_at
+
         for elapsed, expected_count in (
-            (timedelta(), 1),
+            (timedelta(hours=2), 1),
             (timedelta(hours=23, minutes=59), 1),
             (timedelta(hours=24, minutes=1), 2),
         ):
             saved_key.refresh_from_db()
             record_auth_success(saved_key)
             with (
-                patch.object(timezone, "now", return_value=start + elapsed),
+                patch.object(timezone, "now", return_value=sent_at + elapsed),
                 capture_email(execute=True),
             ):
                 record_auth_failure(saved_key, "AuthenticationError")
@@ -705,6 +749,27 @@ class TestProviderKeyRejection:
 
 @pytest.mark.django_db
 class TestRejectionRecipients:
+    def test_sole_admin_removed_before_dispatch_releases_claim(
+        self, saved_key, owner, capture_email
+    ):
+        claims = ProviderKeyAuthEmailClaim.objects.filter(pk=saved_key.organization_id)
+        with capture_email(execute=False) as pending:
+            record_auth_failure(saved_key, "AuthenticationError")
+        (dispatch,) = pending
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failure_notified_at == claims.get().claimed_at
+
+        OrganizationMembership.no_workspace_objects.filter(
+            organization_id=saved_key.organization_id, user=owner
+        ).update(is_active=False)
+        with patch("tfc.utils.email.email_helper") as send:
+            dispatch()
+        send.assert_not_called()
+        assert not claims.exists()
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failure_notified_at is None
+        assert saved_key.auth_failed_at is not None
+
     def test_only_active_admins_of_the_keys_organization_are_emailed(
         self, organization, capture_email
     ):

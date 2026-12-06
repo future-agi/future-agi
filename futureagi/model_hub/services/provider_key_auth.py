@@ -5,8 +5,8 @@ eval rows use for that provider, so when the provider rejects it only the
 organization can fix it. This records the rejection on the key entry (time and
 the provider's error class only, never the key or the provider's message, which
 can echo part of the key) and lets callers fail fast after repeated rejections.
-When enabled, a new rejection alerts the admins at most once per organization
-in 24 hours.
+When enabled, new rejections share a 24-hour admin email cooldown per
+organization, measured from the last confirmed send.
 """
 
 from dataclasses import dataclass
@@ -23,6 +23,8 @@ from django.utils import timezone
 
 from model_hub.models.api_key import ApiKey, ProviderKeyAuthEmailClaim
 from model_hub.models.choices import LiteLlmModelProvider
+from tfc.routers import force_primary
+from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS, recipient_links
 
 logger = structlog.get_logger(__name__)
 
@@ -171,31 +173,30 @@ def record_auth_failure(entry, error_class):
     )
 
 
-def _admin_emails(organization_id):
-    """Emails of the users with an active owner or admin membership in this
-    organization. Membership is the source of truth: the legacy fields on
-    User can still name an organization the user was removed from, or one
-    where they are no longer an admin."""
+def _reachable_admin_emails(organization_id):
+    """Use current memberships and opt-outs, not legacy fields on User."""
     from accounts.models.organization_membership import OrganizationMembership
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
-    return list(
-        OrganizationMembership.no_workspace_objects.filter(
-            organization_id=organization_id,
-            is_active=True,
-            user__is_active=True,
-        )
-        .filter(
-            Q(level__gte=Level.ADMIN)
-            | Q(
-                level__isnull=True,
-                role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
+    with force_primary():
+        admins = (
+            OrganizationMembership.no_workspace_objects.filter(
+                organization_id=organization_id,
+                is_active=True,
+                user__is_active=True,
             )
+            .filter(
+                Q(level__gte=Level.ADMIN)
+                | Q(
+                    level__isnull=True,
+                    role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
+                )
+            )
+            .values_list("user__email", flat=True)
+            .distinct()
         )
-        .values_list("user__email", flat=True)
-        .distinct()
-    )
+        return [link.email for link in recipient_links(admins, INTEGRATION_ERRORS)]
 
 
 @dataclass(frozen=True)
@@ -211,15 +212,18 @@ class _EmailClaim:
 
     def release(self, key_id, previous_notified_at):
         with transaction.atomic():
-            # Follow acquisition's key-then-organization lock order. Include
-            # deleted keys: their stamps still count when seeding a new claim.
-            ApiKey._base_manager.filter(
-                pk=key_id, auth_failure_notified_at=self.claimed_at
-            ).update(auth_failure_notified_at=previous_notified_at)
+            # Lock in acquisition order, including soft-deleted keys. Change
+            # neither row until the organization confirms we still own the claim.
+            key = ApiKey._base_manager.filter(pk=key_id)
+            key.select_for_update().exists()
             owned = self.owned_row()
+            if not owned.select_for_update().exists():
+                return
+            key.filter(auth_failure_notified_at=self.claimed_at).update(
+                auth_failure_notified_at=previous_notified_at
+            )
             if self.previous_claimed_at is None:
-                if owned.select_for_update().exists():
-                    owned.delete()
+                owned.delete()
             else:
                 owned.update(claimed_at=self.previous_claimed_at)
 
@@ -256,16 +260,10 @@ def _claim_email(organization_id, now):
 
 
 def _schedule_admin_email(entry, failed_at, previous_notified_at):
-    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS, recipient_links
-
     try:
         # A notification failure rolls back only this savepoint, not the rejection.
         with transaction.atomic():
-            links = recipient_links(
-                _admin_emails(entry.organization_id), INTEGRATION_ERRORS
-            )
-            recipients = [link.email for link in links]
-            if not recipients:
+            if not _reachable_admin_emails(entry.organization_id):
                 return
             claim = _claim_email(entry.organization_id, timezone.now())
             if claim is None:
@@ -278,7 +276,6 @@ def _schedule_admin_email(entry, failed_at, previous_notified_at):
                     _send_notification,
                     entry.pk,
                     entry.provider,
-                    recipients,
                     failed_at,
                     claim,
                     previous_notified_at,
@@ -292,45 +289,47 @@ def _schedule_admin_email(entry, failed_at, previous_notified_at):
         )
 
 
-def _send_notification(
-    key_id, provider, recipients, failed_at, claim, previous_notified_at
-):
+def _send_notification(key_id, provider, failed_at, claim, previous_notified_at):
     from tfc.utils.email import email_helper
-    from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
 
     provider = _provider_name(provider)
+    reached = 0
     try:
         # A delayed callback can outlive its claim. Check on the primary, but
         # don't hold the organization's row lock across the mail transport.
         with transaction.atomic():
             if not claim.owned_row().select_for_update().exists():
                 return
-        reached = email_helper(
-            f"Your saved {provider} API key was rejected",
-            NOTIFICATION_TEMPLATE,
-            {
-                "provider": provider,
-                "failed_at": failed_at.strftime("%Y-%m-%d %H:%M UTC"),
-                "settings_url": f"{settings.FRONTEND_BASE_URL}/dashboard/settings",
-            },
-            recipients,
-            notification_category=INTEGRATION_ERRORS,
-        )
+        recipients = _reachable_admin_emails(claim.organization_id)
+        if recipients:
+            reached = email_helper(
+                f"Your saved {provider} API key was rejected",
+                NOTIFICATION_TEMPLATE,
+                {
+                    "provider": provider,
+                    "failed_at": failed_at.strftime("%Y-%m-%d %H:%M UTC"),
+                    "settings_url": f"{settings.FRONTEND_BASE_URL}/dashboard/settings",
+                },
+                recipients,
+                notification_category=INTEGRATION_ERRORS,
+            )
     except Exception as exc:
         logger.warning(
             "provider_key_rejected_notification_failed",
             api_key_id=str(key_id),
             error_type=type(exc).__name__,
         )
-    else:
-        if reached != 0:
-            return
 
     try:
-        claim.release(key_id, previous_notified_at)
-    except Exception as release_error:
+        if reached:
+            claim.owned_row().update(claimed_at=timezone.now())
+        else:
+            claim.release(key_id, previous_notified_at)
+    except Exception as exc:
         logger.warning(
-            "provider_key_rejected_notification_release_failed",
+            "provider_key_rejected_notification_confirm_failed"
+            if reached
+            else "provider_key_rejected_notification_release_failed",
             api_key_id=str(key_id),
-            error_type=type(release_error).__name__,
+            error_type=type(exc).__name__,
         )
