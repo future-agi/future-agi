@@ -1,9 +1,13 @@
 import copy
+import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
+from django.db.models import QuerySet
+from django.http import HttpRequest
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -56,6 +60,37 @@ class AgentccRequestLogAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+def _missing_eval_id(
+    written: AgentccGuardrailPolicy,
+    before: AgentccGuardrailPolicy | None,
+    leaving: Iterable[uuid.UUID] = (),
+) -> str | None:
+    """Why the write would run a Future AGI check without a template, if it would.
+
+    Admin saves neither sync nor push: the next push runs the write.
+    """
+    global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
+    orgs = {
+        policy.organization_id
+        for policy in (before, written)
+        if policy is not None and policy.scope == global_
+    }
+    try:
+        prepare_key_policy_eval_ids(written, before)
+        for org_id in orgs:
+            # The next sync replaces what the active config runs now.
+            config = AgentccOrgConfig.no_workspace_objects.filter(
+                organization_id=org_id, is_active=True, deleted=False
+            ).first()
+            running = config.guardrails if config else {}
+            prepare_global_policy_eval_ids(
+                org_id, written, running, before=before, leaving=leaving
+            )
+    except MissingEvalId as exc:
+        return f"{exc.field}: {exc.default_detail}"
+    return None
+
+
 class AgentccGuardrailPolicyForm(forms.ModelForm):
     class Meta:
         model = AgentccGuardrailPolicy
@@ -70,7 +105,7 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
         ):
             return data
         # ``self.instance`` still holds the row as saved; preview the edit on
-        # a copy. Admin saves neither sync nor push: the next push runs it.
+        # a copy.
         before = None if self.instance._state.adding else self.instance
         after = copy.copy(self.instance)
         after.organization_id = data["organization"].pk
@@ -86,25 +121,39 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
         ):
             if field in data:
                 setattr(after, field, data[field])
-        global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
-        orgs = {
-            policy.organization_id
-            for policy in (before, after)
-            if policy is not None and policy.scope == global_
-        }
-        try:
-            prepare_key_policy_eval_ids(after, before)
-            for org_id in orgs:
-                # The next sync replaces what the active config runs now.
-                config = AgentccOrgConfig.no_workspace_objects.filter(
-                    organization_id=org_id, is_active=True, deleted=False
-                ).first()
-                running = config.guardrails if config else {}
-                prepare_global_policy_eval_ids(org_id, after, running, before=before)
-        except MissingEvalId as exc:
-            message = f"{exc.field}: {exc.default_detail}"
-            self.add_error(None, ValidationError(message, code=exc.default_code))
+        message = _missing_eval_id(after, before)
+        if message is not None:
+            code = MissingEvalId.default_code
+            self.add_error(None, ValidationError(message, code=code))
         return data
+
+
+_DELETE_REFUSED = "_agentcc_guardrail_delete_refused"
+
+
+def _delete_refusal(policies: Iterable[AgentccGuardrailPolicy]) -> str | None:
+    """Why deleting ``policies`` together would expose a template-less check."""
+    leaving: dict[uuid.UUID, list[AgentccGuardrailPolicy]] = {}
+    for policy in policies:
+        # Deleting a key or project policy only stops its checks.
+        if policy.scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            leaving.setdefault(policy.organization_id, []).append(policy)
+    for batch in leaving.values():
+        # Validate what runs once the whole batch is gone: two policies that
+        # shadow the same check may each go alone but not together, and a
+        # check the batch exposes is fine when its own policy goes too.
+        gone = copy.copy(batch[0])
+        gone.deleted = True
+        message = _missing_eval_id(
+            gone, batch[0], leaving=[policy.pk for policy in batch]
+        )
+        if message is not None:
+            names = ", ".join(sorted(policy.name for policy in batch))
+            return (
+                f"Nothing was deleted: deleting {names} would run another "
+                f"policy's Future AGI check without a Protect Template. {message}"
+            )
+    return None
 
 
 @admin.register(AgentccGuardrailPolicy)
@@ -114,6 +163,41 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
     list_filter = ("scope", "mode", "is_active")
     search_fields = ("name", "description")
     readonly_fields = ("created_at", "updated_at")
+
+    def _refused(self, request: HttpRequest, message: str) -> None:
+        setattr(request, _DELETE_REFUSED, True)
+        self.message_user(request, message, level=messages.ERROR)
+
+    def delete_model(self, request: HttpRequest, obj: AgentccGuardrailPolicy) -> None:
+        # ModelForm.clean does not run on delete.
+        message = _delete_refusal([obj])
+        if message is not None:
+            self._refused(request, message)
+            return
+        super().delete_model(request, obj)
+
+    def delete_queryset(
+        self, request: HttpRequest, queryset: QuerySet[AgentccGuardrailPolicy]
+    ) -> None:
+        # Refuse the whole batch when any part of it would expose a check.
+        message = _delete_refusal(queryset)
+        if message is not None:
+            self._refused(request, message)
+            return
+        super().delete_queryset(request, queryset)
+
+    def message_user(
+        self,
+        request: HttpRequest,
+        message: Any,
+        level: int | str = messages.INFO,
+        extra_tags: str = "",
+        fail_silently: bool = False,
+    ) -> None:
+        # The stock delete views report success once the hooks above return.
+        if level == messages.SUCCESS and getattr(request, _DELETE_REFUSED, False):
+            return
+        super().message_user(request, message, level, extra_tags, fail_silently)
 
 
 @admin.register(AgentccBlocklist)

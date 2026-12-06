@@ -298,6 +298,20 @@ def _reached_keys(policy: AgentccGuardrailPolicy) -> set[str]:
     return {key.gateway_key_id for key in keys if key.gateway_key_id}
 
 
+def _turned_off(
+    result: dict[str, _EvalCheck], before: AgentccGuardrailPolicy | None
+) -> set[str]:
+    """Rows ``before`` stored enabled that ``result`` disables, run or not."""
+    if before is None:
+        return set()
+    stored = _policy_checks(before, "")
+    return {
+        name
+        for name, check in result.items()
+        if not check.enabled and name in stored and stored[name].enabled
+    }
+
+
 def prepare_key_policy_eval_ids(
     written: AgentccGuardrailPolicy, before: AgentccGuardrailPolicy | None
 ) -> None:
@@ -315,7 +329,11 @@ def prepare_key_policy_eval_ids(
             previous = {
                 name: check._replace(enabled=False) for name, check in previous.items()
             }
-    prepare_guardrail_eval_ids(previous, result)
+    # Disabling is always allowed, even on a dormant policy's first save.
+    off = _turned_off(result, before)
+    prepare_guardrail_eval_ids(
+        previous, {name: check for name, check in result.items() if name not in off}
+    )
 
 
 def _runs_org_wide(
@@ -331,13 +349,15 @@ def _runs_org_wide(
 
 
 def _global_policy_checks(
-    organization_id: uuid.UUID | str, written: AgentccGuardrailPolicy
+    organization_id: uuid.UUID | str,
+    written: AgentccGuardrailPolicy,
+    leaving: Iterable[object] = (),
 ) -> dict[str, tuple[str, _EvalCheck]]:
     """Org-wide (owner, check) winners as sync_guardrail_policies merges them."""
     global_ = AgentccGuardrailPolicy.SCOPE_GLOBAL
     others = AgentccGuardrailPolicy.no_workspace_objects.filter(
         organization_id=organization_id, scope=global_, is_active=True, deleted=False
-    ).exclude(pk=written.pk)
+    ).exclude(pk__in=[written.pk, *leaving])
     policies = list(others.order_by("priority", "name"))
     if _runs_org_wide(written, organization_id):
         # ``written`` may be unsaved, so the database places it: the name
@@ -373,6 +393,8 @@ def prepare_global_policy_eval_ids(
     written: AgentccGuardrailPolicy,
     running: object,
     before: AgentccGuardrailPolicy | None = None,
+    *,
+    leaving: Iterable[object] = (),
 ) -> None:
     """Validate the org-wide winners after a write against what ran before it.
 
@@ -388,8 +410,11 @@ def prepare_global_policy_eval_ids(
     ``before`` is ``written`` as saved. The settings editor stores every row
     it saves under its own policy, so a running row is also ``written``'s own
     when it matches ``written``'s saved row of that name.
+
+    ``leaving`` names other policies the same write removes, such as the
+    other rows of a bulk delete.
     """
-    winners = _global_policy_checks(organization_id, written)
+    winners = _global_policy_checks(organization_id, written, leaving)
     mine = str(written.pk)
     saved: dict[str, _EvalCheck] = {}
     if before is not None and _runs_org_wide(before, organization_id):
@@ -414,15 +439,21 @@ def prepare_global_policy_eval_ids(
         if owner != mine and check.enabled
     }
     prepare_guardrail_eval_ids(previous, others, rewrite=False)
-    # A disabled row of ``written`` that takes over a running name only stops
-    # it, as another policy's disabled row would.
+    own = {name: check for name, (owner, check) in winners.items() if owner == mine}
+    if before is not None and before.organization_id != organization_id:
+        before = None
+    # A disabled row of ``written`` only stops a running name it takes over,
+    # as another policy's disabled row would. Disabling is always allowed, and
+    # a disabled row ``written`` ran is not created here once the config stops
+    # listing it.
+    kept = saved.keys() | _turned_off(own, before)
     prepare_guardrail_eval_ids(
         previous,
         {
             name: check
-            for name, (owner, check) in winners.items()
-            if owner == mine
-            and (check.enabled or name not in running_checks or name in previous)
+            for name, check in own.items()
+            if check.enabled
+            or (name not in kept and (name not in running_checks or name in previous))
         },
     )
 

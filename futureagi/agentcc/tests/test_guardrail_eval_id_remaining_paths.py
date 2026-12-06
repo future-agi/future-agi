@@ -10,13 +10,22 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django import forms
+from django.contrib import admin, messages
+from django.contrib.messages import get_messages
+from django.contrib.messages.storage.fallback import FallbackStorage
 from django.forms.models import model_to_dict
+from django.test import RequestFactory
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
-from agentcc.admin import AgentccGuardrailPolicyForm
-from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccGuardrailPolicy,
+    AgentccOrgConfig,
+    AgentccProject,
+)
 from agentcc.services.config_push import _transform_guardrails
 from agentcc.services.guardrail_sync import sync_guardrail_policies
 
@@ -470,6 +479,66 @@ def test_own_disabled_row_may_take_over_a_running_check(
     assert _running(organization)[NAME]["enabled"] is False
 
 
+def _unlisted(organization: Organization, row: dict) -> AgentccGuardrailPolicy:
+    """``protect`` ran ``row``; an editor save then stopped listing the check."""
+    policy = _policy(organization, "protect", [row])
+    _synced(organization)
+    config = _active(organization)
+    config.guardrails = {"checks": {"sibling": {"enabled": False}}}
+    config.save(update_fields=["guardrails"])
+    return policy
+
+
+@pytest.mark.parametrize(
+    "row,change",
+    [
+        (OFF, {"description": "unrelated"}),  # An unchanged disabled row.
+        (ON, {"checks": [OFF]}),  # Disabling is always allowed.
+    ],
+)
+def test_own_row_the_config_no_longer_lists_may_stay_off_or_turn_off(
+    auth_client: APIClient, organization: Organization, row: dict, change: dict
+) -> None:
+    policy = _unlisted(organization, row)
+    _write(auth_client, organization, "patch", f"{POLICIES}{policy.id}/", change)
+    assert _running(organization)[NAME]["enabled"] is False
+
+
+def _project(organization: Organization) -> AgentccProject:
+    return AgentccProject.no_workspace_objects.create(
+        organization=organization, name="Synthetic project"
+    )
+
+
+@pytest.mark.parametrize("target", ["key_ids", "project_ids"])
+@pytest.mark.parametrize(
+    "shadow,refused",
+    [(ON, True), ({**ON, "config": {"eval_ids": ["8"]}}, False)],
+)
+def test_moving_the_winner_off_global_cannot_expose_a_template_less_check(
+    auth_client: APIClient,
+    organization: Organization,
+    target: str,
+    shadow: dict,
+    refused: bool,
+) -> None:
+    winner = _shadowed(organization, shadow)
+    if target == "key_ids":
+        moved_to = str(_key(organization).id)
+    else:
+        moved_to = str(_project(organization).id)
+    _write(
+        auth_client,
+        organization,
+        "post",
+        f"{POLICIES}{winner.id}/apply/",
+        {target: [moved_to]},
+        error_at=(
+            "guardrail_policies.alpha.checks[0].config.eval_ids" if refused else None
+        ),
+    )
+
+
 @pytest.mark.parametrize("selected,refused", [(False, True), (True, False)])
 def test_applying_to_keys_creates_the_key_check(
     auth_client: APIClient, organization: Organization, selected: bool, refused: bool
@@ -493,6 +562,7 @@ def test_applying_to_keys_creates_the_key_check(
         (True, {"description": "unrelated"}, False),
         (True, {"priority": 1, "name": "renamed"}, False),  # Key policies all run.
         (True, {"checks": [OFF]}, False),
+        (False, {"checks": [OFF]}, False),  # Disabling on the first save.
     ],
 )
 def test_key_policy_compares_with_what_it_ran(
@@ -603,7 +673,10 @@ _FORM_FIELDS = (
 )
 
 
-def _form(policy: AgentccGuardrailPolicy, **changes: Any) -> AgentccGuardrailPolicyForm:
+def _form(policy: AgentccGuardrailPolicy, **changes: Any) -> forms.ModelForm:
+    # Imported here so the other tests collect where the admin form is missing.
+    from agentcc.admin import AgentccGuardrailPolicyForm
+
     values = {**model_to_dict(policy, fields=_FORM_FIELDS), **changes}
     data: dict[str, Any] = {}
     for field, value in values.items():
@@ -618,7 +691,7 @@ def _form(policy: AgentccGuardrailPolicy, **changes: Any) -> AgentccGuardrailPol
     return AgentccGuardrailPolicyForm(data=data, instance=instance)
 
 
-def _form_error(form: AgentccGuardrailPolicyForm) -> str | None:
+def _form_error(form: forms.ModelForm) -> str | None:
     assert not form.errors.keys() - {"__all__"}, form.errors
     errors = form.non_field_errors().as_data()
     if not errors:
@@ -653,6 +726,7 @@ def test_admin_form_requires_selection_on_creation(
     [
         (False, {"checks": [ON]}, True),  # Off to on.
         (True, {"runs_on_gateway": True}, True),  # A dormant key policy runs.
+        (True, {"runs_on_gateway": True, "checks": [OFF]}, False),  # Disabling.
         (True, {"description": "unrelated"}, False),
         (True, {"checks": [OFF]}, False),
         (True, {"checks": []}, False),
@@ -709,3 +783,125 @@ def test_admin_form_lets_an_own_disabled_row_take_over(
 ) -> None:
     shadow = _disabled_takeover(organization)
     assert _form_error(_form(shadow, priority=200)) is None
+
+
+def test_admin_form_refuses_moving_the_winner_to_keys(
+    organization: Organization,
+) -> None:
+    winner = _shadowed(organization, ON)
+    keys = [str(_key(organization).id)]
+    error = _form_error(_form(winner, scope="key", applied_keys=keys))
+    assert error == f"guardrail_policies.alpha.checks[0].config.eval_ids: {MESSAGE}"
+
+
+def test_registered_admin_uses_the_policy_form() -> None:
+    from agentcc.admin import AgentccGuardrailPolicyAdmin, AgentccGuardrailPolicyForm
+
+    model_admin = admin.site._registry[AgentccGuardrailPolicy]
+    assert type(model_admin) is AgentccGuardrailPolicyAdmin
+    assert model_admin.form is AgentccGuardrailPolicyForm
+
+
+# Admin deletes -----------------------------------------------------------------
+
+EXPOSED = f"guardrail_policies.alpha.checks[0].config.eval_ids: {MESSAGE}"
+
+
+def _admin_delete(
+    policies: list[AgentccGuardrailPolicy], *, bulk: bool
+) -> list[tuple[int, str]]:
+    """Delete through the registered admin as its stock views do."""
+    from agentcc.admin import AgentccGuardrailPolicyAdmin
+
+    model_admin = admin.site._registry[AgentccGuardrailPolicy]
+    assert isinstance(model_admin, AgentccGuardrailPolicyAdmin)
+    request = RequestFactory().post("/")
+    request.session = {}
+    request._messages = FallbackStorage(request)
+    if bulk:
+        rows = AgentccGuardrailPolicy.no_workspace_objects
+        model_admin.delete_queryset(
+            request, rows.filter(pk__in=[policy.pk for policy in policies])
+        )
+    else:
+        model_admin.delete_model(request, policies[0])
+    # The stock views report success once the hook returns.
+    model_admin.message_user(request, "Deleted.", messages.SUCCESS)
+    return [(message.level, message.message) for message in get_messages(request)]
+
+
+def _assert_refused(reported: list[tuple[int, str]], names: str) -> None:
+    [(level, message)] = reported
+    assert level == messages.ERROR
+    assert message.startswith(f"Nothing was deleted: deleting {names} would run")
+    assert message.endswith(EXPOSED)
+
+
+def test_admin_delete_refuses_exposing_a_template_less_check(
+    organization: Organization,
+) -> None:
+    winner = _shadowed(organization, ON)
+    stored = _stored(organization)
+    _assert_refused(_admin_delete([winner], bulk=False), "beta")
+    assert _stored(organization) == stored
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    [
+        OFF,  # Exposed but off.
+        {**ON, "config": {"eval_ids": ["8"]}},
+    ],
+)
+def test_admin_delete_may_expose_a_check_that_cannot_run_without_template(
+    organization: Organization, shadow: dict
+) -> None:
+    winner = _shadowed(organization, shadow)
+    reported = _admin_delete([winner], bulk=False)
+    assert reported == [(messages.SUCCESS, "Deleted.")]
+    assert AgentccGuardrailPolicy.all_objects.get(pk=winner.pk).deleted is True
+
+
+def _double_shadow(
+    organization: Organization,
+) -> tuple[AgentccGuardrailPolicy, AgentccGuardrailPolicy]:
+    """``beta`` and ``gamma`` each hide ``alpha``'s template-less check."""
+    beta = _shadowed(organization, ON)
+    gamma = _policy(organization, "gamma", [SELECTED], priority=300)
+    _synced(organization)
+    return beta, gamma
+
+
+def test_admin_bulk_delete_refuses_the_whole_batch(
+    organization: Organization,
+) -> None:
+    beta, gamma = _double_shadow(organization)
+    stored = _stored(organization)
+    _assert_refused(_admin_delete([beta, gamma], bulk=True), "beta, gamma")
+    assert _stored(organization) == stored
+    # Either one alone leaves the other hiding the check.
+    assert _admin_delete([gamma], bulk=True) == [(messages.SUCCESS, "Deleted.")]
+
+
+def test_admin_bulk_delete_refuses_across_organizations(
+    organization: Organization,
+) -> None:
+    other = Organization.objects.create(name="Other organization")
+    beta = _shadowed(organization, ON)
+    unrelated = _policy(other, "unrelated", [SELECTED])
+    _synced(other)
+    stored = _stored(organization), _stored(other)
+    reported = _admin_delete([unrelated, beta], bulk=True)
+    _assert_refused(reported, "beta")
+    assert (_stored(organization), _stored(other)) == stored
+
+
+def test_admin_bulk_delete_may_remove_the_exposed_check_too(
+    organization: Organization,
+) -> None:
+    beta = _shadowed(organization, ON)
+    alpha = AgentccGuardrailPolicy.no_workspace_objects.get(name="alpha")
+    reported = _admin_delete([alpha, beta], bulk=True)
+    assert reported == [(messages.SUCCESS, "Deleted.")]
+    rows = AgentccGuardrailPolicy.all_objects.filter(pk__in=[alpha.pk, beta.pk])
+    assert not rows.filter(deleted=False).exists()
