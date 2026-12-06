@@ -16,6 +16,10 @@ from rest_framework.exceptions import PermissionDenied
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from simulate.serializers.harness_source_review import (
+    HarnessSourceReviewAcceptSerializer,
+    HarnessSourceReviewCancelSerializer,
+)
 from simulate.services import harness_source_reviews as reviews
 from simulate.services import harness_sources
 from simulate.services.harness_designs import store_design_document
@@ -854,3 +858,36 @@ def test_a_timed_out_acceptance_cannot_complete_the_retry_of_the_same_decisions(
     # The retry's own attempt completes it.
     reviews.process_acceptance(ready["id"])
     assert reviews.get_review(req, ready["id"])["state"] == "accepted"
+
+
+def _accept_payload(**overrides):
+    return {
+        "expected_revision": 1,
+        "expected_draft_digest": _DIGEST,
+        "expected_schema_digest": _DIGEST,
+        "decisions": {},
+        "idempotency_key": "key",
+        **overrides,
+    }
+
+
+def test_digest_fields_accept_the_plain_value():
+    serializer = HarnessSourceReviewAcceptSerializer(data=_accept_payload())
+
+    assert serializer.is_valid(), serializer.errors
+    cancel = HarnessSourceReviewCancelSerializer(
+        data={"expected_revision": 1, "expected_draft_digest": None}
+    )
+    assert cancel.is_valid(), cancel.errors
+
+
+@pytest.mark.parametrize(
+    "bad", [_DIGEST + "\n", "\n" + _DIGEST, _DIGEST[:-1], _DIGEST.upper()]
+)
+def test_digest_fields_reject_malformed_values(bad):
+    serializer = HarnessSourceReviewAcceptSerializer(
+        data=_accept_payload(expected_draft_digest=bad, expected_schema_digest=bad)
+    )
+
+    assert not serializer.is_valid()
+    assert {"expected_draft_digest", "expected_schema_digest"} <= set(serializer.errors)

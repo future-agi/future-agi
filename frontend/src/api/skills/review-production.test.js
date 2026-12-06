@@ -1,8 +1,16 @@
+import { createElement } from 'react';
+import PropTypes from 'prop-types';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import axios from 'src/utils/axios';
-import { loadSkillReview, mapRenewal, mapRequest } from './review-production';
+import { skillsKeys } from './keys';
+import { loadSkillReview, mapRenewal, mapRequest, useExecuteReleaseRequest } from './review-production';
 
 vi.mock('src/utils/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('src/auth/hooks', () => ({ useAuthContext: () => ({ authenticated: true, user: { id: 'user-a' } }) }));
+vi.mock('src/contexts/OrganizationContext', () => ({ useOrganization: () => ({ currentOrganizationId: 'org-a', isReady: true }) }));
+vi.mock('src/contexts/WorkspaceContext', () => ({ useWorkspace: () => ({ currentWorkspaceId: 'ws-a', isReady: true }) }));
 const envelope = (result) => ({ data: { result } });
 const packet = { candidate_version_id: 'version-4', candidate_digest: 'digest-4', transition: { expected_version: 3, version: 4, label: 'production' } };
 const skill = { id: 'skill', labels: [{ name: 'production', can_move: true }], permissions: { can_manage_label_protection: true } };
@@ -63,4 +71,34 @@ it('keeps a missing policy list as null, not as no changes', () => {
 it('keeps the recorded decision distinct from whether it still applies', () => {
   expect(mapRequest({ status: 'approved', renewal_required: true })).toMatchObject({ status: 'approved', renewalRequired: true });
   expect(mapRequest({ status: 'approved' }).renewalRequired).toBe(false);
+});
+
+// Executing a release request moves the label, so the skill's header chip and
+// move card must read the new move. A context has no skill comparison to refresh.
+const scope = { organizationId: 'org-a', workspaceId: 'ws-a', userId: 'user-a' };
+const executed = (kind) => ({ request_id: 'request', revision: 2, decision_id: 'decision', executed_by: 'user-a', executed_by_name: 'Ana Lee', approved_by_name: 'Priya Shah',
+  executed_at: '2026-12-02T10:00:00Z', name: 'subject', subject_id: 'subject', subject_kind: kind, previous_version: 3, currentness_at_action: {},
+  post_move_state: { label: 'production', version: 4, release_revision: 3, event_id: 'event' } });
+async function execute(kind) {
+  axios.post.mockResolvedValue(envelope(executed(kind)));
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  function QueryWrapper({ children }) { return createElement(QueryClientProvider, { client }, children); }
+  QueryWrapper.propTypes = { children: PropTypes.node };
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const { result } = renderHook(() => useExecuteReleaseRequest(), { wrapper: QueryWrapper });
+  await act(() => result.current.mutateAsync({ requestId: 'request', revision: 2, expectedFingerprint: 'fingerprint', idempotencyKey: '00000000-0000-4000-8000-000000000001' }));
+  return invalidate;
+}
+it('refreshes the skill move comparison after executing a skill release request', async () => {
+  const invalidate = await execute('skill');
+  for (const part of ['adoption', 'protection', 'runtimeComparison']) {
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'subject', part) });
+  }
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'release-request') });
+});
+it('refreshes the context comparison and no skill comparison after executing a context release request', async () => {
+  const invalidate = await execute('agent_context');
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'agent_context') });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'contexts', 'subject', 'runtimeComparison') });
+  expect(invalidate).not.toHaveBeenCalledWith({ queryKey: skillsKeys.v11(scope, 'subject', 'runtimeComparison') });
 });

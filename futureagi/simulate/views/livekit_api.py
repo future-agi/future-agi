@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import secrets
 import uuid
 from datetime import UTC, datetime
 
@@ -214,8 +215,9 @@ class InternalAPIView(AsyncAPIView):
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
+        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
         token = auth_header[7:]
-        if token != secret:
+        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
             raise _forbidden("Invalid token")
 
 
@@ -359,6 +361,26 @@ class CallExecutionUpdateView(InternalAPIView):
 # POST /simulate/api/livekit/temporal-signal/
 # ---------------------------------------------------------------------------
 
+_WORKFLOW_NOT_FOUND = "workflow_not_found"
+_TEMPORAL_RETRY_AFTER_SECONDS = 5
+
+
+def _temporal_unavailable(call_id, workflow_id) -> Response:
+    """503 with Retry-After: the workflow service could not be reached or refused
+    the request. Call only from an ``except`` block; the exception text stays in
+    the server log."""
+    logger.exception(
+        "livekit_api_temporal_signal_failed",
+        call_id=call_id,
+        workflow_id=workflow_id,
+    )
+    response: Response = _gm.custom_error_response(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "The workflow service is temporarily unavailable; retry shortly",
+    )
+    response["Retry-After"] = str(_TEMPORAL_RETRY_AFTER_SECONDS)
+    return response
+
 
 class TemporalSignalView(InternalAPIView):
     """Send a call_ended signal to a Temporal workflow."""
@@ -395,28 +417,58 @@ class TemporalSignalView(InternalAPIView):
                 workflow_id=workflow_id,
             )
 
+        from temporalio.service import RPCError, RPCStatusCode
+
         try:
             from tfc.temporal import get_client
 
-            client = await get_client()
+            try:
+                client = await get_client()
+            except (NotImplementedError, RecursionError):
+                # Programming faults, answered below as a 502.
+                raise
+            except RuntimeError:
+                # Client.connect raises RuntimeError when it cannot connect. A
+                # RuntimeError after the connect is a fault, answered as a 502.
+                return _temporal_unavailable(call_id, workflow_id)
             handle = client.get_workflow_handle(workflow_id=workflow_id)
             await handle.signal(
                 "call_ended",
                 args=[signal_status, duration_seconds, end_reason],
             )
-            logger.info(
-                "livekit_api_temporal_signal_sent",
-                call_id=call_id,
-                workflow_id=workflow_id,
-            )
-            return Response({"ok": True})
-        except Exception as e:
+        except RPCError as e:
+            if e.status == RPCStatusCode.NOT_FOUND:
+                # The call's workflow has already finished or never existed.
+                logger.warning(
+                    "livekit_api_temporal_signal_workflow_not_found",
+                    call_id=call_id,
+                    workflow_id=workflow_id,
+                )
+                not_found: Response = _gm.custom_error_response(
+                    status.HTTP_404_NOT_FOUND,
+                    _WORKFLOW_NOT_FOUND,
+                    code=_WORKFLOW_NOT_FOUND,
+                )
+                return not_found
+            return _temporal_unavailable(call_id, workflow_id)
+        except OSError:
+            # Sockets and timeouts raise OSError.
+            return _temporal_unavailable(call_id, workflow_id)
+        except Exception:
             logger.exception(
                 "livekit_api_temporal_signal_failed",
                 call_id=call_id,
                 workflow_id=workflow_id,
             )
-            return _gm.custom_error_response(status.HTTP_502_BAD_GATEWAY, str(e))
+            return _gm.custom_error_response(
+                status.HTTP_502_BAD_GATEWAY, "The call_ended signal could not be sent"
+            )
+        logger.info(
+            "livekit_api_temporal_signal_sent",
+            call_id=call_id,
+            workflow_id=workflow_id,
+        )
+        return Response({"ok": True})
 
 
 # ---------------------------------------------------------------------------

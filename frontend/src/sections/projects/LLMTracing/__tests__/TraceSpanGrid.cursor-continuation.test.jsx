@@ -909,6 +909,89 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
     });
   });
 
+  it("reloads rows from page 2 on a manual list-only reload", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      kind === "trace"
+        ? { trace_id: `trace-${index}`, project_id: "project-1" }
+        : {
+            span_id: `span-${index}`,
+            trace_id: `trace-${index}`,
+            project_id: "project-1",
+            start_time: `2026-08-08T00:00:${String(index).padStart(2, "0")}Z`,
+          },
+    );
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({
+          rows,
+          hasMore: true,
+          nextCursor: "page-2",
+          totalRows: 26,
+          lowerBound: true,
+        }),
+      )
+      .mockResolvedValueOnce(
+        listResponse({
+          rows: [
+            kind === "trace"
+              ? { trace_id: "trace-page-2", project_id: "project-1" }
+              : {
+                  span_id: "span-page-2",
+                  trace_id: "trace-page-2",
+                  project_id: "project-1",
+                  start_time: "2026-08-08T00:01:00Z",
+                },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    await getRows(makeParams());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 2" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    const secondPage = makeParams(25, 50);
+    await getRows(secondPage);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("page-2");
+
+    // The 10-second auto refresh still leaves page 2 alone.
+    secondPage.api.refreshServerSide.mockClear();
+    act(() => window.dispatchEvent(new Event(OBSERVE_LIST_REFRESH_EVENT)));
+    expect(secondPage.api.refreshServerSide).not.toHaveBeenCalled();
+
+    // "Reload rows" (LLMTracingView.refreshAll with listOnly) resets the
+    // cursor state and re-reads from page 1.
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", manual: true },
+        }),
+      ),
+    );
+    expect(secondPage.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    expect(secondPage.api.paginationGoToFirstPage).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Go to page 1" }),
+      ).toHaveAttribute("aria-current", "page"),
+    );
+
+    const reloadedFirstPage = makeParams();
+    await getRows(reloadedFirstPage);
+    expect(getMock).toHaveBeenCalledTimes(3);
+    expect(reloadedFirstPage.success).toHaveBeenCalledWith({
+      rowData: rows,
+      rowCount: 25,
+    });
+  });
+
   it("offers a bounded page-size selector and resets to 50 rows", async () => {
     getMock.mockResolvedValueOnce(listResponse({ rows: [] }));
     renderGrid(kind);
@@ -2019,6 +2102,100 @@ describe("trace custom-property request pagination", () => {
         secondRows[0].trace_id,
       ),
     ).toBe(false);
+  });
+});
+
+// A link scope (or any filter change) replaces the trace list's datasource.
+// The replaced one closes over the previous filters but would read the new
+// cursor generation, so a late call to it must not list, or the current
+// datasource's first page would join that unscoped load.
+describe("trace grid replaced datasource", () => {
+  const linkItem = {
+    column_id: "skill.version_id",
+    filter_config: {
+      col_type: "SKILL",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: "0b6f2c1e-4a5d-4c3b-9e8f-1a2b3c4d5e6f",
+    },
+  };
+
+  beforeEach(() => {
+    getMock.mockReset();
+    gridState.api = null;
+    gridState.props = null;
+    resetMetricIds.mockReset();
+  });
+
+  const renderReplaced = async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const view = render(
+      renderGridSubject({ kind: "trace", ref, props, filters: props.filters }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const replaced = gridState.props.serverSideDatasource;
+    view.rerender(
+      renderGridSubject({
+        kind: "trace",
+        ref,
+        props: { ...props, extraFilters: [linkItem] },
+        filters: props.filters,
+      }),
+    );
+    await waitFor(() =>
+      expect(gridState.props.serverSideDatasource).not.toBe(replaced),
+    );
+    return { replaced, current: gridState.props.serverSideDatasource };
+  };
+
+  it("fails a late read of the replaced datasource and lists the current filters", async () => {
+    getMock.mockResolvedValue(listResponse());
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => current);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(stale.success).not.toHaveBeenCalled();
+    expect(getMock).not.toHaveBeenCalled();
+
+    const firstPage = makeParams();
+    await getRows(firstPage);
+    expect(getMock).toHaveBeenCalledOnce();
+    expect(getMock.mock.calls[0][1].params.filters).toContain(
+      linkItem.filter_config.filter_value,
+    );
+    expect(firstPage.success).toHaveBeenCalledOnce();
+    // AG Grid already held the current datasource: nothing to hand over. The
+    // hand-over check runs on a 0 ms timer; wait for it to read the option so
+    // the assertion below runs after it, not before.
+    await waitFor(() => expect(stale.api.getGridOption).toHaveBeenCalled());
+    expect(stale.api.setGridOption).not.toHaveBeenCalled();
+  });
+
+  it("hands AG Grid the current datasource when it still holds the replaced one", async () => {
+    const { replaced, current } = await renderReplaced();
+
+    const stale = makeParams();
+    stale.api.getGridOption = vi.fn(() => replaced);
+    stale.api.setGridOption = vi.fn();
+    gridState.api = stale.api;
+    await act(async () => {
+      await replaced.getRows(stale);
+    });
+    expect(stale.fail).toHaveBeenCalledOnce();
+    expect(getMock).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(stale.api.setGridOption).toHaveBeenCalledWith(
+        "serverSideDatasource",
+        current,
+      ),
+    );
   });
 });
 

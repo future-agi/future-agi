@@ -18,9 +18,15 @@ from typing import Any, Callable, Dict, List, Optional, Set
 
 import structlog
 
-from ee.agent_opt.types import IterationHistory
+from ee.agent_opt.types import EvaluationResult, IterationHistory
 
 logger = structlog.get_logger(__name__)
+
+
+def _score_text(result: EvaluationResult) -> str:
+    """A result's score for a teacher prompt; a refused row has none."""
+    return f"{result.score:.2f}" if result.measured else "not measured"
+
 
 TEACHER_ATTEMPTS = 3
 
@@ -381,7 +387,7 @@ class MetaPromptStepper(OptimizerStepper):
                 continue
             lines.append(f"Example {idx + 1}:")
             lines.append(f"  Input: {example}")
-            lines.append(f"  Score: {result.score:.2f}")
+            lines.append(f"  Score: {_score_text(result)}")
             lines.append(f"  Reason: {result.reason}")
             lines.append("---")
 

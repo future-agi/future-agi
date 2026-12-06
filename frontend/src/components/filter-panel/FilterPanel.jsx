@@ -48,6 +48,7 @@ import Iconify from "src/components/iconify";
 import { buildPropertyRegistryId } from "src/hooks/useDashboards";
 import { useAIFilter } from "src/hooks/use-ai-filter";
 import QueryInput from "./QueryInput";
+import { filterKeyOf, operatorOfKey } from "./filterKeys";
 
 // ---------------------------------------------------------------------------
 // Operators
@@ -496,6 +497,16 @@ function EnumValuePicker({
   );
 }
 
+const COMPACT_OPERATOR_LABELS = {
+  is: "equals",
+  is_not: "does not equal",
+  equals: "equals",
+  not_equals: "does not equal",
+  contains: "contains",
+  not_contains: "does not contain",
+  starts_with: "starts with",
+};
+
 // ---------------------------------------------------------------------------
 // FilterRow — single row: field → operator → value
 // ---------------------------------------------------------------------------
@@ -507,18 +518,37 @@ function FilterRow({
   onChange,
   onRemove,
   takenSingleFields,
+  compact = false,
 }) {
-  const fieldDef = fieldMap[filter.field] || filterFields[0];
+  const fieldDef = filter.field
+    ? fieldMap[filter.field] || (compact ? null : filterFields[0])
+    : compact
+      ? null
+      : filterFields[0];
   // No field to bind to (empty catalogue) — render nothing rather than reading
   // `.type` off undefined. The Basic tab shows an empty-state in this case.
-  if (!fieldDef) return null;
-  const operators = getOperators(fieldDef);
+  if (!compact && !fieldDef) return null;
+  const operators = fieldDef ? getOperators(fieldDef) : [];
+  const rowHeight = compact ? 28 : 30;
 
   return (
-    <Stack direction="row" alignItems="center" gap={0.5}>
+    <Stack direction="row" alignItems="center" gap={compact ? 0.75 : 0.5}>
       <Select
         size="small"
+        displayEmpty={compact}
         value={filter.field}
+        renderValue={
+          compact
+            ? (selected) =>
+                selected ? (
+                  fieldMap[selected]?.label || selected
+                ) : (
+                  <Box component="span" sx={{ color: "text.disabled" }}>
+                    Property
+                  </Box>
+                )
+            : undefined
+        }
         onChange={(e) => {
           const newField = fieldMap[e.target.value];
           onChange(index, {
@@ -527,8 +557,26 @@ function FilterRow({
             value: newField?.type === "enum" ? [] : "",
           });
         }}
-        sx={{ minWidth: 100, fontSize: 12, height: 30 }}
-        MenuProps={{ PaperProps: { sx: { maxHeight: 280 } } }}
+        sx={{ minWidth: compact ? 156 : 100, fontSize: 12, height: rowHeight }}
+        MenuProps={{
+          transitionDuration: 0,
+          sx: { zIndex: (theme) => theme.zIndex.modal + 10 },
+          slotProps: {
+            paper: {
+              sx: {
+                maxHeight: 280,
+                bgcolor: (theme) =>
+                  theme.palette.mode === "dark"
+                    ? theme.palette.grey[900]
+                    : theme.palette.common.white,
+                backgroundImage: "none",
+                backdropFilter: "none",
+                WebkitBackdropFilter: "none",
+                boxShadow: (theme) => theme.customShadows?.dropdown,
+              },
+            },
+          },
+        }}
       >
         {filterFields.map((f) => (
           <MenuItem
@@ -543,22 +591,71 @@ function FilterRow({
         ))}
       </Select>
 
-      <Select
-        size="small"
-        value={filter.operator}
-        onChange={(e) =>
-          onChange(index, { ...filter, operator: e.target.value })
-        }
-        sx={{ minWidth: 110, fontSize: 12, height: 30 }}
-      >
-        {operators.map((op) => (
-          <MenuItem key={op.value} value={op.value}>
-            {op.label}
-          </MenuItem>
-        ))}
-      </Select>
+      {compact && !fieldDef ? (
+        <Select
+          size="small"
+          disabled
+          value="is"
+          sx={{ minWidth: 104, fontSize: 12, height: rowHeight }}
+        >
+          <MenuItem value="is">equals</MenuItem>
+        </Select>
+      ) : (
+        <Select
+          size="small"
+          value={filter.operator}
+          onChange={(e) =>
+            onChange(index, { ...filter, operator: e.target.value })
+          }
+          sx={{ minWidth: compact ? 104 : 110, fontSize: 12, height: rowHeight }}
+          MenuProps={{
+            transitionDuration: 0,
+            sx: { zIndex: (theme) => theme.zIndex.modal + 10 },
+            slotProps: {
+              paper: {
+                sx: {
+                  bgcolor: (theme) =>
+                    theme.palette.mode === "dark"
+                      ? theme.palette.grey[900]
+                      : theme.palette.common.white,
+                  backgroundImage: "none",
+                  backdropFilter: "none",
+                  WebkitBackdropFilter: "none",
+                  boxShadow: (theme) => theme.customShadows?.dropdown,
+                },
+              },
+            },
+          }}
+        >
+          {operators.map((op) => (
+            <MenuItem key={op.value} value={op.value}>
+              {compact
+                ? COMPACT_OPERATOR_LABELS[op.value] || op.label
+                : op.label}
+            </MenuItem>
+          ))}
+        </Select>
+      )}
 
-      {fieldDef.type === "enum" ? (
+      {compact && !fieldDef ? (
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 140,
+            height: rowHeight,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: "6px",
+            bgcolor: "action.hover",
+            color: "text.disabled",
+            typography: "s3",
+            px: 1,
+          }}
+        >
+          Select property first
+        </Box>
+      ) : fieldDef.type === "enum" ? (
         <EnumValuePicker
           choices={fieldDef.choices || []}
           choiceLabels={fieldDef.choiceLabels}
@@ -581,8 +678,9 @@ function FilterRow({
             onChange(index, { ...filter, value: e.target.value })
           }
           sx={{
+            flex: compact ? 1 : undefined,
             minWidth: 100,
-            "& .MuiInputBase-root": { fontSize: 12, height: 30 },
+            "& .MuiInputBase-root": { fontSize: 12, height: rowHeight },
           }}
         />
       )}
@@ -605,22 +703,15 @@ FilterRow.propTypes = {
 
 // Collapse rows into the `{field: [values]}` shape callers receive. Rows with
 // no value drop out; an all-empty set applies as null rather than `{}`.
-const TEXT_MATCH_OPERATORS = ["contains", "starts_with", "not_contains"];
-
-const buildFilterResult = (rows, preserveTextOperators) => {
+const buildFilterResult = (rows, fieldMap = {}, operatorKeys = false) => {
   const result = {};
   for (const row of rows) {
+    if (!row.field) continue;
     const val = row.value;
     const isEmpty = !val || (Array.isArray(val) && val.length === 0);
     if (isEmpty) continue;
     const values = Array.isArray(val) ? val : [val];
-    const isNeg = row.operator === "is_not" || row.operator === "not_equals";
-    const key =
-      preserveTextOperators && TEXT_MATCH_OPERATORS.includes(row.operator)
-        ? `${row.field}__${row.operator}`
-        : isNeg
-          ? `${row.field}_not`
-          : row.field;
+    const key = filterKeyOf(row, fieldMap[row.field]?.type, operatorKeys);
     if (!result[key]) result[key] = [];
     // Rows sharing a key merge, so a value picked in two of them would
     // otherwise go out twice.
@@ -671,8 +762,11 @@ const FilterPanel = ({
   // "bottom-start" grows the popover rightwards from the trigger; use
   // "bottom-end" when the trigger sits near the right edge of the viewport.
   placement = "bottom-start",
+  operatorKeys = false,
+  compact = false,
 }) => {
   const popoverEdge = placement === "bottom-end" ? "right" : "left";
+  const keyedOperators = operatorKeys || preserveTextOperators;
   const fieldMap = useMemo(
     () => Object.fromEntries(filterFields.map((f) => [f.value, f])),
     [filterFields],
@@ -716,13 +810,16 @@ const FilterPanel = ({
   } = useAIFilter(aiSchema);
 
   const defaultRow = useMemo(() => {
+    if (compact) {
+      return { field: "", operator: "is", value: [] };
+    }
     const first = filterFields[0];
     return {
       field: first?.value || "",
       operator: first?.type === "enum" ? "is" : "contains",
       value: "",
     };
-  }, [filterFields]);
+  }, [filterFields, compact]);
 
   const [rows, setRows] = useState([{ ...defaultRow }]);
   const applyTimerRef = useRef(null);
@@ -739,30 +836,14 @@ const FilterPanel = ({
       // Convert object-style filters to rows
       const initial = [];
       for (const [key, val] of Object.entries(currentFilters)) {
-        const isNeg = key.endsWith("_not");
-        const textOp =
-          preserveTextOperators &&
-          TEXT_MATCH_OPERATORS.find((op) => key.endsWith(`__${op}`));
-        const field = textOp
-          ? key.slice(0, -(textOp.length + 2))
-          : isNeg
-            ? key.slice(0, -4)
-            : key;
+        const { field, operator: op } = operatorOfKey(
+          key,
+          fieldMap,
+          keyedOperators,
+        );
+        const isNeg = op === "is_not" || op === "not_equals";
         const fieldDef = fieldMap[field];
-        const textOperator =
-          textOp ||
-          (isNeg
-            ? "not_equals"
-            : preserveTextOperators
-              ? "equals"
-              : "contains");
         if (Array.isArray(val)) {
-          const op =
-            fieldDef?.type === "enum"
-              ? isNeg
-                ? "is_not"
-                : "is"
-              : textOperator;
           if (fieldDef?.type === "enum") {
             // An enum row holds the whole set and shows it as chips, so keep
             // the values together — one row per value would come back as a
@@ -777,7 +858,7 @@ const FilterPanel = ({
         } else if (val) {
           initial.push({
             field,
-            operator: textOperator,
+            operator: isNeg ? "not_equals" : op,
             value: val,
           });
         }
@@ -792,7 +873,7 @@ const FilterPanel = ({
     // Seed the guard with what these rows would apply to, so merely opening
     // the panel doesn't re-emit filters the caller already holds.
     lastAppliedRef.current = serializeFilters(
-      buildFilterResult(initialRows, preserveTextOperators),
+      buildFilterResult(initialRows, fieldMap, keyedOperators),
     );
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -801,7 +882,7 @@ const FilterPanel = ({
     if (!open) return;
     if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
     applyTimerRef.current = setTimeout(() => {
-      const result = buildFilterResult(rows, preserveTextOperators);
+      const result = buildFilterResult(rows, fieldMap, keyedOperators);
       // `result` is rebuilt on every run, so callers keying off its identity
       // (an AG Grid datasource, a memo) would refetch even when nothing
       // changed. Compare by value and stay quiet when it hasn't.
@@ -836,13 +917,15 @@ const FilterPanel = ({
     if (!nextAvailableField) return;
     setRows((prev) => [
       ...prev,
-      {
-        field: nextAvailableField.value,
-        operator: nextAvailableField.type === "enum" ? "is" : "contains",
-        value: nextAvailableField.type === "enum" ? [] : "",
-      },
+      compact
+        ? { field: "", operator: "is", value: [] }
+        : {
+            field: nextAvailableField.value,
+            operator: nextAvailableField.type === "enum" ? "is" : "contains",
+            value: nextAvailableField.type === "enum" ? [] : "",
+          },
     ]);
-  }, [nextAvailableField]);
+  }, [nextAvailableField, compact]);
 
   const handleUpdateRow = useCallback((index, newRow) => {
     setRows((prev) => prev.map((r, i) => (i === index ? newRow : r)));
@@ -914,7 +997,14 @@ const FilterPanel = ({
             width,
             p: 1,
             borderRadius: "8px",
-            boxShadow: "1px 1px 12px 10px rgba(0,0,0,0.04)",
+            bgcolor: (theme) =>
+              theme.palette.mode === "dark"
+                ? theme.palette.grey[900]
+                : theme.palette.common.white,
+            backgroundImage: "none",
+            backdropFilter: "none",
+            WebkitBackdropFilter: "none",
+            boxShadow: (theme) => theme.customShadows?.dropdown,
           },
         },
       }}
@@ -1006,7 +1096,7 @@ const FilterPanel = ({
 
         {activeTab === "basic" ? (
           <>
-            {!basicOnly && (
+            {!basicOnly && !compact && (
               <Typography
                 variant="caption"
                 sx={{
@@ -1038,6 +1128,7 @@ const FilterPanel = ({
                     onChange={handleUpdateRow}
                     onRemove={handleRemoveRow}
                     takenSingleFields={takenSingleFields}
+                    compact={compact}
                   />
                 ))}
               </Stack>
@@ -1049,22 +1140,21 @@ const FilterPanel = ({
             >
               <Button
                 size="small"
+                color={compact ? "inherit" : "primary"}
                 startIcon={<Iconify icon="mingcute:add-line" width={14} />}
                 onClick={handleAddRow}
                 disabled={!nextAvailableField}
-                sx={{ textTransform: "none", fontSize: 12, fontWeight: 500 }}
+                sx={compact ? { color: "text.secondary" } : { textTransform: "none", fontSize: 12, fontWeight: 500 }}
               >
                 Add filter
               </Button>
-              {activeFilterCount > 0 && (
+              {(compact || activeFilterCount > 0) && (
                 <Button
                   size="small"
+                  color="inherit"
+                  disabled={activeFilterCount === 0}
                   onClick={handleClear}
-                  sx={{
-                    textTransform: "none",
-                    fontSize: 12,
-                    color: "text.secondary",
-                  }}
+                  sx={compact ? { color: "text.primary" } : { textTransform: "none", fontSize: 12, color: "text.secondary" }}
                 >
                   Clear all
                 </Button>
@@ -1132,6 +1222,7 @@ FilterPanel.propTypes = {
   basicOnly: PropTypes.bool,
   preserveTextOperators: PropTypes.bool,
   placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
+  operatorKeys: PropTypes.bool,
 };
 
 export { QueryInput };

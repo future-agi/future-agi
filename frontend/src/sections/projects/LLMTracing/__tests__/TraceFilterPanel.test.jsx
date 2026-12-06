@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
   within,
 } from "src/utils/test-utils";
@@ -15,6 +16,7 @@ import {
   TYPED_ATTRIBUTE_STRING_FILTER_MAX_UTF8_BYTES,
 } from "src/api/contracts/filter-contract";
 import {
+  FILTER_AUTO_APPLY_DEBOUNCE_MS,
   FILTER_VALUE_PAGE_SIZE,
   PROPERTY_CATALOG_PAGE_SIZE,
 } from "src/config/runtime_limits";
@@ -6045,51 +6047,178 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
-  it("matches a trimmed catalog value to the selected filter value", () => {
-    dashboardFilterValuesMock.mockReturnValue({
-      ...defaultDashboardFilterValues(),
-      data: [
-        { value: "True ", label: "True", type: "string" },
-        { value: "False", label: "False", type: "string" },
-      ],
-    });
-    const annotationProperty = {
-      id: "Anno-Tate",
-      name: "Anno-Tate",
+  describe("OQA-10 exact stored annotation picker values", () => {
+    const annotationProperty = (type) => ({
+      id: "categorical-label",
+      name: "Categorical label",
       category: "annotation",
-      type: "string",
+      type,
       apiColType: "ANNOTATION",
-    };
-    const { anchorEl } = renderPanel({
-      currentFilters: [
-        {
-          field: "Anno-Tate",
-          fieldName: "Anno-Tate",
-          fieldCategory: "annotation",
-          fieldType: "string",
-          apiColType: "ANNOTATION",
-          operator: "equals",
-          value: ["True"],
-          valueTypes: ["string"],
-        },
-      ],
-      properties: [annotationProperty],
+    });
+    const annotationFilter = (type, operator, value = []) => ({
+      field: "categorical-label",
+      fieldName: "Categorical label",
+      fieldCategory: "annotation",
+      fieldType: type,
+      apiColType: "ANNOTATION",
+      operator,
+      value,
+      valueTypes: value.map(() => "string"),
+    });
+    const openAnnotationPicker = () =>
+      fireEvent.click(
+        document.querySelector(
+          '[data-filter-value-trigger="categorical-label"]',
+        ),
+      );
+
+    it.each([
+      ["categorical", "True ", "equals"],
+      ["categorical", " True", "not_equals"],
+      ["categorical", "True ", "contains"],
+      ["categorical", " True", "not_contains"],
+      ["string", "True ", "in"],
+      ["string", " True", "not_in"],
+    ])(
+      "keeps %s option %j exact in the %s wire filter",
+      async (type, value, operator) => {
+        dashboardFilterValuesMock.mockReturnValue({
+          ...defaultDashboardFilterValues(),
+          data: [
+            { value, label: "True", type: "string" },
+            { value: "False", label: "False", type: "string" },
+          ],
+        });
+        const { anchorEl, onApply } = renderPanel({
+          source: type === "categorical" ? "voice_calls" : "traces",
+          tab: "voiceCalls",
+          currentFilters: [annotationFilter(type, operator)],
+          properties: [annotationProperty(type)],
+        });
+        openAnnotationPicker();
+        const option = screen.getByRole(
+          ["in", "not_in"].includes(operator) ? "checkbox" : "radio",
+          { name: "True", exact: true },
+        );
+        expect(option).toHaveTextContent("True");
+        expect(option).toHaveAttribute("aria-checked", "false");
+        fireEvent.click(option);
+        await waitFor(() =>
+          expect(onApply.mock.lastCall[0][0]).toMatchObject({
+            value: [value],
+            valueTypes: ["string"],
+          }),
+        );
+        expect(
+          buildApiFilterFromPanelRow(onApply.mock.lastCall[0][0]),
+        ).toMatchObject({
+          filter_config: {
+            filter_op: operator,
+            filter_value: ["in", "not_in"].includes(operator) ? [value] : value,
+            col_type: "ANNOTATION",
+          },
+        });
+        expect(option).toHaveAttribute("aria-checked", "true");
+        document.body.removeChild(anchorEl);
+      },
+    );
+
+    it("retains saved whitespace-distinct choices through adding, reopening, and clearing", async () => {
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [
+          { value: "True ", label: "True", type: "string" },
+          { value: "True", label: "True", type: "string" },
+          { value: "False", label: "False", type: "string" },
+        ],
+      });
+      const { anchorEl, onApply, rerenderPanel } = renderPanel({
+        currentFilters: [annotationFilter("string", "in", ["True "])],
+        properties: [annotationProperty("string")],
+      });
+      openAnnotationPicker();
+      expect(
+        document.querySelector('[data-filter-value-option="True "]'),
+      ).toHaveAttribute("aria-checked", "true");
+      const trimmedOption = document.querySelector(
+        '[data-filter-value-option="True"]',
+      );
+      expect(trimmedOption).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(trimmedOption);
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual(["True ", "True"]),
+      );
+      const applied = onApply.mock.lastCall[0];
+      fireEvent.keyDown(screen.getByPlaceholderText("Search values..."), {
+        key: "Escape",
+      });
+      rerenderPanel({ open: false, currentFilters: applied });
+      rerenderPanel({ open: true, currentFilters: applied });
+      openAnnotationPicker();
+      const rawOption = document.querySelector(
+        '[data-filter-value-option="True "]',
+      );
+      expect(rawOption).toHaveAttribute("aria-checked", "true");
+      expect(
+        document.querySelector('[data-filter-value-option="True"]'),
+      ).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(rawOption);
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual(["True"]),
+      );
+      fireEvent.click(
+        document.querySelector('[data-filter-value-option="True"]'),
+      );
+      await waitFor(() => expect(onApply.mock.lastCall[0]).toBeNull());
+      document.body.removeChild(anchorEl);
     });
 
-    fireEvent.click(
-      document.querySelector('[data-filter-value-trigger="Anno-Tate"]'),
-    );
+    it("keeps a saved categorical value distinct from its trimmed choice", async () => {
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [
+          { value: "True ", label: "True", type: "string" },
+          { value: "True", label: "True", type: "string" },
+        ],
+      });
+      const { anchorEl, onApply } = renderPanel({
+        source: "voice_calls",
+        currentFilters: [annotationFilter("categorical", "equals", ["True "])],
+        properties: [annotationProperty("categorical")],
+      });
+      openAnnotationPicker();
+      const rawOption = document.querySelector(
+        '[data-filter-value-option="True "]',
+      );
+      expect(rawOption).toHaveAttribute("aria-checked", "true");
+      expect(
+        document.querySelector('[data-filter-value-option="True"]'),
+      ).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(rawOption);
+      await waitFor(() => expect(onApply.mock.lastCall[0]).toBeNull());
+      document.body.removeChild(anchorEl);
+    });
 
-    const trueOption = document.querySelector(
-      '[data-filter-value-option="True"]',
-    );
-    const falseOption = document.querySelector(
-      '[data-filter-value-option="False"]',
-    );
-    expect(trueOption).toHaveAttribute("aria-checked", "true");
-    expect(falseOption).toHaveAttribute("aria-checked", "false");
-
-    document.body.removeChild(anchorEl);
+    it("continues trimming manually specified annotation values", async () => {
+      const { anchorEl, onApply } = renderPanel({
+        currentFilters: [annotationFilter("categorical", "equals")],
+        properties: [annotationProperty("categorical")],
+      });
+      openAnnotationPicker();
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+        target: { value: "  Manual choice  " },
+      });
+      fireEvent.click(
+        document.querySelector('[data-filter-value-option="Manual choice"]'),
+      );
+      await waitFor(() =>
+        expect(
+          buildApiFilterFromPanelRow(onApply.mock.lastCall[0][0]).filter_config
+            .filter_value,
+        ).toBe("Manual choice"),
+      );
+      document.body.removeChild(anchorEl);
+    });
   });
 
   it("offers Retry and exact free-text entry only for a real request error", () => {
@@ -8248,6 +8377,100 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
+  const sharedProjectProperty = {
+    id: "project",
+    name: "Project",
+    category: "system",
+    type: "categorical",
+  };
+  const sharedProjectCalls = () =>
+    dashboardFilterValuesMock.mock.calls.filter(
+      ([request]) => request.metricName === "project",
+    );
+
+  it("does not request dashboard values for a shared-schema Query field without choices", async () => {
+    dashboardFilterValuesMock.mockClear();
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      isError: true,
+      queryReadState: "error",
+    });
+    const { anchorEl } = renderPanel({
+      source: "filter",
+      properties: [sharedProjectProperty],
+      showQueryTab: true,
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    await selectQueryPhaseOption("Project", "pick operator...");
+
+    const projectCalls = sharedProjectCalls();
+    expect(projectCalls.length).toBeGreaterThan(0);
+    expect(projectCalls.every(([request]) => request.enabled === false)).toBe(
+      true,
+    );
+    expect(
+      screen.queryByText("Some results could not be loaded. Please try again."),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      ),
+    ).not.toBeInTheDocument();
+
+    document.body.removeChild(anchorEl);
+  });
+
+  it("lets a shared-schema Basic field without choices take an exact value without a values request", async () => {
+    dashboardFilterValuesMock.mockClear();
+    const { anchorEl, onApply } = renderPanel({
+      source: "filter",
+      properties: [sharedProjectProperty],
+      currentFilters: [
+        {
+          field: "project",
+          fieldName: "Project",
+          fieldCategory: "system",
+          fieldType: "categorical",
+          operator: "equals",
+          value: [],
+        },
+      ],
+    });
+
+    expect(
+      screen.getByText("Search or enter an exact value"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="project"]'),
+    );
+    fireEvent.change(await screen.findByPlaceholderText("Search values..."), {
+      target: { value: "proj-a" },
+    });
+    const customValueRow = await waitFor(() => {
+      const row = document.querySelector('[data-filter-value-option="proj-a"]');
+      expect(row).toBeInTheDocument();
+      return row;
+    });
+
+    const projectCalls = sharedProjectCalls();
+    expect(projectCalls.length).toBeGreaterThan(0);
+    expect(projectCalls.every(([request]) => request.enabled === false)).toBe(
+      true,
+    );
+
+    fireEvent.click(customValueRow);
+    await waitFor(() =>
+      expect(onApply).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "project", value: ["proj-a"] }),
+        ]),
+      ),
+    );
+
+    document.body.removeChild(anchorEl);
+  });
+
   it("never applies the previous field's search to a newly selected field", async () => {
     const properties = [
       {
@@ -9058,5 +9281,190 @@ describe("annotator annotation filter (TH-4710)", () => {
         email: "reviewer@futureagi.com",
       }),
     ).toBe("");
+  });
+
+  describe("Observe Voice Annotator picker", () => {
+    const reviewers = [
+      { value: "reviewer-id-asha", label: "Asha Rao" },
+      { value: "reviewer-id-bilal", label: "Bilal Khan" },
+    ];
+
+    const renderVoiceAnnotatorPanel = () => {
+      propertyCatalogMock.mockImplementation(({ search = "" }) =>
+        settledPropertyCatalog({
+          categoryCounts: search
+            ? {
+                all: 0,
+                system_metric: 0,
+                eval_metric: 0,
+                annotation_metric: 0,
+                custom_attribute: 0,
+                custom_column: 0,
+              }
+            : undefined,
+        }),
+      );
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: reviewers,
+      });
+      return renderPanel({
+        projectId: "voice-annotator-picker",
+        source: "voice_calls",
+        tab: "voiceCalls",
+      });
+    };
+
+    // Tab order is not asserted step by step; Tab until the control is reached.
+    const tabTo = async (user, target) => {
+      for (let step = 0; step < 60; step += 1) {
+        if (document.activeElement === target) break;
+        await user.tab();
+      }
+      expect(target).toHaveFocus();
+    };
+
+    const findAnnotatorOption = async () => {
+      await waitFor(() =>
+        expect(propertyCatalogMock).toHaveBeenCalledWith(
+          expect.objectContaining({ search: "Annotator" }),
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText("Property search result count"),
+        ).toHaveTextContent(/^1$/),
+      );
+      return waitFor(() => {
+        const option = document.querySelector(
+          '[data-filter-property-option="annotator"]',
+        );
+        expect(option).toBeInTheDocument();
+        return option;
+      });
+    };
+
+    const expectOneReviewerFilter = (onApply) => {
+      expect(onApply).toHaveBeenCalledTimes(1);
+      const [applied] = onApply.mock.calls[0];
+      expect(applied).toHaveLength(1);
+      expect(applied[0]).toMatchObject({
+        field: "annotator",
+        registryId: "annotation:annotator",
+        operator: "equals",
+        value: ["reviewer-id-bilal"],
+      });
+      const apiFilter = JSON.stringify(buildApiFilterFromPanelRow(applied[0]));
+      expect(apiFilter).toContain("reviewer-id-bilal");
+      expect(apiFilter).not.toContain("Bilal Khan");
+    };
+
+    it("chooses a reviewer with the keyboard and keeps one apply on Escape", async () => {
+      const user = userEvent.setup();
+      const { anchorEl, onApply } = renderVoiceAnnotatorPanel();
+
+      await tabTo(user, screen.getByRole("button", { name: "Property" }));
+      await user.keyboard("{Enter}");
+      expect(screen.getByPlaceholderText("Search properties...")).toHaveFocus();
+      await user.keyboard("Annotator");
+      const annotatorOption = await findAnnotatorOption();
+      await tabTo(user, annotatorOption);
+      await user.keyboard("{Enter}");
+
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      expect(trigger).toBeInTheDocument();
+      await tabTo(user, trigger);
+      await user.keyboard("{Enter}");
+      expect(screen.getByPlaceholderText("Search values...")).toHaveFocus();
+
+      const ashaRow = await screen.findByRole("radio", { name: "Asha Rao" });
+      const bilalRow = screen.getByRole("radio", { name: "Bilal Khan" });
+      await tabTo(user, bilalRow);
+      await user.keyboard("{Enter}");
+
+      await waitFor(() =>
+        expect(bilalRow).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(ashaRow).toHaveAttribute("aria-checked", "false");
+      expect(trigger).toHaveTextContent("Bilal Khan");
+      expect(trigger).not.toHaveTextContent("reviewer-id-bilal");
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expectOneReviewerFilter(onApply);
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(trigger).toHaveFocus());
+      await act(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(resolve, FILTER_AUTO_APPLY_DEBOUNCE_MS + 100);
+          }),
+      );
+      expectOneReviewerFilter(onApply);
+      expect(trigger).toHaveTextContent("Bilal Khan");
+
+      document.body.removeChild(anchorEl);
+    });
+
+    it("still chooses a reviewer with a pointer click", async () => {
+      const { anchorEl, onApply } = renderVoiceAnnotatorPanel();
+
+      fireEvent.click(screen.getByRole("button", { name: "Property" }));
+      fireEvent.change(screen.getByPlaceholderText("Search properties..."), {
+        target: { value: "Annotator" },
+      });
+      fireEvent.click(await findAnnotatorOption());
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole("radio", { name: "Bilal Khan" }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("radio", { name: "Bilal Khan" }),
+        ).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(trigger).toHaveTextContent("Bilal Khan");
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expectOneReviewerFilter(onApply);
+
+      document.body.removeChild(anchorEl);
+    });
+
+    it("keeps focus in the search field on a pointer pick, so Escape closes the values", async () => {
+      const user = userEvent.setup();
+      const { anchorEl } = renderVoiceAnnotatorPanel();
+
+      await user.click(screen.getByRole("button", { name: "Property" }));
+      await user.type(
+        screen.getByPlaceholderText("Search properties..."),
+        "Annotator",
+      );
+      await user.click(await findAnnotatorOption());
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="annotator"]',
+      );
+      await user.click(trigger);
+      const search = screen.getByPlaceholderText("Search values...");
+      expect(search).toHaveFocus();
+
+      const bilalRow = await screen.findByRole("radio", { name: "Bilal Khan" });
+      await user.click(bilalRow);
+      await waitFor(() =>
+        expect(bilalRow).toHaveAttribute("aria-checked", "true"),
+      );
+      expect(search).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() =>
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument(),
+      );
+
+      document.body.removeChild(anchorEl);
+    });
   });
 });

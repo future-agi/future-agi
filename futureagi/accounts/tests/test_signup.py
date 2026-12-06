@@ -588,6 +588,67 @@ class TestUpdateUserRoles:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    def test_workspace_role_sets_org_member_not_admin(
+        self, owner_client, second_user, organization
+    ):
+        """A workspace role string sets the org row to Member, never Admin."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.WORKSPACE_ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.MEMBER
+        assert membership.role == OrganizationRoles.MEMBER
+        assert second_user.get_membership_level(organization) < Level.ADMIN
+
+    def test_role_change_sets_org_role_with_level(
+        self, owner_client, second_user, organization
+    ):
+        """The org row's role name moves together with its level."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.ADMIN
+        assert membership.role == OrganizationRoles.ADMIN
+
     def test_member_cannot_change_roles(self, second_user_client, user):
         """Member cannot change roles (only owners can)."""
         from tfc.constants.roles import OrganizationRoles
@@ -1057,6 +1118,19 @@ class TestActivateAccountAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
+def _reset_token(user_id: str, token_id: str) -> str:
+    """A reset link token shaped as ``initiate_password_reset`` mints it."""
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+    payload: dict[str, str] = {
+        "user_id": user_id,
+        "id": token_id,
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    return generate_encrypted_message(payload)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestPasswordResetConfirmHappyPath:
@@ -1069,7 +1143,6 @@ class TestPasswordResetConfirmHappyPath:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1078,9 +1151,7 @@ class TestPasswordResetConfirmHappyPath:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         new_password = "BrandNewPass123!"
 
@@ -1095,6 +1166,307 @@ class TestPasswordResetConfirmHappyPath:
         assert check_password(new_password, user.password)
         access.refresh_from_db()
         assert access.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestPasswordResetConfirmAcceptsOnlyResetLinks:
+    """Only a token minted for a reset link sets a password, and only once."""
+
+    NEW_PASSWORD = "Fresh-Synthetic-Pass-4821!"
+    OLD_PASSWORD = "testpassword123"
+
+    @staticmethod
+    def _reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+
+    def _confirm(self, api_client, user, token: str, password: str | None = None):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = password or self.NEW_PASSWORD
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+        return api_client.post(url, body, format="json")
+
+    def _assert_refused_like_an_unreadable_token(self, api_client, user, response):
+        from django.contrib.auth.hashers import check_password
+
+        unreadable = self._confirm(api_client, user, "not-a-fernet-token")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert response.json() == unreadable.json()
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
+    @pytest.mark.parametrize("kind", ["access", "refresh"])
+    def test_a_sign_in_token_is_refused(self, api_client, user, kind):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+
+        response = self._confirm(api_client, user, session[kind])
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{}, {"purpose": None}, {"purpose": "synthetic_other_purpose"}],
+        ids=["no-purpose", "null-purpose", "other-purpose"],
+    )
+    def test_a_link_without_the_reset_purpose_is_refused(self, api_client, user, extra):
+        from accounts.authentication import generate_encrypted_message
+
+        reset_row = self._reset_row(user)
+        payload: dict[str, str | None] = {
+            "user_id": str(user.id),
+            "id": str(reset_row.id),
+            **extra,
+        }
+        token: str = generate_encrypted_message(payload)
+
+        response = self._confirm(api_client, user, token)
+
+        self._assert_refused_like_an_unreadable_token(api_client, user, response)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        assert decrypt_message(token)["purpose"] == PASSWORD_RESET_PURPOSE
+
+        first = self._confirm(api_client, user, token)
+        second = self._confirm(api_client, user, token, "Second-Synthetic-Pass-7314!")
+
+        assert first.status_code == status.HTTP_200_OK, first.content
+        assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
+        user.refresh_from_db()
+        assert check_password(self.NEW_PASSWORD, user.password)
+
+    def test_a_link_spent_while_the_password_is_checked_sets_nothing(
+        self, api_client, user
+    ):
+        from django.contrib.auth.hashers import check_password
+
+        from accounts.models.auth_token import AuthToken
+
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        def spent_meanwhile(*args, **kwargs):
+            # Another use of the same link got past its checks first and
+            # spent it, after this request's own checks of the row.
+            AuthToken.objects.filter(id=reset_row.id).update(is_active=False)
+
+        with patch(
+            "accounts.views.signup.validate_password", side_effect=spent_meanwhile
+        ) as checked:
+            response = self._confirm(api_client, user, token)
+
+        checked.assert_called_once()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        user.refresh_from_db()
+        assert check_password(self.OLD_PASSWORD, user.password)
+
+    def test_a_reset_link_never_signs_a_request_in(self, api_client, user):
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is True
+
+    def test_a_reset_ends_every_earlier_session(self, api_client, user):
+        from accounts.services.token_service import issue_tokens
+
+        session: dict[str, str] = issue_tokens(user)
+        bearer: str = f"Bearer {session['access']}"
+        before = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert before.status_code == status.HTTP_200_OK, before.content
+        reset_row = self._reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+
+        confirmed = self._confirm(api_client, user, token)
+
+        assert confirmed.status_code == status.HTTP_200_OK, confirmed.content
+        after = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+        assert after.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            refreshed = api_client.post(
+                "/accounts/token/refresh/",
+                {"refresh": session["refresh"]},
+                format="json",
+            )
+        assert refreshed.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestResetRowsNeverSignIn:
+    """The row behind a reset link is marked as such and never signs in, by
+    whatever payload names it, and its expiry never moves."""
+
+    @staticmethod
+    def _marked_reset_row(user):
+        from django.utils import timezone
+
+        from accounts.models.auth_token import (
+            PASSWORD_RESET_ORIGIN,
+            AuthToken,
+            AuthTokenType,
+        )
+
+        return AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+            auth_origin=PASSWORD_RESET_ORIGIN,
+        )
+
+    @staticmethod
+    def _purpose_less(user, row) -> str:
+        from accounts.authentication import generate_encrypted_message
+
+        payload: dict[str, str] = {"user_id": str(user.id), "id": str(row.id)}
+        return generate_encrypted_message(payload)
+
+    @staticmethod
+    def _assert_not_signed_in(api_client, token: str) -> None:
+        response = api_client.get(
+            "/accounts/user-info/", HTTP_AUTHORIZATION=f"Bearer {token}"
+        )
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        ), response.content
+
+    def test_an_issued_reset_row_carries_the_reset_origin(self, api_client, user):
+        from django.core.cache import cache
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
+        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            issued = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert issued.status_code == status.HTTP_200_OK, issued.content
+        token: str = mail.call_args[0][2]["token"]
+        row = AuthToken.objects.get(id=decrypt_message(token)["id"])
+        assert row.auth_origin == PASSWORD_RESET_ORIGIN
+        self._assert_not_signed_in(api_client, token)
+
+    def test_a_reset_row_is_refused_by_a_payload_without_purpose(
+        self, api_client, user
+    ):
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+
+        self._assert_not_signed_in(api_client, self._purpose_less(user, reset_row))
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_cached_reset_row_is_refused_and_keeps_its_expiry(self, api_client, user):
+        from django.core.cache import cache
+
+        reset_row = self._marked_reset_row(user)
+        used_before = reset_row.last_used_at
+        token: str = self._purpose_less(user, reset_row)
+        cache.set(
+            f"access_token_{reset_row.id}",
+            {"token": token, "user": user, "non_saml_v1": True},
+            timeout=60,
+        )
+
+        self._assert_not_signed_in(api_client, token)
+
+        reset_row.refresh_from_db()
+        assert reset_row.last_used_at == used_before
+
+    def test_a_reset_link_still_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        reset_row = self._marked_reset_row(user)
+        token: str = _reset_token(str(user.id), str(reset_row.id))
+        uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+        chosen: str = "Marked-Synthetic-Pass-5190!"
+        body: dict[str, str] = {"new_password": chosen, "repeat_password": chosen}
+        url: str = f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+        response = api_client.post(url, body, format="json")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        user.refresh_from_db()
+        assert check_password(chosen, user.password)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
+
+    def test_a_password_sign_in_is_unaffected(self, api_client, user):
+        from accounts.models.auth_token import AuthToken
+
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            login = api_client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": "testpassword123"},
+                format="json",
+            )
+        assert login.status_code == status.HTTP_200_OK, login.content
+        bearer: str = f"Bearer {login.json()['access']}"
+
+        response = api_client.get("/accounts/user-info/", HTTP_AUTHORIZATION=bearer)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        marked = AuthToken.objects.filter(user=user, auth_origin__isnull=False)
+        assert not marked.exists()
 
 
 @pytest.mark.integration
@@ -1291,6 +1663,128 @@ class TestActivateAccountReplay:
         assert user.organization_id == org_id
         assert Organization.objects.count() == organizations_before + 1
 
+    def test_deactivated_account_cannot_replay_its_activation_link(
+        self, api_client, db
+    ):
+        """Turned off with a direct row update, the account is inactive again,
+        as when the link was issued; the link still does not activate it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        org_id = user.organization_id
+        organizations = Organization.objects.count()
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        replay = api_client.get(url)
+
+        assert replay.status_code == status.HTTP_400_BAD_REQUEST
+        assert replay.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id == org_id
+        assert Organization.objects.count() == organizations
+
+    def test_link_issued_to_a_deactivated_account_is_refused(self, api_client, db):
+        """A link made while the account is off matches its current state, and
+        still gets the invalid-link answer instead of activating it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = User.objects.create_user(
+            email="activate-turned-off@futureagi.com",
+            password="testpassword123",
+            name="Turned Off",
+        )
+        assert user.activated_at is not None
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id is None
+        assert Organization.objects.count() == organizations
+
+    @pytest.mark.parametrize(
+        "history", ["accepted_invite", "refresh_token", "own_organization"]
+    )
+    def test_link_to_an_account_turned_off_before_the_stamp_is_refused(
+        self, api_client, db, history
+    ):
+        """An account created and last active before ``activated_at`` existed
+        has no stamp; its history marks it as once active, so its link does not
+        activate it."""
+        from datetime import timedelta
+
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from accounts.models import Organization, User
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.user import ACTIVATED_AT_INTRODUCED
+        from tfc.constants.levels import Level
+
+        cache.clear()
+        user = self._inactive_user(db)
+        User.objects.filter(pk=user.pk).update(
+            created_at=ACTIVATED_AT_INTRODUCED - timedelta(days=30)
+        )
+        user.refresh_from_db()
+        assert user.ever_activated is False
+        if history == "accepted_invite":
+            OrganizationInvite.objects.create(
+                organization=Organization.objects.create(name="Replay Invite Org"),
+                target_email=user.email.upper(),
+                level=Level.MEMBER,
+                status=InviteStatus.ACCEPTED,
+            )
+        elif history == "refresh_token":
+            AuthToken.objects.create(
+                user=user,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        else:
+            # A signup that was activated has an organization of its own.
+            User.objects.filter(pk=user.pk).update(
+                organization=Organization.objects.create(name="Replay Own Org")
+            )
+        user.refresh_from_db()
+        assert user.activated_at is None
+        assert user.is_deactivated is True
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.activated_at is None
+        assert Organization.objects.count() == organizations
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1333,7 +1827,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1342,9 +1835,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=False,  # Inactive token
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1363,7 +1854,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1373,9 +1863,7 @@ class TestPasswordResetConfirmEdgeCases:
             last_used_at=timezone.now()
             - timedelta(days=3),  # 3 days ago (exceeds 2-day limit)
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1392,7 +1880,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models import User
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
@@ -1409,9 +1896,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(other_user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(other_user.id), str(access.id))
 
         # But URL uidb64 is for `user`
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
@@ -1431,10 +1916,8 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
-
         fake_id = str(uuid.uuid4())
-        token = generate_encrypted_message({"user_id": str(user.id), "id": fake_id})
+        token = _reset_token(str(user.id), fake_id)
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         response = api_client.post(
@@ -1451,7 +1934,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         access = AuthToken.objects.create(
@@ -1460,9 +1942,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access.id)}
-        )
+        token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
 
         # Try to set the password to the same value
@@ -1479,7 +1959,6 @@ class TestPasswordResetConfirmEdgeCases:
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
-        from accounts.authentication import generate_encrypted_message
         from accounts.models.auth_token import AuthToken, AuthTokenType
 
         reset_row = AuthToken.objects.create(
@@ -1488,9 +1967,7 @@ class TestPasswordResetConfirmEdgeCases:
             is_active=True,
             last_used_at=timezone.now(),
         )
-        token = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(reset_row.id)}
-        )
+        token = _reset_token(str(user.id), str(reset_row.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
         return reset_row, f"/accounts/password-reset-confirm/{uidb64}/{token}/"
 
@@ -1573,12 +2050,21 @@ class TestAcceptInvitationEdgeCases:
     def _create_inactive_user(self, db, email, organization):
         from accounts.models import User
 
+        # An invitee has an inviter. Without one, an inactive account with an
+        # organization reads as a signup that was active and then turned off.
+        inviter = User.objects.create_user(
+            email=f"inviter-{email}",
+            password="testpassword123",
+            name=f"Inviter {email}",
+            organization=organization,
+        )
         return User.objects.create_user(
             email=email,
             password="testpassword123",
             name=f"Invite User {email}",
             is_active=False,
             organization=organization,
+            invited_by=inviter,
         )
 
     def _make_invite_token(self, user):
@@ -2597,6 +3083,7 @@ def pending_invite(db, user):
         password="unusable-until-accepted",
         name="Invitee",
         organization=user.organization,
+        invited_by=user,
         is_active=False,
     )
     OrganizationInvite.objects.create(
