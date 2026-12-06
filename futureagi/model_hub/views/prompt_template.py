@@ -191,6 +191,30 @@ def _safe_background_task(func, *args, **kwargs):
     return wrapped
 
 
+# Explicit run modes a request may name in ``is_run``.
+_IS_RUN_MODES = frozenset({"prompt", "eval", "evaluation"})
+
+
+def _requested_run(value):
+    """Return the run a request asked for through ``is_run``, or False.
+
+    Only boolean true (or the string "true") and an explicit run mode start a
+    run. Any other value saves without running: false, null, empty strings,
+    and "draft", which released SDKs send when they only save a draft. A run
+    mode is returned normalised because downstream code compares it with
+    ``== "prompt"``.
+    """
+    if value is True:
+        return True
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "true":
+            return True
+        if normalized in _IS_RUN_MODES:
+            return normalized
+    return False
+
+
 try:
     from ee.usage.utils.usage_entries import (
         count_text_tokens,
@@ -1045,7 +1069,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.bad_request(str(parse_serialized_errors(serializer)))
 
             versions = serializer.validated_data.get("versions", [])
-            is_run = serializer.validated_data.get("is_run", False)
+            is_run = _requested_run(serializer.validated_data.get("is_run", False))
 
             if len(versions) < 2:
                 return self._gm.bad_request(
@@ -1490,7 +1514,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             variable_names = request.data.get("variable_names", {})
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
-            is_run = request.data.get("is_run", False)
+            is_run = _requested_run(request.data.get("is_run", False))
             run_index = request.data.get("run_index", None)
             placeholders = request.data.get("placeholders", {})
 
@@ -1587,9 +1611,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                 else:
                     if execution.is_draft is True:
-                        execution.prompt_config_snapshot = prompt_updates[0]
-                        execution.variable_names = variable_names
-                        execution.evaluation_configs = evaluation_configs
+                        # An omitted field keeps the saved value; a field that
+                        # is sent, even empty, replaces it.
+                        if prompt_updates:
+                            execution.prompt_config_snapshot = prompt_updates[0]
+                        if "variable_names" in request.data:
+                            execution.variable_names = variable_names
+                        if "evaluation_configs" in request.data:
+                            execution.evaluation_configs = evaluation_configs
                         if placeholders and len(placeholders) > 0:
                             execution.placeholders = placeholders
                         execution.save()
@@ -1601,7 +1630,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             {
                                 "prompt_config": [execution.prompt_config_snapshot],
                                 "variable_names": execution.variable_names,
-                                "evaluation_configs": evaluation_configs,
+                                "evaluation_configs": execution.evaluation_configs,
                                 "template_id": parent_template.id,
                                 "placeholders": execution.placeholders,
                             }
@@ -1669,6 +1698,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
 
             latest_execution = executions[-1]
+            if version_to_run and latest_execution.is_draft is True:
+                # The named version is committed, so the latest draft is a
+                # different version. Saving the request over it would silently
+                # replace that draft with another version's content.
+                return self._gm.bad_request(
+                    get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+                )
             if latest_execution.is_draft is True:
                 latest_execution.prompt_config_snapshot = prompt_updates[0]
                 latest_execution.variable_names = variable_names
@@ -2241,7 +2277,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             new_config = serializer.validated_data
             eval_id = new_config.get("id")
-            is_run = request.data.get("is_run", False)
+            is_run = _requested_run(request.data.get("is_run", False))
             version_to_run = request.data.get("version_to_run", [])
             user_eval_id = request.data.get("user_eval_id")
 
