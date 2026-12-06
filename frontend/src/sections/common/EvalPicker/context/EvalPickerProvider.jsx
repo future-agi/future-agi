@@ -62,8 +62,7 @@ const EvalPickerProvider = ({
   // Opt-in: refuse to add an eval that has no inputs to map.
   requireInputs = false,
   hideCompositeCreate = false,
-  // Opt-in: the context options a new eval starts with (e.g. ["call_context"]),
-  // shown ticked so the person can untick them. An edited eval keeps its own.
+  // Opt-in: context options a new eval starts with ticked (e.g. ["call_context"]).
   defaultContextOptions = null,
 }) => {
   const [step, setStep] = useState(initialEval ? "config" : "list");
