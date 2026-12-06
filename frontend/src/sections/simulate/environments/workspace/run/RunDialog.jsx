@@ -408,10 +408,14 @@ export default function RunDialog({
       effectiveTrials,
       maxRuns,
     );
-  // Tools that reach production are blocked in this controlled test.
+  // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
-  if (!blocked && plan.data && !plan.data.runnable)
-    blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  if (!blocked && plan.data && !plan.data.runnable) {
+    blocked =
+      plan.data.blocked_code === "all_cases_blocked"
+        ? COPY.allHeld
+        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   if (
     !blocked &&

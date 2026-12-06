@@ -588,6 +588,67 @@ class TestUpdateUserRoles:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    def test_workspace_role_sets_org_member_not_admin(
+        self, owner_client, second_user, organization
+    ):
+        """A workspace role string sets the org row to Member, never Admin."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.WORKSPACE_ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.MEMBER
+        assert membership.role == OrganizationRoles.MEMBER
+        assert second_user.get_membership_level(organization) < Level.ADMIN
+
+    def test_role_change_sets_org_role_with_level(
+        self, owner_client, second_user, organization
+    ):
+        """The org row's role name moves together with its level."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        membership = OrganizationMembership.objects.create(
+            user=second_user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        response = owner_client.post(
+            "/accounts/update-user/",
+            {
+                "user_id": str(second_user.id),
+                "organization_role": OrganizationRoles.ADMIN,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        membership.refresh_from_db()
+        assert membership.level == Level.ADMIN
+        assert membership.role == OrganizationRoles.ADMIN
+
     def test_member_cannot_change_roles(self, second_user_client, user):
         """Member cannot change roles (only owners can)."""
         from tfc.constants.roles import OrganizationRoles
