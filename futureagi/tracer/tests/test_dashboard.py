@@ -10511,9 +10511,7 @@ class TestDashboardV2RewriteRouting:
         assert "ann0_score.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
-    def test_eval_breakdown_join_keys_on_project_and_trace_in_every_builder(
-        self, mode
-    ):
+    def test_eval_breakdown_join_keys_on_project_and_trace_in_every_builder(self, mode):
         config = _single_metric_config(
             {
                 "id": "trace_count",
