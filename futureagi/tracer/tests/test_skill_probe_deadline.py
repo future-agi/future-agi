@@ -2,6 +2,7 @@
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -13,13 +14,19 @@ from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.application_read_policy import (
     UNLIMITED_STATEMENT_SETTINGS,
 )
+from tracer.services.clickhouse.list_cursor import (
+    cursor_scope_for_request,
+    encode_list_cursor,
+)
 from tracer.services.clickhouse.query_service import AnalyticsQueryService, QueryResult
 from tracer.tests.test_application_read_transport import native_client
 from tracer.tests.test_bounded_trace_filter_reads import (
+    END,
     PROJECT_ID,
     _attribute_filter,
     _call_observe_trace_list_with_bounded_page,
     _complete_empty_page,
+    _observe_trace_request,
     _short_time_filter,
 )
 from tracer.tests.test_trace_root_physical_replay import mock_content_rows
@@ -300,6 +307,78 @@ def test_page_zero_skill_links_metadata(monkeypatch, verdict):
     else:
         submitted.assert_called_once()
         assert metadata["skill_links_exist"] is verdict
+
+
+def test_skill_probe_runs_only_while_filling_visible_page_zero(monkeypatch):
+    def send(sql, params, server_cap_seconds):
+        if "skill_page_size" in params:
+            return [{"project_id": PROJECT_ID, "trace_id": "trace", "id": "load"}]
+        assert "skill_replay_keys" in params
+        return [{"1": 1}]
+
+    probes = []
+    submit = ThreadPoolExecutor.submit
+
+    def submitted(pool, fn, *args, **kwargs):
+        if fn.__name__ == "_probe_skill_links":
+            probes.append(fn)
+        return submit(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", submitted)
+    page_size = 2
+
+    def request_page(seen_rows):
+        validated_data = {
+            "filters": [
+                _short_time_filter(),
+                _attribute_filter("final_status", "Rejected"),
+            ],
+            "page_number": 0,
+            "page_size": page_size,
+            "cursor_mode": True,
+            "include_skill_links": True,
+        }
+        request = _observe_trace_request({"cursor_mode": "true"})
+        if seen_rows is not None:
+            cursor = encode_list_cursor(
+                resource="observe_traces",
+                scope=cursor_scope_for_request(request, project_ids=[PROJECT_ID]),
+                query={
+                    **validated_data,
+                    "trace_root_contract": "physical-root-winner-v1",
+                },
+                page_size=page_size,
+                window_start=(END - timedelta(minutes=30)).replace(tzinfo=UTC),
+                window_end=END.replace(tzinfo=UTC),
+                order=(END.replace(tzinfo=UTC), "trace-z"),
+                seen_rows=seen_rows,
+            )
+            validated_data["cursor"] = cursor
+            request.query_params["cursor"] = cursor
+        probes.clear()
+        response, *_ = _call_observe_trace_list_with_bounded_page(
+            bounded_page=_complete_empty_page(),
+            request=request,
+            validated_data=validated_data,
+            # A fresh client per request keeps one hop's permit state out of
+            # the next hop's verdict.
+            analytics=_record_native_probe(monkeypatch, send),
+        )
+        assert response[0] == "ok"
+        return len(probes), response[1]["metadata"]
+
+    # The client reads the hint from the last response that fills visible page
+    # zero, which may be a cursor hop after a sparse or resumed first read.
+    for seen_rows in (None, 0, page_size - 1):
+        probe_count, metadata = request_page(seen_rows)
+        assert probe_count == 1
+        assert metadata["skill_links_exist"] is True
+    # Later pages also send include_skill_links (it is part of the signed
+    # cursor query) but never read the hint, so they must not pay for it.
+    for seen_rows in (page_size, 10 * page_size):
+        probe_count, metadata = request_page(seen_rows)
+        assert probe_count == 0
+        assert "skill_links_exist" not in metadata
 
 
 def test_denylist_read_error_degrades_probe_fail_closed(monkeypatch, settings):
