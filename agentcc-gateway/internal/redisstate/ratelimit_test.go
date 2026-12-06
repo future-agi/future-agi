@@ -259,8 +259,8 @@ func TestRateLimiter_Redis_JointAdmission(t *testing.T) {
 func scriptAdmitsAt(t *testing.T, client *Client, prefix, key string, limit int, now int64) bool {
 	t.Helper()
 	windowStart := now - (now % windowSeconds)
-	currKey := prefix + key + ":" + strconv.FormatInt(windowStart, 10)
-	prevKey := prefix + key + ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
+	currKey := counterKey(prefix, key) + ":" + strconv.FormatInt(windowStart, 10)
+	prevKey := counterKey(prefix, key) + ":" + strconv.FormatInt(windowStart-windowSeconds, 10)
 	var result []int64
 	err := client.Do(func(rdb redis.UniversalClient) error {
 		res, err := slidingWindowScript.Run(context.Background(), rdb,
@@ -322,12 +322,17 @@ func TestRateLimiter_Redis_RefusalResetIsWhenTheWindowReopens(t *testing.T) {
 }
 
 func TestCounterKeyNeverMatchesALegacyCounter(t *testing.T) {
-	// Before versioning, a key id "org:b" was stored as prefix + "org:b".
-	legacy := "agentcc:rl:" + "org:b"
-	if got := counterKey("agentcc:rl:", "org:b"); got == legacy {
-		t.Fatalf("counter key %q collides with the legacy counter", got)
+	prefix := "agentcc:rl:"
+	// Legacy counters were stored as prefix + raw key id, for any raw key id.
+	for _, raw := range []string{"org:b", "key:a", "v2:key:a", "v2:org:b", "2:key:a"} {
+		legacy := prefix + raw
+		for _, budget := range []string{"key:a", "org:b"} {
+			if got := counterKey(prefix, budget); got == legacy {
+				t.Fatalf("counter %q collides with legacy raw key id %q", got, raw)
+			}
+		}
 	}
-	if counterKey("p:", "key:a") == counterKey("p:", "org:a") {
+	if counterKey(prefix, "key:a") == counterKey(prefix, "org:a") {
 		t.Fatal("key and organization counters share a name")
 	}
 }

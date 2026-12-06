@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/rpm"
@@ -60,13 +61,16 @@ type LocalLimiter interface {
 	Stop()
 }
 
-// counterVersion separates these counters from those written before key and
-// organization budgets had their own namespaces: a legacy counter stored under a
-// raw key id such as "org:b" must not be read as organization b's budget.
-const counterVersion = "v2:"
-
+// counterKey names a budget's counter. Counters written before key and
+// organization budgets had their own namespaces were stored as prefix+rawKeyID,
+// so any name that starts with prefix could equal some legacy raw key id. The
+// version is therefore folded into the prefix itself: with prefix "a:rl:" new
+// counters live under "a:rl2:", which no legacy name (all "a:rl:...") can match.
 func counterKey(prefix, budgetKey string) string {
-	return prefix + counterVersion + budgetKey
+	if strings.HasSuffix(prefix, ":") {
+		return strings.TrimSuffix(prefix, ":") + "2:" + budgetKey
+	}
+	return prefix + "2:" + budgetKey
 }
 
 // NewRateLimiter creates a Redis-backed rate limiter.
