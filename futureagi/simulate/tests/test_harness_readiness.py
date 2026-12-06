@@ -3341,6 +3341,45 @@ class TestObservedRows:
             [{"check": "recording", "result": "recording_combined"}],
         )
 
+    @pytest.mark.parametrize("connector", ["vapi", "retell", "livekit", "phone"])
+    def test_audio_and_streaming_treat_voice_connector_as_voice_when_contract_omits_modality(
+        self, user, workspace, storage, connector
+    ):
+        environment = _environment(user, workspace, storage, f"ob-voice-{connector}")
+        _certify(environment, storage)
+        version = environment.environment_version
+        documents = dict(version.documents or {})
+        contract = dict(documents.get("contract") or {})
+        contract.pop("modality", None)
+        documents["contract"] = contract
+        version.documents = documents
+        version.save(update_fields=["documents"])
+        payload = dict(environment.payload or {})
+        payload["agent"] = {**(payload.get("agent") or {}), "connector": connector}
+        environment.payload = payload
+        environment.save(update_fields=["payload"])
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=environment.agent_version_id
+        ).update(agent_payload={"connector": connector})
+
+        rows = _rows(_report(environment))
+        assert rows["audio"]["status"] == "untested"
+        assert rows["audio"]["reason_code"] == "no_recording"
+        assert rows["streaming"]["status"] == "unavailable"
+        assert rows["streaming"]["reason_code"] == "voice_call"
+
+        _ran(
+            environment,
+            key=f"call-{connector}",
+            turns=3,
+            recording="recording_combined",
+        )
+        audio = _rows(_report(environment))["audio"]
+        assert (audio["status"], audio["evidence"]) == (
+            "supported",
+            [{"check": "recording", "result": "recording_combined"}],
+        )
+
     def test_a_run_finished_on_a_new_attempt_reads_resume_supported(
         self, user, workspace, storage
     ):

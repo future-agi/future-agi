@@ -368,9 +368,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
-        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
-        # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 284)
+        # platform and ALK source lifecycle suites measured on 1 Dec and the 6 of
+        # the Live View opt-in suites measured on 6 Dec, each under an exact,
+        # ticketed, owned and expiring rule.
+        self.assertEqual(self.MEASURED["total"], 290)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )

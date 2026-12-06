@@ -207,3 +207,20 @@ def test_live_run_socket_uses_subprotocol_and_refuses_invalid_token_with_4401():
     with patch("tfc.middleware.jwt_auth.logger") as logger:
         asyncio.run(run())
     assert query_token_events(logger) == []
+
+
+def test_live_run_socket_rejects_query_string_token_without_subprotocol(user):
+    token = access_token(user)
+    live_run_path = f"/ws/simulate/runs/{uuid4()}/?token={quote(token, safe='')}"
+
+    async def run():
+        socket = WebsocketCommunicator(APPLICATION, live_run_path)
+        assert await socket.connect(timeout=10) == (True, None)
+        closed = await socket.receive_output(timeout=10)
+        assert closed["type"] == "websocket.close"
+        assert closed["code"] == LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
+        await socket.wait()
+
+    with patch("tfc.middleware.jwt_auth.logger") as logger:
+        asyncio.run(run())
+    assert query_token_events(logger) == []

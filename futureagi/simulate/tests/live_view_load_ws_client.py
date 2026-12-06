@@ -142,6 +142,7 @@ async def _reconnect_one_subscriber(
     index: int,
     subscriber: _FleetSubscriber,
     ws_url: str,
+    ws_protocols: tuple[str, ...],
     events_url: str,
     headers: dict[str, str],
     page_limit: int,
@@ -150,7 +151,7 @@ async def _reconnect_one_subscriber(
 ) -> list[int]:
     if stagger_seconds > 0.0 and index > 0:
         await asyncio.sleep(index * stagger_seconds)
-    ws = await session.ws_connect(ws_url, heartbeat=30.0)
+    ws = await session.ws_connect(ws_url, protocols=ws_protocols, heartbeat=30.0)
     subscriber.ws = ws
     subscriber.drain_task = _start_drain_task(subscriber, frame_seq_cache)
     return await _fetch_rest_events_after(
@@ -174,6 +175,7 @@ async def _run_fleet_loop() -> None:
     steady_subscribers: list[_FleetSubscriber] = []
     reconnecting_subscribers: list[_FleetSubscriber] = []
     ws_url = ""
+    ws_protocols: tuple[str, ...] = ()
     events_url = ""
     headers: dict[str, str] = {}
     page_limit = 500
@@ -190,6 +192,9 @@ async def _run_fleet_loop() -> None:
 
                 if cmd == "connect":
                     ws_url = str(command["ws_url"])
+                    ws_protocols = tuple(
+                        str(p) for p in command.get("ws_protocols", ())
+                    )
                     events_url = str(command["events_url"])
                     headers = dict(command["headers"])
                     page_limit = int(command.get("events_page_limit", 500))
@@ -201,7 +206,9 @@ async def _run_fleet_loop() -> None:
                         wave_size = min(25, total - offset)
                         wave = await asyncio.gather(
                             *(
-                                session.ws_connect(ws_url, heartbeat=30.0)
+                                session.ws_connect(
+                                    ws_url, protocols=ws_protocols, heartbeat=30.0
+                                )
                                 for _ in range(wave_size)
                             )
                         )
@@ -266,6 +273,7 @@ async def _run_fleet_loop() -> None:
                                     index=index,
                                     subscriber=subscriber,
                                     ws_url=ws_url,
+                                    ws_protocols=ws_protocols,
                                     events_url=events_url,
                                     headers=headers,
                                     page_limit=page_limit,
