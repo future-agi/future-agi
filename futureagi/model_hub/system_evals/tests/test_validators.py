@@ -400,3 +400,39 @@ def test_meteor_one_empty_reports_missing():
     r = _meteor_full_path("the cat sat", "")
     assert r["score"] == 0.0
     assert "missing" in r["reason"].lower()
+
+
+# ---------------------------------------------------------------------------
+# regex_pii_detection
+# ---------------------------------------------------------------------------
+
+
+def test_regex_pii_detection():
+    from agentic_eval.core_evals.fi_evals.function.functions import regex_pii_detection
+
+    ev = _load_eval("regex_pii_detection")
+    pii_cases = [
+        "SSN is 123-45-6789",
+        "Card: 4111-1111-1111-1111",
+        "Mistyped card: 1234 5678 9012 3456",
+        "Reach user@example.com",
+        "IP 192.168.1.1",
+        "Call 555-123-4567",
+    ]
+    clean_cases = [
+        "Clean message",
+        "",
+        "000-12-3456",
+        "666-12-3456",
+        "900-12-3456",
+        "123-00-4567",
+        "123-45-0000",
+        "bad@example.c|m",
+    ]
+    for pii in pii_cases:
+        assert ev(None, pii, None, None)["score"] == 0.0
+        assert regex_pii_detection(pii)["result"] is False
+
+    for clean in clean_cases:
+        assert ev(None, clean, None, None)["score"] == 1.0
+        assert regex_pii_detection(clean)["result"] is True
