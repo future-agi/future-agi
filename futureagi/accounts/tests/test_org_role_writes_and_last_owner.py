@@ -280,3 +280,98 @@ class TestLastOwnerCheckLocks:
         # check that counts in the database would lock nothing.
         assert locked
         assert not any("COUNT(" in sql.upper() for sql in locked)
+
+
+# ── Owners with no membership row (legacy accounts) ─────────────────────────
+
+
+def _legacy_owner(org, email):
+    """An active account that is an Owner of ``org`` through its legacy
+    organization_role only: its own organization is ``org`` and it has no
+    membership row there."""
+    return User.objects.create_user(
+        email=email,
+        password="testpass123",
+        name=email.split("@")[0],
+        organization=org,
+        organization_role="Owner",
+    )
+
+
+@pytest.mark.django_db
+class TestOwnerWithNoMembershipRow:
+    def test_the_check_counts_owners_with_no_row(self, org):
+        from django.db import transaction
+
+        from accounts.services.member_role_service import (
+            MemberRoleUpdateError,
+            _enforce_not_last_owner,
+        )
+
+        _legacy_owner(org, "legacy-owner@futureagi.com")
+        with transaction.atomic(), pytest.raises(MemberRoleUpdateError):
+            _enforce_not_last_owner(org)
+        _account(org, "row-owner@futureagi.com", "Owner", Level.OWNER)
+        with transaction.atomic():
+            _enforce_not_last_owner(org)
+
+    def test_the_sole_owner_with_no_row_cannot_be_deleted(self, api_client, org):
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        admin = _account(org, "admin@futureagi.com", "Admin", Level.ADMIN)
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.post(
+            DELETE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot delete the last owner"
+        assert User.objects.filter(id=owner.id, is_active=True).exists()
+
+    def test_the_sole_owner_with_no_row_cannot_be_deactivated(self, api_client, org):
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        admin = _account(org, "admin@futureagi.com", "Admin", Level.ADMIN)
+        api_client.force_authenticate(user=admin)
+
+        response = api_client.post(
+            DEACTIVATE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot deactivate the last owner"
+        owner.refresh_from_db()
+        assert owner.is_active is True
+
+    def test_the_sole_owner_with_no_row_cannot_demote_itself(self, api_client, org):
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        _account(org, "admin@futureagi.com", "Admin", Level.ADMIN)
+        api_client.force_authenticate(user=owner)
+
+        response = api_client.post(
+            UPDATE_USER_URL,
+            {
+                "user_id": str(owner.id),
+                "organization_role": OrganizationRoles.MEMBER,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert _message(response) == "Cannot demote the last owner."
+        owner.refresh_from_db()
+        assert owner.organization_role == "Owner"
+
+    def test_an_owner_with_no_row_can_go_when_another_owner_stays(
+        self, api_client, org
+    ):
+        owner = _legacy_owner(org, "legacy-owner@futureagi.com")
+        other = _account(org, "row-owner@futureagi.com", "Owner", Level.OWNER)
+        api_client.force_authenticate(user=other)
+
+        response = api_client.post(
+            DEACTIVATE_USER_URL, {"user_id": str(owner.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        owner.refresh_from_db()
+        assert owner.is_active is False

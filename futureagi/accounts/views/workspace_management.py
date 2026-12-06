@@ -68,6 +68,7 @@ from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
     _has_pending_invite,
+    lock_owner_accounts,
     _invite_workspace_access,
     _merge_invite_workspace_access,
 )
@@ -170,25 +171,26 @@ def clear_user_redis_cache(user_id):
 
 
 def _is_active_org_owner(user, organization) -> bool:
-    """Whether ``user`` holds an active Owner membership in ``organization``:
-    one of the rows ``_enforce_not_last_owner`` counts.
-
-    Read from the membership row, not User.organization_role, which is one
-    value per account.
-    """
-    membership = user.get_membership(organization)
-    return membership is not None and membership.level_or_legacy >= Level.OWNER
+    """Whether ``user`` is an active Owner of ``organization``: through an
+    active membership row, or, for an account with no row here whose own
+    organization this is, through its legacy role. These are the accounts
+    ``_enforce_not_last_owner`` counts."""
+    level = user.get_membership_level(organization)
+    return level is not None and level >= Level.OWNER
 
 
 def is_last_active_owner(target_user, organization) -> bool:
-    """Lock ``target_user``'s row, then return True if it is the
-    organization's last active Owner (``_enforce_not_last_owner``).
+    """Lock ``target_user``'s account (with the legacy Owner accounts), then
+    return True if it is the organization's last active Owner
+    (``_enforce_not_last_owner``).
 
     Call inside the transaction that then demotes, removes or deactivates
     ``target_user``, before that write. The account row is locked first, as
     in ``update_member_role``.
     """
-    target_user.lock_row()
+    # The target's account with the legacy Owner accounts, in one statement
+    # in id order, before any membership row.
+    lock_owner_accounts(organization, target_user.pk)
     if not _is_active_org_owner(target_user, organization):
         return False
     try:
@@ -1276,28 +1278,12 @@ class UserRoleUpdateAPIView(APIView):
                         and target_level >= Level.OWNER
                         and target_is_active
                     ):
-                        owner_count = (
-                            OrganizationMembership.objects.select_for_update()
-                            .filter(organization=organization, is_active=True)
-                            .filter(
-                                Q(level__gte=Level.OWNER)
-                                | Q(level__isnull=True, role=OrganizationRoles.OWNER)
-                            )
-                            .count()
-                        )
-                        # Owners with no membership row at all (legacy accounts)
-                        owner_count += (
-                            User.objects.filter(
-                                organization=organization,
-                                organization_role=OrganizationRoles.OWNER,
-                                is_active=True,
-                            )
-                            .exclude(
-                                organization_memberships__organization=organization
-                            )
-                            .count()
-                        )
-                        if owner_count <= 1:
+                        # The target's account and the legacy Owner accounts,
+                        # then the Owner membership rows, locked and counted.
+                        lock_owner_accounts(organization, target_user.pk)
+                        try:
+                            _enforce_not_last_owner(organization)
+                        except MemberRoleUpdateError:
                             return self._gm.bad_request("Cannot demote the last owner")
 
                     target_user.organization_role = new_role

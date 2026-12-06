@@ -4,7 +4,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -301,14 +301,55 @@ def _apply_org_level_change(
                 invite.save(update_fields=["level", "workspace_access"])
 
 
-def _enforce_not_last_owner(organization: Organization) -> None:
-    """Refuse when the organization has at most one active Owner.
+def legacy_owner_accounts_q(organization: Organization) -> Q:
+    """Active accounts that are Owners of ``organization`` through the legacy
+    ``organization_role`` field only: their own organization is this one and
+    they have no membership row here at all (someone removed keeps their row,
+    so a role they kept is never counted)."""
+    return Q(
+        ~Exists(
+            OrganizationMembership._base_manager.filter(
+                user=OuterRef("pk"), organization=organization
+            )
+        ),
+        organization_id=organization.id,
+        organization_role="Owner",
+        is_active=True,
+    )
 
-    The Owner rows are locked and then counted, so a concurrent demotion or
+
+def lock_owner_accounts(organization: Organization, *also_user_ids) -> list:
+    """Lock the legacy Owner accounts of ``organization`` together with the
+    accounts in ``also_user_ids``, in one statement in id order, and return
+    the legacy Owners' ids. Account rows are always locked before membership
+    rows, so a caller takes this before ``_enforce_not_last_owner`` counts
+    the membership rows."""
+    locked_ids = list(
+        User.objects.select_for_update(no_key=True)
+        .filter(legacy_owner_accounts_q(organization) | Q(pk__in=also_user_ids))
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    # Read again under the locks which of them are legacy Owners.
+    return list(
+        User.objects.filter(
+            legacy_owner_accounts_q(organization), pk__in=locked_ids
+        ).values_list("pk", flat=True)
+    )
+
+
+def _enforce_not_last_owner(organization: Organization) -> None:
+    """Refuse when the organization has at most one active Owner, counting
+    active Owner membership rows and legacy Owner accounts with no row.
+
+    The legacy Owner accounts are locked first (account rows before
+    membership rows, the order every member-changing path takes), then the
+    Owner membership rows, and only then counted, so a concurrent demotion or
     removal waits here and then counts what the first one left. (A
     ``count()`` on a ``select_for_update`` queryset drops ``FOR UPDATE``, so
     the rows are fetched under the lock instead.) Must run inside a
     transaction."""
+    legacy_owner_ids = lock_owner_accounts(organization)
     owner_ids = list(
         OrganizationMembership.objects.select_for_update()
         .filter(
@@ -319,7 +360,7 @@ def _enforce_not_last_owner(organization: Organization) -> None:
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    if len(owner_ids) <= 1:
+    if len(owner_ids) + len(legacy_owner_ids) <= 1:
         raise MemberRoleUpdateError("LAST_OWNER_DEMOTE")
 
 
