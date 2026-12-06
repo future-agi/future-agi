@@ -24,21 +24,43 @@ compose_project_name() {
   compose_env_value COMPOSE_PROJECT_NAME futureagi
 }
 
-# Portable in-place sed (BSD on mac, GNU on linux).
-sed_inplace() {
-  if [[ "$(uname -s)" == "Darwin" ]]; then
-    sed -i '' "$@"
-  else
-    sed -i "$@"
-  fi
-}
-
-# Set VAR=VALUE in .env (replace if present, append otherwise).
+# Set VAR=VALUE in .env: every VAR= line is replaced, or one is appended when
+# there is none. The new content is built with shell builtins only, so VALUE
+# never reaches another program's arguments, then written to a private (0600)
+# temporary file and moved over .env in one step. VALUE is written as is and
+# must be a single line.
 set_env_var() { # VAR VALUE
-  local var="$1" val="$2"
-  if grep -Eq "^${var}=" .env; then
-    sed_inplace -E "s|^${var}=.*|${var}=${val}|" .env
-  else
-    printf "%s=%s\n" "$var" "$val" >> .env
+  local var="$1" val="$2" line="" out="" found=0 tmp
+  if [[ ! "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf 'set_env_var: invalid variable name: %s\n' "$var" >&2
+    return 1
+  fi
+  case "$val" in
+    *$'\n'*)
+      printf 'set_env_var: the value for %s must be a single line\n' "$var" >&2
+      return 1
+      ;;
+  esac
+  if [[ -f .env ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" == "$var="* ]]; then
+        out+="$var=$val"$'\n'
+        found=1
+      else
+        out+="$line"$'\n'
+      fi
+    done < .env || return 1
+  fi
+  if (( found == 0 )); then
+    out+="$var=$val"$'\n'
+  fi
+  tmp=$(mktemp .env.tmp.XXXXXX) || return 1
+  if ! printf '%s' "$out" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv -- "$tmp" .env; then
+    rm -f -- "$tmp"
+    return 1
   fi
 }
