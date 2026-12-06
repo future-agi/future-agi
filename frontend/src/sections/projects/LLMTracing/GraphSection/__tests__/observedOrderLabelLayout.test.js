@@ -22,10 +22,8 @@ import {
 } from "../observedOrderEdgePath";
 import {
   LABEL_OVERLAP_TOLERANCE,
-  OBSERVED_LABEL_CANDIDATE_LIMIT,
   OBSERVED_LABEL_FALLBACK_CHECKS,
   OBSERVED_LABEL_MAX_PATH_GAP,
-  OBSERVED_LABEL_REPAIR_ATTEMPTS,
   createObservedOrderLabelWork,
   measuredPlacementGeometry,
   placeObservedOrderLabels,
@@ -1080,6 +1078,119 @@ describe("placement work", () => {
     );
   });
 
+  it("keeps the best spot fully added up when a chip runs out of fallback checks, and places the chips after it", () => {
+    // a -> b runs straight down x = 70 from y = 144 to y = 194, as in "stands
+    // a chip clear of a topology label on its curve", with `fillers` nodes
+    // stacked on the gap between a and b at y 144..188. The 6 px left above b
+    // cannot hold a 20 px chip, so every one of the chip's spots covers a
+    // node: 1 + 31 x 9 touching + 31 x 12 standoff, and no last resort, as
+    // no topology label lies on its curve. The fallback places it.
+    //
+    // Its default spot, x 53..87, y 159..179, lies in two cells, which hold
+    // a and every filler; each filler covers the whole spot. The fallback
+    // adds the default up in full, fillers + 1 rects, within the budget. The
+    // next spot, t = 1/2 with no offset, is the same rect: to be turned down
+    // it has to read every filler again, and twice fillers + 1 is past the
+    // budget. So the budget runs out part way through it, and the chip keeps
+    // the default, the best spot fully added up, not that second spot, whose
+    // overlap so far is smaller.
+    //
+    // c -> d, four columns over, is the chip from "stands a chip clear of a
+    // topology label on its curve", placed after it.
+    const fillers = Math.floor((3 * OBSERVED_LABEL_FALLBACK_CHECKS) / 4);
+    expect(fillers + 1).toBeLessThan(OBSERVED_LABEL_FALLBACK_CHECKS);
+    expect(2 * (fillers + 1)).toBeGreaterThan(OBSERVED_LABEL_FALLBACK_CHECKS);
+    const x = 4 * COLUMN;
+    const flow = {
+      nodes: [
+        node("a", 0, ROW_1),
+        node("b", 0, ROW_2),
+        ...Array.from({ length: fillers }, (_, index) =>
+          node(`f${index}`, 0, ROW_1 + H),
+        ),
+        node("c", x, ROW_1),
+        node("d", x, ROW_2),
+      ],
+      edges: [
+        observed("a", "b", 12),
+        topology("c", "d", "×5"),
+        observed("c", "d", 12),
+      ],
+    };
+    const work = createObservedOrderLabelWork();
+
+    // a -> b keeps its default spot, so it has no placement; c -> d is moved
+    // as when it is alone.
+    expect(placeObservedOrderLabels(flow, "TB", null, work)).toEqual({
+      "oe-c-d": { t: 0.5, dx: 29, dy: 0 },
+    });
+    expect(work).toMatchObject({
+      chips: 2,
+      defaultClear: 0,
+      candidates: 1 + 31 * 9 + 31 * 12 + (1 + 31 * 9 + 12),
+      fallbacks: 1,
+      // A chip that adds up all of its spots within the budget reads fewer
+      // rects than this: reading exactly this many means the budget ran out.
+      fallbackChecks: OBSERVED_LABEL_FALLBACK_CHECKS,
+    });
+  });
+
+  it("stops each lookup early: pins obstacle checks below reading every rect", () => {
+    // a -> b runs straight down x = 70 from y = 144 to y = 194, under two
+    // drawn nodes g1 and g2, listed first, that both cover the whole graph.
+    // Every one of the chip's spots (1 + 31 x 9 touching + 31 x 12 standoff;
+    // no topology label, so no last resort) lies inside both, so all are
+    // blocked and the fallback places the chip.
+    //   - Building a spot only asks whether it is taken. g1 is the first rect
+    //     in every cell and overlaps it, so the lookup reads 1 rect.
+    //   - The fallback adds up the default spot (x 53..87, y 159..179) in
+    //     full: g1, g2 and a, which shares its two cells (b does not). Every
+    //     later spot overlaps g1 and g2 by its whole area, as the default
+    //     does, so it stops at g2, once it has reached the default's overlap:
+    //     2 rects, and the chip keeps its default.
+    // Every spot's corners are exact binary fractions (t = i / 32, integer
+    // control points and offsets), so the overlaps compare exactly.
+    const cover = { left: -1000, right: 1000, top: -1000, bottom: 1000 };
+    const geometry = new Map([
+      ["g1", { rect: cover }],
+      ["g2", { rect: cover }],
+    ]);
+    const flow = {
+      nodes: [
+        node("g1", 0, 0),
+        node("g2", 0, 0),
+        node("a", 0, ROW_1),
+        node("b", 0, ROW_2),
+      ],
+      edges: [observed("a", "b", 12)],
+    };
+    const work = createObservedOrderLabelWork();
+
+    expect(placeObservedOrderLabels(flow, "TB", geometry, work)).toEqual({});
+
+    const spots = 1 + 31 * 9 + 31 * 12;
+    const fallbackChecks = 3 + 2 * (spots - 1);
+    expect(work).toMatchObject({
+      chips: 1,
+      defaultClear: 0,
+      candidates: spots,
+      fallbacks: 1,
+      // One lookup in the fixed rects for every spot built, one in the
+      // topology labels at each of the 31 points the last resort tries, one
+      // in the fixed rects for every spot the fallback adds up, and one in
+      // the placed chips for the default, the only spot that was the best
+      // so far when added up.
+      queries: spots + 31 + spots + 1,
+      fallbackChecks,
+      obstacleChecks: spots + fallbackChecks,
+    });
+    // Read in full, each of those fixed-rect lookups would read g1 and g2,
+    // and the two of them for the default rect (the default, and the spot
+    // at t = 1/2 with no offset) would read a as well.
+    const readingEveryRect = 2 * spots + 2 * spots + 2;
+    expect(work.obstacleChecks).toBeLessThan(readingEveryRect);
+  });
+
   it("stays within the stated bound on a 999-span trace", () => {
     // A root and 998 children: 499 distinct steps run twice in the same
     // order. Each of the 498 transitions between neighbouring steps is seen
@@ -1100,25 +1211,27 @@ describe("placement work", () => {
     placeObservedOrderLabels(flow, "TB", null, work);
 
     expect(work.chips).toBe(498);
-    // Every chip costs its default spot. Only a blocked chip builds more:
-    // its own spots, and those of at most OBSERVED_LABEL_REPAIR_ATTEMPTS
-    // placed chips its repair tries to move, each list built once. With no
-    // chip blocked this is exactly one spot per chip.
-    const blocked = work.chips - work.defaultClear;
-    const extraPerBlocked =
-      (1 + OBSERVED_LABEL_REPAIR_ATTEMPTS) *
-      (OBSERVED_LABEL_CANDIDATE_LIMIT - 1);
-    expect(work.candidates).toBeLessThanOrEqual(
-      work.chips + blocked * extraPerBlocked,
-    );
-    // Every lookup is for a chip ("×2", 26 x 20) or a point, so it reads at
-    // most 2 x 2 cells.
+    // The 499 steps sit on one row, a node and the node gap (165 px) apart,
+    // and each chip is a U from one step to the next, its default spot
+    // beside its own source. That spot is kept below the source node, and
+    // the U stays short of Stop (OBSERVED_TB_ARC_ROOM). The "×2" topology
+    // labels sit above the row, halfway between the root and each step, and
+    // the edges into Stop are seen once, so they have none. The next chip is
+    // 165 px along. So every default is clear, and each chip costs that one
+    // spot and one lookup in each grid.
+    expect(work).toMatchObject({
+      defaultClear: work.chips,
+      candidates: work.chips,
+      queries: 2 * work.chips,
+      fallbacks: 0,
+      fallbackChecks: 0,
+    });
+    // A lookup for a "×2" chip (26 x 20) reads the rects in at most 2 x 2
+    // cells, 128 px across at most. Those cells can hold at most two row
+    // nodes (140 px wide, 165 px apart), two "×2" labels (22 px wide, 82.5 px
+    // apart) and Stop, and no other chip, as the next one starts 165 px
+    // along. So each chip reads at most five rects.
     expect(work.cellVisits).toBeLessThanOrEqual(4 * work.queries);
-    expect(work.fallbackChecks).toBeLessThanOrEqual(
-      work.fallbacks * OBSERVED_LABEL_FALLBACK_CHECKS,
-    );
-    // The blocked count here comes from dagre, so this bound moves with it;
-    // "pins spots, lookups and obstacle checks when every default is
-    // blocked" fixes all three on a layout whose collisions are known.
+    expect(work.obstacleChecks).toBeLessThanOrEqual(5 * work.chips);
   });
 });

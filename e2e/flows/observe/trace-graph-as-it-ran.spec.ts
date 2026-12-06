@@ -416,7 +416,7 @@ test(
         'seed one trace whose agent span runs tool children A, D, A, D, B, C, B, C, with a C nested under the first A and a D nested under the first B, B named short and the others long',
         'open the trace from the Observe traces grid into the trace drawer',
         'switch the Agent Graph to "As it ran"',
-        'see the A to D and B to C edges each labelled ×2, with the two chips drawn apart once the nodes are measured',
+        'see the A to D and B to C edges each labelled ×2, where the two chips would overlap at their default spots, with the chips drawn apart once the nodes are measured',
       ],
       backendChecks: [
         'ClickHouse spans FINAL hold every seeded span and the curated traces row exists before the grid is opened',
@@ -424,6 +424,7 @@ test(
       browserChecks: [
         'A and B are drawn on one row and C and D on the row below, in the same left-to-right order, so the A to D and B to C edges cross',
         'the B node is drawn narrower than the D node, so the two labelled edges end on nodes of different widths',
+        "each chip's default spot, the middle of its edge between the drawn nodes, intersects the other's, so at least one chip had to move",
         'once the chip positions stop changing, both ×2 chips are visible and their rendered rectangles do not intersect',
       ],
     }),
@@ -578,7 +579,7 @@ test(
         await expect(chip(keys.toolB, keys.toolC)).toHaveText('×2', { timeout: UI_READY });
       }, { timeout: UI_READY });
 
-      await test.step('UI: the two crossing ×2 chips are drawn clear of each other', async () => {
+      await test.step('UI: the two crossing ×2 chips would overlap at their default spots and are drawn clear of each other', async () => {
         // The chips are placed from the layout boxes first and again once React Flow has
         // measured the nodes. Read both chips in one pass (so a viewport change cannot fall
         // between them) until two reads 250 ms apart agree.
@@ -634,6 +635,37 @@ test(
         expect(chips.map((entry) => `${entry.source}->${entry.target}`).sort()).toEqual(
           [`${keys.toolA}->${keys.toolD}`, `${keys.toolB}->${keys.toolC}`].sort(),
         );
+
+        // Where each chip sits when the layout pass leaves it alone: the middle (t = 1/2) of its
+        // edge's cubic, which for an edge from one row to the next is the midpoint of its two
+        // handle points (observedOrderEdgePath.ts), at the size the chip is drawn. React Flow's pan
+        // and zoom keep midpoints, so it is taken on screen, between the middle of the source
+        // node's bottom side and the middle of the target node's top side (each handle sits half a
+        // pixel outside its side, and the two half pixels cancel).
+        const drawnChip = (source: string, target: string) => {
+          const entry = chips.find((candidate) => candidate.source === source && candidate.target === target);
+          expect(entry, `chip ${source}->${target} was read`).toBeDefined();
+          return entry!.rect;
+        };
+        const defaultSpot = (source: typeof a, target: typeof a, drawn: ScreenRect): ScreenRect => {
+          const x = (centre(source) + centre(target)) / 2;
+          const y = (source.y + source.height + target.y) / 2;
+          const halfWidth = (drawn.right - drawn.left) / 2;
+          const halfHeight = (drawn.bottom - drawn.top) / 2;
+          return { left: x - halfWidth, right: x + halfWidth, top: y - halfHeight, bottom: y + halfHeight };
+        };
+        const defaults = {
+          aToD: defaultSpot(a, d, drawnChip(keys.toolA, keys.toolD)),
+          bToC: defaultSpot(b, c, drawnChip(keys.toolB, keys.toolC)),
+        };
+        await testInfo.attach('default-chip-spots', { body: JSON.stringify(defaults), contentType: 'application/json' });
+        // The fixture is a real collision: at their default spots the two chips overlap, so the
+        // layout pass had to move at least one of them for the check below to pass.
+        expect(
+          screenRectsIntersect(defaults.aToD, defaults.bToC),
+          'the two ×2 chips overlap at their default spots',
+        ).toBe(true);
+
         const [first, second] = chips;
         expect(screenRectsIntersect(first.rect, second.rect), 'the two ×2 chips overlap on screen').toBe(false);
         await shot(page, testInfo, 'agent-graph-as-it-ran-crossing-chips');

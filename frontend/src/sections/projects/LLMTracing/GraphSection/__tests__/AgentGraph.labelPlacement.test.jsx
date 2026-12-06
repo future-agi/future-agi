@@ -5,7 +5,7 @@ import {
   buildObservedOrderEdges,
   buildTraceGraph,
 } from "src/components/traceDetail/buildTraceGraph";
-import { buildFlowData } from "../AgentGraph";
+import AgentGraph, { buildFlowData } from "../AgentGraph";
 import { placeObservedOrderLabels } from "../observedOrderLabelLayout";
 
 // The "×N" chip placement through the production path: the trace panel's
@@ -76,13 +76,27 @@ const TRACE = [
   ]),
 ];
 
-// The flow AgentGraph builds for TRACE in "As it ran", before placement.
-const asItRanFlow = () =>
+// TRACE with one more search: the same nodes, laid out in the same places,
+// with other counts. search -> search is now seen three times.
+const TRACE_MORE_SEARCHES = [
+  span("root", "Root", "agent", 0, 80, [
+    span("s1", "search", "tool", 1, 9),
+    span("s2", "search", "tool", 11, 19),
+    span("s3", "search", "tool", 21, 29),
+    span("s4", "search", "tool", 31, 39),
+    span("a1", "answer", "llm", 41, 49),
+    span("a2", "answer", "llm", 51, 59),
+    span("a3", "answer", "llm", 61, 69),
+  ]),
+];
+
+// The flow AgentGraph builds for a trace in "As it ran", before placement.
+const asItRanFlow = (trace = TRACE, direction = "TB") =>
   buildFlowData(
-    buildTraceGraph(TRACE),
-    "TB",
+    buildTraceGraph(trace),
+    direction,
     null,
-    buildObservedOrderEdges(TRACE),
+    buildObservedOrderEdges(trace),
   );
 
 const latestFlowProps = () => {
@@ -107,6 +121,9 @@ const selfLoopsOf = (edges) =>
       (edge) => edge.type === "observedOrder" && edge.source === edge.target,
     )
     .map((edge) => [edge.source, edge.data?.transition_count]);
+
+// Each node's id and laid-out position, in node order.
+const positionsOf = (nodes) => nodes.map(({ id, position }) => [id, position]);
 
 // TRACE's two self-loops: search -> search and answer -> answer, each seen
 // twice.
@@ -262,5 +279,86 @@ describe("AgentGraph chip placement through the trace panel", () => {
       expect(selfLoopsOf(edges)).toEqual(TRACE_SELF_LOOPS);
       expect(placementsOf(edges)).toEqual(expected);
     });
+  });
+
+  it("replaces the measured nodes when the graph data changes, so the chips are placed from the new nodes", () => {
+    mocks.nodesInitialized = true;
+    const onSelectSpan = vi.fn();
+    const { rerender } = render(
+      <TraceAgentGraph spans={TRACE} onSelectSpan={onSelectSpan} />,
+    );
+    fireEvent.click(screen.getByTestId("agent-graph-view-as-it-ran"));
+    const flow = asItRanFlow();
+    measureNodes(flow);
+    // Measured, the chips are placed from the drawn boxes.
+    expect(placementsOf(latestFlowProps().edges)).toEqual(
+      placeObservedOrderLabels(flow, "TB", drawnGeometry(flow)),
+    );
+
+    // Only the data changes: the same node ids in the same places, so the
+    // nodes state must not be kept on ids and positions alone.
+    const next = asItRanFlow(TRACE_MORE_SEARCHES);
+    expect(positionsOf(next.nodes)).toEqual(positionsOf(flow.nodes));
+    rerender(
+      <TraceAgentGraph
+        spans={TRACE_MORE_SEARCHES}
+        onSelectSpan={onSelectSpan}
+      />,
+    );
+
+    // The nodes state now holds the new nodes, without the sizes measured
+    // for the old ones, and the chips are placed from their layout boxes
+    // until React Flow measures them again. Kept, the old nodes would carry
+    // the old data and the measured sizes, and no chip would move.
+    const { nodes, edges } = latestFlowProps();
+    expect(nodes).toEqual(next.nodes);
+    expect(nodes.map(({ measured }) => measured)).toEqual(
+      next.nodes.map(() => undefined),
+    );
+    expect(selfLoopsOf(edges)).toEqual([
+      ["tool:search", 3],
+      ["llm:answer", 2],
+    ]);
+    const expected = placeObservedOrderLabels(next, "TB");
+    expect(expected).not.toEqual({});
+    expect(placementsOf(edges)).toEqual(expected);
+  });
+
+  it("replaces the measured nodes when the direction changes, so the chips are placed from the new layout", () => {
+    // The trace panel always draws TB, so AgentGraph is rendered directly,
+    // with the props the panel passes in "As it ran".
+    mocks.nodesInitialized = true;
+    const data = buildTraceGraph(TRACE);
+    const observedOrderEdges = buildObservedOrderEdges(TRACE);
+    const graphIn = (direction) => (
+      <AgentGraph
+        data={data}
+        isLoading={false}
+        direction={direction}
+        observedOrderEdges={observedOrderEdges}
+      />
+    );
+    const { rerender } = render(graphIn("TB"));
+    const flow = asItRanFlow();
+    measureNodes(flow);
+    expect(placementsOf(latestFlowProps().edges)).toEqual(
+      placeObservedOrderLabels(flow, "TB", drawnGeometry(flow)),
+    );
+
+    // The same data and observed edges, laid out left to right instead: the
+    // same node ids in other places.
+    const next = asItRanFlow(TRACE, "LR");
+    expect(positionsOf(next.nodes)).not.toEqual(positionsOf(flow.nodes));
+    rerender(graphIn("LR"));
+
+    // Kept, the old nodes would sit at their TB positions with the sizes
+    // measured there.
+    const { nodes, edges } = latestFlowProps();
+    expect(nodes).toEqual(next.nodes);
+    expect(nodes.map(({ measured }) => measured)).toEqual(
+      next.nodes.map(() => undefined),
+    );
+    expect(selfLoopsOf(edges)).toEqual(TRACE_SELF_LOOPS);
+    expect(placementsOf(edges)).toEqual(placeObservedOrderLabels(next, "LR"));
   });
 });
