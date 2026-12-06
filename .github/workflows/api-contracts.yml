@@ -547,7 +547,23 @@ jobs:
         uses: astral-sh/setup-uv@v5
 
       - name: Install backend dependencies
-        run: uv sync --frozen --all-extras
+        # Green runs finish this in 80-130 s. On 6 Dec 2026 a merge-queue run
+        # hung here for 45 min until the job was killed, and that ejected its
+        # whole merge group. The 8-minute bound turns a hang into a clear
+        # failure on every event. In the merge queue only, a timeout (exit 124)
+        # gets one more bounded try: uv sync is idempotent and repairs a
+        # partial environment. Any other exit code still fails at once.
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          status=0
+          timeout 480 uv sync --frozen --all-extras || status=$?
+          if [[ $status == 124 && $EVENT == merge_group ]]; then
+            echo "::warning::uv sync did not finish within 8 min (exit 124); one more bounded try (merge queue only)"
+            status=0
+            timeout 480 uv sync --frozen --all-extras || status=$?
+          fi
+          exit "$status"
 
       - name: Apply ClickHouse test schema
         run: >
