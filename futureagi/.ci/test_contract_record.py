@@ -300,7 +300,9 @@ class RedactionTest(unittest.TestCase):
         for key in ("k1", "field_name", "camelCase2"):
             self.assertIn(key, row)
         self.assertEqual(row["k1"], 5)
-        placeholders = [key for key in row if key not in ("k1", "field_name", "camelCase2")]
+        placeholders = [
+            key for key in row if key not in ("k1", "field_name", "camelCase2")
+        ]
         self.assertEqual(len(placeholders), 6)
         self.assertEqual(len(set(placeholders)), 6)
         for key in placeholders:
@@ -383,9 +385,7 @@ class RedactionTest(unittest.TestCase):
         for value in SECRETS:
             with self.subTest(value=value[:6]):
                 self.assertIsNotNone(record.secret_kind(value))
-                self.assertEqual(
-                    record.redact_string(value), "x" * min(len(value), 64)
-                )
+                self.assertEqual(record.redact_string(value), "x" * min(len(value), 64))
 
     def test_the_keep_rule_never_keeps_a_secret_pattern_string(self):
         for value in KEEP_SHAPED_SECRETS:
@@ -535,18 +535,14 @@ class SafetyTest(RecorderCase):
 
     def test_a_secret_in_a_kept_string_drops_the_record(self):
         # Original keys are scanned before they are replaced by placeholders.
-        self.recorder.observe(
-            wsgi(), FakeResponse(b'{"' + SK_KEY.encode() + b'":1}')
-        )
+        self.recorder.observe(wsgi(), FakeResponse(b'{"' + SK_KEY.encode() + b'":1}'))
         self.assertEqual(self.records(), [])
         stats = self.stats()
         self.assertEqual((stats["dropped_secret"], stats["recorded"]), (1, 0))
 
     def test_a_credential_or_email_key_drops_the_record(self):
         for key in (CREDENTIAL, EMAIL):
-            self.recorder.observe(
-                wsgi(), FakeResponse(b'{"' + key.encode() + b'":1}')
-            )
+            self.recorder.observe(wsgi(), FakeResponse(b'{"' + key.encode() + b'":1}'))
         self.assertEqual(self.records(), [])
         stats = self.stats()
         self.assertEqual((stats["dropped_secret"], stats["recorded"]), (2, 0))
@@ -845,11 +841,15 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(line, upload)
 
     def test_the_plugin_protocol_test_runs_in_the_shard_environment(self):
-        step = job("test").split(
-            "      - name: Exercise API response recording with the installed"
-            " shard pytest\n",
-            1,
-        )[1].split("\n      - ", 1)[0]
+        step = (
+            job("test")
+            .split(
+                "      - name: Exercise API response recording with the installed"
+                " shard pytest\n",
+                1,
+            )[1]
+            .split("\n      - ", 1)[0]
+        )
         self.assertIn("        if: matrix.group == 1 && matrix.suite == 'main'\n", step)
         self.assertIn("        timeout-minutes: 3\n", step)
         self.assertIn(

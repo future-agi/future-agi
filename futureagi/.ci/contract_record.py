@@ -183,7 +183,13 @@ def find_contract(start=None):
 
 
 def load_route_words(contract_path):
-    """The static segments of every contract path, or None. Never raises."""
+    """The static segments of every contract path, or None.
+
+    An unreadable file, bad JSON or encoding, a document that is not an
+    object, a path of the wrong type or nesting too deep to parse gives
+    None. Anything else still fails closed: the caller has already set
+    route_words to None, and observe counts the error.
+    """
     try:
         if not contract_path:
             return None
@@ -199,7 +205,7 @@ def load_route_words(contract_path):
             if segment and "{" not in segment and "}" not in segment
         )
         return words or None
-    except Exception:
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
         return None
 
 
@@ -443,9 +449,7 @@ class Recorder:
         """Loaded once, on the first response to record; None fails closed."""
         if self.route_words is _UNLOADED:
             self.route_words = None
-            self.route_words = load_route_words(
-                self.contract_path or find_contract()
-            )
+            self.route_words = load_route_words(self.contract_path or find_contract())
         return self.route_words
 
     def observe(self, request, response):
@@ -453,7 +457,7 @@ class Recorder:
         try:
             with self.lock:
                 self._observe(request, response)
-        except Exception:
+        except Exception:  # noqa: BLE001 - any test response object; never raise into the test
             self.stats["errors"] += 1
 
     def _observe(self, request, response):
@@ -536,7 +540,7 @@ class Recorder:
             with self.lock:
                 if self.file is not None:
                     self.file.flush()
-        except Exception:
+        except Exception:  # noqa: BLE001 - teardown flush; never raise into pytest
             self.stats["errors"] += 1
 
     def close(self):
@@ -567,7 +571,7 @@ class Recorder:
                         sort_keys=True,
                     )
                     out.write("\n")
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - counts are best effort; never raise at teardown
             pass
 
 
@@ -623,7 +627,7 @@ class RecordingSession:
         # initial conftests load), before any test runs.
         try:
             self.restores = install(self.recorder)
-        except Exception:
+        except Exception:  # noqa: BLE001 - Django absent or misconfigured; never stop the session
             self.recorder.stats["errors"] += 1
 
     def pytest_sessionfinish(self, session, exitstatus):
@@ -633,7 +637,7 @@ class RecordingSession:
         for restore in reversed(self.restores):
             try:
                 restore()
-            except Exception:
+            except Exception:  # noqa: BLE001 - one failed restore must not skip the rest or the counts
                 self.recorder.stats["errors"] += 1
         self.restores = []
         self.recorder.close()

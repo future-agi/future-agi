@@ -305,9 +305,19 @@ test('off the hosted pool no cache is written that a hosted, dev, main, release 
   // The mq-bs- keys appear only here, so no other workflow restores them.
   for (const file of readdirSync(path.join(repo, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)))
     if (file !== 'backend-ci.yml') assert.doesNotMatch(read(`.github/workflows/${file}`), /mq-bs-/, file);
-  // Artifact retention is unchanged: only the collection record sets its own.
+  // Artifact retention is unchanged: only the collection record and the
+  // contract-responses upload (the report-only drift job's input) set their
+  // own. The latter is uploaded on dev pushes alone, so no PR, merge-queue,
+  // Retarget or off-pool shard writes it.
   const uploads = shard.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined]);
+  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, 1, undefined]);
+  const responses = uploads[2];
+  assert.equal(responses.name, 'Upload the recorded API responses (report-only drift job)');
+  assert.ok(responses.with.name.startsWith('contract-responses-'), responses.with.name);
+  // Pinned whole, so no clause can be dropped, negated or or-ed: dev pushes only.
+  assert.equal(responses.if,
+    "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && "
+    + "github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}");
 });
 
 test('both legs run the same setup steps, pinned, with no extra Docker access', () => {
