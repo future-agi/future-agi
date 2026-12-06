@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  filterReplayRecordingEvent,
+  noteSentryReplayPath,
   scrubProtocolUrl,
   scrubSamlBreadcrumb,
   scrubSamlRecordingEvent,
@@ -345,19 +347,222 @@ describe("known Sentry protocol URL fields", () => {
     },
   );
 
-  it("provides a public event processor for Replay metadata URL lists", () => {
+  const dashboard = "https://app.invalid/dashboard/develop";
+  const resetUrl = `https://app.invalid/accounts/password-reset-confirm/id/${late}/`;
+  const dashboardReplay = {
+    type: "replay_event",
+    urls: [dashboard],
+    request: { url: dashboard, headers: { Referer: dashboard } },
+  };
+
+  it("drops the entire replay segment for an auth checkout in its URL history", () => {
     const integration = samlUrlPrivacyIntegration();
     expect(integration.name).toBe("SamlUrlPrivacy");
     expect(
       integration.processEvent({
-        type: "replay_event",
-        urls: [initialUrl, lateUrl],
-      }).urls,
-    ).toEqual([
-      "https://app.owned.invalid/auth/jwt/login",
-      "/dashboard/develop?keep=1",
-    ]);
+        ...dashboardReplay,
+        urls: [dashboard, initialUrl],
+      }),
+    ).toBeNull();
+    expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
   });
+
+  it.each([
+    ["request.url (login)", initialUrl, dashboard],
+    ["request.url (reset)", resetUrl, dashboard],
+    ["request.headers.Referer", dashboard, resetUrl],
+  ])(
+    "drops a replay with empty URL history and a blocked HttpContext %s",
+    (_, url, referer) => {
+      const integration = samlUrlPrivacyIntegration();
+      expect(
+        integration.processEvent({
+          type: "replay_event",
+          urls: [],
+          request: { url, headers: { Referer: referer } },
+        }),
+      ).toBeNull();
+      expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+    },
+  );
+
+  async function freshPage() {
+    vi.resetModules();
+    return import("../saml-telemetry-urls");
+  }
+
+  it("blocks later segments when only Replay's URL history saw the token visit", async () => {
+    const integration = (await freshPage()).samlUrlPrivacyIntegration();
+    expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+    expect(
+      integration.processEvent({
+        ...dashboardReplay,
+        urls: [initialUrl, resetUrl, dashboard],
+      }),
+    ).toBeNull();
+    for (let id = 1; id <= 3; id++) {
+      expect(integration.processEvent({ ...dashboardReplay, segment_id: id })).toBeNull();
+    }
+  });
+
+  it.each([
+    ["/auth/jwt/invitation/accept/id/example", true],
+    ["/auth/jwt/invitation/set-password/id/example", false],
+    ["/auth/jwt/verify/id/example", true],
+    ["/%61uth/jwt/verify/%2f/example", false],
+    ["/shared/example", false],
+  ])("blocks every segment after visiting %s (at init: %s) until reload", async (path, atInit) => {
+    const { href } = window.location;
+    const { state } = window.history;
+    try {
+      window.history.replaceState(null, "", atInit ? path : "/dashboard");
+      const page = await freshPage();
+      const integration = page.samlUrlPrivacyIntegration();
+      if (!atInit) {
+        window.history.replaceState(null, "", path);
+        page.noteSentryReplayPath(window.location.pathname);
+      }
+      window.history.replaceState(null, "", "/dashboard");
+      page.noteSentryReplayPath(window.location.pathname);
+      for (let id = 1; id <= 3; id++) {
+        const segment = {
+          ...dashboardReplay,
+          segment_id: id,
+          timestamp: Date.now() / 1000 + id * 60,
+        };
+        expect(integration.processEvent(segment)).toBeNull();
+      }
+      const reloaded = (await freshPage()).samlUrlPrivacyIntegration();
+      expect(reloaded.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+    } finally {
+      window.history.replaceState(state, "", href);
+    }
+  });
+
+  it("uses only segment URL checks after login", () => {
+    const { href } = window.location;
+    const { state } = window.history;
+    try {
+      window.history.replaceState(null, "", "/auth/jwt/login");
+      const integration = samlUrlPrivacyIntegration();
+      window.history.replaceState(null, "", "/dashboard");
+      noteSentryReplayPath(window.location.pathname);
+      expect(integration.processEvent(dashboardReplay)).toEqual(dashboardReplay);
+      expect(
+        integration.processEvent({ ...dashboardReplay, urls: [initialUrl] }),
+      ).toBeNull();
+    } finally {
+      window.history.replaceState(state, "", href);
+    }
+  });
+
+  it("keeps an ordinary dashboard replay segment", () => {
+    expect(samlUrlPrivacyIntegration().processEvent(dashboardReplay)).toEqual(
+      dashboardReplay,
+    );
+  });
+
+  const consoleEvent = (...args) => ({
+    type: 5,
+    data: {
+      tag: "breadcrumb",
+      payload: { category: "console", data: { arguments: args } },
+    },
+  });
+
+  it.each([
+    [resetUrl, true],
+    [dashboard, false],
+    ["Redirecting to /auth/jwt/login#example", true],
+    [`From "${dashboard}" to '${resetUrl}'`, true],
+    [`Redirecting to ${dashboard}`, false],
+  ])("filters nested console argument URL %s", (target, blocked) => {
+    const event = consoleEvent("redirect", { response: { target } });
+    expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+  });
+
+  it.each([
+    ["/auth/jwt/login", true],
+    [dashboard, false],
+  ])("filters console message URL %s with a truncated argument", (url, blocked) => {
+    const event = consoleEvent("Redirecting to ...");
+    event.data.payload.message = `Redirecting to ${url}`;
+    expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+  });
+
+  it.each([
+    [resetUrl, true],
+    [dashboard, false],
+  ])("filters console argument property name %s", (url, blocked) => {
+    const event = consoleEvent({ response: { [url]: 200 } });
+    expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+  });
+
+  it.each(["message", "key"])("enforces the console %s character budget before parsing", (field) => {
+    const eventFor = (value) => {
+      if (field === "key") return consoleEvent({ [value]: true });
+      const event = consoleEvent();
+      event.data.payload.message = value;
+      return event;
+    };
+    const NativeURL = globalThis.URL;
+    const parse = vi.fn(function (...args) {
+      return new NativeURL(...args);
+    });
+    vi.stubGlobal("URL", parse);
+    try {
+      const atLimit = dashboard.padEnd(4096, "x");
+      const oversized = `${atLimit}x`;
+      const clean = eventFor(atLimit);
+      expect(filterReplayRecordingEvent(clean)).toEqual(clean);
+      expect(parse.mock.calls.map(([url]) => url)).toContain(atLimit);
+      expect(filterReplayRecordingEvent(eventFor(oversized))).toBeNull();
+      expect(parse.mock.calls.map(([url]) => url)).not.toContain(oversized);
+      expect(filterReplayRecordingEvent(eventFor("/auth/jwt/login".padStart(4096)))).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    [`${dashboard},https://app.invalid/auth/jwt/login`, true],
+    [`${dashboard},/auth/jwt/login`, true],
+    [`${dashboard}https://app.invalid/auth/jwt/login`, true],
+    [`${dashboard},${dashboard},/dashboard`, false],
+  ])("checks every URL in the console list %s", (list, blocked) => {
+    const event = consoleEvent(list);
+    expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+  });
+
+  it("drops a console breadcrumb with a reset URL at depth six", () => {
+    const event = consoleEvent({ a: { b: { c: { d: { target: resetUrl } } } } });
+    expect(filterReplayRecordingEvent(event)).toBeNull();
+  });
+
+  it.each([
+    [198, false],
+    [199, true],
+  ])(
+    "drops a clean object with %i fields only above the 200-node budget",
+    (size, blocked) => {
+      // The arguments array and the object itself count as two nodes.
+      const fields = Array.from({ length: size }, (_, i) => [i, i]);
+      const event = consoleEvent(Object.fromEntries(fields));
+      expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+    },
+  );
+
+  it.each([
+    [20, false],
+    [21, true],
+  ])(
+    "drops a string with %i dashboard URLs only above the candidate budget",
+    (size, blocked) => {
+      const urls = Array(size).fill(dashboard).join(" ");
+      const event = consoleEvent(`Visited ${urls}`);
+      expect(filterReplayRecordingEvent(event)).toEqual(blocked ? null : event);
+    },
+  );
 
   it("projects actual standalone DSC transaction without mutating cached sampling context", () => {
     const trace = Object.freeze({
