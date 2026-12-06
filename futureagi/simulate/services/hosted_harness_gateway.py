@@ -91,6 +91,7 @@ from simulate.services.hosted_harness import (
     NothingToLaunch,
     activate_attempt_capability,
     current_run_receipts,
+    build_lost,
     design_ignored,
     executions_without_result,
     fail_ignored_design,
@@ -1154,9 +1155,9 @@ _VERTEX_ADC_SIGNATURES = (
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -1211,7 +1212,8 @@ def detect_source_credentials(
         for name, text in _source_texts(archive, subfolder):
             scanned += 1
             found |= _connectors_in(name, text)
-            if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
@@ -1219,12 +1221,10 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# Only a read that fails without the key: ``os.environ["X"]``. A nullable Python read
+# (``environ.get``, ``getenv``) is often a dead fallback, so it is never required.
 _API_KEY_READS = (
-    re.compile(
-        r"""\b(?:environ(?:\.get\s*\(|\s*\[)|getenv\s*\()\s*["']"""
-        + _API_KEY
-        + r"""["']"""
-    ),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
 )
@@ -1239,7 +1239,11 @@ def _code_only(name: str, text: str) -> str:
         return _python_code_only(text)
     if name.endswith(_SCRIPT_SUFFIXES):
         return _script_code_only(text)
-    return text
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
 
 
 def _python_code_only(text: str) -> str:
@@ -6068,7 +6072,7 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
