@@ -280,6 +280,97 @@ describe("QueueDetailView bulk assignment", () => {
     expect(dialog.getByRole("button", { name: /^select all$/i })).toBeVisible();
   });
 
+  describe("when annotators leave the queue while the dialog is open", () => {
+    const member = (userId, name) => ({
+      user_id: userId,
+      role: "annotator",
+      roles: ["annotator"],
+      name,
+      email: `${name.toLowerCase()}@example.com`,
+    });
+    const manager = {
+      user_id: "manager-1",
+      role: "manager",
+      roles: ["manager"],
+      name: "Manager",
+      email: "manager@example.com",
+    };
+    const alice = member("annotator-1", "Alice");
+    const bob = member("annotator-2", "Bob");
+    const carol = member("annotator-3", "Carol");
+    const dialog = () => within(screen.getByRole("dialog"));
+    const assignButton = () =>
+      dialog().getByRole("button", { name: /^assign$/i });
+
+    it("assigns only the chosen annotators who are still in the queue", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<QueueDetailView />);
+
+      await openBulkAssignDialog(user);
+      await user.click(dialog().getByLabelText("Alice"));
+      await user.click(dialog().getByLabelText("Bob"));
+
+      mocks.annotators = [manager, alice];
+      rerender(<QueueDetailView />);
+
+      expect(dialog().queryByLabelText("Bob")).not.toBeInTheDocument();
+      await user.click(assignButton());
+
+      expect(mocks.assignItems).toHaveBeenCalledTimes(1);
+      expect(mocks.assignItems.mock.calls[0][0].userIds).toEqual([
+        "annotator-1",
+      ]);
+    });
+
+    it("waits for a fresh choice when no chosen annotator is left", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<QueueDetailView />);
+
+      await openBulkAssignDialog(user);
+      await user.click(dialog().getByLabelText("Bob"));
+
+      mocks.annotators = [manager, alice];
+      rerender(<QueueDetailView />);
+
+      expect(assignButton()).toBeDisabled();
+      expect(
+        dialog().getByText(/no longer in this queue/i),
+      ).toBeInTheDocument();
+      expect(mocks.assignItems).not.toHaveBeenCalled();
+
+      await user.click(dialog().getByLabelText("Alice"));
+      expect(assignButton()).toBeEnabled();
+      await user.click(assignButton());
+
+      expect(mocks.assignItems).toHaveBeenCalledTimes(1);
+      expect(mocks.assignItems.mock.calls[0][0].userIds).toEqual([
+        "annotator-1",
+      ]);
+    });
+
+    it("still clears the assignment when the user then selects none", async () => {
+      mocks.annotators = [manager, alice, bob, carol];
+      const user = userEvent.setup();
+      const { rerender } = render(<QueueDetailView />);
+
+      await openBulkAssignDialog(user);
+      await user.click(dialog().getByLabelText("Carol"));
+
+      mocks.annotators = [manager, alice, bob];
+      rerender(<QueueDetailView />);
+
+      expect(assignButton()).toBeDisabled();
+      await user.click(
+        dialog().getByRole("button", { name: /^select none$/i }),
+      );
+      expect(assignButton()).toBeEnabled();
+      await user.click(assignButton());
+
+      expect(mocks.assignItems).toHaveBeenCalledTimes(1);
+      expect(mocks.assignItems.mock.calls[0][0].userIds).toEqual([]);
+    });
+  });
+
   it("hides the select all and select none controls for a single annotator", async () => {
     mocks.annotators = [
       {
