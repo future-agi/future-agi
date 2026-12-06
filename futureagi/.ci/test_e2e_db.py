@@ -1044,10 +1044,13 @@ def exit_without_finalization(code=0):
     sys.stderr.flush()
     os._exit(code)
 """
-FAKE_MANAGE_WITH_EXIT_HELPER = FAKE_MANAGE + """
+FAKE_MANAGE_WITH_EXIT_HELPER = (
+    FAKE_MANAGE
+    + """
 from tfc.process_exit import exit_without_finalization
 exit_without_finalization(0)
 """
+)
 
 
 class BoundaryTest(Workspace):
