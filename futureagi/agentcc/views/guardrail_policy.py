@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.serializers.org_config import (
@@ -287,6 +288,9 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except MissingEvalId as e:
+            # Nothing was saved or pushed.
+            return self._gm.bad_request(e.detail)
         except OrgConfigRejected as e:
             # Fixed text from validate_org_config; nothing was saved.
             return self._gm.bad_request(str(e))
@@ -297,8 +301,34 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
     def _sync(self, org, user=None):
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
-            return sync_guardrail_policies(org, user=user)
-        except OrgConfigRejected:
+            with transaction.atomic():
+                running = (
+                    AgentccOrgConfig.no_workspace_objects.select_for_update()
+                    .filter(organization=org, is_active=True, deleted=False)
+                    .first()
+                )
+                if running is not None:
+                    # Validate as policy saves do: the sync replaces what the
+                    # active config runs with the org-wide winners. No policy
+                    # is written here, so pass one that runs nothing.
+                    nothing = AgentccGuardrailPolicy(
+                        organization_id=org.pk, is_active=False
+                    )
+                    prepare_global_policy_eval_ids(org.pk, nothing, running.guardrails)
+                config = sync_guardrail_policies(org, user=user, push=False)
+                if config is False:
+                    return False  # No active config: the sync skipped.
+                validate_org_config(config)
+            # Never push from inside the transaction.
+            synced = push_org_config(str(org.id), config)
+            if synced:
+                logger.info(
+                    "guardrail_sync_success",
+                    org_id=str(org.id),
+                    version=config.version,
+                )
+            return synced
+        except (MissingEvalId, OrgConfigRejected):
             raise
         except Exception as e:
             logger.warning(

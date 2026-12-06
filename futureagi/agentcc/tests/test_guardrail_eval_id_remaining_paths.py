@@ -12,14 +12,17 @@ from unittest.mock import patch
 import pytest
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.forms.models import model_to_dict
-from django.test import RequestFactory
+from django.test import Client, RequestFactory
+from django.urls import reverse
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from accounts.models.user import User
 from agentcc.models import (
     AgentccAPIKey,
     AgentccGuardrailPolicy,
@@ -905,3 +908,137 @@ def test_admin_bulk_delete_may_remove_the_exposed_check_too(
     assert reported == [(messages.SUCCESS, "Deleted.")]
     rows = AgentccGuardrailPolicy.all_objects.filter(pk__in=[alpha.pk, beta.pk])
     assert not rows.filter(deleted=False).exists()
+
+
+def _admin_site_delete(
+    organization: Organization, policies: list[AgentccGuardrailPolicy], *, bulk: bool
+) -> list[tuple[int, str]]:
+    """Delete through the real admin delete view or action as a superuser."""
+    superuser = User.objects.create(
+        email=f"root-{uuid.uuid4().hex[:8]}@futureagi.com",
+        name="Root",
+        organization=organization,
+        is_active=True,
+        is_staff=True,
+        is_superuser=True,
+    )
+    client = Client()
+    client.force_login(superuser)
+    # The app's label is still "prism".
+    changelist = reverse("admin:prism_agentccguardrailpolicy_changelist")
+    if bulk:
+        selected = [str(policy.pk) for policy in policies]
+        data = {"action": "delete_selected", "_selected_action": selected}
+        response = client.post(changelist, {**data, "post": "yes"})
+    else:
+        url = reverse(
+            "admin:prism_agentccguardrailpolicy_delete", args=[policies[0].pk]
+        )
+        response = client.post(url, {"post": "yes"})
+    # Both views return to the change list; a login redirect would not.
+    assert response.status_code == 302
+    assert response["Location"] == changelist
+    reported = get_messages(response.wsgi_request)
+    return [(message.level, message.message) for message in reported]
+
+
+def _deletions_logged(policies: list[AgentccGuardrailPolicy]) -> int:
+    return LogEntry.objects.filter(
+        action_flag=DELETION, object_id__in=[str(policy.pk) for policy in policies]
+    ).count()
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_refused_admin_delete_is_not_logged(
+    organization: Organization, bulk: bool
+) -> None:
+    winner = _shadowed(organization, ON)
+    stored = _stored(organization)
+    _assert_refused(_admin_site_delete(organization, [winner], bulk=bulk), "beta")
+    assert _deletions_logged([winner]) == 0
+    assert _stored(organization) == stored
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_allowed_admin_delete_is_logged(organization: Organization, bulk: bool) -> None:
+    winner = _shadowed(organization, {**ON, "config": {"eval_ids": ["8"]}})
+    reported = _admin_site_delete(organization, [winner], bulk=bulk)
+    assert [level for level, _ in reported] == [messages.SUCCESS]
+    assert _deletions_logged([winner]) == 1
+    rows = AgentccGuardrailPolicy.no_workspace_objects
+    assert not rows.filter(pk=winner.pk).exists()
+
+
+# The manual policy sync ------------------------------------------------------
+
+SYNC = f"{POLICIES}sync/"
+
+
+def _activate_without_checks(client: APIClient, organization: Organization) -> None:
+    """Activate a version that runs no org-wide checks, as a rollback may."""
+    configs = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
+    version = configs.order_by("-version").first()
+    assert version is not None
+    empty = configs.create(
+        organization=organization,
+        version=version.version + 1,
+        is_active=False,
+        guardrails={"rules": []},
+    )
+    _activate(client, empty)
+
+
+def test_sync_refuses_republishing_a_template_less_check(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _policy(organization, "protect", [ON])
+    _synced(organization)
+    _activate_without_checks(auth_client, organization)
+    _write(
+        auth_client,
+        organization,
+        "post",
+        SYNC,
+        error_at="guardrail_policies.protect.checks[0].config.eval_ids",
+    )
+
+
+@pytest.mark.parametrize(
+    "row,removed",
+    [
+        (ON, False),  # Already running.
+        (SELECTED, True),  # Runs with its template.
+        (OFF, True),  # Stays off.
+    ],
+)
+def test_sync_allowed_when_nothing_new_turns_on(
+    auth_client: APIClient, organization: Organization, row: dict, removed: bool
+) -> None:
+    _policy(organization, "protect", [row])
+    _synced(organization)
+    if removed:
+        _activate_without_checks(auth_client, organization)
+    _write(auth_client, organization, "post", SYNC)
+    assert _running(organization)[NAME]["enabled"] is row["enabled"]
+
+
+def test_refused_sync_leaves_the_active_config_and_does_not_push(
+    auth_client: APIClient, organization: Organization
+) -> None:
+    _policy(organization, "protect", [ON])
+    _synced(organization)
+    _activate_without_checks(auth_client, organization)
+    # A selected check the sync would also add is not written either.
+    custom = {
+        "name": "custom",
+        "enabled": True,
+        "config": {"provider": "futureagi", "eval_ids": ["7"]},
+    }
+    _policy(organization, "other", [custom], priority=200)
+    active = _active(organization)
+    with patch(POLICY_PUSH, return_value=True) as push:
+        response = auth_client.post(SYNC, format="json")
+    _assert_missing(response, "guardrail_policies.protect.checks[0].config.eval_ids")
+    push.assert_not_called()
+    after = _active(organization)
+    assert (after.pk, after.guardrails) == (active.pk, {"rules": []})

@@ -5,6 +5,7 @@ from typing import Any
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.models import LogEntry
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 from django.http import HttpRequest
@@ -129,6 +130,7 @@ class AgentccGuardrailPolicyForm(forms.ModelForm):
 
 
 _DELETE_REFUSED = "_agentcc_guardrail_delete_refused"
+_DELETE_VERDICT = "_agentcc_guardrail_delete_verdict"
 
 
 def _delete_refusal(policies: Iterable[AgentccGuardrailPolicy]) -> str | None:
@@ -164,13 +166,40 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
     search_fields = ("name", "description")
     readonly_fields = ("created_at", "updated_at")
 
+    def _refusal(
+        self, request: HttpRequest, policies: Iterable[AgentccGuardrailPolicy]
+    ) -> str | None:
+        """Why deleting ``policies`` is refused, decided once per request.
+
+        The stock delete views log a deletion before they delete, so the log
+        hook decides and the delete hooks reuse its verdict.
+        """
+        policies = list(policies)
+        batch = frozenset(policy.pk for policy in policies)
+        stored: tuple[frozenset[uuid.UUID], str | None] | None
+        stored = getattr(request, _DELETE_VERDICT, None)
+        if stored is not None and stored[0] == batch:
+            return stored[1]
+        message = _delete_refusal(policies)
+        setattr(request, _DELETE_VERDICT, (batch, message))
+        return message
+
     def _refused(self, request: HttpRequest, message: str) -> None:
         setattr(request, _DELETE_REFUSED, True)
         self.message_user(request, message, level=messages.ERROR)
 
+    def log_deletions(
+        self, request: HttpRequest, queryset: QuerySet[AgentccGuardrailPolicy]
+    ) -> list[LogEntry]:
+        # A refused delete deletes nothing, so it is not logged. The delete
+        # view passes a list here, not a queryset.
+        if self._refusal(request, queryset) is not None:
+            return []
+        return super().log_deletions(request, queryset)
+
     def delete_model(self, request: HttpRequest, obj: AgentccGuardrailPolicy) -> None:
         # ModelForm.clean does not run on delete.
-        message = _delete_refusal([obj])
+        message = self._refusal(request, [obj])
         if message is not None:
             self._refused(request, message)
             return
@@ -180,7 +209,7 @@ class AgentccGuardrailPolicyAdmin(admin.ModelAdmin):
         self, request: HttpRequest, queryset: QuerySet[AgentccGuardrailPolicy]
     ) -> None:
         # Refuse the whole batch when any part of it would expose a check.
-        message = _delete_refusal(queryset)
+        message = self._refusal(request, queryset)
         if message is not None:
             self._refused(request, message)
             return
