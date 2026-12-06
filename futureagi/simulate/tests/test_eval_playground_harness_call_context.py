@@ -46,7 +46,7 @@ def preview(auth_client, monkeypatch):
                 "call_id": str(call.id),
                 "run_test_id": str(call.test_execution.run_test_id),
                 "model": "",
-                "config": {"data_injection": {"call_context": True}},
+                "config": ON,
             },
             format="json",
         )

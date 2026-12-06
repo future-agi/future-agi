@@ -56,6 +56,17 @@ def is_enabled(data_injection: Mapping[str, Any] | None, flag: str) -> bool:
     return normalize(data_injection).get(flag, False)
 
 
+def effective_data_injection(
+    template_config: Mapping[str, Any] | None, binding_config: Mapping[str, Any] | None
+) -> Mapping[str, Any]:
+    """The `data_injection` an eval runs with, resolved as `create_eval_instance` does: the binding's
+    `run_config.data_injection` when it sets one, else the template's own."""
+    run_config = (binding_config or {}).get("run_config")
+    if isinstance(run_config, Mapping) and run_config.get("data_injection") is not None:
+        return run_config["data_injection"]
+    return (template_config or {}).get("data_injection") or {}
+
+
 class HostedCallContext(dict):
     """The `call_context` the server builds for a hosted harness call. JSON from a request, a dataset row, a span
     or the SDK is a plain dict and never one of these, whatever keys it carries."""

@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
+from common.utils.data_injection import effective_data_injection
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
@@ -606,20 +607,19 @@ class EvalSelectionFull(EvalSelectionRefused):
 FALLBACK_EVAL_MODEL = "turing_large"
 
 
-def _with_call_context(config: dict[str, Any] | None) -> dict[str, Any]:
-    """A copy of ``config`` with call context on, in ``run_config`` when it has data injection (read first)."""
+def _with_call_context(
+    config: dict[str, Any] | None, template_config: dict[str, Any] | None
+) -> dict[str, Any]:
+    """A copy of ``config`` with call context on in ``run_config.data_injection``, where the judge and the hosted
+    gate both read it, on top of the data injection the eval would otherwise run with."""
     bound = copy.deepcopy(dict(config or {}))
     run_config = bound.get("run_config")
-    if isinstance(run_config, dict) and run_config.get("data_injection"):
-        run_config["data_injection"] = {
-            **run_config["data_injection"],
-            "call_context": True,
-        }
-    else:
-        bound["data_injection"] = {
-            **(bound.get("data_injection") or {}),
-            "call_context": True,
-        }
+    run_config = dict(run_config) if isinstance(run_config, dict) else {}
+    run_config["data_injection"] = {
+        **effective_data_injection(template_config, bound),
+        "call_context": True,
+    }
+    bound["run_config"] = run_config
     return bound
 
 
@@ -631,7 +631,9 @@ def _chose_data_injection(config: dict[str, Any]) -> bool:
 
 
 def with_hosted_call_context(
-    run_test_id: uuid.UUID | str, config: dict[str, Any] | None
+    run_test_id: uuid.UUID | str,
+    config: dict[str, Any] | None,
+    template_config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """A new binding's config: call context on by default on a harness run, unless the request chose it."""
     if (
@@ -640,7 +642,7 @@ def with_hosted_call_context(
         or not is_harness_run_test(run_test_id)
     ):
         return config
-    return _with_call_context(config)
+    return _with_call_context(config, template_config)
 
 
 def bind_eval_config(
@@ -656,7 +658,7 @@ def bind_eval_config(
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
     # Both callers bind evals that grade hosted calls, so each call's scenario context is on.
-    bound_config = _with_call_context(template.config)
+    bound_config = _with_call_context(template.config, template.config)
     if existing is None:
         return SimulateEvalConfig.objects.create(
             id=config_id,

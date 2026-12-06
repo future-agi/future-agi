@@ -1,8 +1,8 @@
 """Bindings made on a harness environment's run turn `data_injection.call_context` on.
 
 The harness's picks and a person's add by name both pass the flag; a live binding and the eval template
-itself are never changed, and the flag goes where the reader looks first (`run_config.data_injection`
-when the template has one, else `data_injection`).
+itself are never changed. The flag goes in `run_config.data_injection`, the one place the judge reads a
+binding's data injection, on top of the data injection the eval would otherwise run with.
 """
 
 import pytest
@@ -39,7 +39,7 @@ def test_the_harness_s_own_selection_turns_call_context_on(organization, workspa
         run_test, ["conversation_coherence"], "voice"
     )
 
-    assert config.config["data_injection"] == {"call_context": True}
+    assert config.config["run_config"]["data_injection"] == {"call_context": True}
     assert config.config["required_keys"] == ["conversation"]
     template.refresh_from_db()
     assert "data_injection" not in template.config
@@ -65,6 +65,31 @@ def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_the_template_s_own_data_injection_is_kept_with_call_context_on(
+    organization, workspace
+):
+    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template.config = {
+        "required_keys": ["conversation"],
+        "data_injection": {"full_row": True, "call_context": False},
+    }
+    template.save(update_fields=["config"])
+    run_test = _run_test(organization, workspace, "template-flags")
+
+    config = bind_eval_config(run_test, template, {"conversation": "transcript"})
+
+    assert config.config["run_config"]["data_injection"] == {
+        "full_row": True,
+        "call_context": True,
+    }
+    template.refresh_from_db()
+    assert template.config["data_injection"] == {
+        "full_row": True,
+        "call_context": False,
+    }
+
+
+@pytest.mark.django_db
 def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
     template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
     run_test = _run_test(organization, workspace, "revived")
@@ -74,7 +99,7 @@ def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
     again = bind_eval_config(run_test, template, {"conversation": "transcript"})
 
     assert again.id == first.id
-    assert again.config["data_injection"] == {"call_context": True}
+    assert again.config["run_config"]["data_injection"] == {"call_context": True}
 
 
 @pytest.mark.django_db
@@ -90,7 +115,7 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
         run_test, "conversation_coherence", "voice"
     )
     before.config = {
-        **{k: v for k, v in before.config.items() if k != "data_injection"},
+        **{k: v for k, v in before.config.items() if k != "run_config"},
         "threshold": 0.7,
     }
     before.save(update_fields=["config"])
@@ -101,7 +126,7 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
     again.refresh_from_db()
     assert again.id == before.id
     assert (again.config, again.mapping) == kept
-    assert "data_injection" not in again.config
+    assert "run_config" not in again.config
 
 
 @pytest.mark.django_db
@@ -111,4 +136,4 @@ def test_a_person_adding_an_eval_by_name_binds_with_the_flag(organization, works
 
     config = harness_evals.add_selected_eval(run_test, "no_misselling", "voice")
 
-    assert config.config["data_injection"] == {"call_context": True}
+    assert config.config["run_config"]["data_injection"] == {"call_context": True}

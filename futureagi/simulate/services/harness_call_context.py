@@ -7,7 +7,11 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from common.utils.data_injection import HostedCallContext, is_enabled
+from common.utils.data_injection import (
+    HostedCallContext,
+    effective_data_injection,
+    is_enabled,
+)
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.call_evidence import conversation_turns
 from simulate.services.harness_workers import WORKERS_KEY
@@ -218,20 +222,16 @@ def _workers(metadata: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
-def _injection(config: Mapping[str, Any] | None) -> Mapping[str, Any]:
-    config = config or {}
-    return (
-        (config.get("run_config") or {}).get("data_injection")
-        or config.get("data_injection")
-        or {}
-    )
-
-
 def call_context_for(
-    call_execution: Any, config: Mapping[str, Any] | None
+    call_execution: Any,
+    config: Mapping[str, Any] | None,
+    template_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """The ``call_context`` an eval bound with ``config`` receives, or ``None`` unless the binding turns it on."""
-    if not is_enabled(_injection(config), "call_context"):
+    """The ``call_context`` an eval bound with ``config`` to a template with ``template_config`` receives, or
+    ``None`` unless the call context the eval runs with is on (the same setting its judge reads)."""
+    if not is_enabled(
+        effective_data_injection(template_config, config), "call_context"
+    ):
         return None
     context: dict[str, Any] = {
         "id": str(call_execution.id),

@@ -664,6 +664,7 @@ def apply_eval_group_to_simulate(
                             ),
                         },
                     ),
+                    eval_template.config,
                 ),
                 model=model,
                 error_localizer=error_localizer,

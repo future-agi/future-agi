@@ -5232,6 +5232,7 @@ class AddEvalConfigView(APIView):
                                 eval_template.config,
                                 eval_config_data.get("config", {}),
                             ),
+                            eval_template.config,
                         ),
                         mapping=eval_config_data.get("mapping", {}),
                         run_test=run_test,

@@ -85,7 +85,7 @@ def test_a_harness_key_sent_in_a_playground_mapping_gets_the_prompt_it_got_befor
             "template_id": str(uuid4()),
             "model": "",
             "mapping": {"output": "4", "call_context": SENT},
-            "config": {"data_injection": {"call_context": True}},
+            "config": ON,
         },
         format="json",
     )
@@ -148,7 +148,8 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
     assert not _read(context, "harness.sub_goals[0:1]").is_error
 
 
-UNTICKED = {"data_injection": {"call_context": False}}
+# What the picker saves when call context is unticked.
+UNTICKED = {"run_config": {"data_injection": {"call_context": False}}}
 
 
 def _unticked_judge_prompt(runner, run, call, transcript, template):
@@ -165,7 +166,7 @@ def _unticked_judge_prompt(runner, run, call, transcript, template):
     if kwargs["call_context"] is not None:
         handed["call_context"] = kwargs["call_context"]
     prompt = prompt_sent(
-        {"rule_prompt": "Judge {{t}}", **UNTICKED},
+        {"rule_prompt": "Judge {{t}}", "data_injection": {"call_context": False}},
         {**handed, "required_keys": ["t"]},
     )
     return kwargs["call_context"], prompt

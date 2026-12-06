@@ -5662,7 +5662,9 @@ class TestExecutor:
             )
 
             if is_harness_call(call_execution):
-                _call_context = call_context_for(call_execution, config)
+                _call_context = call_context_for(
+                    call_execution, config, eval_template.config
+                )
 
             # Run the evaluation
             logger.info(

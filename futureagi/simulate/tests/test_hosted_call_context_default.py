@@ -62,7 +62,7 @@ def test_an_eval_added_without_a_choice_gets_the_call_context(
     )
 
     assert response.status_code == 201, response.content
-    assert _bound(environment, "mine").config["data_injection"] == {
+    assert _bound(environment, "mine").config["run_config"]["data_injection"] == {
         "call_context": True
     }
     template.refresh_from_db()
@@ -145,12 +145,12 @@ def test_an_eval_group_applied_to_a_harness_run_gets_the_call_context(
     (config,) = SimulateEvalConfig.objects.filter(
         run_test_id=environment.run_test_id, eval_group=group
     )
-    assert config.config["data_injection"] == {"call_context": True}
+    assert config.config["run_config"]["data_injection"] == {"call_context": True}
 
 
 @pytest.mark.django_db
 def test_a_run_test_no_harness_environment_owns_is_unchanged(organization, workspace):
     run_test = _run_test(organization, workspace, "not-hosted")
 
-    assert with_hosted_call_context(run_test.id, {"params": {}}) == {"params": {}}
-    assert with_hosted_call_context(run_test.id, None) is None
+    assert with_hosted_call_context(run_test.id, {"params": {}}, {}) == {"params": {}}
+    assert with_hosted_call_context(run_test.id, None, {}) is None

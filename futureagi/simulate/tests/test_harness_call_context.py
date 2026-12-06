@@ -34,7 +34,8 @@ def turns(request, monkeypatch):
     return held
 
 
-ON = {"data_injection": {"call_context": True}}
+# The picker's shape: the judge reads `run_config.data_injection`, so the hosted gate reads it too.
+ON = {"run_config": {"data_injection": {"call_context": True}}}
 BASE_FIELDS = {
     "id",
     "status",
@@ -115,7 +116,10 @@ def test_no_flag_no_context_for_any_call():
     assert call_context_for(_call(_hosted()), {}) is None
     assert call_context_for(_call(), None) is None
     assert (
-        call_context_for(_call(_hosted()), {"data_injection": {"call_context": False}})
+        call_context_for(
+            _call(_hosted()),
+            {"run_config": {"data_injection": {"call_context": False}}},
+        )
         is None
     )
 
@@ -139,13 +143,26 @@ def _hosted_fields(call):
     } | {"harness"}
 
 
-def test_the_run_config_flag_is_read_first_as_before():
-    nested = {
-        "run_config": {"data_injection": {"call_context": True}},
-        "data_injection": {},
-    }
+@pytest.mark.parametrize(
+    "binding, template, on",
+    [
+        # The binding's run_config choice wins over the template's, ticked or unticked.
+        ({"run_config": {"data_injection": {"call_context": True}}}, {}, True),
+        (
+            {"run_config": {"data_injection": {"call_context": False}}},
+            {"data_injection": {"call_context": True}},
+            False,
+        ),
+        # Without one, the template's own setting decides.
+        ({}, {"data_injection": {"call_context": True}}, True),
+        ({"run_config": {}}, {"data_injection": {"call_context": True}}, True),
+        # A top-level data_injection on the binding is not read by the judge, so not here either.
+        ({"data_injection": {"call_context": True}}, {}, False),
+    ],
+)
+def test_the_gate_reads_the_data_injection_the_judge_runs_with(binding, template, on):
     call = _call(_hosted())
-    assert set(call_context_for(call, nested)) == _hosted_fields(call)
+    assert (call_context_for(call, binding, template) is not None) is on
 
 
 def test_a_hosted_chat_call_carries_its_scenario_and_sub_goals():
