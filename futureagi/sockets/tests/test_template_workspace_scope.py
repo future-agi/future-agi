@@ -59,9 +59,9 @@ def test_a_legacy_workspace_admin_row_does_not_open_every_workspace(
     other = Workspace.no_workspace_objects.create(
         name="Other", organization=organization, created_by=user
     )
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user, workspace=other
-    ).update(is_active=False)
+    WorkspaceMembership.no_workspace_objects.filter(user=user, workspace=other).update(
+        is_active=False
+    )
     template = PromptTemplate.no_workspace_objects.create(
         name="Synthetic template", organization=organization, workspace=other
     )
