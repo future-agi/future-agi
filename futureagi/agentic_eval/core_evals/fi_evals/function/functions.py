@@ -3729,7 +3729,7 @@ def calculate_log_loss(output, expected, **kwargs):
 
 def _ap_at_k(ground_truth, retrieved, k):
     """AP@k crediting each relevant item once, over min(k, distinct relevant)."""
-    gt_set = set(str(x) for x in ground_truth)
+    gt_set = {str(x) for x in ground_truth}
     top = list(retrieved)[:k]
     hits = 0
     sum_prec = 0.0
@@ -3753,7 +3753,8 @@ def _map_at_k(ground_truth, retrieved, k):
     if nested(ground_truth) and nested(retrieved):
         if len(ground_truth) != len(retrieved):
             raise ValueError("MAP requires equal number of queries")
-        aps = [_ap_at_k(gt, ret, k)[0] for gt, ret in zip(ground_truth, retrieved)]
+        pairs = zip(ground_truth, retrieved, strict=True)
+        aps = [_ap_at_k(gt, ret, k)[0] for gt, ret in pairs]
         score = sum(aps) / len(aps)
         reason = f"MAP@{k}: {score:.4f} across {len(aps)} queries"
         return {"result": score, "reason": reason}
