@@ -255,6 +255,70 @@ test('private checkout requires a unique internal PR head for every merge in the
   );
 });
 
+test('a timed-out uv sync gets one bounded retry in the queue, and a retried env must import', t => {
+  const step = jobs['backend-contracts'].steps.find(s => s.name === 'Install backend dependencies');
+  const sync = 'uv sync --frozen --all-extras';
+  const check = 'uv run --no-sync python -I -c import django';
+  // The step limit stays above two syncs and the check, each with its kill grace.
+  const bounds = [...step.run.matchAll(/timeout -k (\d+) (\d+) /g)].map(m => Number(m[1]) + Number(m[2]));
+  assert.deepEqual(bounds, [510, 510, 70]);
+  assert.ok(bounds.reduce((sum, seconds) => sum + seconds, 0) < step['timeout-minutes'] * 60);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'contract-uv-sync-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'bin');
+  mkdirSync(bin);
+  const calls = path.join(dir, 'calls');
+  const codes = path.join(dir, 'codes');
+  // Stand-ins: timeout insists on a kill grace and runs the command; uv records
+  // its arguments and exits with the next code from the codes file (0 when none).
+  writeFileSync(path.join(bin, 'timeout'), [
+    '#!/bin/sh',
+    '[ "$1" = -k ] && [ -n "$2" ] || { echo "timeout without -k" >> "$CALLS"; exit 125; }',
+    'shift 3',
+    'exec "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  writeFileSync(path.join(bin, 'uv'), [
+    '#!/bin/sh',
+    'echo "uv $*" >> "$CALLS"',
+    'code=$(head -n 1 "$CODES")',
+    'sed -i.bak 1d "$CODES"',
+    'exit "${code:-0}"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const run = (event, ...exits) => {
+    writeFileSync(calls, '');
+    writeFileSync(codes, exits.map(code => `${code}\n`).join(''));
+    // No shell: is set, so GitHub runs the step as bash -e.
+    const result = spawnSync('bash', ['-e', '-c', step.run], { encoding: 'utf8', env: {
+      ...process.env, PATH: `${bin}:${process.env.PATH}`, EVENT: event, CALLS: calls, CODES: codes,
+    } });
+    return { status: result.status, calls: readFileSync(calls, 'utf8').trim().split('\n'), stdout: result.stdout };
+  };
+  const expectRun = (event, exits, status, expected) => {
+    const result = run(event, ...exits);
+    assert.equal(result.status, status, `${event} ${exits}`);
+    assert.deepEqual(result.calls, expected, `${event} ${exits}`);
+    return result;
+  };
+  // A first sync that finishes is not retried or checked, on any event.
+  for (const event of ['pull_request', 'merge_group']) expectRun(event, [0], 0, [sync]);
+  // Outside the queue a timeout fails at once.
+  for (const event of ['pull_request', 'push', '']) expectRun(event, [124], 124, [sync]);
+  // Only a timeout is retried: other failures and a kill after the grace are not.
+  for (const exit of [1, 2, 137]) expectRun('merge_group', [exit], exit, [sync]);
+  // A retry that succeeds must prove the environment imports.
+  const retried = expectRun('merge_group', [124, 0, 0], 0, [sync, sync, check]);
+  assert.match(retried.stdout, /::warning::uv sync did not finish within 8 min/);
+  for (const exit of [1, 124]) {
+    const broken = expectRun('merge_group', [124, 0, exit], exit, [sync, sync, check]);
+    assert.match(broken.stdout, /::error::the retried uv sync exited 0 but Django does not import/);
+  }
+  // A failed retry fails the job without the check and without a third try.
+  for (const exit of [1, 124, 137]) expectRun('merge_group', [124, exit], exit, [sync, sync]);
+});
+
 test('the final check accepts only successful work or an intentional skip', () => {
   const verdict = jobs['contracts-pass'];
   assert.equal(verdict.if, '${{ always() }}');
