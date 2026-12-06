@@ -1092,7 +1092,7 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
 
         if is_harness_call(call_execution):
             _call_context = call_context_for(
-                call_execution, config, eval_template.config
+                call_execution, config, eval_template, eval_config.model
             )
 
         source = eval_source(call_execution.test_execution_id)

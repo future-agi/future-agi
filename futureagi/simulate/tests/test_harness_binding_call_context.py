@@ -32,7 +32,9 @@ def _run_test(organization, workspace, name, modality="voice"):
 
 @pytest.mark.django_db
 def test_the_harness_s_own_selection_turns_call_context_on(organization, workspace):
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template = _template(
+        "conversation_coherence", ["conversation"], tags=("Agents",), eval_type="agent"
+    )
     run_test = _run_test(organization, workspace, "harness-own")
 
     [config] = create_selected_eval_configs(
@@ -47,7 +49,9 @@ def test_the_harness_s_own_selection_turns_call_context_on(organization, workspa
 
 @pytest.mark.django_db
 def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template = _template(
+        "conversation_coherence", ["conversation"], tags=("Agents",), eval_type="agent"
+    )
     template.config = {
         "required_keys": ["conversation"],
         "run_config": {"data_injection": {"full_row": True}},
@@ -68,7 +72,9 @@ def test_the_flag_goes_where_the_reader_looks_first(organization, workspace):
 def test_the_template_s_own_data_injection_is_kept_with_call_context_on(
     organization, workspace
 ):
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template = _template(
+        "conversation_coherence", ["conversation"], tags=("Agents",), eval_type="agent"
+    )
     template.config = {
         "required_keys": ["conversation"],
         "data_injection": {"full_row": True, "call_context": False},
@@ -91,7 +97,9 @@ def test_the_template_s_own_data_injection_is_kept_with_call_context_on(
 
 @pytest.mark.django_db
 def test_a_revived_harness_binding_keeps_the_flag(organization, workspace):
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template = _template(
+        "conversation_coherence", ["conversation"], tags=("Agents",), eval_type="agent"
+    )
     run_test = _run_test(organization, workspace, "revived")
     first = bind_eval_config(run_test, template, {"conversation": "transcript"})
     first.delete()
@@ -109,7 +117,9 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
     # A person's eval and the harness's pick of the same template share one binding row. A live binding keeps
     # the config it was saved with (here the person unticked the call context) when the harness picks the
     # same eval afterwards.
-    template = _template("conversation_coherence", ["conversation"], tags=("Agents",))
+    template = _template(
+        "conversation_coherence", ["conversation"], tags=("Agents",), eval_type="agent"
+    )
     run_test = _run_test(organization, workspace, "chosen-again")
     before = harness_evals.add_selected_eval(
         run_test, "conversation_coherence", "voice"
@@ -131,9 +141,28 @@ def test_the_harness_choosing_an_eval_a_person_bound_leaves_it_unchanged(
 
 @pytest.mark.django_db
 def test_a_person_adding_an_eval_by_name_binds_with_the_flag(organization, workspace):
-    _template("no_misselling", ["conversation"], tags=("Conversation",))
+    _template(
+        "no_misselling", ["conversation"], tags=("Conversation",), eval_type="agent"
+    )
     run_test = _run_test(organization, workspace, "person-adds")
 
     config = harness_evals.add_selected_eval(run_test, "no_misselling", "voice")
 
     assert config.config["run_config"]["data_injection"] == {"call_context": True}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "eval_type, model", [("code", None), ("llm", None), ("agent", "jev-latest")]
+)
+def test_the_harness_binds_an_eval_that_takes_no_call_context_as_on_dev(
+    organization, workspace, eval_type, model
+):
+    template = _template("plain_check", ["conversation"], tags=(), eval_type=eval_type)
+    template.model = model
+    template.save(update_fields=["model"])
+    run_test = _run_test(organization, workspace, f"plain-{eval_type}")
+
+    config = bind_eval_config(run_test, template, {"conversation": "transcript"})
+
+    assert config.config == template.config

@@ -17,10 +17,12 @@ from common.utils.data_injection import (
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 from ee.evals.llm.agent_evaluator.prompts import HARNESS_CALL_PATH
 from ee.falcon_ai.agent import AgentLoop
+from ee.jev.mapping import validate_jev_mapping
 from evaluations.engine import instance
 from model_hub.utils.eval_input_validation import validate_eval_inputs
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.services import harness_evals
+from simulate.services.harness_call_context import call_context_for
 
 pytestmark = pytest.mark.unit
 
@@ -37,23 +39,44 @@ HOSTED = {
     "harness": {"scenario": {"expected_outcome": "refund"}, "sub_goals": ["g1"]},
 }
 
+# A native call: the gate builds a plain context for it whenever it is on, so `is not None` reads the gate.
+NATIVE_CALL = SimpleNamespace(
+    id="c1",
+    status="completed",
+    call_type="outbound",
+    simulation_call_type="text",
+    phone_number=None,
+    started_at=None,
+    ended_at=None,
+    duration_seconds=18,
+    recording_url=None,
+    call_summary="",
+    ended_reason="",
+    error_message=None,
+    message_count=3,
+    overall_score=None,
+    call_metadata={},
+    provider_call_data={},
+)
 
-def _template(config=None):
+
+def _template(config=None, eval_type="agent", model=None):
     return SimpleNamespace(
         config=config or TEMPLATE_CONFIG,
+        eval_type=eval_type,
         organization=None,
         choices=None,
         choice_scores=None,
         multi_choice=False,
         pass_threshold=0.5,
-        model=None,
+        model=model,
         id="t1",
         name="t",
     )
 
 
-def _auto_bound(template):
-    """What bind_eval_config stores for the harness's own picks."""
+def _auto_bound(template, model=None):
+    """What bind_eval_config stores for the harness's own picks (it runs them on the template's model)."""
     created = MagicMock()
     created.all_objects.filter.return_value.first.return_value = None
     created.objects.create.side_effect = lambda **kwargs: SimpleNamespace(**kwargs)
@@ -62,22 +85,32 @@ def _auto_bound(template):
         return harness_evals.bind_eval_config(run_test, template, {}).config
 
 
-def _added(template, runtime):
-    """What the eval group and run test add paths store on a harness run."""
+def _added(template, runtime, model):
+    """What the eval group and run test add paths store on a harness run, for an eval run on ``model``."""
     with patch.object(harness_evals, "is_harness_run_test", return_value=True):
         return harness_evals.with_hosted_call_context(
             "run-1",
             normalize_eval_runtime_config(template.config, runtime),
-            template.config,
+            template,
+            model,
         )
 
 
+EVAL_GROUP_RUNTIME = {"mapping": {}, "reason_column": True, "config": {}, "params": {}}
 ADD_PATHS = {
     "auto_bind": _auto_bound,
-    "eval_group": lambda template: _added(
-        template, {"mapping": {}, "reason_column": True, "config": {}, "params": {}}
+    "eval_group": lambda template, model=None: _added(
+        template, EVAL_GROUP_RUNTIME, model
     ),
-    "run_test": lambda template: _added(template, {}),
+    "run_test": lambda template, model=None: _added(template, {}, model),
+}
+# What each path stores on dev, where nothing turns call context on.
+DEV_BINDING = {
+    "auto_bind": lambda template: template.config,
+    "eval_group": lambda template: normalize_eval_runtime_config(
+        template.config, EVAL_GROUP_RUNTIME
+    ),
+    "run_test": lambda template: normalize_eval_runtime_config(template.config, {}),
 }
 
 
@@ -141,6 +174,73 @@ def test_each_add_path_s_binding_reaches_the_judge_as_a_hosted_call(
     assert HARNESS_CALL_PATH in system_prompt
 
 
+JEV_TEMPLATE_CONFIG = {**TEMPLATE_CONFIG, "agent_mode": "quick"}
+JEV = "jev-latest"
+
+
+def _jev_accepts(template, binding):
+    """The Jev mapping check on the config a Jev eval runs with: the template's, with the binding's run_config
+    overrides Jev takes."""
+    effective = dict(template.config)
+    for key, value in (binding.get("run_config") or {}).items():
+        if key in instance._RUNTIME_ALLOWED_KEYS["JevEvaluator"] and value is not None:
+            effective[key] = value
+    validate_jev_mapping(
+        None,
+        output="Pass/Fail",
+        choice_scores=None,
+        multi_choice=False,
+        config={**effective, "model": JEV},
+    )
+
+
+@pytest.mark.parametrize(
+    "path, model_on",
+    [
+        ("auto_bind", "template"),
+        ("eval_group", "template"),
+        ("eval_group", "request"),
+        ("run_test", "template"),
+        ("run_test", "request"),
+    ],
+)
+def test_a_decision_model_agent_eval_is_bound_as_on_dev(path, model_on):
+    template = _template(
+        JEV_TEMPLATE_CONFIG, model=JEV if model_on == "template" else None
+    )
+
+    binding = ADD_PATHS[path](template, JEV if model_on == "request" else None)
+
+    assert binding == DEV_BINDING[path](template)
+    assert not is_enabled(
+        effective_data_injection(template.config, binding), "call_context"
+    )
+    _jev_accepts(template, binding)
+
+
+NOT_AGENT = {
+    "llm": {
+        "eval_type_id": "CustomPromptEvaluator",
+        "rule_prompt": "Is {{output}} polite?",
+        "output": "Pass/Fail",
+    },
+    "code": {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(input, output):\n    return True",
+    },
+}
+
+
+@pytest.mark.parametrize("path", sorted(ADD_PATHS))
+@pytest.mark.parametrize("eval_type", sorted(NOT_AGENT))
+def test_an_eval_that_does_not_read_call_context_is_bound_as_on_dev(path, eval_type):
+    template = _template(NOT_AGENT[eval_type], eval_type=eval_type)
+
+    binding = ADD_PATHS[path](template)
+
+    assert binding == DEV_BINDING[path](template)
+
+
 @pytest.mark.parametrize(
     "binding, template_config",
     [
@@ -161,10 +261,51 @@ def test_the_gate_and_the_judge_read_the_same_data_injection(binding, template_c
         template, binding, HostedCallContext(HOSTED)
     )
 
-    on = is_enabled(effective_data_injection(template.config, binding), "call_context")
+    on = call_context_for(NATIVE_CALL, binding, template) is not None
     assert is_enabled(evaluator.data_injection, "call_context") is on
     assert ("call" in loaded) is on
     assert (HARNESS_CALL_PATH in system_prompt) is on
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        _template(NOT_AGENT["llm"], eval_type="llm"),
+        _template(NOT_AGENT["code"], eval_type="code"),
+        _template(JEV_TEMPLATE_CONFIG, model=JEV),
+    ],
+    ids=["llm", "code", "agent_on_jev"],
+)
+@pytest.mark.parametrize(
+    "binding",
+    [
+        {"run_config": {"data_injection": {"call_context": True}}},
+        {"run_config": {"data_injection": {"call_context": True}, "model": JEV}},
+        {},
+    ],
+)
+def test_the_gate_is_off_for_an_eval_whose_runtime_takes_no_call_context(
+    template, binding
+):
+    template.config = {**template.config, "data_injection": {"call_context": True}}
+
+    assert call_context_for(NATIVE_CALL, binding, template) is None
+
+
+def test_an_agent_eval_bound_onto_a_decision_model_gets_no_call_context():
+    binding = {"run_config": {"data_injection": {"call_context": True}, "model": JEV}}
+
+    assert call_context_for(NATIVE_CALL, binding, _template()) is None
+    assert call_context_for(NATIVE_CALL, binding, _template(), "gpt-4o") is None
+    assert (
+        call_context_for(
+            NATIVE_CALL,
+            {"run_config": {"data_injection": {"call_context": True}}},
+            _template(),
+            JEV,
+        )
+        is None
+    )
 
 
 def _chain(call_context, custom_eval):

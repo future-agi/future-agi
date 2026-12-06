@@ -16,7 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
-from common.utils.data_injection import effective_data_injection
+from common.utils.data_injection import effective_data_injection, takes_call_context
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
@@ -633,16 +633,25 @@ def _chose_data_injection(config: dict[str, Any]) -> bool:
 def with_hosted_call_context(
     run_test_id: uuid.UUID | str,
     config: dict[str, Any] | None,
-    template_config: dict[str, Any] | None,
+    template: EvalTemplate,
+    model: str | None = None,
 ) -> dict[str, Any] | None:
-    """A new binding's config: call context on by default on a harness run, unless the request chose it."""
+    """A new binding's config: call context on by default for an eval that reads it on a harness run, unless the
+    request chose its data injection itself."""
     if (
         not isinstance(config, dict)
         or _chose_data_injection(config)
+        or not takes_call_context(template, config, model)
         or not is_harness_run_test(run_test_id)
     ):
         return config
-    return _with_call_context(config, template_config)
+    return _with_call_context(config, template.config)
+
+
+def _bound_model(template: EvalTemplate) -> str:
+    return template.model or getattr(
+        settings, "HARNESS_EVAL_MODEL", FALLBACK_EVAL_MODEL
+    )
 
 
 def bind_eval_config(
@@ -658,7 +667,11 @@ def bind_eval_config(
     config_id = uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{run_test.id}:{template.id}")
     existing = SimulateEvalConfig.all_objects.filter(id=config_id).first()
     # Both callers bind evals that grade hosted calls, so each call's scenario context is on.
-    bound_config = _with_call_context(template.config, template.config)
+    bound_config = (
+        _with_call_context(template.config, template.config)
+        if takes_call_context(template, template.config, _bound_model(template))
+        else template.config or {}
+    )
     if existing is None:
         return SimulateEvalConfig.objects.create(
             id=config_id,
@@ -669,8 +682,7 @@ def bind_eval_config(
             run_test=run_test,
             filters={},
             error_localizer=True,
-            model=template.model
-            or getattr(settings, "HARNESS_EVAL_MODEL", FALLBACK_EVAL_MODEL),
+            model=_bound_model(template),
         )
     if existing.deleted:
         existing.deleted = False

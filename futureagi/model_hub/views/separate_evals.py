@@ -7494,7 +7494,7 @@ class EvalPlayGroundAPIView(APIView):
                 from simulate.services.harness_call_context import call_context_for
 
                 call_context = (
-                    call_context_for(_hosted_ce, runtime_config, eval_template.config)
+                    call_context_for(_hosted_ce, runtime_config, eval_template, model)
                     or call_context
                 )
 

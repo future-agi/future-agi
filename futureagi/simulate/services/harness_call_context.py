@@ -11,6 +11,7 @@ from common.utils.data_injection import (
     HostedCallContext,
     effective_data_injection,
     is_enabled,
+    takes_call_context,
 )
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.services.call_evidence import conversation_turns
@@ -225,12 +226,14 @@ def _workers(metadata: Mapping[str, Any]) -> dict[str, Any]:
 def call_context_for(
     call_execution: Any,
     config: Mapping[str, Any] | None,
-    template_config: Mapping[str, Any] | None = None,
+    template: Any,
+    model: str | None = None,
 ) -> dict[str, Any] | None:
-    """The ``call_context`` an eval bound with ``config`` to a template with ``template_config`` receives, or
-    ``None`` unless the call context the eval runs with is on (the same setting its judge reads)."""
-    if not is_enabled(
-        effective_data_injection(template_config, config), "call_context"
+    """The ``call_context`` an eval of ``template`` bound with ``config`` receives, or ``None`` unless it is an eval
+    that reads one and the call context it runs with is on (the same setting its judge reads)."""
+    if not takes_call_context(template, config, model) or not is_enabled(
+        effective_data_injection(getattr(template, "config", None), config),
+        "call_context",
     ):
         return None
     context: dict[str, Any] = {

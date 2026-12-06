@@ -36,6 +36,8 @@ def turns(request, monkeypatch):
 
 # The picker's shape: the judge reads `run_config.data_injection`, so the hosted gate reads it too.
 ON = {"run_config": {"data_injection": {"call_context": True}}}
+# An agent eval on an ordinary model: the evals that read call context.
+AGENT = SimpleNamespace(eval_type="agent", model=None, config={})
 BASE_FIELDS = {
     "id",
     "status",
@@ -113,19 +115,20 @@ def _hosted(**extra):
 
 
 def test_no_flag_no_context_for_any_call():
-    assert call_context_for(_call(_hosted()), {}) is None
-    assert call_context_for(_call(), None) is None
+    assert call_context_for(_call(_hosted()), {}, AGENT) is None
+    assert call_context_for(_call(), None, AGENT) is None
     assert (
         call_context_for(
             _call(_hosted()),
             {"run_config": {"data_injection": {"call_context": False}}},
+            AGENT,
         )
         is None
     )
 
 
 def test_a_native_call_gets_exactly_today_s_fields():
-    context = call_context_for(_call({"row_data": ROW}), ON)
+    context = call_context_for(_call({"row_data": ROW}), ON, AGENT)
 
     assert set(context) == BASE_FIELDS
     assert harness_call_context(_call({"row_data": ROW})) is None
@@ -162,7 +165,8 @@ def _hosted_fields(call):
 )
 def test_the_gate_reads_the_data_injection_the_judge_runs_with(binding, template, on):
     call = _call(_hosted())
-    assert (call_context_for(call, binding, template) is not None) is on
+    agent = SimpleNamespace(eval_type="agent", model=None, config=template)
+    assert (call_context_for(call, binding, agent) is not None) is on
 
 
 def test_a_hosted_chat_call_carries_its_scenario_and_sub_goals():
@@ -172,7 +176,7 @@ def test_a_hosted_chat_call_carries_its_scenario_and_sub_goals():
         recording_url="https://r/1",
         overall_score=6.0,
     )
-    context = call_context_for(call, ON)
+    context = call_context_for(call, ON, AGENT)
 
     assert set(context) == _hosted_fields(call)
     assert not NEVER_ON_HOSTED & set(context)
@@ -381,7 +385,7 @@ def test_a_long_turn_keeps_its_closing_claim(turns):
         ]
     )
 
-    shown = call_context_for(_call(_hosted()), ON)["transcript"][1]["text"]
+    shown = call_context_for(_call(_hosted()), ON, AGENT)["transcript"][1]["text"]
 
     assert shown.endswith(closing)
     assert shown.startswith("Order 1040: delivered.")
@@ -449,8 +453,8 @@ def test_a_hosted_call_carries_its_conversation_and_a_native_one_does_not(turns)
         ]
     )
 
-    assert call_context_for(_call(_hosted()), ON)["transcript"] == turns
-    assert "transcript" not in call_context_for(_call({"row_data": ROW}), ON)
+    assert call_context_for(_call(_hosted()), ON, AGENT)["transcript"] == turns
+    assert "transcript" not in call_context_for(_call({"row_data": ROW}), ON, AGENT)
 
 
 def test_a_long_conversation_keeps_its_opening_and_its_end_and_counts_the_gap(turns):
@@ -462,7 +466,7 @@ def test_a_long_conversation_keeps_its_opening_and_its_end_and_counts_the_gap(tu
         {"speaker": "customer", "text": f"{index:04d}" + "x" * (size - 4)}
         for index in range(count)
     )
-    context = call_context_for(_call(_hosted()), ON)
+    context = call_context_for(_call(_hosted()), ON, AGENT)
 
     shown = context["transcript"]
     [gap] = [
@@ -485,7 +489,7 @@ def test_a_conversation_past_the_turn_bound_keeps_both_ends(turns):
         {"speaker": "agent", "text": str(index)}
         for index in range(module.MAX_TURNS + 3)
     )
-    context = call_context_for(_call(_hosted()), ON)
+    context = call_context_for(_call(_hosted()), ON, AGENT)
 
     shown = context["transcript"]
     spoken = [one for one in shown if one["speaker"] != module.OMITTED_SPEAKER]
@@ -496,7 +500,7 @@ def test_a_conversation_past_the_turn_bound_keeps_both_ends(turns):
 
 
 def test_a_short_conversation_is_sent_whole():
-    assert "transcript_not_shown" not in call_context_for(_call(_hosted()), ON)
+    assert "transcript_not_shown" not in call_context_for(_call(_hosted()), ON, AGENT)
 
 
 def _hosted_call(user, workspace, storage, settings, key, call_type):
@@ -533,7 +537,7 @@ def test_a_hosted_voice_call_s_turns_come_in_spoken_order_on_its_clock(
             call_execution=call, speaker_role=role, content=text, start_time_ms=offset
         )
 
-    turns = call_context_for(call, ON)["transcript"]
+    turns = call_context_for(call, ON, AGENT)["transcript"]
 
     assert turns == [
         {"speaker": "customer", "text": "Refund order 1043", "at": 4.3},
@@ -616,7 +620,7 @@ def test_a_hosted_chat_call_names_each_stored_item_s_own_speaker(
             workspace=call.test_execution.run_test.workspace,
         )
 
-    turns = call_context_for(call, ON)["transcript"]
+    turns = call_context_for(call, ON, AGENT)["transcript"]
 
     assert [(one["speaker"], one["at"]) for one in turns] == [
         (TASK_SPEAKER, 0.0),

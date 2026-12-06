@@ -128,6 +128,8 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
 ):
     call_execution.call_metadata = {**(call_execution.call_metadata or {}), **_hosted()}
     call_execution.save(update_fields=["call_metadata"])
+    eval_template.eval_type = "agent"
+    eval_template.save(update_fields=["eval_type"])
     eval_config = SimulateEvalConfig.objects.create(
         name=f"hosted {runner}",
         eval_template=eval_template,
@@ -146,6 +148,37 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
     assert loaded["call"] is context
     assert HARNESS_CALL_PATH in prompt["system_prompt"]
     assert not _read(context, "harness.sub_goals[0:1]").is_error
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("runner", ["xl", "test_executor"])
+@pytest.mark.parametrize("eval_type", ["code", "llm"])
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_an_eval_that_takes_no_call_context_gets_none_on_a_hosted_call(
+    runner,
+    eval_type,
+    run_test,  # noqa: F811
+    call_execution,  # noqa: F811
+    transcript_data,  # noqa: F811
+    eval_template,  # noqa: F811
+):
+    # A code eval's sandbox passes every input as a keyword, so a call_context it never asked for would break it.
+    call_execution.call_metadata = {**(call_execution.call_metadata or {}), **_hosted()}
+    call_execution.save(update_fields=["call_metadata"])
+    eval_template.eval_type = eval_type
+    eval_template.save(update_fields=["eval_type"])
+    eval_config = SimulateEvalConfig.objects.create(
+        name=f"{eval_type} {runner}",
+        eval_template=eval_template,
+        run_test=run_test,
+        mapping={"t": "call.transcript"},
+        config=ON,
+    )
+
+    kwargs = _single_evaluation(runner, eval_config, call_execution, transcript_data)
+
+    assert kwargs["call_context"] is None
 
 
 # What the picker saves when call context is unticked.
@@ -211,7 +244,7 @@ def test_an_unticked_eval_in_the_playground_gets_the_call_as_on_dev(
     monkeypatch.setattr(
         playground,
         "_get_accessible_eval_template",
-        lambda *a, **k: SimpleNamespace(config={}, model=None),
+        lambda *a, **k: SimpleNamespace(config={}, model=None, eval_type="agent"),
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
 

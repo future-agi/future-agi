@@ -12,7 +12,7 @@ from ee.evals.llm.agent_evaluator.tests.prompt_capture import CASES, prompt_sent
 from model_hub.views import separate_evals as playground
 from simulate.models import CallExecution
 from simulate.services.harness_call_context import call_context_for
-from simulate.tests.test_harness_call_context import ON, _hosted
+from simulate.tests.test_harness_call_context import AGENT, ON, _hosted
 from simulate.tests.test_harness_versioning_picks import _create, _environment
 
 pytestmark = pytest.mark.django_db
@@ -23,7 +23,7 @@ def preview(auth_client, monkeypatch):
     monkeypatch.setattr(
         playground,
         "_get_accessible_eval_template",
-        lambda *a, **k: SimpleNamespace(config={}, model=None),
+        lambda *a, **k: SimpleNamespace(config={}, model=None, eval_type="agent"),
     )
     monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
     run_eval = Mock(
@@ -70,7 +70,7 @@ def test_a_hosted_call_in_the_playground_gets_its_run_time_context(
 
     sent = preview(call)
 
-    assert sent == call_context_for(call, ON)
+    assert sent == call_context_for(call, ON, AGENT)
     assert isinstance(sent, HostedCallContext)
     # No grade of the call: not its score, its eval results or the harness receipt.
     assert not {

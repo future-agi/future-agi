@@ -5663,7 +5663,7 @@ class TestExecutor:
 
             if is_harness_call(call_execution):
                 _call_context = call_context_for(
-                    call_execution, config, eval_template.config
+                    call_execution, config, eval_template, eval_config.model
                 )
 
             # Run the evaluation
