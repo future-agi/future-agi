@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from functools import partial
+
 import structlog
+from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models import (
@@ -50,22 +53,44 @@ def cascade_soft_delete_graph(graph: Graph) -> None:
     graph.delete()
 
 
-def _cancel_executions(version: GraphVersion) -> None:
+def _cancel_executions_after_commit(version: GraphVersion) -> None:
     """
-    Cancel all Temporal workflows for a graph version's executions.
+    Cancel all Temporal workflows for a graph version's executions once the
+    surrounding transaction commits.
+
+    The execution IDs are read now, before the executions are soft-deleted.
+    The cancels run only after commit (immediately in autocommit), so a
+    rolled-back delete never cancels a workflow whose objects stay live.
 
     Args:
         version: The GraphVersion whose executions should be cancelled.
     """
-    executions = GraphExecution.no_workspace_objects.filter(graph_version=version)
+    execution_ids = [
+        str(execution_id)
+        for execution_id in GraphExecution.no_workspace_objects.filter(
+            graph_version=version
+        ).values_list("id", flat=True)
+    ]
+    if execution_ids:
+        transaction.on_commit(partial(_cancel_executions, execution_ids))
 
-    for execution in executions:
+
+def _cancel_executions(execution_ids: list[str]) -> None:
+    """
+    Cancel the Temporal workflows for the given graph executions.
+
+    Runs after the delete commits; a failed cancel is logged, never raised.
+
+    Args:
+        execution_ids: The GraphExecution IDs whose workflows should be cancelled.
+    """
+    for execution_id in execution_ids:
         try:
-            cancel_graph_execution(str(execution.id))
+            cancel_graph_execution(execution_id)
         except Exception:
-            logger.error(
+            logger.exception(
                 "Failed to cancel Temporal workflow for execution",
-                execution_id=str(execution.id),
+                execution_id=execution_id,
             )
 
 
@@ -74,12 +99,12 @@ def cascade_soft_delete_version_content(version: GraphVersion) -> None:
     Soft-delete a graph version and all its content
     (executions, node executions, execution data, nodes, ports, edges).
 
-    Cancels any active Temporal workflows before soft-deleting.
+    Cancels the version's Temporal workflows after the delete commits.
 
     Args:
         version: The GraphVersion instance to soft-delete.
     """
-    _cancel_executions(version)
+    _cancel_executions_after_commit(version)
 
     now = timezone.now()
 
