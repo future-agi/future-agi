@@ -9,8 +9,8 @@ The pending inventory is every migration git reports as added since each
 supported release; no hand-kept list restates it. Each pending migration's
 high-volume scope must match a declaration in its own file (UPDATE_SAFETY
 tables, or UPDATE_SCOPE), so a migration that reaches a high-volume table
-cannot merge unannounced. Migrations merged before declarations existed keep
-their reviewed scopes in PINNED_SCOPES. Opaque operations without a
+cannot merge unannounced. Merged migrations that do not declare their scope
+keep their reviewed scopes in PINNED_SCOPES. Opaque operations without a
 declaration still fail closed.
 """
 import ast
@@ -109,11 +109,12 @@ FLOOR_ONLY = (
     ('tracer','0119_retire_deleted_eval_memberships'),
     ('tracer','0120_alert_issue_state_occurrences_high_water'),
 )
-# Reviewed high-volume scopes of migrations that merged before UPDATE_SCOPE
-# existed. The gate refuses edits to a merged migration, so these cannot carry
-# their own declaration. Every other pending migration declares in its file.
+# Reviewed high-volume scopes of merged migrations that do not declare them in
+# their own file. The gate refuses edits to a merged migration, so these cannot
+# gain a declaration. Every other pending migration declares in its file.
 # Identities are (migration directory, name): agentcc/ runs as app "prism".
 PINNED_SCOPES = {
+    ('accounts','0029_demotracepublication_demoseedrequest'): {'tracer_trace'},  # New table's OneToOne parent.
     ('accounts','0030_queue_existing_demo_trace_publications'): {'tracer_trace','tracer_observation_span'},
     ('usage','0030_add_jev_evaluator_call_type'): {'usage_apicalllog'},
     ('tracer','0117_cohort_sampling'): {'tracer_eval_task'},
@@ -125,6 +126,12 @@ PINNED_SCOPES = {
     ('tracer','0117_feed_escalation_policy'): {'tracer_error_cluster_traces','tracer_trace_error_group'},
     ('tracer','0118_backfill_feed_issue_statuses'): {'tracer_error_cluster_traces',
         'tracer_trace_investigation_finding','tracer_trace_investigation_job','tracer_trace_investigation_report'},
+    # New tables' constrained FK parents. 0117's db_constraint=False row FK
+    # adds nothing; its run table's constrained OneToOne reaches the task table.
+    ('tracer','0117_instant_eval_scale'): {'tracer_eval_task'},
+    ('tracer','0133_eval_recalculation'): {'tracer_eval_logger'},
+    ('tracer','0135_eval_put_back'): {'tracer_eval_logger'},
+    ('simulate','0140_simulate_ask_and_eval_result'): {'simulate_call_execution'},
 }
 DECLARED_TABLE = re.compile(r'(postgres|clickhouse):[a-z_][a-z0-9_]*')
 
@@ -185,6 +192,7 @@ def field(node):
         primary_key=ast.literal_eval(options['primary_key']) if 'primary_key' in options else False,
         unique=ast.literal_eval(options['unique']) if 'unique' in options else kind=='OneToOneField',
         db_index=ast.literal_eval(options['db_index']) if 'db_index' in options else False,
+        db_constraint=ast.literal_eval(options['db_constraint']) if 'db_constraint' in options else True,
         db_table=ast.literal_eval(options['db_table']) if 'db_table' in options else None,
         arguments=[ast.dump(arg) for arg in node.args],
         options={key:ast.dump(value) for key,value in options.items()})
@@ -194,7 +202,8 @@ def model(node):
     options=keywords(node)
     declared={ast.literal_eval(k):v for k,v in zip(options.get('options',ast.Dict(keys=[],values=[])).keys,
         options.get('options',ast.Dict(keys=[],values=[])).values)}
-    return SimpleNamespace(options=({'db_table':ast.literal_eval(declared['db_table'])} if 'db_table' in declared else {}),
+    # managed/proxy decide whether a new table's relations reach their parents.
+    return SimpleNamespace(options={key:ast.literal_eval(declared[key]) for key in ('db_table','managed','proxy') if key in declared},
         fields={ast.literal_eval(pair.elts[0]):field(pair.elts[1]) for pair in options['fields'].elts})
 
 
@@ -528,16 +537,21 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
             with self.subTest(revision=revision):
                 self.assertEqual(actual,expected)
 
-    def test_harness_migrations_touch_only_their_declared_model_tables(self):
+    def test_harness_migrations_touch_their_model_and_relation_tables(self):
+        # New tables' constrained FKs lock their parents, so those are in scope.
         expected = {
             '0116_harness_releases': {'simulate_harness_environment_release', 'simulate_harness_agent_binding',
-                'simulate_harness_run_manifest', 'simulate_harness_suite_release'},
+                'simulate_harness_run_manifest', 'simulate_harness_suite_release', 'accounts_organization',
+                'simulate_agent_version', 'simulate_hosted_harness_job'},
             '0117_harness_release_policy': {'simulate_harness_environment_release'},
-            '0118_hosted_agent_spec': {'simulate_hosted_agent_spec'},
-            '0102_harness_design_document': {'simulate_harness_design_document'},
+            '0118_hosted_agent_spec': {'simulate_hosted_agent_spec', 'simulate_agent_version'},
+            '0102_harness_design_document': {'simulate_harness_design_document', 'accounts_organization',
+                'accounts_user', 'accounts_workspace'},
             '0117_merge_design_documents_and_agent_fix': set(),
-            '0118_harness_source_review': {'simulate_harnesssourcereview'},
-            '0119_harness_source_scenario_generation': {'simulate_harnesssourcescenariogeneration'},
+            '0118_harness_source_review': {'simulate_harnesssourcereview', 'accounts_organization',
+                'simulate_hosted_harness_job', 'accounts_workspace'},
+            '0119_harness_source_scenario_generation': {'simulate_harnesssourcescenariogeneration',
+                'simulate_harnesssourcereview', 'accounts_user'},
             '0121_merge_source_generation_and_scenario_lifecycle': set(),
             '0122_harness_source_review_build_case_assignment': {'simulate_harnesssourcereview'},
             '0123_hosted_scenario_reviewed_source_locations': {'simulate_hosted_harness_scenario'},
@@ -593,6 +607,36 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 self.assertEqual({row['table'] for row in usage['tables']},
                     {'public.usage_apicalltype','public.usage_apicalllog','public.usage_pricing','public.usage_ratelimit'})
 
+    def test_new_tables_reach_only_their_constrained_parents(self):
+        # These merged migrations reach a registered table only through a new
+        # table's constrained FK, which locks the parent. 0104's transcript
+        # OneToOne has db_constraint=False: no lock, so the transcript table
+        # stays out of scope.
+        parents={
+            ('accounts','0029_demotracepublication_demoseedrequest'):'public.tracer_trace',
+            ('tracer','0117_instant_eval_scale'):'public.tracer_eval_task',
+            ('tracer','0133_eval_recalculation'):'public.tracer_eval_logger',
+            ('tracer','0135_eval_put_back'):'public.tracer_eval_logger',
+            ('simulate','0140_simulate_ask_and_eval_result'):'public.simulate_call_execution',
+        }
+        actors=('simulate','0104_actors')
+        transcript={'engine':'postgres','table':'public.simulate_call_transcript'}
+        for revision in REVISIONS:
+            for identity,parent in parents.items():
+                with self.subTest(revision=revision,migration=identity):
+                    row,=plan_scopes(revision,[identity])
+                    self.assertIn({'engine':'postgres','table':parent},row['tables'])
+            with self.subTest(revision=revision,migration=actors):
+                state=baseline_state(revision); env=scope_environment(state)
+                migration=pending_plan([actors],env)[0]
+                create=migration.operations[0]
+                self.assertEqual(type(create).__name__,'CreateModel')
+                # The CreateModel alone: the whole-migration check below also
+                # depends on 0104's transcript AlterField staying choices-only.
+                self.assertEqual(env['touched'](create,migration,state),{('postgres','public.simulate_call_transcript_actor')})
+                row,=plan_scopes(revision,[actors])
+                self.assertNotIn(transcript,row['tables'])
+
     def test_new_migration_must_declare_its_high_volume_scope(self):
         # Negative controls on a synthetic new migration. A nullable FK to the
         # trace table reaches tracer_trace; a plain column reaches no
@@ -602,6 +646,17 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
         fk=("migrations.AddField(model_name='project', name='devflow_probe', field=models.ForeignKey("
             "null=True, on_delete=django.db.models.deletion.SET_NULL, to='tracer.trace'))")
         column="migrations.AddField(model_name='project', name='devflow_note', field=models.TextField(null=True))"
+        # A new table reaches a parent only through a constraint (which locks
+        # it) or an M2M. "No scope" passes get a stale-declaration twin, since
+        # passing alone cannot tell an empty scope from a declared one.
+        key="('id', models.BigAutoField(primary_key=True, serialize=False))"
+        new_fk=("migrations.CreateModel(name='DevflowProbe', fields=["+key+", ('trace', models.ForeignKey("
+            "{}on_delete=django.db.models.deletion.CASCADE, to='tracer.trace'))]{})")
+        new_m2m="migrations.CreateModel(name='DevflowProbe', fields=["+key+", ('traces', models.ManyToManyField({}to='tracer.trace'))])"
+        chained=("migrations.CreateModel(name='DevflowProbe', fields=["+key+"]), migrations.CreateModel("
+            "name='DevflowProbeChild', fields=["+key+", ('probe', models.ForeignKey("
+            "on_delete=django.db.models.deletion.CASCADE, to='tracer.devflowprobe'))])")
+        trace="UPDATE_SCOPE = ('postgres:tracer_trace',)"
         cases=(
             ('undeclared high-volume scope',fk,'',False),
             ('declared high-volume scope',fk,"UPDATE_SCOPE = ('postgres:tracer_trace',)",True),
@@ -615,6 +670,15 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 "UPDATE_SAFETY = {'tables': ['clickhouse:tracer_trace']}",False),
             ('no high-volume scope',column,'',True),
             ('undeclared opaque operation','migrations.RunPython(forwards)','',None),
+            ('new table with an undeclared high-volume parent',new_fk.format('',''),'',False),
+            ('new table with a declared high-volume parent',new_fk.format('',''),trace,True),
+            ('new table with a constraint-free parent',new_fk.format('db_constraint=False, ',''),'',True),
+            ('new table with a constraint-free parent declared',new_fk.format('db_constraint=False, ',''),trace,False),
+            ('unmanaged new table',new_fk.format('',", options={'managed': False}"),'',True),
+            ('unmanaged new table declared',new_fk.format('',", options={'managed': False}"),trace,False),
+            ('new table related to an earlier new table',chained,'',True),
+            ('new table with an undeclared many-to-many',new_m2m.format(''),'',False),
+            ('constraint-free many-to-many',new_m2m.format('db_constraint=False, '),'',False),
         )
         original=migration_path
         with tempfile.TemporaryDirectory() as directory:

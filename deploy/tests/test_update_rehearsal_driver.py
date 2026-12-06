@@ -199,6 +199,93 @@ class RehearsalDriverTests(unittest.TestCase):
         driver.seed_reference_table(entry,100000)
         self.assertEqual(order.mock_calls,[mock.call.call_snapshot(100000),mock.call.test_execution(100000)])
 
+    def _simulate_driver(self):
+        driver=object.__new__(shipping.ShippingRehearsal)
+        order=mock.Mock()
+        driver.seed_call_snapshot_reference=order.call_snapshot
+        driver.seed_test_execution_reference=order.test_execution
+        driver.seed_call_execution_reference=order.call_execution
+        registry=rehearsal.load_high_volume_registry()
+        tables=('simulate_test_execution','simulate_call_execution','simulate_call_execution_snapshot')
+        entries=[next(r for r in registry if r['database']=='postgres' and r.get('table')==t) for t in tables]
+        return driver,order,registry,entries
+
+    def test_call_execution_dispatches_at_registered_scale(self):
+        driver,order,_,(_,entry,_)=self._simulate_driver()
+        driver.seed_reference_table(entry,100000)
+        # Calls need their parent executions, never the snapshot when it is not selected.
+        self.assertEqual(order.mock_calls,[mock.call.test_execution(100000),mock.call.call_execution(100000)])
+        for key,value in [('database','clickhouse'),('model','CallTranscript'),('table','simulate_call_transcript')]:
+            with self.subTest(key=key),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
+                driver.seed_reference_table(dict(entry,**{key:value}),100000)
+        self.assertEqual(len(order.mock_calls),2)
+
+    def test_call_execution_waits_for_snapshot_then_test_execution(self):
+        driver,order,registry,(execution,call,snapshot)=self._simulate_driver()
+        self.assertLess(registry.index(execution),registry.index(call))
+        self.assertLess(registry.index(call),registry.index(snapshot))
+        driver.reference_registry=(execution,call,snapshot)
+        driver.seed_reference_table(call,100000)
+        self.assertEqual(order.mock_calls,[mock.call.call_snapshot(100000),mock.call.test_execution(100000),
+                                           mock.call.call_execution(100000)])
+
+    def _seed_with_write_map(self,selected,reference_registry):
+        # Each fixture writes its tables on the first call only; later calls
+        # re-verify, as the real cached fixtures do.
+        writes={'seed_call_snapshot_reference':{'simulate_test_execution','simulate_call_execution',
+                    'simulate_call_execution_snapshot'},
+                'seed_test_execution_reference':{'simulate_test_execution'},
+                'seed_call_execution_reference':{'simulate_call_execution'}}
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.reference_registry=reference_registry
+        measured,seeded=[],set()
+        def fixture(name):
+            def seed(rows):
+                if name in seeded:
+                    return
+                seeded.add(name)
+                touched=writes[name]&set(measured)
+                if touched:
+                    raise AssertionError(name+' wrote measured '+','.join(sorted(touched)))
+            return seed
+        for name in writes:
+            setattr(driver,name,fixture(name))
+        def measure(entry):
+            measured.append(entry['table'])
+            return dict(engine='postgres',table='public.'+entry['table'],rows=100000,bytes=1)
+        rehearsal.seed_reference_tables(selected,driver.seed_reference_table,measure)
+        return measured
+
+    def test_simulate_fixtures_never_write_an_already_measured_table(self):
+        # Qualification compares seed-time measurements with themselves, so a
+        # later write into a measured table would go unnoticed there.
+        _,_,_,entries=self._simulate_driver()
+        selected=tuple(entries)
+        self.assertEqual(self._seed_with_write_map(selected,selected),[r['table'] for r in selected])
+        # Negative control: without the snapshot pre-seed its parent writes land late.
+        with self.assertRaisesRegex(AssertionError,'seed_call_snapshot_reference wrote measured'):
+            self._seed_with_write_map(selected,selected[:2])
+
+    def test_every_selected_reference_table_has_a_seeder(self):
+        # Nothing else ties pending-scope selection to dispatch; a selected table
+        # without a seeder would only surface as ManualRelease mid-rehearsal.
+        from deploy.tests.test_update_usage_pending_scope import REVISIONS, added_migrations, plan_scopes
+        registry=rehearsal.load_high_volume_registry()
+        for revision in REVISIONS:
+            scopes=plan_scopes(revision,added_migrations(revision))
+            plan=[{k:row[k] for k in ('app_label','name')} for row in scopes]
+            selected=rehearsal.select_reference_registry(registry,scopes,plan=plan)
+            self.assertTrue(selected)
+            driver=object.__new__(shipping.ShippingRehearsal)
+            driver.reference_registry=selected
+            driver.app_python=mock.Mock()
+            for name in dir(shipping.ShippingRehearsal):
+                if name.startswith('seed_') and name!='seed_reference_table':
+                    setattr(driver,name,mock.Mock())
+            for entry in selected:
+                with self.subTest(revision=revision,table=entry['table']):
+                    driver.seed_reference_table(copy.deepcopy(entry),rehearsal.REFERENCE_ROWS)
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
@@ -206,10 +293,10 @@ class RehearsalDriverTests(unittest.TestCase):
         reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
                   | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
                   | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
-                  | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution')})
+                  | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution'),('simulate','CallExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
                      or (r.get('app_label'),r.get('model')) not in reviewed]
-        self.assertIn('CallExecution',{r.get('model') for r in unavailable})
+        self.assertIn('CallTranscript',{r.get('model') for r in unavailable})
         for entry in unavailable:
             with self.subTest(table=entry['table']),self.assertRaisesRegex(rehearsal.ManualRelease,'high_volume_reference_unavailable'):
                 driver.seed_reference_table(entry,100000)
