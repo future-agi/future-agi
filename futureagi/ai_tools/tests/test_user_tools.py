@@ -1002,13 +1002,22 @@ def _params_adding(tool_name, invitee, workspace):
     }
 
 
+# The per-address error invite_users reports for each refusal.
+_INVITE_USERS_REFUSALS = {
+    "PERMISSION_DENIED": "Pending invite is ranked at or above your role",
+    "VALIDATION_ERROR": "Account is deactivated",
+}
+
+
 def _assert_refused(tool_name, result, error_code):
     if tool_name == "add_workspace_member":
         assert result.error_code == error_code, result.content
     else:
         assert not result.is_error, result.content
         assert result.data["results"] == []
-        assert len(result.data["errors"]) == 1, result.data
+        assert [entry["error"] for entry in result.data["errors"]] == [
+            _INVITE_USERS_REFUSALS[error_code]
+        ], result.data
 
 
 @pytest.mark.parametrize("tool_name", ["add_workspace_member", "invite_users"])
