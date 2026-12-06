@@ -322,7 +322,9 @@ installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
 cannot decrypt credentials stored with the old one. A retained file without
 `AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
 new value (it is safe to set at any time), then run the production `up -d`
-command again so `backend` and `agentcc-gateway` are recreated with it. Also supply
+command again so `backend` and `agentcc-gateway` are recreated with it. Only those
+two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
+so a value exported in the shell is not used: put it in the env file. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not

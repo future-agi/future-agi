@@ -44,7 +44,12 @@ with open(os.environ["SETUP_TEST_RECORD"], "a") as log:
     log.write(json.dumps([tool, *args]) + "\\n")
 if tool == "openssl":
     assert args[:2] == ["rand", "-hex"]
-    print("a" * (2 * int(args[2])))
+    # A distinct value per call (call number in hex, padded), so a secret
+    # wired to the wrong variable is caught.
+    counter = Path(os.environ["SETUP_TEST_RECORD"] + ".openssl")
+    n = int(counter.read_text()) + 1 if counter.exists() else 1
+    counter.write_text(str(n))
+    print(format(n, "x").rjust(2 * int(args[2]), "a"))
 elif tool == "docker":
     assert args[0] == "compose"
     if args[1:] == ["version"]:
@@ -147,9 +152,14 @@ else:
         lines = [line for line in self.config.read_text().splitlines()
                  if line.startswith("AGENTCC_WEBHOOK_SECRET=")]
         self.assertEqual(len(lines), 1)
-        # The fake openssl prints this for `rand -hex 32`.
-        generated = "a" * 64
-        self.assertTrue(lines[0] == f'AGENTCC_WEBHOOK_SECRET="{generated}"')
+        # The fake openssl prints a distinct value per call.
+        self.assertTrue(lines[0].startswith('AGENTCC_WEBHOOK_SECRET="') and lines[0].endswith('"'))
+        generated = lines[0].split("=", 1)[1].strip('"')
+        self.assertEqual(len(generated), 64)
+        # No other generated value in the file equals it.
+        others = [line.split("=", 1)[1].strip('"') for line in self.config.read_text().splitlines()
+                  if "=" in line and not line.startswith(("#", "AGENTCC_WEBHOOK_SECRET="))]
+        self.assertNotIn(generated, others)
         # The real production stack, rendered with the generated file: the
         # gateway sends with, and the backend checks, that same value.
         services = self.render_production_stack()
