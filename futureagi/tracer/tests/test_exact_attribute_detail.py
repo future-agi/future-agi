@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
 from accounts.models.workspace import Workspace
@@ -35,46 +33,22 @@ class _Executor:
 
 @pytest.fixture()
 def isolated_exact_attribute_ch25():
-    """A uniquely named, local-only CH25 database for real SQL execution.
+    """A uniquely named database on the test ClickHouse for real SQL execution.
 
     The test must never point at a shared or production host because it creates
-    and drops its own ``spans`` table.  Keeping that table inside a disposable
-    database also lets the production statement execute unchanged rather than
-    relying on a textual table-name rewrite.
+    and drops its own ``spans`` table, so it connects only through the shared
+    test opener: a loopback or proven CI sidecar target, never a forwarded port.
+    Keeping that table inside a disposable database also lets the production
+    statement execute unchanged rather than relying on a textual table-name
+    rewrite.
     """
 
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("exact attribute SQL integration proof is local-only")
+    from conftest import _ch_test_native_client, _ch_test_owned_database
 
-    try:
-        from clickhouse_driver import Client
-
-        admin = Client(
-            host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "9000")),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=2,
-            send_receive_timeout=30,
-        )
-        admin.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable: {exc!r}")
-
-    database = f"_test_exact_attribute_detail_{uuid4().hex}"
-    try:
-        admin.execute(f"CREATE DATABASE {database}")
-        client = Client(
-            host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "9000")),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database=database,
-            connect_timeout=2,
-            send_receive_timeout=30,
-        )
+    with (
+        _ch_test_owned_database("_test_exact_attribute_detail_") as database,
+        _ch_test_native_client(database=database, send_receive_timeout=30) as client,
+    ):
         client.execute(
             """
             CREATE TABLE spans
@@ -94,11 +68,9 @@ def isolated_exact_attribute_ch25():
             ORDER BY (project_id, trace_id, id, start_time, _version)
             """
         )
+        # ``database`` is an unguessable, test-owned identifier that the opener
+        # drops on exit; no shared table or repository schema is touched.
         yield client
-    finally:
-        # ``database`` is an unguessable, test-owned identifier; no shared
-        # table or repository schema is ever touched by this cleanup.
-        admin.execute(f"DROP DATABASE IF EXISTS {database}")
 
 
 class _CH25ExactAttributeExecutor:
