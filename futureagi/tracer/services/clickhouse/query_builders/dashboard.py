@@ -111,9 +111,17 @@ _USAGE_EVAL_LATEST_COLUMNS = (
 )
 
 
+def _usage_eval_project_expr() -> str:
+    from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
+    return f"toUUIDOrZero({_SOURCE_PROJECT_EXPR})"
+
+
 def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -> str:
     columns = _USAGE_EVAL_LATEST_COLUMNS + (("config",) if include_config else ())
-    return ",\n                        ".join(f"{alias}.{column}" for column in columns)
+    expressions = [f"{alias}.{column}" for column in columns]
+    expressions.append(f"{_usage_eval_project_expr()} AS eval_project_id")
+    return ",\n                        ".join(expressions)
 
 
 def _sanitize_attr_key(key: str) -> str:
@@ -1844,6 +1852,7 @@ class DashboardQueryBuilder:
             self.global_filters + per_metric_filters,
             params,
             "s_",
+            project_id_expr="s.project_id" if has_annotation_bd else "project_id",
             trace_id_expr="s.trace_id" if has_annotation_bd else "trace_id",
         )
         params.update(subquery_params)
@@ -2014,18 +2023,27 @@ class DashboardQueryBuilder:
         # template/time filters. On large tenants that was the Code 159 hot path.
         # Keeping the deletion predicates outside LIMIT 1 BY is required: an
         # inner live filter would resurrect a superseded row after a tombstone.
-        # Resolve ownership from the narrow ``traces`` primary-key prefix.  The
-        # previous candidate relation reread this same usage slice before the
-        # main latest-state scan.  Large but otherwise healthy slices therefore
-        # crossed the query-wide row budget only because every usage row was
-        # consumed twice.  Project membership is immutable; latest-live and
-        # ambiguous-ID handling remain exact in the project-bounded relation.
-        trace_projects = latest_live_project_traces_sql()
+        # Check visibility in one project-bounded trace scan. The trace-only
+        # subtotal preserves previously visible unassigned rows under the nil
+        # project; it never supplies a project for a span or eval join.
+        visible_trace_keys = f"""
+            SELECT
+                if(GROUPING(trace_project_scan.project_id) = 1,
+                   toUUID('{NIL_UUID}'), trace_project_scan.project_id),
+                trace_project_scan.id
+            FROM traces AS trace_project_scan
+            PREWHERE trace_project_scan.project_id IN %(project_ids)s
+            GROUP BY GROUPING SETS (
+                (trace_project_scan.project_id, trace_project_scan.id),
+                (trace_project_scan.id)
+            )
+            HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0
+               AND (GROUPING(trace_project_scan.project_id) = 0
+                    OR uniqExact(trace_project_scan.project_id) = 1)
+        """
         eval_source = f"""
             (
-                SELECT
-                    usage_main_latest.*,
-                    usage_trace_project.project_id AS eval_project_id
+                SELECT usage_main_latest.*
                 FROM (
                     SELECT {_usage_eval_latest_projection("usage_main_scan")}
                     FROM usage_apicalllog AS usage_main_scan
@@ -2036,19 +2054,17 @@ class DashboardQueryBuilder:
                     ORDER BY usage_main_scan._peerdb_version DESC
                     LIMIT 1 BY usage_main_scan.id
                 ) AS usage_main_latest
-                LEFT JOIN ({trace_projects}) AS usage_trace_project
-                  ON usage_trace_project.trace_id =
-                     toUUIDOrZero(usage_main_latest.eval_trace_id)
                 WHERE usage_main_latest._peerdb_is_deleted = 0
                   AND usage_main_latest.deleted = 0
                   AND usage_main_latest.status = 'success'
                   AND (
                     usage_main_latest.eval_trace_id = ''
-                    OR usage_trace_project.project_id IN %(project_ids)s
+                    OR (usage_main_latest.eval_project_id,
+                        toUUIDOrZero(usage_main_latest.eval_trace_id)) IN ({visible_trace_keys})
                   )
                 ORDER BY usage_main_latest.created_at DESC,
                          usage_main_latest.id DESC
-                LIMIT 1 BY if(
+                LIMIT 1 BY usage_main_latest.eval_project_id, if(
                     usage_main_latest.eval_trace_id = '',
                     concat('row:', toString(usage_main_latest.id)),
                     concat('trace:', usage_main_latest.eval_trace_id)
@@ -2096,18 +2112,17 @@ class DashboardQueryBuilder:
                 )
 
             elif bd_name == "project":
-                _proj_uuid = "e.eval_project_id"
                 bd_expr = (
-                    f"if({_trace_id_expr} != '' "
-                    f"AND {_proj_uuid} != toUUID('00000000-0000-0000-0000-000000000000'), "
-                    f"toString({_proj_uuid}), "
+                    f"if({_trace_id_expr} != '', "
+                    f"if(e.eval_project_id = toUUID('{NIL_UUID}'), '(not set)', "
+                    "toString(e.eval_project_id)), "
                     + _eval_source_bucket_expr(exclude="project")
                     + ")"
                 )
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
                 span_expr = self._system_metric_expression(bd_name, alias="s")
-                bd_expr = f"if(s.trace_id = '', '(not set)', toString({span_expr}))"
+                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
 
             elif bd_name in (
                 "model",
@@ -2138,7 +2153,7 @@ class DashboardQueryBuilder:
                     "prompt_label": "prompt_label",
                 }
                 scol = _span_col_map.get(bd_name, bd_name)
-                bd_expr = f"if(s.trace_id = '', '(not set)', toString(s.{scol}))"
+                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
 
             elif bd_type == "eval_metric":
                 ev_tid = bd.get("config_id") or bd.get("label_id") or bd_name
@@ -2166,22 +2181,21 @@ class DashboardQueryBuilder:
                     param_key = f"_ev_bd{bd_idx}_tid"
                     params[param_key] = ev_tid
                     need_eval_join[ev_alias] = param_key
+                    not_matched = f"ifNull({ev_alias}.eval_matched, 0) = 0"
                     if bd_output_type == "PASS_FAIL":
                         label_expr = eval_pass_fail_label_expr(
                             f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
                         )
-                        bd_expr = (
-                            f"if({ev_alias}.id IS NULL, '(not set)', {label_expr})"
-                        )
+                        bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
                         bd_expr = (
-                            f"if({ev_alias}.id IS NULL OR "
+                            f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
                             f"{ev_alias}.eval_output_str)"
                         )
                     else:
                         bd_expr = (
-                            f"if({ev_alias}.id IS NULL, '(not set)', "
+                            f"if({not_matched}, '(not set)', "
                             f"toString(round({ev_alias}.eval_score * 100)))"
                         )
 
@@ -2312,6 +2326,7 @@ class DashboardQueryBuilder:
                     fkey = f"_evf_{i}_tid"
                     params[fkey] = ev_tid
                     need_eval_join[ev_alias] = fkey
+                    where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
                     if f_out_type == "PASS_FAIL":
                         ev_col = eval_pass_fail_label_expr(
                             f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
@@ -2354,38 +2369,30 @@ class DashboardQueryBuilder:
                 "s",
                 params=params,
             )
-            # Scope the right-hand table before ClickHouse builds the JOIN.
-            # The previous ``s.trace_id = e.eval_trace_id`` ON clause was
-            # correlated only after the right side had been read, allowing an
-            # eval + span-attribute dashboard to scan every tenant's spans.
-            # Reuse the already tenant/template/time-bounded eval candidates;
-            # converting their UUID projection back to String matches the
-            # physical spans.trace_id type without changing membership.
+            # Bound the root-span side to recorded project/trace pairs.
             usage_trace_candidates = f"""
                 SELECT DISTINCT
-                    toUUIDOrZero(usage_trace_candidate.eval_trace_id) AS trace_id
+                    {_usage_eval_project_expr()} AS eval_project_id,
+                    usage_trace_candidate.eval_trace_id
                 FROM usage_apicalllog AS usage_trace_candidate
                 PREWHERE {_usage_main_scope.replace("usage_main_scan", "usage_trace_candidate")}
                   AND usage_trace_candidate.source_id = %(eval_template_id)s
                   AND usage_trace_candidate.created_at >= %(start_date)s
                   AND usage_trace_candidate.created_at < %(end_date)s
                 WHERE usage_trace_candidate.eval_trace_id != ''
+                  AND eval_project_id != toUUID('{NIL_UUID}')
             """
-            span_trace_candidates = (
-                "SELECT toString(trace_id) AS trace_id FROM ("
-                f"{usage_trace_candidates}"
-                ") AS usage_span_trace_candidates"
-            )
             bounded_spans_join = f"""(
                 SELECT *
                 FROM {spans_joined}
                 WHERE s.project_id IN %(project_ids)s
-                  AND s.trace_id IN ({span_trace_candidates})
+                  AND (s.project_id, s.trace_id) IN ({usage_trace_candidates})
                   AND s.parent_span_id = ''
                   AND s._peerdb_is_deleted = 0
             ) AS s"""
             joins.append(
-                f"LEFT JOIN {bounded_spans_join} ON s.trace_id = {_trace_id_expr}"
+                f"LEFT JOIN {bounded_spans_join} ON s.project_id = e.eval_project_id "
+                f"AND s.trace_id = {_trace_id_expr}"
             )
 
         _join_scope = (
@@ -2395,7 +2402,7 @@ class DashboardQueryBuilder:
         )
         for ev_alias, param_key in need_eval_join.items():
             # Cross-eval JOIN: preselect only this config/range, collapse row
-            # versions, then keep its latest successful attempt per trace.
+            # versions, then keep its latest successful attempt per project/trace.
             # The one-day edge buffer covers normal async eval ingestion skew
             # without restoring the previous unbounded all-history FINAL.
             scan_alias = f"usage_cross_{ev_alias}_scan"
@@ -2407,7 +2414,7 @@ class DashboardQueryBuilder:
             )
             cross_source = f"""
                 (
-                    SELECT *
+                    SELECT *, toUInt8(1) AS eval_matched
                     FROM (
                         SELECT {_usage_eval_latest_projection(scan_alias)}
                         FROM usage_apicalllog AS {scan_alias}
@@ -2423,15 +2430,17 @@ class DashboardQueryBuilder:
                     WHERE {latest_alias}._peerdb_is_deleted = 0
                       AND {latest_alias}.deleted = 0
                       AND {latest_alias}.status = 'success'
+                      AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}')
                       AND {latest_alias}.eval_trace_id != ''
                     ORDER BY {latest_alias}.created_at DESC,
                              {latest_alias}.id DESC
-                    LIMIT 1 BY {latest_alias}.eval_trace_id
+                    LIMIT 1 BY {latest_alias}.eval_project_id, {latest_alias}.eval_trace_id
                 ) AS {ev_alias}
             """
             joins.append(
                 f"LEFT JOIN {cross_source} "
-                f"ON {ev_alias}.eval_trace_id = {_trace_id_expr} "
+                f"ON {ev_alias}.eval_project_id = e.eval_project_id "
+                f"AND {ev_alias}.eval_trace_id = {_trace_id_expr} "
                 f"AND {ev_alias}.source_id = %({param_key})s "
                 f"{_join_scope.format(alias=ev_alias)} "
                 f"AND {ev_alias}.status = 'success' "
@@ -2897,6 +2906,7 @@ class DashboardQueryBuilder:
                 membership_filters,
                 params,
                 "ann_metric_",
+                project_id_expr=annotation_subject_project_id,
                 trace_id_expr=annotation_subject_trace_id,
             )
             if len(membership_clauses) != len(membership_filters):
@@ -3569,18 +3579,6 @@ class DashboardQueryBuilder:
                     if self.workspace_id
                     else f"{alias}.organization_id = toUUID(%(organization_id)s)"
                 )
-                # A span takes an eval label only from an eval row that ran on
-                # the span's own project and trace. The eval row's project is
-                # the ``project_id`` its config recorded when it ran, read with
-                # the same expression the eval usage page uses. A row that
-                # recorded no project yields the nil UUID, which matches no
-                # span. The trace table is not consulted: it maps a trace id to
-                # a project inside the requested projects only, so it cannot
-                # tell apart two projects that use the same trace id.
-                from model_hub.selectors.eval_usage import (
-                    _SOURCE_PROJECT_EXPR as eval_source_project_expr,
-                )
-
                 scan_alias = f"usage_{alias}_scan"
                 scan_scope = (
                     f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
@@ -3592,11 +3590,11 @@ class DashboardQueryBuilder:
                 # aliases and on aliases written right after the table name.
                 eval_rows = (
                     "(SELECT "
-                    f"{_usage_eval_latest_projection(scan_alias)}, "
                     "toUInt8(1) AS eval_matched, "
-                    f"toUUIDOrZero({eval_source_project_expr}) AS eval_project_id "
+                    f"{_usage_eval_latest_projection(scan_alias)} "
                     f"FROM usage_apicalllog AS {scan_alias} FINAL "
                     f"WHERE {scan_scope} "
+                    f"AND eval_project_id != toUUID('{NIL_UUID}') "
                     f"AND {scan_alias}.source_id = %({param_key})s "
                     f"AND {scan_alias}.status = 'success' "
                     f"AND {scan_alias}._peerdb_is_deleted = 0 "
@@ -3829,6 +3827,7 @@ class DashboardQueryBuilder:
         params: dict,
         prefix: str,
         trace_id_expr: str = "trace_id",
+        project_id_expr: str = "project_id",
     ) -> tuple[list[str], dict]:
         """Build IN-subquery clauses for eval/annotation metric filters on spans."""
         clauses: list[str] = []
@@ -3966,7 +3965,7 @@ class DashboardQueryBuilder:
                     # The physical eval_score is non-nullable: absent, null,
                     # and invalid output all materialize as zero. Inspect raw
                     # typed output only for presence/ranges, preserving a real
-                    # zero and avoiding large config reads on other queries.
+                    # zero without projecting raw config for other comparisons.
                     filter_condition = eval_output_presence_expr(
                         f"JSONExtractString({latest_alias}.config), 'output', 'output'",
                         output_type,
@@ -3976,8 +3975,8 @@ class DashboardQueryBuilder:
                 else:
                     filter_condition = f"{eval_col} {op_symbol} %({val_key})s"
 
-                subquery = f"""{trace_id_expr} {membership} (
-                    SELECT {latest_alias}.eval_trace_id
+                subquery = f"""({project_id_expr}, {trace_id_expr}) {membership} (
+                    SELECT {latest_alias}.eval_project_id, {latest_alias}.eval_trace_id
                     FROM (
                         SELECT {_usage_eval_latest_projection(scan_alias, include_config=needs_raw_output)}
                         FROM usage_apicalllog AS {scan_alias}
@@ -3991,6 +3990,7 @@ class DashboardQueryBuilder:
                     WHERE {latest_alias}._peerdb_is_deleted = 0
                       AND {latest_alias}.deleted = 0
                       AND {latest_alias}.status = 'success'
+                      AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}')
                       AND {latest_alias}.eval_trace_id != ''
                       AND {filter_condition}
                 )"""

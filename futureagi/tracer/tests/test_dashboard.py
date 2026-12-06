@@ -5973,10 +5973,43 @@ class TestDashboardQueryBuilder:
         assert "if((e.eval_score >= 1.0" in sql
         assert "if((ev_bd1.eval_score >= 1.0" in sql
         assert "if((ev_f0.eval_score >= 1.0" in sql
+        assert "ifNull(ev_f0.eval_matched, 0) = 1" in sql
+        for alias in ("ev_bd1", "ev_f0"):
+            latest = f"usage_cross_{alias}_latest"
+            assert f"LIMIT 1 BY {latest}.eval_project_id, {latest}.eval_trace_id" in sql
+            assert (
+                f"ON {alias}.eval_project_id = e.eval_project_id "
+                f"AND {alias}.eval_trace_id = e.eval_trace_id" in sql
+            )
+            assert (
+                f"{latest}.eval_project_id != "
+                "toUUID('00000000-0000-0000-0000-000000000000')" in sql
+            )
         assert "'Passed', 'Failed'" in sql
         assert params["_evf_0_val"] == ["Passed"]
 
+    @pytest.mark.parametrize("output_type", ["PASS_FAIL", "SCORE", "CHOICE", "CHOICES"])
+    def test_cross_eval_breakdown_checks_matched_marker(self, output_type):
+        metric = {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "output_type": "SCORE",
+            "aggregation": "count",
+        }
+        breakdown = {**metric, "name": str(uuid.uuid4()), "output_type": output_type}
+        config = _single_metric_config(metric, breakdowns=[breakdown])
+        for builder_cls in (DashboardQueryBuilder, DashboardQueryBuilderV2):
+            sql, _, _ = builder_cls(config).build_all_queries()[0]
+            condition = "ifNull(ev_bd0.eval_matched, 0) = 0"
+            if output_type in ("CHOICE", "CHOICES"):
+                condition += " OR ev_bd0.eval_output_str = ''"
+            assert f"if({condition}, '(not set)', " in sql
+            assert "toUInt8(1) AS eval_matched" in sql
+            assert "ev_bd0.id IS NULL" not in sql
+
     def test_eval_metric_compiles_typed_canonical_span_filters(self):
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
         canonical_filters = [
             {
                 "column_id": "is_final",
@@ -6028,9 +6061,21 @@ class TestDashboardQueryBuilder:
         # The legacy usage scan keeps its own LIMIT 1 BY; the spans replay has
         # none.
         assert "ORDER BY dashboard_replay_source" not in sql
-        assert "usage_span_trace_candidates" in sql
         assert "s.project_id IN %(project_ids)s" in sql
-        assert "s.trace_id IN (SELECT toString(trace_id) AS trace_id" in sql
+        compact_sql = " ".join(sql.split())
+        assert (
+            "(s.project_id, s.trace_id) IN ( SELECT DISTINCT "
+            f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id, "
+            "usage_trace_candidate.eval_trace_id FROM usage_apicalllog AS usage_trace_candidate"
+            in compact_sql
+        )
+        assert (
+            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
+            in sql
+        )
+        assert (
+            "ON s.project_id = e.eval_project_id AND s.trace_id = e.eval_trace_id" in sql
+        )
         assert "mapContains(attrs_bool" in sql
         assert "JSONExtractRaw(attributes_extra" in sql
         assert "True" not in sql
@@ -6332,6 +6377,10 @@ class TestDashboardQueryBuilder:
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
             "FROM usage_apicalllog AS usage_ev0_scan FINAL "
         ) in join
+        assert (
+            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
+            in join
+        )
         assert (
             " AS ev0 ON ev0.eval_project_id = s.project_id "
             "AND ev0.eval_trace_id = s.trace_id "
@@ -6690,7 +6739,7 @@ class TestDashboardQueryBuilder:
             assert "LIMIT 1 BY usage_main_scan.id" in sql
             assert "usage_main_latest._peerdb_is_deleted = 0" in sql
             assert "usage_main_latest.deleted = 0" in sql
-            assert "LIMIT 1 BY if(" in sql
+            assert "LIMIT 1 BY usage_main_latest.eval_project_id, if(" in sql
             assert "concat('row:', toString(usage_main_latest.id))" in sql
             assert "concat('trace:', usage_main_latest.eval_trace_id)" in sql
             assert "usage_main_scan.workspace_id = toUUID(%(workspace_id)s)" in sql
@@ -6698,10 +6747,11 @@ class TestDashboardQueryBuilder:
     def test_eval_metric_scopes_trace_attached_rows_to_selected_projects(self):
         """Workspace scope alone must not mix sibling-project trace evals.
 
-        The simple metric must read the large usage slice exactly once. Trace
-        ownership comes from the narrow project-key relation rather than a
-        second pass over the same usage rows.
+        Visibility is checked without rereading the usage slice or assigning
+        a project to a row that recorded none.
         """
+        from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
         project_id = str(uuid.uuid4())
         config = {
             "project_ids": [project_id],
@@ -6731,13 +6781,17 @@ class TestDashboardQueryBuilder:
             assert "AS bounded_trace_candidates" not in compact_sql
             assert "usage_trace_candidate" not in compact_sql
             assert compact_sql.count("FROM usage_apicalllog AS") == 1
-            assert "GROUP BY trace_project_scan.id" in compact_sql
+            assert f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id" in sql
             assert (
-                "uniqExact(trace_project_scan.project_id) AS project_identity_count"
-                in compact_sql
+                "(usage_main_latest.eval_project_id, "
+                "toUUIDOrZero(usage_main_latest.eval_trace_id)) IN (" in compact_sql
             )
-            assert "WHERE project_identity_count = 1" in compact_sql
-            assert "toUUIDOrZero(usage_main_latest.eval_trace_id)" in compact_sql
+            assert "(trace_project_scan.project_id, trace_project_scan.id)" in sql
+            assert "uniqExact(trace_project_scan.project_id) = 1" in sql
+            assert (
+                "argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0"
+                in sql
+            )
             assert "IN %(project_ids)s" in compact_sql
             assert params["project_ids"] == [project_id]
             assert "usage_main_latest.eval_trace_id = ''" in sql
@@ -9113,7 +9167,7 @@ class TestFrontendPayloadSimulation:
         compact_sql = " ".join(sql.split())
 
         assert "eval_score" in sql
-        assert "trace_id IN" in sql
+        assert "(project_id, trace_id) IN" in sql
         assert "usage_apicalllog FINAL" not in sql
         assert "FROM usage_apicalllog AS usage_s_eval_filter_scan_0" in compact_sql
         assert (
@@ -10592,7 +10646,10 @@ class TestDashboardV2RewriteRouting:
 
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
-        assert "s.trace_id IN (" in sql
+        outer = (
+            "(s.project_id, s.trace_id)" if filter_type == "eval_metric" else "s.trace_id"
+        )
+        assert f"{outer} IN (" in sql
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -10626,7 +10683,8 @@ class TestDashboardV2RewriteRouting:
                     in compact_sql
                 )
         else:
-            assert "SELECT usage_s_eval_filter_latest_0.eval_trace_id" in sql
+            latest = "usage_s_eval_filter_latest_0"
+            assert f"SELECT {latest}.eval_project_id, {latest}.eval_trace_id" in sql
             assert "usage_s_eval_filter_scan_0._peerdb_version DESC" in sql
             assert "LIMIT 1 BY usage_s_eval_filter_scan_0.id" in sql
             assert "usage_s_eval_filter_latest_0._peerdb_is_deleted = 0" in sql
@@ -10679,7 +10737,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count("s.trace_id IN (") == 2
+        assert compact_sql.count("s.trace_id IN (") == 1
+        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 1
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -10781,7 +10840,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count(" AND trace_id IN (") == 2
+        assert compact_sql.count(" AND trace_id IN (") == 1
+        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 1
         assert "s.trace_id IN (" not in sql
         assert "LEFT JOIN model_hub_score AS ann0" not in sql
         assert "FROM model_hub_score AS ann0_score" not in sql
@@ -11078,9 +11138,14 @@ class TestDashboardV2RewriteRouting:
 
         subject_expr = (
             "if(a.trace_id IS NOT NULL, toString(a.trace_id), "
-            "annotation_subject_span.trace_id) IN ("
+            "annotation_subject_span.trace_id)"
         )
-        assert compact_sql.count(subject_expr) == 2
+        project_expr = (
+            "if(a.trace_id IS NOT NULL, annotation_trace_project.project_id, "
+            "annotation_subject_span.project_id)"
+        )
+        assert f"({project_expr}, {subject_expr}) IN (" in compact_sql
+        assert f"{subject_expr} IN (" in compact_sql
         assert "FROM usage_apicalllog AS usage_ann_metric_eval_filter_scan_0" in sql
         assert "FROM model_hub_score AS annotation_ann_metric_filter_1 FINAL" in sql
         assert "created_at >= %(start_date)s" in sql

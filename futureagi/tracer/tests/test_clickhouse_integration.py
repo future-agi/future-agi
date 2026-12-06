@@ -516,11 +516,12 @@ def ch_eval_output_rows(ch_schema):
     # Backdated so clock skew against the CH container can't push rows past "now".
     seeded_at = "now64(6) - toIntervalHour(1)"
 
-    def _seed(source_id, shapes, first_id):
+    def _seed(source_id, shapes, first_id, recorded_project=project_id):
         for offset, (label, payload, _score, _has_number) in enumerate(shapes):
-            # trace_id: eval filters select on eval_trace_id, so it names the row.
-            # config is double-encoded (a JSON string holding JSON) in CH.
+            # Config is double-encoded (a JSON string holding JSON) in CH.
             config = dict(payload, trace_id=trace_ids[label])
+            if recorded_project is not None:
+                config["project_id"] = recorded_project
             literal = json.dumps(config).replace("\\", "\\\\").replace("'", "\\'")
             client.command(
                 f"""
@@ -546,6 +547,7 @@ def ch_eval_output_rows(ch_schema):
         "workspace_id": workspace_id,
         "project_id": project_id,
         "trace_ids": trace_ids,
+        "seed": _seed,
         "all_shapes_source_id": all_shapes_source_id,
         "scored_shapes_source_id": scored_shapes_source_id,
     }
@@ -939,14 +941,17 @@ class TestEvalScoreMaterialization:
             {},
             "f_",
         )
-        subquery = clauses[0][clauses[0].index("(") + 1 : clauses[0].rindex(")")]
         label_by_trace_id = {
             trace_id: label
             for label, trace_id in ch_eval_output_rows["trace_ids"].items()
         }
         filter_passes = {
-            label_by_trace_id[row[0]]
-            for row in _run(subquery, {**params, **filter_params})
+            label_by_trace_id[trace_id]
+            for (trace_id,) in _run(
+                f"SELECT toString(id) AS trace_id FROM {_EVAL_TRACE_TABLE} "
+                f"WHERE {clauses[0]}",
+                {**params, **filter_params},
+            )
         }
 
         assert breakdown_passes == filter_passes == set(EVAL_PASSING_SHAPES), (
@@ -958,6 +963,69 @@ class TestEvalScoreMaterialization:
             "the time series counts a different number of passes than the "
             f"breakdown and the filter do: {time_series_passes}"
         )
+
+    def test_dashboard_cross_eval_groups_by_recorded_project(self, ch_eval_output_rows):
+        from tracer.services.clickhouse.query_builders.dashboard import (
+            DashboardQueryBuilder,
+        )
+
+        fixture = ch_eval_output_rows
+        client = fixture["client"]
+        first = fixture["project_id"]
+        second = str(uuid.uuid4())
+        main, companion = str(uuid.uuid4()), str(uuid.uuid4())
+        shared, legacy = EVAL_OUTPUT_SHAPES[:1], EVAL_OUTPUT_SHAPES[1:2]
+        shared_trace = fixture["trace_ids"][shared[0][0]]
+        client.command(
+            f"INSERT INTO {_EVAL_TRACE_TABLE} "
+            "(id, project_id, created_at, is_deleted, _version) "
+            f"VALUES (toUUID('{shared_trace}'), toUUID('{second}'), now64(6), 0, 1)"
+        )
+        seed = fixture["seed"]
+        seed(main, shared, 201, first)
+        seed(main, shared, 202, second)
+        seed(companion, shared, 203, first)
+        seed(companion, shared, 204, None)
+        seed(main, legacy, 205, None)
+        seed(companion, legacy, 206, first)
+        seed(companion, legacy, 207, None)
+        # Neither an ambiguous legacy row nor a non-owner enters the metric.
+        seed(main, shared, 208, None)
+        seed(main, legacy, 209, second)
+
+        metric = {"name": main, "type": "eval_metric", "aggregation": "count"}
+        builder = DashboardQueryBuilder(
+            {
+                "organization_id": fixture["organization_id"],
+                "workspace_id": fixture["workspace_id"],
+                "project_ids": [first, second],
+                "time_range": {"preset": "7D"},
+                "granularity": "day",
+                "metrics": [metric],
+                "breakdowns": [
+                    {"name": "project", "type": "system_metric"},
+                    {
+                        "name": companion,
+                        "type": "eval_metric",
+                        "output_type": "PASS_FAIL",
+                    },
+                ],
+            }
+        )
+        sql, params = builder.build_metric_query(metric)
+        for join_use_nulls in (0, 1):
+            rows = client.query(
+                _rewrite_eval_dashboard_tables(sql),
+                parameters=params,
+                settings={"join_use_nulls": join_use_nulls},
+            ).result_rows
+            assert sorted((label, count) for _, count, label in rows) == sorted(
+                [
+                    (f"{first} / Passed", 1),
+                    (f"{second} / (not set)", 1),
+                    ("(not set) / (not set)", 1),
+                ]
+            )
 
     def test_backfill_leaves_the_score_index_agreeing_with_the_rows(
         self, ch_eval_output_rows
