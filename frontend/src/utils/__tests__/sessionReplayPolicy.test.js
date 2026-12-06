@@ -26,9 +26,11 @@ describe("sessionReplayPolicy overrides", () => {
     expect(policy.SESSION_REPLAY_BLOCKED_PATH_PREFIXES).toEqual([
       "/custom",
       "/auth",
+      "/shared",
     ]);
     for (const [path, blocked] of [
       ["/auth/jwt/login", true],
+      ["/shared/example-token", true],
       ["/custom/item", true],
       ["/env-only", false],
       ["/dashboard/observe", false],
@@ -72,8 +74,14 @@ describe("sessionReplayPolicy", () => {
     expect(policy.isSessionReplayBlockedPath(pathname)).toBe(false);
   });
 
-  it.each(["/auth", "/auth/jwt/login", "/AUTH/jwt/login", "/%61uth/jwt/login"])(
-    "blocks the authentication route %s by default",
+  it.each([
+    "/auth",
+    "/auth/jwt/login",
+    "/AUTH/jwt/login",
+    "/%61uth/jwt/login",
+    "/shared/example-token",
+  ])(
+    "blocks the authentication or shared-link route %s by default",
     (pathname) => {
       expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
       expect(blocklistMatches(policy.SESSION_REPLAY_URL_BLOCKLIST, pathname)).toBe(
