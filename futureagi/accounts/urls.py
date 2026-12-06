@@ -48,6 +48,7 @@ from accounts.views.signup import (
     user_logout,
     user_signup,
 )
+from accounts.views.sos_handoff import SosHandoffExchangeView
 from accounts.views.two_factor_views import (
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
@@ -339,6 +340,7 @@ config_urls = [
 
 # 2FA Management
 two_factor_urls = [
+    path("sos/exchange/", SosHandoffExchangeView.as_view(), name="sos_exchange"),
     path("2fa/status/", TwoFactorStatusView.as_view(), name="2fa_status"),
     path("2fa/totp/setup/", TOTPSetupView.as_view(), name="2fa_totp_setup"),
     path("2fa/totp/confirm/", TOTPConfirmView.as_view(), name="2fa_totp_confirm"),

@@ -60,9 +60,10 @@ const isPath = (segments, ...expected) =>
 // level in settings) are sent unchanged.
 const PAGE_PARAMS = [
   {
-    // The support sign-in page reads its session values from ?access=&refresh=.
+    // The support sign-in page receives a one-time #code= (older links carried
+    // ?access=&refresh=).
     matches: (segments) => isPath(segments, "sos"),
-    params: ["access", "refresh"],
+    params: ["access", "refresh", "code"],
   },
   {
     // The MCP authorization page and the endpoint that redirects to it.

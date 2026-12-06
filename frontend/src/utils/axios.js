@@ -2570,6 +2570,9 @@ export const endpoints = {
       approve: apiPath("/mcp/oauth/approve/"),
     },
   },
+  sos: {
+    exchange: apiPath("/accounts/sos/exchange/"),
+  },
   twoFactor: {
     status: apiPath("/accounts/2fa/status/"),
     totp: {

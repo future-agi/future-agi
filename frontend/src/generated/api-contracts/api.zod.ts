@@ -1447,6 +1447,30 @@ export const AccountsSignupCreateResponse = zod.object({
   }),
 });
 
+/**
+ * POST /accounts/sos/exchange/ - Exchange a support hand-off code for the
+session's tokens. Each code works once, for a few minutes after it is made.
+ */
+export const accountsSosExchangeCreateBodyCodeMax = 128;
+
+export const AccountsSosExchangeCreateBody = zod.object({
+  code: zod.string().min(1).max(accountsSosExchangeCreateBodyCodeMax),
+});
+
+export const AccountsSosExchangeCreateResponse = zod.object({
+  access: zod.string().min(1).optional(),
+  refresh: zod.string().min(1).optional(),
+  requires_two_factor: zod.boolean().optional(),
+  challenge_token: zod.string().uuid().optional(),
+  methods: zod.array(zod.string().min(1)).optional(),
+  requires_org_setup: zod.boolean().optional(),
+  message: zod.string().min(1).optional(),
+  new_org: zod.boolean().optional(),
+  org_name: zod.string().min(1).optional(),
+  is_first_login: zod.boolean().optional(),
+  recovery_codes_warning: zod.string().min(1).optional(),
+});
+
 export const AccountsTeamUsersListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({

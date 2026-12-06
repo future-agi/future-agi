@@ -86,6 +86,21 @@
         }
       })();
     </script>
+    <script id="sos-code-handoff">
+      // Moves the support sign-in page's one-time #code out of the address
+      // before any analytics or tag script can read the URL.
+      (function () {
+        try {
+          if (!/^\/sos\/?$/i.test(window.location.pathname)) return;
+          var code = new URLSearchParams(window.location.hash.slice(1)).get("code");
+          if (!code) return;
+          window.sessionStorage.setItem("sosHandoffCode", code);
+          window.history.replaceState(window.history.state, "", window.location.pathname);
+        } catch (error) {
+          /* The page reads the fragment itself. */
+        }
+      })();
+    </script>
     <!-- Install auth navigation guards before other history wrappers and listeners. -->
     <script id="saml-late-marker-guard">
       (function () {

@@ -1129,6 +1129,14 @@ export interface SignupResponseApi {
   result: SignupResultApi;
 }
 
+export interface SosHandoffExchangeRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  code: string;
+}
+
 export interface AccountOrganizationDetailApi {
   id: string;
   created_at?: string;
