@@ -363,6 +363,74 @@ describe("EvalPickerCreateNew — requireInputs", () => {
   });
 });
 
+// The new eval's name is reused as the binding name when it is added, and
+// the binding name is capped at 50 characters. A longer name must be
+// stopped before the template is published, not after.
+describe("EvalPickerCreateNew — name length limit", () => {
+  beforeEach(() => {
+    capturedProps.simulation = null;
+    enqueueSnackbarSpy.mockClear();
+    updateDraftSpy.mockClear();
+  });
+
+  const LENGTH_ERROR = "Name must be 50 characters or fewer";
+
+  const fillCodeEval = async (name) => {
+    await screen.findByText("Draft");
+    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
+    // fireEvent.change sets the value directly, so maxlength does not
+    // truncate it and validate() sees the full name.
+    fireEvent.change(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+      { target: { value: name } },
+    );
+    await act(async () => {
+      capturedProps.simulation.onReadyChange(true, { input: "output" });
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save & Add Evaluation" }),
+      );
+    });
+  };
+
+  it("limits the name input to 50 characters", () => {
+    renderWithSource("simulation");
+    expect(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+    ).toHaveAttribute("maxlength", "50");
+  });
+
+  it("blocks a name longer than 50 characters before publishing", async () => {
+    const onSave = vi.fn();
+    renderWithSource("simulation", { onSave });
+
+    await fillCodeEval("a".repeat(51));
+
+    expect(await screen.findByText(LENGTH_ERROR)).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(updateDraftSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ publish: true }),
+    );
+  });
+
+  it("saves a name of exactly 50 characters", async () => {
+    const onSave = vi.fn();
+    const name = "a".repeat(50);
+    renderWithSource("simulation", { onSave });
+
+    await fillCodeEval(name);
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name })),
+    );
+    expect(screen.queryByText(LENGTH_ERROR)).toBeNull();
+    expect(updateDraftSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ name, publish: true }),
+    );
+  });
+});
+
 describe("EvalPickerCreateNew — composite mode", () => {
   it("offers composite by default", () => {
     renderWithSource("simulation");

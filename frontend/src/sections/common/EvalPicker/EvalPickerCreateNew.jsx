@@ -107,6 +107,10 @@ const MODE_TABS = [
   { value: "composite", label: "Composite" },
 ];
 
+// The new eval's name is reused as the binding name when it is added to
+// the current context, and the binding name is capped at 50 characters.
+const EVAL_NAME_MAX_LENGTH = 50;
+
 const SOURCE_LABELS = {
   dataset: "Dataset",
   tracing: "Tracing",
@@ -456,6 +460,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         "Name cannot start or end with hyphens (-) or underscores (_)";
     } else if (/_-|-_/.test(name)) {
       next.name = "Name cannot contain consecutive separators (_- or -_)";
+    } else if (name.trim().length > EVAL_NAME_MAX_LENGTH) {
+      next.name = `Name must be ${EVAL_NAME_MAX_LENGTH} characters or fewer`;
     }
 
     // Instructions / code rules
@@ -916,6 +922,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     size="small"
                     placeholder="e.g. hallucination_detector"
                     value={name}
+                    inputProps={{ maxLength: EVAL_NAME_MAX_LENGTH }}
                     error={!!errors.name}
                     helperText={
                       errors.name ||
