@@ -2,7 +2,7 @@
 admins told once a day, further rows failing fast with one clear message."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import litellm
 import pytest
@@ -11,13 +11,19 @@ from django.core import mail
 from django.utils import timezone
 
 from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from agentic_eval.core_evals.run_prompt.error_handler import (
     find_provider_auth_error,
     litellm_try_except,
 )
+from agentic_eval.core_evals.run_prompt.litellm_models import MissingProviderKeyError
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import LLMHandler
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.stt_handler import (
+    StandardSTTHandler,
+)
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts import SpeechAPIHandler
 from model_hub.models.api_key import ApiKey
 from model_hub.services import provider_key_auth
 from model_hub.services.provider_key_auth import (
@@ -26,7 +32,9 @@ from model_hub.services.provider_key_auth import (
     ProviderKeyRejectedError,
     provider_key_rejected_message,
     record_auth_failure,
+    record_auth_success,
 )
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
 RAW_KEY = "sk-provider-key-auth-test-0123456789abcdef"
@@ -44,15 +52,30 @@ def organization(db):
     return Organization.objects.create(name="Provider Key Auth Org")
 
 
+def _org_user(email, organization, role, membership_org=None, active=True):
+    """A user whose legacy fields name ``organization`` with ``role``, and
+    whose membership (in ``membership_org``, default the same) has the
+    matching level and is active or removed."""
+    user = User.objects.create_user(
+        email=email,
+        password="testpassword123",
+        name=email.split("@")[0],
+        organization=organization,
+        organization_role=role,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=membership_org or organization,
+        role=role,
+        level=Level.STRING_TO_LEVEL[role],
+        is_active=active,
+    )
+    return user
+
+
 @pytest.fixture
 def owner(db, organization):
-    return User.objects.create_user(
-        email="key-owner@example.com",
-        password="testpassword123",
-        name="Key Owner",
-        organization=organization,
-        organization_role=OrganizationRoles.OWNER,
-    )
+    return _org_user("key-owner@example.com", organization, OrganizationRoles.OWNER)
 
 
 @pytest.fixture
@@ -94,13 +117,11 @@ class AsyncAcceptingHandler:
         return AcceptingHandler().execute_sync(streaming=streaming)
 
 
-def _run_row(saved_key, handler, run_async=False):
-    """One row through the run-prompt path, with the key entry loaded fresh as
-    the model manager loads it for every row."""
-    run_prompt = RunPrompt(
+def _run_prompt(organization_id):
+    return RunPrompt(
         model="gpt-4o",
         messages=[{"role": "user", "content": "Hello"}],
-        organization_id=str(saved_key.organization_id),
+        organization_id=str(organization_id),
         output_format="text",
         temperature=0.7,
         frequency_penalty=0.0,
@@ -111,6 +132,50 @@ def _run_row(saved_key, handler, run_async=False):
         tool_choice=None,
         tools=None,
     )
+
+
+def _run_row_with_key_lookup(organization_id, handler, run_async=False):
+    """One row through the run-prompt path with the real model manager, so
+    the saved key is looked up as it is in production; only the handler that
+    calls the provider is replaced."""
+    run_prompt = _run_prompt(organization_id)
+    with patch(
+        f"{RESPONSE_MODULE}.ModelHandlerFactory.create_handler",
+        return_value=handler,
+    ) as create_handler:
+        try:
+            if run_async:
+                result = async_to_sync(run_prompt._litellm_response_async_new)()
+            else:
+                result = run_prompt._litellm_response_new()
+            return result, create_handler
+        except Exception as exc:
+            return exc, create_handler
+
+
+def _audio_context():
+    return ModelHandlerContext(
+        model="gpt-4o",
+        messages=[{"role": "user", "content": "Hello"}],
+        organization_id="org-id",
+        output_format="audio",
+        api_key=RAW_KEY,
+        provider="openai",
+    )
+
+
+def _provider_rejection():
+    return litellm.AuthenticationError(
+        message=f"Incorrect API key provided: {RAW_KEY}",
+        model="gpt-4o",
+        llm_provider="openai",
+    )
+
+
+def _run_row(saved_key, handler, run_async=False):
+    """One row through the run-prompt path, with the key entry loaded fresh as
+    the model manager loads it for every row."""
+    run_prompt = _run_prompt(saved_key.organization_id)
     with (
         patch(f"{RESPONSE_MODULE}.LiteLLMModelManager") as model_manager,
         patch(
@@ -243,6 +308,49 @@ class TestProviderKeyRejection:
         for field in STATE_FIELDS:
             assert getattr(saved_key, field) is None
 
+    def test_success_of_a_replaced_key_keeps_the_new_keys_rejection(self, saved_key):
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=1,
+        )
+        used = ApiKey.no_workspace_objects.get(id=saved_key.id)
+        replacement = ApiKey.no_workspace_objects.get(id=saved_key.id)
+        replacement.key = "sk-replacement-key-value-0123456789"
+        replacement.save()
+        rejected_at = timezone.now()
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            auth_failed_at=rejected_at,
+            auth_error_class="AuthenticationError",
+            auth_failure_count=2,
+        )
+
+        record_auth_success(used)
+
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failed_at == rejected_at
+        assert saved_key.auth_error_class == "AuthenticationError"
+        assert saved_key.auth_failure_count == 2
+
+    def test_success_is_not_recorded_for_a_different_stored_key(self, saved_key):
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=1,
+        )
+        used = ApiKey.no_workspace_objects.get(id=saved_key.id)
+        # The stored key changes without save(), so updated_at stays the same.
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            key=used.encrypt_key("sk-other-key-value-0123456789abcdef")
+        )
+
+        record_auth_success(used)
+
+        saved_key.refresh_from_db()
+        assert saved_key.updated_at == used.updated_at
+        assert saved_key.auth_failed_at is not None
+        assert saved_key.auth_failure_count == 1
+
     def test_notification_again_after_a_day(self, saved_key):
         mail.outbox = []
         ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
@@ -328,6 +436,169 @@ class TestProviderKeyRejection:
         assert not isinstance(exc_info.value, ProviderKeyRejectedError)
         saved_key.refresh_from_db()
         assert saved_key.auth_failed_at is None
+
+
+@pytest.mark.django_db
+class TestRejectionRecipients:
+    def test_only_active_admins_of_the_keys_organization_are_emailed(
+        self, organization
+    ):
+        other_org = Organization.objects.create(name="Provider Key Auth Other Org")
+        active_admin = _org_user(
+            "active-admin@example.com", organization, OrganizationRoles.ADMIN
+        )
+        # Removed from this organization; the legacy fields still name it.
+        _org_user(
+            "removed-admin@example.com",
+            organization,
+            OrganizationRoles.ADMIN,
+            active=False,
+        )
+        # An admin only in another organization; the legacy fields name this one.
+        _org_user(
+            "other-org-admin@example.com",
+            organization,
+            OrganizationRoles.ADMIN,
+            membership_org=other_org,
+        )
+        _org_user("member@example.com", organization, OrganizationRoles.MEMBER)
+        key = ApiKey.no_workspace_objects.create(
+            provider="openai",
+            organization=organization,
+            key=RAW_KEY,
+            user=active_admin,
+        )
+        mail.outbox = []
+
+        record_auth_failure(
+            ApiKey.no_workspace_objects.get(id=key.id), "AuthenticationError"
+        )
+
+        assert len(mail.outbox) == 1
+        assert mail.outbox[0].to == [active_admin.email]
+
+
+@pytest.mark.django_db
+class TestSavedKeyResolution:
+    """The real model manager resolves the organization's saved key; only the
+    handler that would call the provider is replaced."""
+
+    def test_rejection_of_the_resolved_key_is_recorded(self, saved_key):
+        error, create_handler = _run_row_with_key_lookup(
+            saved_key.organization_id, RejectingHandler()
+        )
+
+        assert isinstance(error, ProviderKeyRejectedError)
+        (context,), _ = create_handler.call_args
+        assert context.api_key == RAW_KEY
+        assert context.uses_saved_provider_key is True
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failed_at is not None
+        assert saved_key.auth_error_class == "AuthenticationError"
+        assert saved_key.auth_failure_count == 1
+
+    def test_resolved_key_fails_fast_after_repeated_rejections(self, saved_key):
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=SHORT_CIRCUIT_THRESHOLD,
+            auth_failure_notified_at=timezone.now(),
+        )
+
+        error, create_handler = _run_row_with_key_lookup(
+            saved_key.organization_id, RejectingHandler()
+        )
+
+        assert isinstance(error, ProviderKeyRejectedError)
+        create_handler.assert_not_called()
+
+    def test_success_with_the_resolved_key_clears_its_state(self, saved_key):
+        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=1,
+        )
+
+        result, _ = _run_row_with_key_lookup(
+            saved_key.organization_id, AsyncAcceptingHandler(), run_async=True
+        )
+
+        assert result[0] == "ok"
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failed_at is None
+        assert saved_key.auth_failure_count is None
+
+    def test_another_organizations_key_is_never_resolved(self, saved_key):
+        other_org = Organization.objects.create(name="Provider Key Auth No Key Org")
+
+        error, create_handler = _run_row_with_key_lookup(
+            other_org.id, RejectingHandler()
+        )
+
+        assert isinstance(error, MissingProviderKeyError)
+        create_handler.assert_not_called()
+        saved_key.refresh_from_db()
+        for field in STATE_FIELDS:
+            assert getattr(saved_key, field) is None
+
+
+@pytest.mark.django_db
+class TestAudioRejection:
+    """STT and TTS handlers return a failed response instead of raising; the
+    provider's rejection of the saved key is still recorded."""
+
+    def test_stt_rejection_is_recorded(self, saved_key):
+        with patch.object(
+            StandardSTTHandler,
+            "_execute_transcription",
+            side_effect=_provider_rejection(),
+        ):
+            error, _ = _run_row(saved_key, StandardSTTHandler(_audio_context()))
+
+        assert isinstance(error, ProviderKeyRejectedError)
+        assert RAW_KEY not in str(error)
+        saved_key.refresh_from_db()
+        assert saved_key.auth_error_class == "AuthenticationError"
+        assert saved_key.auth_failure_count == 1
+
+    def test_tts_rejection_is_recorded_on_the_async_path(self, saved_key):
+        with (
+            patch.object(
+                SpeechAPIHandler,
+                "_extract_input_text",
+                return_value="Hello",
+            ),
+            patch.object(
+                SpeechAPIHandler,
+                "_build_speech_params",
+                return_value={"model": "tts-1", "input": "Hello"},
+            ),
+            patch(
+                "litellm.aspeech",
+                new=AsyncMock(side_effect=_provider_rejection()),
+            ),
+        ):
+            error, _ = _run_row(
+                saved_key, SpeechAPIHandler(_audio_context()), run_async=True
+            )
+
+        assert isinstance(error, ProviderKeyRejectedError)
+        saved_key.refresh_from_db()
+        assert saved_key.auth_error_class == "AuthenticationError"
+        assert saved_key.auth_failure_count == 1
+
+    def test_other_audio_failures_are_not_recorded(self, saved_key):
+        with patch.object(
+            StandardSTTHandler,
+            "_execute_transcription",
+            side_effect=RuntimeError("audio could not be decoded"),
+        ):
+            error, _ = _run_row(saved_key, StandardSTTHandler(_audio_context()))
+
+        assert not isinstance(error, ProviderKeyRejectedError)
+        saved_key.refresh_from_db()
+        for field in STATE_FIELDS:
+            assert getattr(saved_key, field) is None
 
 
 def _stream_rejected_row(uses_saved_provider_key):

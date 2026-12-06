@@ -201,6 +201,10 @@ class HandlerResponse:
     # When set, this is used in value_info["data"]["response"] instead of self.response
     data_response: Any = None
 
+    # The exception behind ``failure``, kept so the caller can tell a provider
+    # rejecting the key apart from other failures. Never part of value_info.
+    error: Optional[BaseException] = field(default=None, repr=False, compare=False)
+
     @property
     def runtime(self) -> float:
         """Runtime in milliseconds."""
@@ -338,6 +342,7 @@ class BaseModelHandler(ABC):
         start_time: float,
         metadata: Optional[Dict[str, Any]] = None,
         failure: Optional[str] = None,
+        error: Optional[BaseException] = None,
     ) -> HandlerResponse:
         """
         Build a standardized HandlerResponse.
@@ -347,6 +352,7 @@ class BaseModelHandler(ABC):
             start_time: Request start time (from time.time())
             metadata: Optional metadata dict
             failure: Optional failure message
+            error: Optional exception behind ``failure``
 
         Returns:
             HandlerResponse instance
@@ -360,6 +366,7 @@ class BaseModelHandler(ABC):
             model=self.context.model,
             metadata=metadata or {},
             failure=failure,
+            error=error,
         )
 
     def _validate_response_not_empty(

@@ -116,6 +116,17 @@ async def create_model_manager_async(model_name, organization_id):
     return manager
 
 
+def _handler_failure_cause(handler_response):
+    """The provider's authentication error behind a failed handler response
+    (handlers such as STT and TTS return failures instead of raising), so a
+    rejected saved key is recorded the same way as for chat models. Other
+    failures get no chained cause and keep their message as before."""
+    error = getattr(handler_response, "error", None)
+    if not isinstance(error, BaseException):
+        return None
+    return find_provider_auth_error(error)
+
+
 class RunPrompt:
     def __init__(
         self,
@@ -3259,6 +3270,9 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
 
             if key_entry is not None:
@@ -3368,6 +3382,9 @@ class RunPrompt:
 
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
+                cause = _handler_failure_cause(handler_response)
+                if cause is not None:
+                    raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
 
             if key_entry is not None:

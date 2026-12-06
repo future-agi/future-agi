@@ -89,23 +89,30 @@ def cleared_auth_state():
 
 
 def _unchanged_since_loaded(entry):
-    """``entry``'s row if it was not saved again since this call loaded it,
-    so a call made with a key replaced meanwhile does not mark the new key.
-    Every key write goes through save(), which moves updated_at; the
-    update() calls here leave it alone."""
-    return ApiKey.no_workspace_objects.filter(id=entry.id, updated_at=entry.updated_at)
+    """``entry``'s row if it still holds the key this call used, so the
+    outcome of a call made with a key replaced meanwhile never lands on the
+    new key. Every key write goes through save(), which moves updated_at (the
+    update() calls here leave it alone); the stored, encrypted key value is
+    compared as well, so a replaced plain key is told apart even if
+    updated_at were not moved."""
+    rows = ApiKey.no_workspace_objects.filter(id=entry.id, updated_at=entry.updated_at)
+    if entry.key:
+        rows = rows.filter(key=entry.key)
+    return rows
 
 
 def record_auth_success(entry):
     """The provider accepted ``entry``: clear its failure state, if any.
 
-    Costs no query when the entry was healthy as loaded. The notification
-    stamp is kept, so a key that keeps flipping still alerts once a day.
+    Costs no query when the entry was healthy as loaded. Only clears the row
+    while it still holds the key that succeeded: a key replaced since this
+    call loaded it keeps its own state. The notification stamp is kept, so a
+    key that keeps flipping still alerts once a day.
     """
     if entry.auth_failed_at is None and not entry.auth_failure_count:
         return
     try:
-        ApiKey.no_workspace_objects.filter(id=entry.id).update(
+        _unchanged_since_loaded(entry).update(
             auth_failed_at=None,
             auth_error_class=None,
             auth_failure_count=None,
@@ -150,16 +157,29 @@ def record_auth_failure(entry, error_class):
 
 
 def _admin_emails(organization_id):
-    """The organization's active owners and admins."""
-    from accounts.models.user import User
+    """Emails of the users with an active owner or admin membership in this
+    organization. Membership is the source of truth: the legacy fields on
+    User can still name an organization the user was removed from, or one
+    where they are no longer an admin."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
     return list(
-        User.objects.filter(
+        OrganizationMembership.no_workspace_objects.filter(
             organization_id=organization_id,
-            organization_role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
             is_active=True,
-        ).values_list("email", flat=True)
+            user__is_active=True,
+        )
+        .filter(
+            Q(level__gte=Level.ADMIN)
+            | Q(
+                level__isnull=True,
+                role__in=[OrganizationRoles.OWNER, OrganizationRoles.ADMIN],
+            )
+        )
+        .values_list("user__email", flat=True)
+        .distinct()
     )
 
 
