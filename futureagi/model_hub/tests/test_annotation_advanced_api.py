@@ -483,6 +483,12 @@ class TestImportExportAnnotations:
         item = _add_item(auth_client, queue_id, row)
 
         user2 = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=user2,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         resp = auth_client.post(
             f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
             {
@@ -688,6 +694,12 @@ class TestImportExportAnnotations:
 
         manager = _second_user(organization, workspace)
         other_annotator = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=other_annotator,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         manager_client = self._member_client(
             queue_id, manager, AnnotatorRole.MANAGER.value, workspace
         )
@@ -720,6 +732,12 @@ class TestImportExportAnnotations:
 
         manager = _second_user(organization, workspace)
         other_annotator = _second_user(organization, workspace)
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=other_annotator,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
         manager_client = self._member_client(
             queue_id, manager, AnnotatorRole.MANAGER.value, workspace
         )
