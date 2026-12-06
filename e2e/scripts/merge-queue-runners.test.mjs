@@ -27,8 +27,8 @@ const needsOf = job => (job.needs === undefined ? [] : [].concat(job.needs));
 // Jobs that may run on the paid pool, by workflow.
 const MOVED = {
   'backend-queue-ci': ['backend-tests'],
-  'backend-ci': ['policy-self-test', 'changes', 'update-safety', 'plan', 'test', 'saml-multiworker', 'agentic-eval',
-    'slim-smoke', 'code-executor-base-pin', 'collection', 'terminal-parity', 'backend-tests'],
+  'backend-ci': ['policy-self-test', 'changes', 'update-safety', 'plan', 'test', 'saml-multiworker', 'mcp-transport-e2e',
+    'agentic-eval', 'slim-smoke', 'code-executor-base-pin', 'collection', 'terminal-parity', 'backend-tests'],
   'e2e-ci': ['changes', 'skill-packages', 'application-wheels', 'lock-wheels', 'skills-receipts', 'report', 'db-reuse',
     'e2e-tests'],
   'python-types': ['changes', 'mypy-baseline', 'python-types-pass'],
@@ -223,7 +223,8 @@ test('all eligible backend, E2E and Python types queue jobs use the selected poo
     'backend-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.backend-tests.result == 'success' && needs.changes.outputs.backend == 'true' }}",
     'e2e-ci/candidate-receipt': "${{ !cancelled() && github.event_name == 'pull_request' && needs.e2e-tests.result == 'success' && needs.changes.outputs.any == 'true' }}",
   };
-  const pinnedUbuntu = new Set(['backend-ci/plan', 'backend-ci/test', 'backend-ci/saml-multiworker', 'backend-ci/agentic-eval']);
+  const pinnedUbuntu = new Set(['backend-ci/plan', 'backend-ci/test', 'backend-ci/saml-multiworker',
+    'backend-ci/mcp-transport-e2e', 'backend-ci/agentic-eval']);
   // Only the report job's harness install changes its Yarn cache off pool.
   const yarnJobs = new Set(['e2e-ci/report']);
   const moved = {};
