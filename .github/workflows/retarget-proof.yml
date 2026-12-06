@@ -69,6 +69,12 @@ jobs:
     needs: candidate
     if: ${{ github.event.changes.base }}
     uses: ./.github/workflows/backend-ci.yml
+    # Everything the called workflow's jobs ask for, including the read its
+    # queue-pool job requests (that job skips on this event).
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     with:
       job_prefix: "retarget-backend / "
 
@@ -77,5 +83,13 @@ jobs:
     needs: candidate
     if: ${{ github.event.changes.base }}
     uses: ./.github/workflows/e2e-ci.yml
+    # Everything the called workflows' jobs ask for, including the read the
+    # queue-pool job requests (that job skips on this event).
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      issues: read
+      pull-requests: read
     with:
       job_prefix: "retarget-e2e / "

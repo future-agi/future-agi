@@ -87,7 +87,18 @@ export function executionToRun(raw) {
     trialsInconclusive: raw.trials_inconclusive,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
-    runState: runStateFor(raw.status, raw.stop),
+    runState: runStateFor(
+      raw.status,
+      raw.stop,
+      hasOutcomes || raw?.outcome_errored != null
+        ? {
+            errored: raw?.outcome_errored ?? errored,
+            passed,
+            failed,
+            connectedCalls: raw?.connected_calls ?? 0,
+          }
+        : null,
+    ),
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
     unfinished: raw?.unfinished ?? null,

@@ -205,6 +205,13 @@ class Workspace(unittest.TestCase):
         return path
 
 
+# A commit starts git's automatic maintenance in the background (detached),
+# and it can still be writing under .git when the test's temporary directory
+# is removed, which fails cleanup with "Directory not empty". These throwaway
+# repositories never need maintenance, so turn it off for every git call here.
+NO_BACKGROUND_GIT = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
+
+
 class KeyTest(Workspace):
     def repo(self):
         root = self.dir / "repo"
@@ -241,7 +248,17 @@ class KeyTest(Workspace):
 
     def git(self, cwd, *args):
         subprocess.run(
-            ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            [
+                "git",
+                "-C",
+                str(cwd),
+                *NO_BACKGROUND_GIT,
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                *args,
+            ],
             check=True,
             capture_output=True,
         )
@@ -728,7 +745,12 @@ class PinPlaceTest(unittest.TestCase):
         self.assertNotIn("paths", pr)
         jobs = text.split("\njobs:\n", 1)[1]
         plan = jobs[jobs.index("\n  plan:\n") : jobs.index("\n  test:\n")]
-        self.assertIn("    if: needs.changes.outputs.backend == 'true'\n", plan)
+        # !cancelled(): queue-pool (runner choice only) is usually skipped.
+        self.assertIn(
+            "    if: ${{ !cancelled() && needs.changes.result == 'success'"
+            " && needs.changes.outputs.backend == 'true' }}\n",
+            plan,
+        )
         step = plan.split(
             "      - name: Test CI asset verification and failure paths\n", 1
         )[1].split("\n      - ", 1)[0]
@@ -746,7 +768,7 @@ class PinPlaceTest(unittest.TestCase):
 
         def git(*args):
             return subprocess.check_output(
-                ["git", "-C", str(work), *args], text=True
+                ["git", "-C", str(work), *NO_BACKGROUND_GIT, *args], text=True
             ).strip()
 
         git("init", "-q", "-b", "dev")
@@ -2236,7 +2258,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_a_job_nothing_waits_for_counts_each_restoring_runs_legs(self):
         job = self.job("db-reuse")
-        self.assertIn("    needs: [changes, e2e]\n", job)
+        # queue-pool only picks the runner pool (hosted unless opted in).
+        self.assertIn("    needs: [changes, e2e, queue-pool]\n", job)
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.outputs.any == 'true'"
             " && contains(needs.changes.outputs.db || '',"

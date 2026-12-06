@@ -5,8 +5,8 @@
 ### Bug Fixes
 
 - **gateway:** A `/v1/messages` reply served by a provider that reports cached prompt tokens, such as Gemini, Vertex AI or OpenAI, now reports them as `cache_read_input_tokens`, and `input_tokens` no longer includes them, as Anthropic's API does. The two add up to the same total as before. A reply with nothing cached is unchanged. A streamed Gemini chat completion now carries `prompt_tokens_details.cached_tokens`, as the non-streamed one already did.
+- **evals:** Editing one dataset column's evaluation no longer changes the evaluation's default version for everyone else.
 - **gateway:** Changing a provider's base URL or API format now requires its API key in the same save, so a saved key is never sent to a new address. This includes changing a Bedrock region or a Vertex project or location, which changes the provider's address; the edit dialog explains why it asks for the key again. Unchanged settings still save without re-entering the key.
-
 - **evals:** Versions of an evaluation now keep its choices and whether several may be picked; restoring a version or setting it as the default restores them.
 - **integrations:** GitHub connection views now use only the organization and workspace the request is signed in to, and no longer fall back to another organization of the user when none is set.
 - **evals:** BLEU and CodeBLEU keep scoring short exact matches correctly and again use add-one smoothing for unmatched n-gram orders in answers of four or more tokens.
