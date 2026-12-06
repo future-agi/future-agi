@@ -391,8 +391,12 @@ describe("Unit: Workbench save-before-run", () => {
       } else if (replacement === "prompt") {
         await act(async () => {
           navigate("/dashboard/workbench/create/prompt-2");
+        });
+        // Commit navigation before flushing the new prompt's query notification.
+        await act(async () => {
           await vi.advanceTimersByTimeAsync(0);
         });
+        expect(context.results[0].output[0]?.text).toBe("previous output");
       } else {
         axios.post.mockReturnValueOnce(deferred().promise);
         await startRun(0);
