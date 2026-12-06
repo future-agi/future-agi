@@ -112,6 +112,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.tenantStore != nil {
 		org := h.tenantStore.Get(rc.Metadata["org_id"])
+		rc.AddLogSecrets(org.ProviderSecrets()...)
 		h.applyOrgRateLimitOverrides(org, rc)
 		h.applyOrgBudgetOverrides(org, rc)
 		h.applyOrgIPACLOverrides(org, rc)
