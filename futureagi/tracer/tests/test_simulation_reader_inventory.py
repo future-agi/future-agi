@@ -2148,6 +2148,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.MetricProjectRefresh",
         ),
+        "_relation_refs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "on exhaustive windows the probe checks for a live legacy eval row "
+                "with an epoch sync time among the requested configs; a match "
+                "requires paged repair. Separate helpers expand refs to spans"
+            ),
+            table="tracer_eval_logger",
+        ),
         "_source_days": filed(
             ROW_DRIVEN,
             why=(
