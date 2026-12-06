@@ -65,9 +65,10 @@ const MaxRequestFindings = 80_000
 const UnscannableValue = "[REDACTED: could not be scanned]"
 
 // RequestBudget protects a minimum for each redacting project. After spending
-// its reserve a project draws from a common pool, in scan order. No text is
-// shared. Use one cache per distinct project, sequentially. The zero value is
-// for a single project.
+// its reserve a project draws from a common pool, in scan order. A finished
+// project returns its unspent reserve to the pool (FindingBudget.Release). No
+// text is shared. Use one cache per distinct project, sequentially. The zero
+// value is for a single project.
 type RequestBudget struct {
 	used      int
 	unclaimed int
@@ -120,6 +121,19 @@ type FindingBudget struct {
 	request   *RequestBudget
 	remaining int
 	used      int
+}
+
+// Release returns the unspent reserve to the request's common pool. Call it
+// when the project has no more text to scan in this attempt; any later
+// candidate of the project draws only from the pool. Releasing again, or
+// releasing a nil or standalone budget, has no effect.
+func (b *FindingBudget) Release() {
+	if b == nil || b.request == nil {
+		return
+	}
+	r := b.request
+	r.pool = min(r.pool+b.remaining, MaxRequestFindings-r.used)
+	b.remaining = 0
 }
 
 // Limit describes the result without retaining the text or reporting offsets.

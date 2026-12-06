@@ -1017,6 +1017,18 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 	if size := len(body); size < defaultMaxBodyBytes*9/10 || size > defaultMaxBodyBytes {
 		t.Fatalf("expected a near-limit protobuf request, got %d bytes", size)
 	}
+	// The same batch followed by three small redacting projects. Each would
+	// otherwise hold back a reserve that the batch needs.
+	withSmall := ptrace.NewTraces()
+	td.CopyTo(withSmall)
+	smallProjects := []string{piiOffProject, piiUnknownProject, piiDeletedProject}
+	var smallLists []pcommon.Slice
+	for _, id := range smallProjects {
+		rs := withSmall.ResourceSpans().AppendEmpty()
+		rs.Resource().Attributes().PutStr(piiProjectIDAttr, id)
+		sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+		smallLists = append(smallLists, piiContactList(sp.Attributes(), 1))
+	}
 	// Exercise the receiver's real wire-shape and work admission checks, but
 	// keep the scrubbed pdata here to compare every leaf, not just counters.
 	s := New(Config{IngestBudgetMiB: 512}, nil, nil, NoopUsageEmitter{}, NoopMetering{})
@@ -1036,25 +1048,55 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 	if st := out.project(piiOnProject); st.ScrubbedSpans != spanCount || st.UnscannableValues != 0 || st.BudgetMasks != 0 || st.ValueCapMasks != 0 {
 		t.Fatalf("unexpected full-batch counts: %+v", st)
 	}
-	for i := range spanCount {
-		attrs := spans.At(i).Attributes()
-		if p, ok := attrs.Get("prompt"); !ok || p.Str() != prompt {
-			t.Fatalf("span %d: clean prompt changed", i)
-		}
-		v, ok := attrs.Get("input.value")
-		if !ok || v.Type() != pcommon.ValueTypeSlice || v.Slice().Len() != turns {
-			t.Fatalf("span %d: message list changed shape", i)
-		}
-		for j := range turns {
-			want := turn(i, j, true)
-			if i%20 == 0 && j == 0 {
-				want += " contact <EMAIL_ADDRESS> or call <PHONE_NUMBER>"
+	checkLeaves := func(spans ptrace.SpanSlice) {
+		t.Helper()
+		for i := range spanCount {
+			attrs := spans.At(i).Attributes()
+			if p, ok := attrs.Get("prompt"); !ok || p.Str() != prompt {
+				t.Fatalf("span %d: clean prompt changed", i)
 			}
-			if v.Slice().At(j).Str() != want {
-				t.Fatalf("span %d turn %d: expected text or contact token not retained", i, j)
+			v, ok := attrs.Get("input.value")
+			if !ok || v.Type() != pcommon.ValueTypeSlice || v.Slice().Len() != turns {
+				t.Fatalf("span %d: message list changed shape", i)
+			}
+			for j := range turns {
+				want := turn(i, j, true)
+				if i%20 == 0 && j == 0 {
+					want += " contact <EMAIL_ADDRESS> or call <PHONE_NUMBER>"
+				}
+				if v.Slice().At(j).Str() != want {
+					t.Fatalf("span %d turn %d: expected text or contact token not retained", i, j)
+				}
 			}
 		}
 	}
+	checkLeaves(spans)
+
+	// With four redacting projects each reserve is 5,000 units. The small
+	// projects scan first and return what they did not use, so the batch can
+	// still draw on everything they left.
+	actions := map[string]piiAction{piiOnProject: piiRedact}
+	for _, id := range smallProjects {
+		actions[id] = piiRedact
+	}
+	var shared piiOutcome
+	if err := s.applyPII(withSmall, actions, &shared); err != nil {
+		t.Fatal("walk failed")
+	}
+	for id := range actions {
+		if st := shared.project(id); st.UnscannableValues != 0 || st.BudgetMasks != 0 || st.ValueCapMasks != 0 {
+			t.Fatalf("project %s: values masked although total demand is within the request limit", id)
+		}
+	}
+	if shared.project(piiOnProject).ScrubbedSpans != spanCount {
+		t.Fatal("the batch was not fully walked")
+	}
+	for _, list := range smallLists {
+		if list.Len() != 1 || list.At(0).Str() != "a;<EMAIL_ADDRESS>;" {
+			t.Fatal("a small project's contact was not redacted")
+		}
+	}
+	checkLeaves(withSmall.ResourceSpans().At(0).ScopeSpans().At(0).Spans())
 }
 
 const piiTestContact = "qa@example.org"
@@ -1071,12 +1113,24 @@ func piiContactList(attrs pcommon.Map, count int) pcommon.Slice {
 	return list
 }
 
+// piiFiller is candidate-free text: no digits, no "@", ":", ".", "-" or "_".
+const piiFiller = "plain notes "
+
 func TestPIIFindingBudgetAcrossProjects(t *testing.T) {
-	t.Run("uneven demand", func(t *testing.T) { checkPIIProjectBudget(t, 70_000, 5_000, 0) })
-	t.Run("later reserve", func(t *testing.T) { checkPIIProjectBudget(t, 80_000, 10_000, 2) })
+	t.Run("uneven demand", func(t *testing.T) { checkPIIProjectBudget(t, 70_000, 5_000, 0, 0) })
+	t.Run("small first", func(t *testing.T) { checkPIIProjectBudget(t, 80_000, 10_000, 0, 2) })
+	// 1,200,000 bytes of filler give the project with 10,000 candidates more
+	// text to scan (1,350,004 bytes) than the one with 80,000 (1,200,032), so
+	// it is scanned last. Its reserve must still cover all of its candidates.
+	t.Run("later reserve", func(t *testing.T) { checkPIIProjectBudget(t, 80_000, 10_000, 2, 2) })
 }
 
-func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, firstMaskedBlocks int) {
+// checkPIIProjectBudget scans two redacting projects: each reserves 10,000
+// units and 60,000 are shared. The later project in the request also has
+// fillerValues candidate-free values of 600,000 bytes. Callers pass 0, or 2
+// so that it has more text to scan than the first project and is walked
+// second; one value would not be enough for the 80,000-candidate case.
+func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, fillerValues, firstMaskedBlocks int) {
 	t.Helper()
 	s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
 	w := &piiCountingWalk{}
@@ -1089,15 +1143,26 @@ func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, first
 		rs.Resource().Attributes().PutStr(piiProjectIDAttr, id)
 		rs.ScopeSpans().AppendEmpty()
 	}
-	contacts := func(project string, n int) pcommon.Slice {
+	span := func(project string) pcommon.Map {
 		rs := td.ResourceSpans().AppendEmpty()
 		rs.Resource().Attributes().PutStr(piiProjectIDAttr, project)
-		sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
-		return piiContactList(sp.Attributes(), n)
+		return rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes()
 	}
-	first := contacts(piiOnProject, firstCandidates)
-	second := contacts(piiOffProject, laterCandidates)
-	contacts(piiDeletedProject, 1)
+	first := piiContactList(span(piiOnProject), firstCandidates)
+	laterAttrs := span(piiOffProject)
+	second := piiContactList(laterAttrs, laterCandidates)
+	// 600,000 bytes each, within the scan length limit. A distinct final
+	// letter keeps the scan order estimate from counting a repeat only once.
+	base := strings.Repeat(piiFiller, 50_000)
+	fillers := make([]string, fillerValues)
+	for i := range fillers {
+		fillers[i] = base[:len(base)-1] + string(rune('a'+i))
+	}
+	fill := laterAttrs.PutEmptySlice("output.value")
+	for _, filler := range fillers {
+		fill.AppendEmpty().SetStr(filler)
+	}
+	piiContactList(span(piiDeletedProject), 1)
 	s.pii.settings = func(_ context.Context, _ string, _ *auth.ResolveResult, ids []string) map[string]auth.PIIReading {
 		if !slices.Equal(ids, []string{piiOnProject, piiOffProject, piiDeletedProject}) {
 			t.Fatal("expected settings lookup only for projects with spans")
@@ -1109,8 +1174,13 @@ func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, first
 		}
 	}
 	out, err := s.scrubPII(t.Context(), "", &auth.ResolveResult{}, td)
-	if err != nil || !slices.Equal(w.walked(), []string{piiOnProject, piiOffProject}) {
-		t.Fatal("expected only the two nonempty redacting groups to be walked")
+	// The project with less text to scan is walked first.
+	order := []string{piiOffProject, piiOnProject}
+	if fillerValues > 0 {
+		order = []string{piiOnProject, piiOffProject}
+	}
+	if err != nil || !slices.Equal(w.walked(), order) {
+		t.Fatal("expected only the two nonempty redacting groups to be walked, less text to scan first")
 	}
 	checkBlocks := func(list pcommon.Slice, masked int) {
 		t.Helper()
@@ -1126,10 +1196,160 @@ func checkPIIProjectBudget(t *testing.T, firstCandidates, laterCandidates, first
 	}
 	checkBlocks(first, firstMaskedBlocks)
 	checkBlocks(second, 0)
+	for i := range fill.Len() {
+		if fill.At(i).Str() != fillers[i] {
+			t.Fatalf("candidate-free filler value %d changed", i+1)
+		}
+	}
 	refused := int64(firstMaskedBlocks)
 	if a, b := out.project(piiOnProject), out.project(piiOffProject); a.BudgetMasks != refused || a.UnscannableValues != refused || b.BudgetMasks != 0 || b.UnscannableValues != 0 {
 		t.Fatal("work-limit masks were not attributed to the first project")
 	}
+}
+
+// piiProjectFixture fills one redacting project's resource group and span
+// attributes, and returns a check of its scrubbed values.
+type piiProjectFixture func(rs ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T)
+
+// piiCheckSmallProjectFirst scans a large project needing more than 70,000
+// candidates and a small one needing at most its 10,000 reserve, together at
+// most 80,000, in both request orders. The two fit the request allowance only
+// if the small project is scanned first and returns its unspent reserve:
+// scanned first, or after a small project that kept its reserve, the large
+// one would stop at 70,000.
+func piiCheckSmallProjectFirst(t *testing.T, large, small piiProjectFixture) {
+	t.Helper()
+	for _, largeFirst := range []bool{true, false} {
+		name := "small first"
+		if largeFirst {
+			name = "large first"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+			w := &piiCountingWalk{}
+			s.pii.walk = w.walk
+			td := ptrace.NewTraces()
+			var checks []func(*testing.T)
+			add := func(id string, fixture piiProjectFixture) {
+				rs := td.ResourceSpans().AppendEmpty()
+				rs.Resource().Attributes().PutStr(piiProjectIDAttr, id)
+				sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+				checks = append(checks, fixture(rs, sp.Attributes()))
+			}
+			if largeFirst {
+				add(piiOnProject, large)
+				add(piiOffProject, small)
+			} else {
+				add(piiOffProject, small)
+				add(piiOnProject, large)
+			}
+			var out piiOutcome
+			actions := map[string]piiAction{piiOnProject: piiRedact, piiOffProject: piiStaleRedact}
+			if err := s.applyPII(td, actions, &out); err != nil {
+				t.Fatal("walk failed")
+			}
+			if !slices.Equal(w.walked(), []string{piiOffProject, piiOnProject}) {
+				t.Fatal("the project with less text to scan was not scanned first")
+			}
+			for _, id := range []string{piiOnProject, piiOffProject} {
+				if st := out.project(id); st.ScrubbedSpans != 1 || st.BudgetMasks != 0 || st.ValueCapMasks != 0 || st.UnscannableValues != 0 {
+					t.Fatalf("project %s: values masked although total demand is within the request limit", id)
+				}
+			}
+			for _, check := range checks {
+				check(t)
+			}
+		})
+	}
+}
+
+// piiContacts is a project whose message turns hold n email candidates.
+func piiContacts(n int) piiProjectFixture {
+	return func(_ ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T) {
+		list := piiContactList(attrs, n)
+		return func(t *testing.T) {
+			t.Helper()
+			for i := range list.Len() {
+				if v := list.At(i).Str(); v == piiscrub.UnscannableValue || strings.Contains(v, piiTestContact) {
+					t.Fatalf("contact block %d was not fully redacted", i+1)
+				}
+			}
+		}
+	}
+}
+
+func TestPIIReleasedReserveAcrossProjects(t *testing.T) {
+	piiCheckSmallProjectFirst(t, piiContacts(75_000), piiContacts(1))
+}
+
+func TestPIIScanOrderCountsScannedNumbers(t *testing.T) {
+	// Each integer is a distinct 11-digit leaf that the walk scans as text.
+	// It costs one phone candidate and no other, so the large project needs
+	// 75,000 candidates in 825,000 scanned bytes, against 17 for the contact.
+	const numbers, firstNumber = 75_000, 20_000_000_000
+	large := func(_ ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T) {
+		list := attrs.PutEmptySlice("input.value")
+		list.EnsureCapacity(numbers)
+		for i := range numbers {
+			list.AppendEmpty().SetInt(firstNumber + int64(i))
+		}
+		return func(t *testing.T) {
+			t.Helper()
+			for i := range list.Len() {
+				if v := list.At(i); v.Type() != pcommon.ValueTypeStr || v.Str() != "<PHONE_NUMBER>" {
+					t.Fatalf("number %d was not redacted", i+1)
+				}
+			}
+		}
+	}
+	piiCheckSmallProjectFirst(t, large, piiContacts(1))
+}
+
+func TestPIIScanOrderIgnoresUnscannedAttributes(t *testing.T) {
+	// The walk does not scan attributes outside the content rule, so 2 MiB
+	// of them must not place the small project after the large one, whose
+	// 75,000 candidates are in 1,125,030 scanned bytes.
+	small := func(rs ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T) {
+		notes := strings.Repeat("x", 1<<20)
+		rs.Resource().Attributes().PutStr("deployment.notes", notes)
+		attrs.PutStr("deployment.notes", notes)
+		check := piiContacts(1)(rs, attrs)
+		return func(t *testing.T) {
+			t.Helper()
+			check(t)
+			for _, m := range []pcommon.Map{rs.Resource().Attributes(), attrs} {
+				if v, ok := m.Get("deployment.notes"); !ok || v.Str() != notes {
+					t.Fatal("an attribute outside the content rule was changed")
+				}
+			}
+		}
+	}
+	piiCheckSmallProjectFirst(t, piiContacts(75_000), small)
+}
+
+func TestPIIScanOrderCountsRepeatedTextOnce(t *testing.T) {
+	// The small project repeats one 5,000-contact block (75,002 bytes) 20
+	// times. Its cache scans and charges the block once, so it needs 5,000
+	// candidates and must go before 72,000 distinct contacts in 1,080,030
+	// bytes, although its values hold 1,500,040 bytes.
+	const repeats = 20
+	block := "a;" + strings.Repeat(piiTestContact+";", 5000)
+	want := "a;" + strings.Repeat("<EMAIL_ADDRESS>;", 5000)
+	small := func(_ ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T) {
+		list := attrs.PutEmptySlice("message.turns")
+		for range repeats {
+			list.AppendEmpty().SetStr(block)
+		}
+		return func(t *testing.T) {
+			t.Helper()
+			for i := range list.Len() {
+				if list.At(i).Str() != want {
+					t.Fatalf("repeated block %d was not redacted", i+1)
+				}
+			}
+		}
+	}
+	piiCheckSmallProjectFirst(t, piiContacts(72_000), small)
 }
 
 func TestPIICanceledWaitIsNotASettingsRefusal(t *testing.T) {

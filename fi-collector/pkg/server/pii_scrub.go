@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -221,41 +222,87 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 			redacting++
 		}
 	}
+	// Read every project ID before any walk can change resource attributes,
+	// and count each scanned project's groups so that its unspent reserve can
+	// return to the shared pool after its last one.
+	resources := td.ResourceSpans()
+	ids := make([]string, resources.Len())
+	var order []int
+	groups := make(map[string]int, redacting)
+	first := make(map[string]int, redacting)
+	for i := range ids {
+		id := piiProjectID(resources.At(i))
+		ids[i] = id
+		switch actions[id] {
+		case piiSkip, piiGracePass, piiDeleted, piiUnresolved:
+			continue
+		}
+		if groups[id] == 0 {
+			first[id] = i
+		}
+		groups[id]++
+		order = append(order, i)
+	}
+	// Scan projects with less text to scan first, so each returns its unspent
+	// reserve before a larger one needs it. A text repeated within a project
+	// counts once, as its shared cache scans it once. Ties keep request
+	// order, and a project's groups stay together in request order. The
+	// estimate only approximates candidate work; every project keeps its
+	// reserve whatever its place in the order.
+	if len(first) > 1 {
+		demand := make(map[string]int, len(first))
+		estimates := make(map[string]*piiscrub.ProjectDemand, len(first))
+		for _, i := range order {
+			id := ids[i]
+			e := estimates[id]
+			if e == nil {
+				e = new(piiscrub.ProjectDemand)
+				estimates[id] = e
+			}
+			demand[id] += e.Add(resources.At(i))
+		}
+		clear(estimates) // release the recorded texts before the walk
+		sort.SliceStable(order, func(a, b int) bool {
+			x, y := ids[order[a]], ids[order[b]]
+			if demand[x] != demand[y] {
+				return demand[x] < demand[y]
+			}
+			return first[x] < first[y]
+		})
+	}
 	budget := piiscrub.NewRequestBudget(redacting)
 	caches := make(map[string]*piiscrub.Cache, redacting)
-	var walkErr error
-	td.ResourceSpans().RemoveIf(func(rs ptrace.ResourceSpans) bool {
-		if walkErr != nil {
-			return false
+	for _, i := range order {
+		id := ids[i]
+		c := caches[id]
+		if c == nil {
+			c = piiscrub.NewCacheWithBudget(budget)
+			caches[id] = c
 		}
-		id := piiProjectID(rs)
+		st, err := walk(resources.At(i), c)
+		if err != nil {
+			return rejectPIIScrub
+		}
+		d := out.project(id)
+		d.ScrubbedSpans += int64(st.Spans)
+		d.UnscannableValues += int64(st.Unscannable)
+		if groups[id]--; groups[id] == 0 {
+			c.Done()
+		}
+	}
+	next := 0
+	resources.RemoveIf(func(rs ptrace.ResourceSpans) bool {
+		id := ids[next]
+		next++
 		switch actions[id] {
-		case piiSkip, piiGracePass:
-			return false
 		case piiDeleted, piiUnresolved:
 			n := int64(piiSpanCount(rs))
 			out.rejectedSpans += n
 			out.project(id).DroppedSpans += n
 			return true
 		}
-		c := caches[id]
-		if c == nil {
-			c = piiscrub.NewCacheWithBudget(budget)
-			caches[id] = c
-		}
-		st, err := walk(rs, c)
-		if err != nil {
-			walkErr = rejectPIIScrub
-			return false
-		}
-		d := out.project(id)
-		d.ScrubbedSpans += int64(st.Spans)
-		d.UnscannableValues += int64(st.Unscannable)
 		return false
 	})
-	if walkErr != nil {
-		return walkErr
-	}
 	// Cache counts are cumulative across this project's resource groups.
 	for id, c := range caches {
 		d := out.project(id)

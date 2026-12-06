@@ -71,6 +71,112 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 	return masked
 }
 
+// attributes counts, for ProjectDemand.Add, the values valueScrubAttributes
+// with the same selection would pass to a scan: text and bytes leaves
+// (leaf), the keys of nested maps, and the decimal digits of integers
+// scanned as numbers. The names in m itself are never scanned, and a
+// call-number string is replaced without a scan. An explicit stack bounds
+// the call depth for deeply nested values.
+func (d *ProjectDemand) attributes(m pcommon.Map, selected func(string) bool) int {
+	n := 0
+	var stack []pcommon.Value
+	m.Range(func(k string, v pcommon.Value) bool {
+		if selected != nil && !selected(k) {
+			return true
+		}
+		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
+			return true
+		}
+		stack = append(stack, v)
+		return true
+	})
+	for len(stack) > 0 {
+		v := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		switch v.Type() {
+		case pcommon.ValueTypeStr:
+			n += d.leaf(v.Str())
+		case pcommon.ValueTypeBytes:
+			// The walk scans a bytes leaf as the same text. Invalid UTF-8 is
+			// masked unscanned, so it is not converted.
+			if raw := v.Bytes().AsRaw(); utf8.Valid(raw) {
+				n += d.leaf(string(raw))
+			}
+		case pcommon.ValueTypeInt:
+			if num := v.Int(); num >= 0 && valueMayBePIINumber(uint64(num)) {
+				n += d.plain(strconv.FormatInt(num, 10))
+			}
+		case pcommon.ValueTypeMap:
+			v.Map().Range(func(k string, child pcommon.Value) bool {
+				// Keys are scanned as plain text, without the media rule.
+				n += d.plain(k)
+				stack = append(stack, child)
+				return true
+			})
+		case pcommon.ValueTypeSlice:
+			s := v.Slice()
+			for i := 0; i < s.Len(); i++ {
+				stack = append(stack, s.At(i))
+			}
+		}
+	}
+	return n
+}
+
+// leaf counts a text leaf as openString handles it: nothing for invalid
+// UTF-8, which is masked unscanned; the header of a media data URI as plain
+// text; a possible JSON array or object in full, once per project, even over
+// ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
+// overcount: the walk scans only its keys and leaves, and masks a refused
+// document without a scan.
+func (d *ProjectDemand) leaf(text string) int {
+	if !utf8.ValidString(text) {
+		return 0
+	}
+	if header, _, ok := valueSplitMediaDataURI(text); ok {
+		return d.plain(header)
+	}
+	// pyLoads skips the same four whitespace characters.
+	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
+		if !d.first(&d.docs, text) {
+			return 0
+		}
+		return len(text)
+	}
+	return d.plain(text)
+}
+
+// plain counts text that the walk passes to ScanText as it is: a plain text
+// leaf, a nested map key, a media header or the digits of an integer. Empty
+// text, invalid UTF-8 (masked unscanned), text over ScanTextMaxRunes (masked
+// without a candidate search) and a repeat that the project's cache would
+// answer count nothing.
+func (d *ProjectDemand) plain(text string) int {
+	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts, text) {
+		return 0
+	}
+	return len(text)
+}
+
+// first reports whether text should be counted: it is not yet in set, or
+// the estimate has reached the request cache limits, past which the cache
+// scans a repeat again. Only counted texts below the limits are recorded.
+func (d *ProjectDemand) first(set *map[string]struct{}, text string) bool {
+	if _, ok := (*set)[text]; ok {
+		return false
+	}
+	if d.entries >= maxCacheEntries || len(text) > maxCacheKeyBytes-d.keyBytes {
+		return true
+	}
+	if *set == nil {
+		*set = make(map[string]struct{})
+	}
+	(*set)[text] = struct{}{}
+	d.entries++
+	d.keyBytes += len(text)
+	return true
+}
+
 func valueScrubOne(v pcommon.Value, s valueScanner) int {
 	return valueScrubSelected(v, s, "")
 }

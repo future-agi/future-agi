@@ -57,11 +57,11 @@ FI_DEAD_LETTER_FILE=dead_letter.jsonl \
   ./bin/fi-collector --config config/collector.yaml
 ```
 
-`FI_DEAD_LETTER_FILE` must be a clean path: the collector refuses to start
-with a leading `./`, any `.` or `..` component, or repeated or trailing
-separators. The collector never writes rows through a symlink, FIFO or other
-non-regular file at the file name itself; such a write fails and counts as
-lost rows. A symlinked parent directory still works. At startup and on the
+`FI_DEAD_LETTER_FILE` must be a clean path. Leading `./` segments are
+accepted and dropped; otherwise the collector refuses to start with any `.`
+or `..` component, or repeated or trailing separators. The collector never
+writes rows through a symlink, FIFO or other non-regular file at the file
+name itself; such a write fails and counts as lost rows. A symlinked parent directory still works. At startup and on the
 first append, a dead-letter file the collector owns with a single link is set
 to `0600`; a file with another owner or several links keeps its mode and still
 receives rows, with a warning. Only the default directory
@@ -269,7 +269,26 @@ For `N` distinct redacting projects, each gets a reserve of `20,000 / N`
 units, rounded down, with a minimum of one. After spending its reserve, any
 project can use the shared remainder in scan order. With two projects, each
 is guaranteed 10,000 units and either can draw from the other 60,000. All
-resource groups for a project use the same reserve and cache.
+resource groups for a project use the same reserve and cache. Projects are
+scanned in ascending order of an estimate of the bytes the redaction walk will
+scan, with ties in request order. The estimate counts the values the walk
+selects (content attribute values, event attribute values, status messages,
+nested map keys and the digits of integers scanned as numbers), each distinct
+text once per project, because the cache scans a repeat only once. It counts
+the whole text of a JSON document, although the walk scans only its keys and
+leaves, and it counts a repeat again once the project's texts reach the cache
+limits, which all projects share. When a project's last resource group has
+been scanned, its unspent reserve returns to the shared remainder, so a small
+project does not hold back units a larger one scanned later needs.
+
+The guarantees are: every project keeps its reserve wherever it falls in the
+order, unspent reserves return to the shared remainder, projects with a smaller
+estimate go first, at most 80,000 candidates are admitted per attempt, and a
+value refused by a limit is masked, never stored unscanned. Bytes only
+approximate candidate counts, so a request whose total demand is within 80,000
+can still see masks: for example, a project with a lot of candidate-free text,
+or with large JSON documents, is scanned after a candidate-dense project with
+fewer bytes, which cannot use the later project's reserve.
 
 An authentication restart discards the old results and scans the original
 request under the new settings with a fresh 80,000-unit allowance. Only one

@@ -97,7 +97,7 @@ func TestNewRejectsNonCleanDeadLetterFile(t *testing.T) {
 	t.Chdir(dir)
 	// Do not use filepath.Join for the configured path: it would remove the
 	// very components New must reject before preparing any directory.
-	for _, path := range []string{dir + "/link/../rows/spans.jsonl", "rows/./spans.jsonl", "rows//spans.jsonl", "rows/", "./rows/spans.jsonl", "../spans.jsonl"} {
+	for _, path := range []string{dir + "/link/../rows/spans.jsonl", "rows/./spans.jsonl", "rows//spans.jsonl", "rows/", ".//rows/spans.jsonl", "./../spans.jsonl", "./", "./.", ".", "../spans.jsonl"} {
 		w, err := New(Config{URL: "http://localhost", DeadLetterFile: path})
 		if w != nil {
 			w.Close()
@@ -111,17 +111,25 @@ func TestNewRejectsNonCleanDeadLetterFile(t *testing.T) {
 		t.Fatal("invalid configuration must not prepare a directory")
 	}
 
-	// The README quick start uses a bare relative file name.
-	w, err := New(Config{URL: "http://localhost", DeadLetterFile: "dead_letter.jsonl"})
-	if err != nil {
-		t.Fatalf("clean relative dead-letter path rejected: %v", err)
-	}
-	defer w.Close()
-	if err := w.appendDeadLetter([]map[string]any{{"id": 1}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "dead_letter.jsonl")); err != nil {
-		t.Fatal("relative dead-letter file was not created in the working directory")
+	// The README quick start uses a bare relative file name. Leading "./"
+	// segments name the same working directory.
+	for _, tc := range []struct{ path, file string }{
+		{"dead_letter.jsonl", "dead_letter.jsonl"},
+		{"./dead_letter.jsonl", "dead_letter.jsonl"},
+		{"./rows/spans.jsonl", "rows/spans.jsonl"},
+	} {
+		w, err := New(Config{URL: "http://localhost", DeadLetterFile: tc.path})
+		if err != nil {
+			t.Fatalf("clean relative dead-letter path %q rejected: %v", tc.path, err)
+		}
+		err = w.appendDeadLetter([]map[string]any{{"id": 1}})
+		w.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, tc.file)); err != nil {
+			t.Fatalf("dead-letter file for %q was not created in the working directory", tc.path)
+		}
 	}
 }
 

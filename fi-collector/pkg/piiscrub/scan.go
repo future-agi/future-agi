@@ -31,7 +31,8 @@ const (
 
 // RequestBudget shares finding work and cache capacity, never results, among
 // project caches in one export attempt. Together they may retain up to 65,536
-// entries and 16 MiB of key text. The zero value supports a single project.
+// entries and 16 MiB of key text. Cache.Done returns a finished project's
+// unspent reserve. The zero value supports a single project.
 type RequestBudget struct {
 	findings      recognize.RequestBudget
 	cacheEntries  int
@@ -92,6 +93,16 @@ func NewCacheWithBudget(b *RequestBudget) *Cache {
 		b = new(RequestBudget)
 	}
 	return &Cache{request: b, budget: b.Project()}
+}
+
+// Done returns this project's unspent reserve to the request's shared pool.
+// Call it after the project's last resource group in the attempt. Cached
+// results stay usable; a later miss draws only from the pool. Calling Done
+// again, or on a nil or zero Cache, has no effect.
+func (c *Cache) Done() {
+	if c != nil {
+		c.budget.Release()
+	}
 }
 
 // MaskedByBudget counts values masked due to this project's request budget.

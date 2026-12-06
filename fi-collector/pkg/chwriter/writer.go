@@ -298,10 +298,20 @@ func New(cfg Config) (*Writer, error) {
 	}
 	// Startup opens the parent and basename separately; append opens the full
 	// path. Never clean a configured path across a possible symlink: reject
-	// any path filepath.Clean would change, including a leading "./".
-	if p := cfg.DeadLetterFile; filepath.Clean(p) != p || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+	// any path filepath.Clean would change. Leading "./" segments name the
+	// working directory itself, so dropping them crosses no link. A trimmed
+	// path that starts with a separator had a repeated one (".//x"). A bare
+	// "." names a directory, not a file, whether configured or left by
+	// trimming ("./.").
+	p := cfg.DeadLetterFile
+	for dot := "." + string(filepath.Separator); strings.HasPrefix(p, dot); {
+		p = p[len(dot):]
+	}
+	trimmedBad := p != cfg.DeadLetterFile && strings.HasPrefix(p, string(filepath.Separator))
+	if filepath.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) || trimmedBad {
 		return nil, errors.New("chwriter: dead_letter_file must be a clean path (no '.' or '..' components, repeated or trailing separators)")
 	}
+	cfg.DeadLetterFile = p
 	if err := os.MkdirAll(filepath.Dir(cfg.DeadLetterFile), 0o700); err != nil {
 		return nil, fmt.Errorf("chwriter: prepare dead-letter dir: %w", err)
 	}

@@ -63,3 +63,58 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 	}
 	return st, nil
 }
+
+// ScanDemand estimates the scan work of ScrubResourceSpans on rs alone, with
+// a fresh cache. It is new(ProjectDemand).Add(rs).
+func ScanDemand(rs ptrace.ResourceSpans) int {
+	return new(ProjectDemand).Add(rs)
+}
+
+// ProjectDemand estimates the scan work of ScrubResourceSpans across the
+// resource groups of one project, which share one Cache, for ordering the
+// projects of a request. Use one ProjectDemand per project; the zero value
+// is ready to use. It retains the texts it has counted.
+type ProjectDemand struct {
+	texts    map[string]struct{} // text passed to a scan as it is
+	docs     map[string]struct{} // possible JSON documents
+	entries  int
+	keyBytes int
+}
+
+// Add returns the estimated scan work that rs adds to the groups already
+// added. It selects what the walk selects: resource and span attribute
+// values under the content-key rule, every span event attribute value, and
+// every status message. Top-level attribute names and call-number strings
+// are not scanned and are not counted; the keys of nested maps are. An
+// integer counts its decimal digits only when the walk scans it as a number,
+// and a media data URI counts only its header. Text the walk masks without a
+// candidate search counts nothing.
+//
+// Each distinct text counts its bytes once per project, because the cache
+// answers a repeat without scanning it. The estimate remains approximate:
+//
+//   - A possible JSON array or object counts its full text once, although the
+//     walk scans only its keys and leaves, or masks a refused document
+//     without a scan.
+//   - Recording stops at the request cache limits (maxCacheEntries texts,
+//     maxCacheKeyBytes bytes), after which repeats count in full. Those
+//     limits are shared with the request's other projects, so the cache can
+//     fill sooner and rescan repeats that the estimate counted once.
+//   - Bytes only approximate the candidate findings a scan charges.
+func (d *ProjectDemand) Add(rs ptrace.ResourceSpans) int {
+	n := d.attributes(rs.Resource().Attributes(), IsContentKey)
+	scopes := rs.ScopeSpans()
+	for i := 0; i < scopes.Len(); i++ {
+		spans := scopes.At(i).Spans()
+		for j := 0; j < spans.Len(); j++ {
+			sp := spans.At(j)
+			n += d.attributes(sp.Attributes(), IsContentKey)
+			n += d.leaf(sp.Status().Message())
+			events := sp.Events()
+			for k := 0; k < events.Len(); k++ {
+				n += d.attributes(events.At(k).Attributes(), nil)
+			}
+		}
+	}
+	return n
+}

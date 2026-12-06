@@ -209,6 +209,83 @@ func TestProjectSharesProtectLaterProjects(t *testing.T) {
 	}
 }
 
+// admitAll admits up to n candidates and reports how many were admitted.
+func admitAll(b *FindingBudget, n int) int {
+	for i := range n {
+		if b.admit(0) != WithinLimits {
+			return i
+		}
+	}
+	return n
+}
+
+func TestReleasedReserveReturnsToPool(t *testing.T) {
+	// Demands of 1 and 75,000 fit in the request allowance. Without the
+	// release, the large project would stop at its 10,000 reserve plus the
+	// 60,000 pool.
+	r := NewRequestBudget(2)
+	small, large := r.Project(), r.Project()
+	if admitAll(small, 1) != 1 {
+		t.Fatal("small project lost its reserve")
+	}
+	small.Release()
+	if got := admitAll(large, MaxRequestFindings); got != MaxRequestFindings-1 {
+		t.Fatalf("large project admitted %d candidates, want every unit the small one left", got)
+	}
+}
+
+func TestReleaseKeepsLaterReserves(t *testing.T) {
+	// A large project scanned before a small one may use a released reserve
+	// and the pool, but never the reserve of a project not yet scanned.
+	const projects = 3
+	const share = MaxRequestFindings / (4 * projects)
+	r := NewRequestBudget(projects)
+	early, large, late := r.Project(), r.Project(), r.Project()
+	if admitAll(early, 1) != 1 {
+		t.Fatal("early project lost its reserve")
+	}
+	early.Release()
+	if got := admitAll(large, MaxRequestFindings); got != MaxRequestFindings-1-share {
+		t.Fatalf("large project admitted %d candidates, want everything except the later reserve", got)
+	}
+	large.Release()
+	if got := admitAll(late, MaxRequestFindings); got != share {
+		t.Fatalf("later project admitted %d candidates, want its full reserve", got)
+	}
+	if r.used != MaxRequestFindings {
+		t.Fatal("released reserves must not create or lose request allowance")
+	}
+}
+
+func TestReleaseIsIdempotent(t *testing.T) {
+	r := NewRequestBudget(2)
+	a, b := r.Project(), r.Project()
+	if admitAll(a, 1) != 1 {
+		t.Fatal("project lost its reserve")
+	}
+	a.Release()
+	pool := r.pool
+	a.Release()
+	if r.pool != pool || a.remaining != 0 {
+		t.Fatal("a second release changed the pool")
+	}
+	b.Release()
+	b.Release()
+	if r.pool != MaxRequestFindings-r.used || b.remaining != 0 {
+		t.Fatal("the pool must hold exactly the unspent allowance after every release")
+	}
+	// A released project may still draw from the pool.
+	if a.admit(0) != WithinLimits || r.pool != MaxRequestFindings-r.used {
+		t.Fatal("a released project could not use the pool")
+	}
+	(*FindingBudget)(nil).Release()
+	standalone := new(FindingBudget)
+	standalone.Release()
+	if admitAll(standalone, 1) != 1 {
+		t.Fatal("releasing a standalone budget changed its allowance")
+	}
+}
+
 func TestNoPII(t *testing.T) {
 	runScrubCases(t, []scrubCase{
 		{"nopii-prose-01", "The quick brown fox jumps over the lazy dog.", "The quick brown fox jumps over the lazy dog."},

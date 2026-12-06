@@ -213,3 +213,111 @@ func TestScrubResourceSpansLeavesEmptyStatusMessage(t *testing.T) {
 		t.Fatalf("status = %q %v", sp.Status().Message(), sp.Status().Code())
 	}
 }
+
+func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
+	cases := []struct {
+		name  string
+		build func(rs ptrace.ResourceSpans, sp ptrace.Span)
+		want  int
+	}{
+		{"unselected attributes and top-level names", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutStr("service.name", "checkout")
+			sp.Attributes().PutStr("http.url", "https://example.org/")
+		}, 0},
+		{"span content text", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", "hello")
+		}, 5},
+		{"resource content text", func(rs ptrace.ResourceSpans, _ ptrace.Span) {
+			rs.Resource().Attributes().PutStr("raw.input", "hello")
+		}, 5},
+		{"nested map keys", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutEmptyMap("input.value").PutStr("ab", "cde")
+		}, 5},
+		{"scanned and unscanned integers", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			list := sp.Attributes().PutEmptySlice("output.value")
+			list.AppendEmpty().SetInt(20_000_000_000)    // eleven digits
+			list.AppendEmpty().SetInt(1_700_000_000_000) // epoch milliseconds
+			list.AppendEmpty().SetInt(42)
+		}, 11},
+		{"call number", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("gen_ai.voice.from_number", "+1 202 555 0142")
+		}, 0},
+		{"media data URI header", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", "data:image/png;base64,iVBORw0KGgo=")
+		}, len("data:image/png;base64")},
+		{"invalid UTF-8", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", "\xff\xfe")
+		}, 0},
+		{"over-long text", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", strings.Repeat("a", ScanTextMaxRunes+1))
+		}, 0},
+		{"over-long JSON array", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", " ["+strings.Repeat(" ", ScanTextMaxRunes)+"]")
+		}, ScanTextMaxRunes + 3},
+		{"bytes", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutEmptyBytes("input.value").FromRaw([]byte("abc"))
+		}, 3},
+		{"status message and event attributes", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Status().SetMessage("boom")
+			sp.Events().AppendEmpty().Attributes().PutStr("error.type", "oops")
+		}, 8},
+		// The cache answers a repeat without scanning it.
+		{"repeated text", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutStr("raw.input", "hello")
+			sp.Attributes().PutStr("input.value", "hello")
+			sp.Attributes().PutEmptyBytes("output.value").FromRaw([]byte("hello"))
+			sp.Status().SetMessage("hello")
+			sp.Events().AppendEmpty().Attributes().PutStr("error.type", "hello")
+		}, 5},
+		{"repeated keys, numbers and media headers", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutEmptyMap("input.value").PutStr("ab", "x")
+			list := sp.Attributes().PutEmptySlice("output.value")
+			list.AppendEmpty().SetEmptyMap().PutStr("ab", "y")
+			list.AppendEmpty().SetInt(20_000_000_000)
+			list.AppendEmpty().SetInt(20_000_000_000)
+			list.AppendEmpty().SetStr("data:image/png;base64,AAAA")
+			list.AppendEmpty().SetStr("data:image/png;base64,BBBB")
+		}, len("ab") + len("x") + len("y") + 11 + len("data:image/png;base64")},
+		{"repeated JSON document", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutStr("input.value", `{"a":1}`)
+			sp.Attributes().PutStr("output.value", `{"a":1}`)
+		}, len(`{"a":1}`)},
+		{"over-long nested key", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
+			sp.Attributes().PutEmptyMap("input.value").PutStr(strings.Repeat("k", ScanTextMaxRunes+1), "ab")
+		}, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			td := ptrace.NewTraces()
+			rs := td.ResourceSpans().AppendEmpty()
+			sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+			tc.build(rs, sp)
+			if got := ScanDemand(rs); got != tc.want {
+				t.Fatalf("ScanDemand = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProjectDemandCountsRepeatsOnceAcrossGroups(t *testing.T) {
+	td := ptrace.NewTraces()
+	var groups []ptrace.ResourceSpans
+	for range 2 {
+		rs := td.ResourceSpans().AppendEmpty()
+		rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty().Attributes().PutStr("input.value", "hello")
+		groups = append(groups, rs)
+	}
+	var d ProjectDemand
+	if a, b := d.Add(groups[0]), d.Add(groups[1]); a != 5 || b != 0 {
+		t.Fatalf("project demand per group = %d, %d, want 5, 0", a, b)
+	}
+	if got := ScanDemand(groups[1]); got != 5 {
+		t.Fatalf("ScanDemand of a group alone = %d, want 5", got)
+	}
+
+	// Once the cache limits are reached, the cache scans a repeat again.
+	full := ProjectDemand{entries: maxCacheEntries}
+	if a, b := full.Add(groups[0]), full.Add(groups[1]); a != 5 || b != 5 {
+		t.Fatalf("demand past the cache limits = %d, %d, want 5, 5", a, b)
+	}
+}

@@ -167,6 +167,27 @@ func TestScanTextCleanLeavesNeedNoFindingBudget(t *testing.T) {
 	}
 }
 
+func TestCacheDoneReturnsReserveOnce(t *testing.T) {
+	// One-candidate reserves for every unit leave no shared pool, so only a
+	// released reserve can pay for a second candidate.
+	b := NewRequestBudget(recognize.MaxRequestFindings)
+	finished, next := NewCacheWithBudget(b), NewCacheWithBudget(b)
+	finished.Done()
+	finished.Done()
+	for _, tc := range []struct{ in, want string }{
+		{"one@example.com", "<EMAIL_ADDRESS>"},  // own reserve
+		{"two@example.com", "<EMAIL_ADDRESS>"},  // the released reserve
+		{"three@example.com", UnscannableValue}, // nothing left
+	} {
+		if got, err := next.ScanText(tc.in, true); err != nil || got != tc.want {
+			t.Fatal("a released reserve must be available exactly once")
+		}
+	}
+	(*Cache)(nil).Done()
+	var zero Cache
+	zero.Done()
+}
+
 func TestScanTextCacheAfterExhaustion(t *testing.T) {
 	c := cacheWithSmallAllowance(1)
 	check := func(in, want string, strict bool) {
