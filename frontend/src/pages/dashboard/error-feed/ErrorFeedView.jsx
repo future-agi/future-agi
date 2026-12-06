@@ -15,6 +15,7 @@ import ErrorFeedFilters from "./components/ErrorFeedFilters";
 import ErrorFeedTable from "./components/ErrorFeedTable";
 import { deriveFeedPageState } from "./feedPageState";
 import { useErrorFeedApiParams } from "./store";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -31,9 +32,13 @@ export default function ErrorFeedView() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { currentWorkspaceId } = useWorkspace();
   const { currentOrganizationId } = useOrganization();
+  const canTriage = useCanTriageErrorFeed();
   useEffect(() => {
     setSettingsOpen(false);
   }, [currentWorkspaceId, currentOrganizationId]);
+  useEffect(() => {
+    if (!canTriage) setSelected([]);
+  }, [canTriage]);
 
   const apiParams = useErrorFeedApiParams();
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
@@ -189,6 +194,7 @@ export default function ErrorFeedView() {
           selected={selected}
           onClearSelection={handleClearSelection}
           projectOptions={projectOptions}
+          canTriage={canTriage}
         />
 
         {/* Table */}
@@ -201,6 +207,7 @@ export default function ErrorFeedView() {
           selected={selected}
           onSelect={handleSelect}
           onSelectAll={handleSelectAll}
+          canTriage={canTriage}
         />
       </Box>
     </Box>

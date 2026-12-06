@@ -272,6 +272,7 @@ export default function ErrorFeedFilters({
   selected,
   onClearSelection,
   projectOptions = DEFAULT_PROJECT_OPTIONS,
+  canTriage = true,
 }) {
   const {
     searchQuery,
@@ -394,7 +395,7 @@ export default function ErrorFeedFilters({
 
         {/* Right: bulk actions */}
         <Stack direction="row" alignItems="center" gap={1}>
-          {selected.length > 0 && (
+          {canTriage && selected.length > 0 && (
             <BulkActionMenu
               count={selected.length}
               selected={selected}
@@ -413,4 +414,5 @@ ErrorFeedFilters.propTypes = {
   projectOptions: PropTypes.arrayOf(
     PropTypes.shape({ value: PropTypes.string, label: PropTypes.string }),
   ),
+  canTriage: PropTypes.bool,
 };
