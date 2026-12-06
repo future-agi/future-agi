@@ -120,6 +120,7 @@ jobs:
         # authority.
         env:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
           policy=${BASE_SHA:-$GITHUB_SHA}
@@ -145,8 +146,20 @@ jobs:
             echo "::warning title=Migration check::Could not read the migration files out of Git; Django's check in Backend CI decides."
             exit 0
           fi
+          # In a merge group, the message also names the pull request that
+          # added each latest migration, read from this checkout's history
+          # (full, fetch-depth 0): this entry, one ahead of it in the queue, or
+          # the landed branch. On 6 Dec 2026 two queued pull requests clashed;
+          # the message told each author to merge dev, which could not show
+          # it, named neither entry, and the pair was found by hand about 40
+          # minutes later while builds behind it kept failing. This never
+          # changes the verdict. A base copy without these options ignores them.
+          queue=()
+          if [[ $GITHUB_EVENT_NAME == merge_group ]]; then
+            queue=(--git "$GITHUB_WORKSPACE" --landed "refs/remotes/origin/${BASE_REF#refs/heads/}")
+          fi
           cd "$RUNNER_TEMP/candidate"
-          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi "${queue[@]}"
       - name: One spec per flow id
         # Two spec files that claim one flow id fail the flow catalog check, but
         # that check runs on each stack's last shard, after every image is built:

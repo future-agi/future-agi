@@ -142,6 +142,38 @@ jobs:
             frontend=true
           fi
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+      - name: One latest migration per app
+        # A merge group whose app has two latest migrations cannot merge: the
+        # required Backend and E2E checks say no within minutes. This pipeline
+        # is not required, so it went on building and testing for about 45
+        # minutes per such group (6 Dec 2026), on runners the queue needed.
+        # A "no" here fails this job, so no frontend job starts and Frontend
+        # Develop Pass fails. The same check as E2E CI's changes job: the
+        # script comes from the landed base and reads the group's migration
+        # files as text out of Git, so nothing of the candidate runs, and a
+        # doubt passes. Merge groups only: a pull request's backend clash is
+        # Backend CI's to report.
+        if: github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ steps.landed.outputs.result }}
+        run: |
+          set -euo pipefail
+          script=futureagi/.ci/migration_leaves.py
+          if [[ -z $(git ls-tree "$BASE_SHA" -- "$script") ]]; then
+            echo "::notice title=Migration check::The landed base has no migration check; Backend CI decides."
+            exit 0
+          fi
+          # Blobs come on demand from this blobless checkout. A failed read
+          # leaves nothing to judge, and a doubt passes.
+          mkdir "$RUNNER_TEMP/candidate"
+          if ! git show "$BASE_SHA:$script" > "$RUNNER_TEMP/migration-leaves.py" ||
+            ! git archive HEAD ':(glob)futureagi/**/migrations/*.py' ':(glob)futureagi/**/apps.py' |
+              tar -x -C "$RUNNER_TEMP/candidate"; then
+            echo "::warning title=Migration check::Could not read the migration files out of Git; Backend CI decides."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/candidate"
+          python3 -I "$RUNNER_TEMP/migration-leaves.py" futureagi
 
   # Quality checks and the whole test suite, once. `test:run` is every test:
   # `test:unit` and `test:integration` only filter the same files by test name,
