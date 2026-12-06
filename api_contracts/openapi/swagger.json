@@ -33520,6 +33520,105 @@
                 }
             ]
         },
+        "/model-hub/eval-templates/{template_id}/judge-agreement/": {
+            "get": {
+                "operationId": "model-hub_eval-templates_judge-agreement_list",
+                "summary": "GET /model-hub/eval-templates/<id>/judge-agreement/",
+                "description": "Read-only agreement between judge results (dataset/experiment eval cells)\nand human feedback. Only rows people chose to review are compared, so this\nis not overall judge accuracy. The headline uses \"pre\" pairs: the judge\nresult was written at or before the feedback.",
+                "parameters": [
+                    {
+                        "name": "user_eval_metric_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "dataset",
+                            "experiment"
+                        ]
+                    },
+                    {
+                        "name": "include_post",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 2000,
+                        "maximum": 5000,
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/JudgeAgreementResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "template_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/eval-templates/{template_id}/update/": {
             "put": {
                 "operationId": "model-hub_eval-templates_update_update",
@@ -153762,6 +153861,208 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GroundTruthUploadResponseResult"
+                }
+            }
+        },
+        "JudgeAgreementSkipped": {
+            "required": [
+                "no_cell",
+                "errored_cell",
+                "unparseable",
+                "post"
+            ],
+            "type": "object",
+            "properties": {
+                "no_cell": {
+                    "title": "No cell",
+                    "type": "integer"
+                },
+                "errored_cell": {
+                    "title": "Errored cell",
+                    "type": "integer"
+                },
+                "unparseable": {
+                    "title": "Unparseable",
+                    "type": "integer"
+                },
+                "post": {
+                    "title": "Post",
+                    "type": "integer"
+                }
+            }
+        },
+        "JudgeAgreementOverall": {
+            "required": [
+                "n",
+                "accuracy",
+                "cohens_kappa",
+                "categories",
+                "confusion"
+            ],
+            "type": "object",
+            "properties": {
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "accuracy": {
+                    "title": "Accuracy",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cohens_kappa": {
+                    "title": "Cohens kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "categories": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "confusion": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            },
+            "x-nullable": true
+        },
+        "JudgeAgreementSlice": {
+            "required": [
+                "key",
+                "n",
+                "accuracy",
+                "cohens_kappa"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "n": {
+                    "title": "N",
+                    "type": "integer"
+                },
+                "accuracy": {
+                    "title": "Accuracy",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cohens_kappa": {
+                    "title": "Cohens kappa",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "JudgeAgreementSlices": {
+            "required": [
+                "by_metric",
+                "by_source",
+                "by_timing"
+            ],
+            "type": "object",
+            "properties": {
+                "by_metric": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JudgeAgreementSlice"
+                    }
+                },
+                "by_source": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JudgeAgreementSlice"
+                    }
+                },
+                "by_timing": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JudgeAgreementSlice"
+                    }
+                }
+            }
+        },
+        "JudgeAgreementResult": {
+            "required": [
+                "template_id",
+                "output_type",
+                "comparable",
+                "reason_if_not",
+                "n_feedback",
+                "n_pairs",
+                "n_skipped",
+                "truncated",
+                "overall",
+                "slices"
+            ],
+            "type": "object",
+            "properties": {
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "output_type": {
+                    "title": "Output type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "comparable": {
+                    "title": "Comparable",
+                    "type": "boolean"
+                },
+                "reason_if_not": {
+                    "title": "Reason if not",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "n_feedback": {
+                    "title": "N feedback",
+                    "type": "integer"
+                },
+                "n_pairs": {
+                    "title": "N pairs",
+                    "type": "integer"
+                },
+                "n_skipped": {
+                    "$ref": "#/definitions/JudgeAgreementSkipped"
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "overall": {
+                    "$ref": "#/definitions/JudgeAgreementOverall"
+                },
+                "slices": {
+                    "$ref": "#/definitions/JudgeAgreementSlices"
+                }
+            }
+        },
+        "JudgeAgreementResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/JudgeAgreementResult"
                 }
             }
         },
