@@ -233,6 +233,15 @@ class ApiKey(BaseModel):
         )
 
 
+class ProviderKeyAuthEmailClaim(models.Model):
+    """Shared email cooldown, independent of the lifetime of any one key."""
+
+    organization = models.OneToOneField(
+        Organization, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+    claimed_at = models.DateTimeField()
+
+
 class SecretType(models.TextChoices):  # pragma: allowlist secret
     API_KEY = "API_KEY", "API Key"
     PASSWORD = "PASSWORD", "Password"  # pragma: allowlist secret

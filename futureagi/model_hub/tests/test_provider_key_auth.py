@@ -23,9 +23,10 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import LLMHa
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.stt_handler import (
     StandardSTTHandler,
 )
-from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts import SpeechAPIHandler
-from model_hub.models.api_key import ApiKey
-from model_hub.services import provider_key_auth
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.tts import (
+    SpeechAPIHandler,
+)
+from model_hub.models.api_key import ApiKey, ProviderKeyAuthEmailClaim
 from model_hub.services.provider_key_auth import (
     SHORT_CIRCUIT_THRESHOLD,
     SHORT_CIRCUIT_WINDOW,
@@ -76,6 +77,12 @@ def _org_user(email, organization, role, membership_org=None, active=True):
 @pytest.fixture
 def owner(db, organization):
     return _org_user("key-owner@example.com", organization, OrganizationRoles.OWNER)
+
+
+@pytest.fixture
+def capture_email(settings, django_capture_on_commit_callbacks):
+    settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED = True
+    return django_capture_on_commit_callbacks
 
 
 @pytest.fixture
@@ -207,11 +214,14 @@ def _sent_text(message):
 
 @pytest.mark.django_db
 class TestProviderKeyRejection:
-    def test_provider_401_records_state_and_notifies_once(self, saved_key, owner):
+    def test_provider_401_records_state_and_notifies_once(
+        self, saved_key, owner, capture_email
+    ):
         mail.outbox = []
 
-        first, _ = _run_row(saved_key, RejectingHandler())
-        second, _ = _run_row(saved_key, RejectingHandler())
+        with capture_email(execute=True):
+            first, _ = _run_row(saved_key, RejectingHandler())
+            second, _ = _run_row(saved_key, RejectingHandler())
 
         for error in (first, second):
             assert isinstance(error, ProviderKeyRejectedError)
@@ -233,7 +243,12 @@ class TestProviderKeyRejection:
         (message,) = mail.outbox
         assert message.to == [owner.email]
         assert "openai" in message.subject
-        assert RAW_KEY not in _sent_text(message)
+        sent = _sent_text(message)
+        assert RAW_KEY not in sent
+        # No part of the key and none of the provider's message (which echoes it).
+        assert RAW_KEY[:12] not in sent
+        assert RAW_KEY[-8:] not in sent
+        assert "Incorrect API key provided" not in sent
 
     def test_success_clears_state_but_keeps_notification_stamp(self, saved_key):
         notified_at = timezone.now() - timedelta(hours=1)
@@ -351,29 +366,124 @@ class TestProviderKeyRejection:
         assert saved_key.auth_failed_at is not None
         assert saved_key.auth_failure_count == 1
 
-    def test_notification_again_after_a_day(self, saved_key):
+    def test_email_off_preserves_banner_state_and_fail_fast(
+        self, saved_key, settings, django_capture_on_commit_callbacks
+    ):
+        settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED = False
         mail.outbox = []
-        ApiKey.no_workspace_objects.filter(id=saved_key.id).update(
-            auth_failure_notified_at=timezone.now() - timedelta(hours=25)
-        )
-
-        error, _ = _run_row(saved_key, RejectingHandler())
-
-        assert isinstance(error, ProviderKeyRejectedError)
-        assert len(mail.outbox) == 1
-
-    def test_failed_send_releases_the_stamp_for_a_later_retry(self, saved_key):
-        with patch.object(
-            provider_key_auth,
-            "_send_notification",
-            side_effect=RuntimeError("nobody reached"),
-        ):
-            error, _ = _run_row(saved_key, RejectingHandler())
+        with django_capture_on_commit_callbacks(execute=True):
+            for _ in range(SHORT_CIRCUIT_THRESHOLD):
+                error, handler = _run_row(saved_key, RejectingHandler())
+                assert isinstance(error, ProviderKeyRejectedError)
+                handler.assert_called_once()
+            error, handler = _run_row(saved_key, RejectingHandler())
 
         assert isinstance(error, ProviderKeyRejectedError)
+        handler.assert_not_called()
         saved_key.refresh_from_db()
         assert saved_key.auth_failed_at is not None
+        assert saved_key.auth_error_class == "AuthenticationError"
+        assert saved_key.auth_failure_count == SHORT_CIRCUIT_THRESHOLD
         assert saved_key.auth_failure_notified_at is None
+        assert not ProviderKeyAuthEmailClaim.objects.exists()
+        assert not mail.outbox
+
+    def test_enabling_mail_does_not_alert_for_existing_rejection(
+        self, saved_key, settings, django_capture_on_commit_callbacks
+    ):
+        mail.outbox = []
+        # Both workers loaded the key while it was healthy.
+        stale = ApiKey.no_workspace_objects.get(pk=saved_key.pk)
+        with django_capture_on_commit_callbacks(execute=True):
+            settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED = False
+            record_auth_failure(saved_key, "AuthenticationError")
+            settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED = True
+            record_auth_failure(stale, "AuthenticationError")
+
+        saved_key.refresh_from_db()
+        assert saved_key.auth_failure_count == 2
+        assert not ProviderKeyAuthEmailClaim.objects.exists()
+        assert not mail.outbox
+
+    def test_workers_and_keys_share_one_organization_claim(
+        self, saved_key, owner, capture_email
+    ):
+        mail.outbox = []
+        keys = ApiKey.no_workspace_objects
+        retry = keys.get(pk=saved_key.pk)
+        second_key = keys.create(
+            organization_id=saved_key.organization_id,
+            user=owner,
+            provider="anthropic",
+            key=RAW_KEY,
+        )
+        with capture_email(execute=True):
+            record_auth_failure(saved_key, "AuthenticationError")
+            record_auth_failure(retry, "AuthenticationError")
+            saved_key.refresh_from_db()
+            assert saved_key.auth_failure_count == 2
+            saved_key.delete()
+            record_auth_failure(second_key, "AuthenticationError")
+
+        second_key.refresh_from_db()
+        assert second_key.auth_failure_count == 1
+        assert second_key.auth_failure_notified_at is None
+        assert len(mail.outbox) == 1
+        assert "openai" in mail.outbox[0].subject
+
+    def test_first_claim_honors_an_existing_key_notification(
+        self, saved_key, owner, capture_email
+    ):
+        notified_at = timezone.now() - timedelta(hours=1)
+        keys = ApiKey.no_workspace_objects
+        keys.filter(pk=saved_key.pk).update(
+            auth_failure_notified_at=notified_at, deleted=True
+        )
+        new_key = keys.create(
+            organization_id=saved_key.organization_id,
+            user=owner,
+            provider="anthropic",
+            key=RAW_KEY,
+        )
+        mail.outbox = []
+        with capture_email(execute=True):
+            record_auth_failure(new_key, "AuthenticationError")
+
+        claim = ProviderKeyAuthEmailClaim.objects.get(pk=new_key.organization_id)
+        assert claim.claimed_at == notified_at
+        assert not mail.outbox
+
+    def test_only_a_new_rejection_notifies_after_a_day(self, saved_key, capture_email):
+        mail.outbox = []
+        with capture_email(execute=True):
+            record_auth_failure(saved_key, "AuthenticationError")
+        assert len(mail.outbox) == 1
+
+        tomorrow = timezone.now() + timedelta(hours=25)
+        with patch.object(timezone, "now", return_value=tomorrow):
+            with capture_email(execute=True):
+                record_auth_failure(saved_key, "AuthenticationError")
+            assert len(mail.outbox) == 1
+            saved_key.refresh_from_db()
+            record_auth_success(saved_key)
+            with capture_email(execute=True):
+                record_auth_failure(saved_key, "AuthenticationError")
+        assert len(mail.outbox) == 2
+
+    def test_failed_send_keeps_claim_for_uncertain_delivery(
+        self, saved_key, capture_email
+    ):
+        with patch("tfc.utils.email.email_helper", side_effect=OSError) as send:
+            with capture_email(execute=True):
+                error, _ = _run_row(saved_key, RejectingHandler())
+            assert isinstance(error, ProviderKeyRejectedError)
+            saved_key.refresh_from_db()
+            assert saved_key.auth_failed_at is not None
+            assert saved_key.auth_failure_notified_at is not None
+            record_auth_success(saved_key)
+            with capture_email(execute=True):
+                record_auth_failure(saved_key, "AuthenticationError")
+            send.assert_called_once()
 
     def test_async_path_records_fails_fast_and_clears(self, saved_key):
         for _ in range(SHORT_CIRCUIT_THRESHOLD):
@@ -441,7 +551,7 @@ class TestProviderKeyRejection:
 @pytest.mark.django_db
 class TestRejectionRecipients:
     def test_only_active_admins_of_the_keys_organization_are_emailed(
-        self, organization
+        self, organization, capture_email
     ):
         other_org = Organization.objects.create(name="Provider Key Auth Other Org")
         active_admin = _org_user(
@@ -470,9 +580,10 @@ class TestRejectionRecipients:
         )
         mail.outbox = []
 
-        record_auth_failure(
-            ApiKey.no_workspace_objects.get(id=key.id), "AuthenticationError"
-        )
+        with capture_email(execute=True):
+            record_auth_failure(
+                ApiKey.no_workspace_objects.get(id=key.id), "AuthenticationError"
+            )
 
         assert len(mail.outbox) == 1
         assert mail.outbox[0].to == [active_admin.email]

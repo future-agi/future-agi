@@ -4,20 +4,22 @@ A key saved under Settings -> AI Providers is the only key run-prompt and
 eval rows use for that provider, so when the provider rejects it only the
 organization can fix it. This records the rejection on the key entry (time and
 the provider's error class only, never the key or the provider's message, which
-can echo part of the key), tells the organization's admins once per key per
-day, and lets callers fail fast for a few minutes after repeated rejections
-instead of sending every remaining row to the provider.
+can echo part of the key) and lets callers fail fast after repeated rejections.
+When enabled, a new rejection alerts the admins at most once per organization
+in 24 hours.
 """
 
 from datetime import timedelta
+from functools import partial
 
 import structlog
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F, PositiveIntegerField, Q, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from model_hub.models.api_key import ApiKey
+from model_hub.models.api_key import ApiKey, ProviderKeyAuthEmailClaim
 from model_hub.models.choices import LiteLlmModelProvider
 
 logger = structlog.get_logger(__name__)
@@ -78,9 +80,7 @@ def replaces_saved_key(data):
 
 
 def cleared_auth_state():
-    """Field values for a key that has just been replaced. The notification
-    stamp is kept, so saving the key again does not lift the once-a-day limit
-    on admin emails."""
+    """Clear the rejection on replacement, not the notification history."""
     return {
         "auth_failed_at": None,
         "auth_error_class": None,
@@ -106,8 +106,7 @@ def record_auth_success(entry):
 
     Costs no query when the entry was healthy as loaded. Only clears the row
     while it still holds the key that succeeded: a key replaced since this
-    call loaded it keeps its own state. The notification stamp is kept, so a
-    key that keeps flipping still alerts once a day.
+    call loaded it keeps its own state. Recovery does not reset the email limit.
     """
     if entry.auth_failed_at is None and not entry.auth_failure_count:
         return
@@ -132,12 +131,28 @@ def record_auth_failure(entry, error_class):
     count = Coalesce(
         F("auth_failure_count"), Value(0), output_field=PositiveIntegerField()
     )
+    state = {
+        "auth_failed_at": now,
+        "auth_error_class": error_class,
+        "auth_failure_count": count + 1,
+    }
     try:
-        recorded = _unchanged_since_loaded(entry).update(
-            auth_failed_at=now,
-            auth_error_class=error_class,
-            auth_failure_count=count + 1,
-        )
+        rows = _unchanged_since_loaded(entry)
+        if settings.PROVIDER_KEY_AUTH_EMAIL_ENABLED and entry.organization_id:
+            with transaction.atomic():
+                # Decide from the locked row, not the worker's loaded snapshot.
+                previous_failure = (
+                    rows.select_for_update()
+                    .values_list("auth_failed_at", flat=True)
+                    .get()
+                )
+                rows.update(**state)
+                if previous_failure is None:
+                    _schedule_admin_email(entry, now)
+        else:
+            rows.update(**state)
+    except ApiKey.DoesNotExist:
+        return  # The key was replaced or removed during the provider call.
     except Exception as exc:
         logger.warning(
             "provider_key_auth_failure_not_recorded",
@@ -152,8 +167,6 @@ def record_auth_failure(entry, error_class):
         provider=entry.provider,
         error_class=error_class,
     )
-    if recorded:
-        _notify_admins_once(entry, now)
 
 
 def _admin_emails(organization_id):
@@ -183,81 +196,83 @@ def _admin_emails(organization_id):
     )
 
 
-def _notify_admins_once(entry, now):
-    """Email the organization's admins, at most once per key per
-    NOTIFICATION_INTERVAL. Never raises: the row has failed either way."""
-    last_notified = entry.auth_failure_notified_at
-    if last_notified is not None and now - last_notified < NOTIFICATION_INTERVAL:
-        return  # known from the loaded entry: no query
-    if not entry.organization_id:
-        return
+def _claim_email(organization_id, now):
+    """Only the first insert or an update of an expired claim can win."""
+    claims = ProviderKeyAuthEmailClaim.objects
+    claim, created = claims.get_or_create(
+        organization_id=organization_id, defaults={"claimed_at": now}
+    )
+    cutoff = now - NOTIFICATION_INTERVAL
+    if created:
+        # On upgrade, even a soft-deleted key's last alert counts for its org.
+        latest = (
+            ApiKey._base_manager.using(claim._state.db)
+            .filter(
+                organization_id=organization_id, auth_failure_notified_at__gt=cutoff
+            )
+            .order_by("-auth_failure_notified_at")
+            .values_list("auth_failure_notified_at", flat=True)
+            .first()
+        )
+        if latest is None:
+            return True
+        claims.filter(pk=claim.pk).update(claimed_at=latest)
+        return False
+    return claims.filter(pk=claim.pk, claimed_at__lte=cutoff).update(claimed_at=now)
 
+
+def _schedule_admin_email(entry, failed_at):
     from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS, recipient_links
 
-    claimed = False
     try:
-        admin_emails = _admin_emails(entry.organization_id)
-        links = recipient_links(admin_emails, INTEGRATION_ERRORS)
-        recipients = [link.email for link in links]
-        if not recipients:
-            # Not claimed: nothing was sent, so a later failure tries again.
-            logger.info(
-                "provider_key_rejected_no_recipients",
-                api_key_id=str(entry.id),
-                organization_id=str(entry.organization_id),
+        # A notification failure rolls back only this savepoint, not the rejection.
+        with transaction.atomic():
+            links = recipient_links(
+                _admin_emails(entry.organization_id), INTEGRATION_ERRORS
             )
-            return
-        # Stamp before sending; of concurrent failing rows only the one whose
-        # update stamps the key sends the email.
-        claimed = bool(
-            ApiKey.no_workspace_objects.filter(id=entry.id)
-            .filter(
-                Q(auth_failure_notified_at__isnull=True)
-                | Q(auth_failure_notified_at__lte=now - NOTIFICATION_INTERVAL)
+            recipients = [link.email for link in links]
+            if not recipients:
+                return
+            claimed_at = timezone.now()
+            if not _claim_email(entry.organization_id, claimed_at):
+                return
+            ApiKey.no_workspace_objects.filter(pk=entry.pk).update(
+                auth_failure_notified_at=claimed_at
             )
-            .update(auth_failure_notified_at=now)
-        )
-        if not claimed:
-            return
-        _send_notification(entry, recipients, now)
+            transaction.on_commit(
+                partial(
+                    _send_notification, entry.pk, entry.provider, recipients, failed_at
+                )
+            )
     except Exception as exc:
         logger.warning(
             "provider_key_rejected_notification_failed",
-            api_key_id=str(entry.id),
-            error_type=type(exc).__name__,
-        )
-        if claimed:
-            _release_notified_at(entry, now)
-
-
-def _release_notified_at(entry, notified_at):
-    """Give back a stamp whose email was not sent, so a later failure retries.
-    Left alone if another row has stamped the key since."""
-    try:
-        ApiKey.no_workspace_objects.filter(
-            id=entry.id, auth_failure_notified_at=notified_at
-        ).update(auth_failure_notified_at=entry.auth_failure_notified_at)
-    except Exception as exc:
-        logger.warning(
-            "provider_key_rejected_notification_release_failed",
-            api_key_id=str(entry.id),
+            api_key_id=str(entry.pk),
             error_type=type(exc).__name__,
         )
 
 
-def _send_notification(entry, recipients, failed_at):
+def _send_notification(key_id, provider, recipients, failed_at):
     from tfc.utils.email import email_helper
     from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
 
-    provider = _provider_name(entry.provider)
-    email_helper(
-        f"Your saved {provider} API key was rejected",
-        NOTIFICATION_TEMPLATE,
-        {
-            "provider": provider,
-            "failed_at": failed_at.strftime("%Y-%m-%d %H:%M UTC"),
-            "settings_url": f"{settings.FRONTEND_BASE_URL}/dashboard/settings",
-        },
-        recipients,
-        notification_category=INTEGRATION_ERRORS,
-    )
+    provider = _provider_name(provider)
+    try:
+        email_helper(
+            f"Your saved {provider} API key was rejected",
+            NOTIFICATION_TEMPLATE,
+            {
+                "provider": provider,
+                "failed_at": failed_at.strftime("%Y-%m-%d %H:%M UTC"),
+                "settings_url": f"{settings.FRONTEND_BASE_URL}/dashboard/settings",
+            },
+            recipients,
+            notification_category=INTEGRATION_ERRORS,
+        )
+    except Exception as exc:
+        # Delivery may have succeeded. Keep the claim rather than send twice.
+        logger.warning(
+            "provider_key_rejected_notification_failed",
+            api_key_id=str(key_id),
+            error_type=type(exc).__name__,
+        )
