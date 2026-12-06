@@ -1,6 +1,9 @@
 export const Events = {
   pageView: "Page View",
   apiError: "api_error",
+  loginFailed: "login_failed",
+  signupSubmitted: "signup_submitted",
+  signupFailed: "signup_failed",
   loginStarted: "Login Started",
   loginCompleted: "Login Completed",
   loginStatus: "User Login Status",

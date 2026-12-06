@@ -7,6 +7,7 @@ import { trackPostHogEvent } from "src/utils/PostHog/posthog";
 import { scrubAnalyticsProperties } from "src/utils/analytics-scrub";
 import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
 import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
+import { AUTH_OUTCOME_PROPERTIES } from "src/utils/authOutcomeEvents";
 
 export { pageViewPath };
 
@@ -105,6 +106,7 @@ const customModelEventProperties = (properties) => ({
 const EVENT_PROPERTIES = new Map([
   [Events.customModelAdded, customModelEventProperties],
   [Events.apiError, apiErrorEventProperties],
+  ...AUTH_OUTCOME_PROPERTIES,
 ]);
 
 export const trackEvent = (eventName, properties) => {

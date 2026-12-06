@@ -57,6 +57,48 @@ describe("PostHog event initialization", () => {
     expect(mocks.posthog.capture).not.toHaveBeenCalled();
   });
 
+  const outcomes = [
+    ["login_failed", { reason_code: "recaptcha_not_ready", status_code: 0 }],
+    ["signup_submitted", { method: "email" }],
+    ["signup_failed", { reason_code: "network_error", status_code: 0 }],
+  ];
+
+  it("does not capture auth outcomes before initialization", async () => {
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("does not initialize or capture auth outcomes without a key", async () => {
+    mocks.config.POSTHOG_KEY = "";
+    const { initPostHog } = await import("../posthog");
+    const { trackEvent } = await import("../../Mixpanel/mixpanel");
+    initPostHog();
+    for (const [name, fields] of outcomes) expect(trackEvent(name, fields)).toBe(false);
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.capture).not.toHaveBeenCalled();
+  });
+
+  it("shares one auth outcome id per load and replaces it on a new load", async () => {
+    const capturePage = async () => {
+      vi.resetModules();
+      const { initPostHog, trackPostHogEvent } = await import("../posthog");
+      initPostHog();
+      const { before_send } = mocks.posthog.init.mock.lastCall[1];
+      const ids = outcomes.map(([name, fields]) => {
+        expect(trackPostHogEvent(name, fields)).toBe(true);
+        const id = mocks.posthog.capture.mock.lastCall[1].distinct_id;
+        expect(before_send({ event: name, properties: fields }).properties.distinct_id).toBe(id);
+        return id;
+      });
+      expect(new Set(ids).size).toBe(1);
+      return ids[0];
+    };
+    const first = await capturePage();
+    expect(first).toEqual(expect.any(String));
+    expect(await capturePage()).not.toBe(first);
+  });
+
   it("returns true only when the SDK capture completes without throwing", async () => {
     const { initPostHog, trackPostHogEvent } = await import("../posthog");
     initPostHog();
