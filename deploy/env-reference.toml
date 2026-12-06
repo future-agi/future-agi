@@ -450,6 +450,30 @@ which Standalone's app image leaves out; see
     text = "Makes Google GenAI clients inside hosted agent sandboxes use Vertex AI."
 
     [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS"]
+    default = "the `GOOGLE_APPLICATION_CREDENTIALS` file (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Google credential for the simulated caller of hosted simulation runs. The simulation runner never copies its own `GOOGLE_*` values into the SDK process it starts; it sets that process's `GOOGLE_APPLICATION_CREDENTIALS` from this name only. Needed when the simulator uses Vertex AI (`SIMULATOR_LLM_PROVIDER=vertex`), Gemini voices without `GEMINI_API_KEY` or `GOOGLE_API_KEY`, or Google speech. Distributed: absolute host path of a service-account JSON, mounted read-only into `worker-simulation-runner` at `/app/backend/Hosted_Simulator_Creds.json`. By default the Compose file falls back to the runner's own Google settings: unset, the `GOOGLE_APPLICATION_CREDENTIALS` file is mounted there, so the simulated caller and the runner share one credential. To separate them, set this name, and `HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT`, to a different credential. Until then the runner logs the warning `hosted_simulator_google_credentials_shared` once per process, at its first hosted run after it starts, naming the shared settings only. Helm has no fallback: set a path inside the runner pod in the `extraEnv` of the `simulation_runner` entry of `worker.queues`, with the Secret mounted through `worker.extraVolumes` and `worker.extraVolumeMounts`. A relative path is made absolute."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_PROJECT"]
+    default = "`GOOGLE_CLOUD_PROJECT` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "GCP project the simulated caller of hosted simulation runs uses for Vertex AI, passed to the runner's SDK process as `GOOGLE_CLOUD_PROJECT`. Vertex needs both this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS`. By default the Compose file falls back to the runner's own `GOOGLE_CLOUD_PROJECT`. To separate the simulated caller from the runner, set this and `HOSTED_SIMULATOR_GOOGLE_APPLICATION_CREDENTIALS` to a different credential; until then the `hosted_simulator_google_credentials_shared` warning names the shared settings."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_CLOUD_LOCATION"]
+    default = "`global` (Helm: unset)"
+    setups = ["D", "H"]
+    text = "Vertex AI region for the simulated caller of hosted simulation runs, passed to the runner's SDK process as `GOOGLE_CLOUD_LOCATION`. Unset, the SDK uses `global` for Gemini 3 models and `us-central1` otherwise."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SIMULATOR_GOOGLE_GENAI_USE_VERTEXAI"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Passed to the hosted simulation runner's SDK process as `GOOGLE_GENAI_USE_VERTEXAI`, for Google GenAI clients there that read it."
+
+    [[part.section.row]]
     keys = ["CLOUD_ML_REGION"]
     default = "`us-east5` (dev overlay: `global`)"
     setups = ["S", "D", "H", "dev"]
@@ -779,6 +803,24 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` reads every new code version of an Agents-page agent in the sandbox before its check, and turns on Find agents and Connect for GitHub and uploads. `false` keeps today's check, and a version's tools, prompt and model arrive with its first build. Turn it on only once the sandbox template carries an agent-learning-kit release with the read-only reading mode, and before `HARNESS_SEED_CONTRACT_ENABLED`."
 
     [[part.section.row]]
+    keys = ["HARNESS_BENCHMARK_PINNED_ARCHIVES"]
+    default = "Empty (uses verified archive pins embedded in the ALK public benchmark catalog)"
+    setups = ["S", "D", "H"]
+    text = "Optional JSON object mapping `\"<benchmark_id>@<revision>\"` (or nested `{benchmark_id: {revision: ...}}`) to `{url, sha256}` overrides for public benchmark upstream archives downloaded inside E2B parity and sealing sandboxes."
+
+    [[part.section.row]]
+    keys = ["HARNESS_BENCHMARK_CATALOG_PATH"]
+    default = "Bundled `simulate/services/public_benchmark_catalog.json` exported from ALK"
+    setups = ["S", "D", "H"]
+    text = "Optional path to a JSON public benchmark catalog file overriding the bundled ALK catalog metadata."
+
+    [[part.section.row]]
+    keys = ["ALK_ENABLE_LIVE_TAU2_NL_JUDGE"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "When `true` inside an ALK benchmark sandbox, enables live LLM judging for τ²-bench natural-language rubric assertions using the pinned judge configuration. When `false`, NL assertions fail closed as ungraded."
+
+    [[part.section.row]]
     keys = ["HARNESS_SEED_CONTRACT_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -801,6 +843,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
+
+    [[part.section.row]]
+    keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page or the API, and rerunning or resuming a run are refused with `platform_telephony_paused` (HTTP 503) before the run's rows are reset or created. Every launch of such a job is refused with that code before a sandbox is created, so runs started another way (chat, fixes, verification, releases, build retries) are made and then end failed with that code, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -837,6 +885,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`0.15-0.25`"
     setups = ["S", "D", "H"]
     text = "While `HARNESS_ACTORS_ENABLED` is `true`, the default share of an environment's scenarios that include an actor, as `<min>-<max>`, each from 0 to 1 with min not above max; a request that names its own share wins. Any other value stops the backend at startup. Ignored while actors are off."
+
+    [[part.section.row]]
+    keys = ["RL_ADMISSIONS_OPEN"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "The RL front door's switch for new work: `false` refuses new trainer sessions, first episodes and runs with a retryable 503, while sessions already running finish. Anything other than true or false stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["RL_MAX_LIVE_SANDBOXES"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
 
     [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
