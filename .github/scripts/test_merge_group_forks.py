@@ -89,6 +89,51 @@ class Candidate:
         return routes
 
 
+def repo_payload(full_name, fork):
+    """A head or base repository as the REST API embeds it (trimmed)."""
+    owner, name = full_name.split("/")
+    return {
+        "id": 2 if fork else 1,
+        "name": name,
+        "full_name": full_name,
+        "private": False,
+        "fork": fork,
+        "owner": {"login": owner, "type": "User" if fork else "Organization"},
+        "html_url": f"https://github.com/{full_name}",
+    }
+
+
+def pull_payload(number, tip, head_repo):
+    """One entry as GET /repos/{owner}/{repo}/commits/{sha}/pulls lists it
+    (trimmed). A deleted fork has head.repo null and an "unknown" label."""
+    owner = (head_repo or {}).get("owner", {}).get("login", "unknown")
+    return {
+        "url": f"{API}/repos/{REPO}/pulls/{number}",
+        "id": 9000 + number,
+        "number": number,
+        "state": "open",
+        "draft": False,
+        "title": f"Change {number}",
+        "user": {"login": owner, "type": "User"},
+        "head": {
+            "label": f"{owner}:branch-{number}",
+            "ref": f"branch-{number}",
+            "sha": tip,
+            "user": {"login": owner},
+            "repo": head_repo,
+        },
+        "base": {
+            "label": "future-agi:dev",
+            "ref": "dev",
+            "sha": LANDED,
+            "user": {"login": "future-agi"},
+            "repo": repo_payload(REPO, fork=False),
+        },
+        "auto_merge": None,
+        "merged_at": None,
+    }
+
+
 class FakeOpener:
     """Serves routes: a payload, (payload, link), or an exception to raise."""
 
@@ -250,6 +295,108 @@ class MergeGroupForksTest(unittest.TestCase):
         candidate.compare = [c for c in candidate.compare if c["sha"] != candidate.merges[0]]
         output, log = self.run_main(candidate)
         self.assertHosted(output, log, "is not in the comparison")
+
+    def paged_routes(self, candidate, split, second_commits=None):
+        """The comparison served as two pages, split after `split` commits,
+        with the Link headers GitHub sends. Returns (routes, page 2 URL)."""
+        routes = candidate.routes()
+        first = next(iter(routes))
+        payload = routes[first]
+        second = f"{first}&page=2"
+        commits = payload["commits"]
+        routes[first] = (
+            {**payload, "commits": commits[:split]},
+            f'<{second}>; rel="next", <{second}>; rel="last"',
+        )
+        routes[second] = (
+            {**payload, "commits": commits[split:] if second_commits is None else second_commits},
+            f'<{first}&page=1>; rel="first", <{first}&page=1>; rel="prev"',
+        )
+        return routes, second
+
+    def test_a_comparison_over_two_pages_selects_blacksmith_after_reading_both(self):
+        candidate = Candidate([(101, REPO), (102, REPO), (103, REPO)])
+        routes, second = self.paged_routes(candidate, 4)
+        output, log = self.run_main(candidate, routes=routes)
+        self.assertEqual(output, "pool=blacksmith\n")
+        self.assertIn("3 pull request(s) from future-agi/future-agi: #103, #102, #101", log)
+        # Both comparison pages, then one lookup per member.
+        self.assertEqual(len(self.opener.urls), 5)
+        self.assertEqual(self.opener.urls[1], second)
+
+    def test_a_comparison_page_not_read_in_full_selects_hosted(self):
+        candidate = Candidate([(101, REPO), (102, REPO), (103, REPO)])
+        with self.subTest("the second page fails"):
+            routes, second = self.paged_routes(candidate, 4)
+            routes[second] = urllib.error.HTTPError(second, 502, "Bad Gateway", {}, None)
+            output, log = self.run_main(candidate, routes=routes)
+            self.assertHosted(output, log, "HTTP 502 at")
+            self.assertEqual(len(self.opener.urls), 2)
+        with self.subTest("the first page names no next page"):
+            routes, _ = self.paged_routes(candidate, 4)
+            first = next(iter(routes))
+            routes[first] = routes[first][0]
+            output, log = self.run_main(candidate, routes=routes)
+            self.assertHosted(output, log, "the comparison listed 4 of 9 commits")
+            self.assertEqual(len(self.opener.urls), 1)
+        with self.subTest("the list shifted between pages: one commit twice, one missing"):
+            routes, _ = self.paged_routes(candidate, 4, second_commits=candidate.compare[3:-1])
+            output, log = self.run_main(candidate, routes=routes)
+            self.assertHosted(output, log, "the comparison listed 8 of 9 commits")
+            self.assertEqual(len(self.opener.urls), 2)
+
+    def test_a_pull_request_merged_twice_in_one_candidate_selects_hosted(self):
+        # Both member merges name #101; each lookup alone proves #101 from
+        # this repository, so only the duplicate check rules it out.
+        candidate = Candidate([(101, REPO), (102, REPO)])
+        top = next(c for c in candidate.compare if c["sha"] == candidate.head)
+        top["commit"]["message"] = "Merge pull request #101 from owner/branch-101\n\nbody"
+        candidate.pulls[top["parents"][1]["sha"]][0]["number"] = 101
+        candidate.top = 101
+        output, log = self.run_main(candidate)
+        self.assertHosted(output, log, "a pull request appears twice in the candidate")
+        self.assertEqual(len(self.opener.urls), 3)
+
+    def realistic_routes(self, candidate, head_repos):
+        """candidate.routes() with GitHub-shaped compare and pull payloads."""
+        routes = candidate.routes()
+        compare = routes[next(iter(routes))]
+        compare.update({"status": "ahead", "ahead_by": len(candidate.compare), "behind_by": 0, "files": []})
+        for commit in candidate.compare:
+            # author is null when the commit email maps to no GitHub account.
+            commit.update({"author": None, "committer": {"login": "web-flow"}, "url": f"{API}/repos/{REPO}/commits/{commit['sha']}"})
+            commit["commit"].update({"author": {"name": "Dev", "email": "dev@example.com", "date": "2026-12-01T00:00:00Z"}})
+        for tip, pulls in candidate.pulls.items():
+            number = pulls[0]["number"]
+            routes[f"{API}/repos/{REPO}/commits/{tip}/pulls?per_page=100"] = [pull_payload(number, tip, head_repos[number])]
+        return routes
+
+    def test_realistic_payloads_from_this_repository_select_blacksmith(self):
+        candidate = Candidate([(101, REPO), (102, REPO)])
+        own = repo_payload(REPO, fork=False)
+        output, log = self.run_main(candidate, routes=self.realistic_routes(candidate, {101: own, 102: own}))
+        self.assertEqual(output, "pool=blacksmith\n")
+        self.assertIn("2 pull request(s) from future-agi/future-agi: #102, #101", log)
+
+    def test_realistic_fork_payloads_select_hosted(self):
+        for label, head_repo, reason in (
+            ("head.repo.fork true", repo_payload(FORK, fork=True), f"pull request #101 comes from {FORK}"),
+            ("deleted fork: head.repo null", None, "pull request #101 has no head repository"),
+            ("head.repo without full_name", {"id": 3, "fork": True}, "pull request #101 has no head repository"),
+            # GitHub returns the canonical name; any other spelling fails closed.
+            (
+                "full_name differs from the base only in case",
+                repo_payload("Future-AGI/future-agi", fork=False),
+                "pull request #101 comes from Future-AGI/future-agi",
+            ),
+        ):
+            with self.subTest(label):
+                # The fork is the entry ahead (below the top member), as under HEADGREEN.
+                candidate = Candidate([(101, REPO), (102, REPO)])
+                routes = self.realistic_routes(candidate, {101: head_repo, 102: repo_payload(REPO, fork=False)})
+                output, log = self.run_main(candidate, routes=routes)
+                self.assertHosted(output, log, reason)
+                self.assertEqual(len(self.opener.urls), 3)
 
     def test_api_errors_select_hosted(self):
         candidate = Candidate([(101, REPO)])

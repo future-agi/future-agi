@@ -638,10 +638,12 @@ class WorkflowTests(unittest.TestCase):
         )
 
     def test_nothing_turns_a_failure_into_a_pass(self):
-        # Only the runner-choice job continues on error (a failed step answers
-        # hosted): it picks a label, never a verdict, and nothing reads its result.
+        # Only the runner-choice job continues on error (its two steps and the
+        # job itself; a failure answers hosted): it picks a label, never a
+        # verdict, and nothing reads its result.
         pool = job_block(self.text, "queue-pool")
-        self.assertEqual(pool.count("continue-on-error: true"), 2)
+        self.assertEqual(pool.count("continue-on-error: true"), 3)
+        self.assertRegex(pool, r"(?m)^    continue-on-error: true\s*$")
         self.assertNotIn("continue-on-error", self.text.replace(pool, ""))
         self.assertNotIn("needs.queue-pool.result", self.text)
         self.assertNotRegex(self.text, r"\|\|\s*(true\b|:(?=\s|$))")

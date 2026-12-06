@@ -79,12 +79,15 @@ jobs:
     # skipped or failed pool job never skips them. The check runs from the
     # landed target branch (base_sha can be an unlanded entry ahead), not from
     # the candidate, and any error answers hosted. A failed or timed-out step
-    # also answers hosted without failing this job (continue-on-error); only a
-    # lost runner or the job timeout can still fail it.
+    # also answers hosted without failing this job (continue-on-error). The
+    # job continues on error too: a lost runner or the job timeout leaves no
+    # output (hosted) and does not fail the workflow, so it cannot turn a
+    # required aggregate red. No aggregate reads this job's result.
     name: Queue runner pool
     if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    continue-on-error: true
     permissions:
       contents: read
       pull-requests: read # each queued pull request's head repository

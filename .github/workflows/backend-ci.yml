@@ -86,12 +86,15 @@ jobs:
     # skipped or failed pool job never skips them. The check runs from the
     # landed target branch (base_sha can be an unlanded entry ahead), not from
     # the candidate, and any error answers hosted. A failed or timed-out step
-    # also answers hosted without failing this job (continue-on-error); only a
-    # lost runner or the job timeout can still fail it.
+    # also answers hosted without failing this job (continue-on-error). The
+    # job continues on error too: a lost runner or the job timeout leaves no
+    # output (hosted) and does not fail the workflow, so it cannot turn a
+    # required aggregate red. No aggregate reads this job's result.
     name: Queue runner pool
     if: github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    continue-on-error: true
     permissions:
       contents: read
       pull-requests: read # each queued pull request's head repository
@@ -530,11 +533,13 @@ jobs:
     # Hosted ubuntu-24.04 unless all of these hold: a merge group, in this
     # repository, with the BACKEND_QUEUE_RUNNER repository variable set to
     # blacksmith while queue-pool found no fork in the candidate, or to
-    # blacksmith-overflow while shard-runner reported a saturated hosted pool.
+    # blacksmith-overflow while shard-runner reported a saturated hosted pool
+    # and queue-pool also found no fork. queue-pool runs only under plain
+    # blacksmith, so overflow alone stays hosted until queue-pool runs for it.
     # Unset or any other value is hosted. Unsetting the
     # variable returns new runs' shards to hosted runners. GitHub compares
     # these strings ignoring case, so Blacksmith selects the same as blacksmith.
-    runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
@@ -553,10 +558,10 @@ jobs:
         # only whether that token is set, never its value; a set token fails
         # the job too. Provenance goes to the job summary either way.
         id: off-pool-guard
-        if: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) || runner.environment == 'self-hosted' }}
+        if: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) || runner.environment == 'self-hosted' }}
         working-directory: .
         env:
-          RUNNER_LABEL: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+          RUNNER_LABEL: ${{ (github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && ((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || (vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith'))) && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
           RUNNER_SWITCH: ${{ vars.BACKEND_QUEUE_RUNNER }}
           SHARD: ${{ matrix.name }} shard ${{ matrix.group }}
           HAS_EE_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN != '' }}
@@ -1270,7 +1275,8 @@ jobs:
 
   shard-runner:
     # Only blacksmith-overflow consults this selector. Plain blacksmith asks
-    # queue-pool instead; all other values keep the hosted label.
+    # queue-pool instead; all other values keep the hosted label. The shards
+    # also require queue-pool's blacksmith answer under overflow (fork check).
     # In overflow mode, count queued workflow runs and select Blacksmith at
     # OVERFLOW_QUEUED_THRESHOLD (40 when unset or invalid). Errors select hosted.
     name: Shard runner pool

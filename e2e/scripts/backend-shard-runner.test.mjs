@@ -54,6 +54,21 @@ test('hosted by default; the off-pool label only for an opted-in merge group in 
   // Plain blacksmith without queue-pool's answer (skipped, failed, or a fork in the candidate) stays hosted.
   for (const pool of ['', 'hosted'])
     assert.equal(evaluate(inner(runsOn), { ...mixedCase, needs: { ...mixedCase.needs, 'queue-pool': { outputs: { pool } } } }), HOSTED);
+  // Overflow needs a saturated queue AND queue-pool's no-fork answer. queue-pool
+  // is skipped under overflow (no output), so a saturated queue alone stays hosted.
+  const overflow = (runner, pool) => ({ github: { event_name: 'merge_group', repository: UPSTREAM },
+    vars: { BACKEND_QUEUE_RUNNER: 'blacksmith-overflow' },
+    needs: { 'shard-runner': { outputs: { runner } }, 'queue-pool': { outputs: { pool } } } });
+  for (const runner of ['', 'hosted', 'blacksmith'])
+    for (const pool of ['', 'hosted', 'blacksmith']) {
+      const ctx = overflow(runner, pool);
+      const expected = runner === 'blacksmith' && pool === 'blacksmith' ? OFF_POOL : HOSTED;
+      assert.equal(evaluate(inner(runsOn), ctx), expected, JSON.stringify(ctx));
+      assert.equal(wantsOffPool(ctx), expected === OFF_POOL, JSON.stringify(ctx));
+    }
+  // Every copy of the selection (runs-on, the guard's if and RUNNER_LABEL) carries the pool term on both branches.
+  assert.equal(ciText.split(SELECTION).length - 1, 3);
+  assert.equal(inner(runsOn).match(/needs\.queue-pool\.outputs\.pool == 'blacksmith'/g).length, 2);
   // Kill switch: with the variable unset, every event in every repository is hosted.
   for (const ctx of contexts()) {
     ctx.vars.BACKEND_QUEUE_RUNNER = '';

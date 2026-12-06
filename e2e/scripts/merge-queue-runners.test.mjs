@@ -67,6 +67,9 @@ test('every queue workflow asks one hosted job, run from the target branch, whet
     for (const ctx of contexts()) assert.equal(evaluate(job.if, ctx), optedIn(ctx), `${name}: ${JSON.stringify(ctx)}`);
     assert.equal(job['runs-on'], 'ubuntu-latest', name);
     assert.equal(job['timeout-minutes'], 5, name);
+    // A lost runner or the job timeout leaves no answer (hosted) and does not
+    // fail the workflow, so it cannot turn a required aggregate red.
+    assert.equal(job['continue-on-error'], true, name);
     assert.equal(job.needs, undefined, name);
     assert.deepEqual(job.permissions, { contents: 'read', 'pull-requests': 'read' }, name);
     assert.deepEqual(job.outputs, { pool: '${{ steps.pool.outputs.pool }}' }, name);
@@ -151,9 +154,18 @@ test('the fork check passes its own tests, and both test runners start them', ()
       assert.ok(harness.on[trigger].paths.includes(file), `${trigger}: ${file}`);
 });
 
+// The only conditions that still run a job below a skipped or failed ancestor:
+// !cancelled() as the whole condition or its leftmost && term, or always().
+// success() alone would still skip it and failure() would run it only on a
+// failure, so neither is accepted.
+const SURVIVES_SKIPPED = /^(?:\$\{\{ (?:!cancelled\(\)(?: && [\s\S]+)?|always\(\)) \}\}|always\(\))$/;
+
 test('a skipped or failed queue-pool never skips a job', () => {
   for (const name of POOL_WORKFLOWS) {
-    const { jobs } = parse(read(workflowFile(name)));
+    const text = read(workflowFile(name));
+    // No verdict reads the pool job's result: it picks runners only.
+    assert.doesNotMatch(text, /needs\.queue-pool\.result|\["queue-pool"\]/, name);
+    const { jobs } = parse(text);
     // Every job with queue-pool among its ancestors.
     const below = new Set(['queue-pool']);
     for (let grew = true; grew;) {
@@ -164,16 +176,16 @@ test('a skipped or failed queue-pool never skips a job', () => {
     below.delete('queue-pool');
     for (const id of below) {
       const condition = String(jobs[id].if ?? '');
-      // A status function turns off the implicit success() over every ancestor;
-      // a condition that never names queue-pool cannot depend on its result.
-      assert.match(condition, /\b(?:always|cancelled|success|failure)\(\)/, `${name}/${id}: ${condition}`);
+      // !cancelled() or always() turns off the implicit success() over every
+      // ancestor; a condition that never names queue-pool cannot depend on its result.
+      assert.match(condition, SURVIVES_SKIPPED, `${name}/${id}: ${condition}`);
       assert.doesNotMatch(condition, /queue-pool/, `${name}/${id}`);
       // A called workflow's first jobs inherit the calling job's ancestors.
       if (jobs[id].uses) {
         const called = parse(read(jobs[id].uses.replace(/^\.\//, ''))).jobs;
         for (const [calledId, job] of Object.entries(called))
           if (needsOf(job).length === 0)
-            assert.match(String(job.if ?? ''), /\b(?:always|cancelled|success|failure)\(\)/, `${jobs[id].uses}/${calledId}`);
+            assert.match(String(job.if ?? ''), SURVIVES_SKIPPED, `${jobs[id].uses}/${calledId}`);
       }
     }
     for (const id of EXPLICIT_SUCCESS[name] ?? []) {

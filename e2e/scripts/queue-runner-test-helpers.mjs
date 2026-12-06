@@ -10,9 +10,12 @@ export const POOL = "(needs.queue-pool.outputs.pool == 'blacksmith')";
 // Step settings (credentials, caches) key on the same answer: true when hosted.
 export const STEP_HOSTED = "needs.queue-pool.outputs.pool != 'blacksmith'";
 export const STEP_PAID = "needs.queue-pool.outputs.pool == 'blacksmith'";
+// Overflow also needs queue-pool's answer, so a fork in the candidate keeps
+// every shard hosted whichever switch value is set.
 export const SELECTION = "(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && "
   + "((vars.BACKEND_QUEUE_RUNNER == 'blacksmith' && needs.queue-pool.outputs.pool == 'blacksmith') || "
-  + "(vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith')))";
+  + "(vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' && needs.shard-runner.outputs.runner == 'blacksmith' "
+  + "&& needs.queue-pool.outputs.pool == 'blacksmith')))";
 
 export const inner = text => {
   const match = /^\$\{\{ ([\s\S]*) \}\}$/.exec(text);
@@ -58,5 +61,6 @@ export const wantsOffPool = ctx => {
   const choice = vars.BACKEND_QUEUE_RUNNER.toLowerCase();
   return github.event_name === 'merge_group' && github.repository === UPSTREAM
     && ((choice === 'blacksmith' && poolSaysPaid(ctx))
-      || (choice === 'blacksmith-overflow' && needs['shard-runner'].outputs.runner.toLowerCase() === 'blacksmith'));
+      || (choice === 'blacksmith-overflow' && needs['shard-runner'].outputs.runner.toLowerCase() === 'blacksmith'
+        && poolSaysPaid(ctx)));
 };

@@ -749,23 +749,25 @@ this repository. A fork, a deleted head repository, a commit it cannot map, more
 an API error, a rate limit or a timeout answers `hosted`, and it stops at the first such member. The
 script comes from the landed target branch (`base_ref`), not from the candidate or `base_sha`, which
 under HEADGREEN can be an unlanded entry ahead. Its steps continue on error, so a failed checkout or
-check also answers hosted; only a lost runner or the job's 5-minute timeout can fail the job. Without
+check also answers hosted. The job continues on error too, so a lost runner or the job's 5-minute
+timeout leaves no answer (hosted) without failing the workflow or a required check. Without
 the opt-in it is skipped and every label stays hosted. Checkout credentials, the `setup-uv` and Yarn
 caches and the backend apt key follow the same answer, so a candidate answered `hosted` keeps the
 labels, credentials and caches it would have without the opt-in. The candidate's workflow files still decide which jobs read that answer,
-so a change to them needs the usual review.
+so a change to them needs code-owner review; see the go/no-go list in
+[the merge-queue pilot](../.github/merge-queue/README.md) before setting the variable.
 
 Each opted-in merge group makes three `queue-pool` runs, each at most one comparison plus one lookup
 per member (fewer when a fork is found), against the repository's shared `GITHUB_TOKEN` request budget.
 Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a busy queue.
 
-Not covered by the fork check (follow-up open; these conflict with the merge-queue rule that fork-origin
-code never receives paid runners):
+`blacksmith-overflow` backend shards need both a saturated hosted queue and a `blacksmith` answer from
+`queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
+hosted.
 
-- `blacksmith-overflow` backend shards choose their label from queue pressure and do not consult
-  `queue-pool`.
-- The registered Skills journeys worker keeps its existing `blacksmith-8vcpu-ubuntu-2404` label for every
-  merge group, as on `dev`.
+Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
+code never receives paid runners): the registered Skills journeys worker keeps its existing
+`blacksmith-8vcpu-ubuntu-2404` label for every merge group, as on `dev`, whatever the variable says.
 
 These stay on their hosted labels:
 

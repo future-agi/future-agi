@@ -45,9 +45,20 @@ A fork PR queued behind an unlanded contract change fails API Contracts provenan
 
 See [merge-queue runners](../../e2e/README.md#merge-queue-runners) for the opt-in scope, the jobs kept hosted and pool-outage recovery. Under `BACKEND_QUEUE_RUNNER=blacksmith` a `queue-pool` job lets the jobs moved by that switch use paid runners only when every pull request in the candidate, including entries ahead of it, comes from this repository; any doubt selects hosted.
 
-Runner trust is the one place that does not bind to the event base SHA: `queue-pool` runs its script from the landed `base_ref` tip. Under HEADGREEN `base_sha` can be an unlanded entry ahead, so a fork entry there could otherwise edit the check that routes the entries behind it. Diffs and verdict policy still bind to the event base SHA as above.
+Runner trust is the one place that does not bind to the event base SHA: `queue-pool` runs its script from the landed `base_ref` tip. Under HEADGREEN `base_sha` can be an unlanded entry ahead, so a fork entry there cannot edit `merge_group_forks.py` to change the answer for the entries behind it. That protects the script only. The workflow files that run `queue-pool` and read its answer come from the candidate, so a candidate that edits them (for example, a `runs-on` that ignores the answer) still decides its own runners. Only code-owner review of `.github/workflows/` and `.github/scripts/` closes that, and only once dev enforces it (see the go/no-go list below). Diffs and verdict policy still bind to the event base SHA as above.
 
-Known gaps against "fork-origin code must never receive paid runners" (follow-up open): `blacksmith-overflow` backend shards do not consult `queue-pool`, and the registered Skills journeys worker runs on its 8-vCPU paid label for every merge group, as it does on `dev` today. Until both read the pool answer or a maintainer decision accepts the gap, treat them as exceptions to that rule, not as covered by it.
+`blacksmith-overflow` backend shards now also require `queue-pool` to answer `blacksmith`. `queue-pool` runs only under `BACKEND_QUEUE_RUNNER=blacksmith`, so under `blacksmith-overflow` it is skipped and every shard stays hosted: overflow cannot select paid runners until `queue-pool` also runs for it.
+
+Known gap against "fork-origin code must never receive paid runners" (follow-up open): the registered Skills journeys worker (`skills-e2e-journeys.yml`) runs candidate code on `blacksmith-8vcpu-ubuntu-2404` in every merge group today, whatever `BACKEND_QUEUE_RUNNER` is set to, as it does on `dev`. Until it reads the pool answer or a maintainer decision accepts the gap, treat it as an exception to that rule, not as covered by it.
+
+**Go/no-go before `BACKEND_QUEUE_RUNNER=blacksmith` (or any paid or self-hosted pool).** Do not set the variable until every item holds and its evidence is saved:
+
+1. Dev requires code-owner review, with admin bypass removed. Read the effective dev rules back after the change and save the output; a setting that was not read back does not count.
+2. `.github/CODEOWNERS` has owner lines for `/.github/workflows/` and `/.github/scripts/` that resolve to people or a team with write access, and no later line in the file overrides them for those paths.
+3. The Skills journeys worker either takes `queue-pool`'s answer for its runner (separate change) or a maintainer has recorded, by name and date, that it may keep running candidate code on the 8-vCPU paid label in every merge group.
+4. Every changed workflow file has a YAML parse proof: GitHub accepted it as a valid workflow on a pushed branch (no "invalid workflow file" annotation), not only a local parser run.
+
+Any item missing is a no-go: leave the variable unset.
 
 ## 3. Real-queue canary — not workflow dispatch
 
