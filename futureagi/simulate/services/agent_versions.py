@@ -42,8 +42,10 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     promote_to_production,
     record_hand_move,
+    rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_version_values,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
@@ -474,7 +476,11 @@ def provider_sync(
         "chat"
         if connector == "retell_chat"
         or (parent.configuration_snapshot or {}).get("agent_type") == "text"
+        or definition.agent_type == "text"
         else "voice"
+    )
+    payload_connector = (
+        "retell_chat" if provider == "retell" and modality == "chat" else connector
     )
     profile = read_profile(
         provider,
@@ -534,12 +540,12 @@ def provider_sync(
             prompt=document_prompt(document) or None,
             agent_payload=(
                 connected_payload(
-                    connector,
+                    payload_connector,
                     target=assistant_id,
                     inbound=definition.inbound,
                     speaks_first=definition.target_speaks_first,
                 )
-                if parent_source is None
+                if parent_source is None or payload_connector != connector
                 else None
             ),
             trigger=Trigger.PROVIDER_SYNC,
@@ -731,11 +737,36 @@ def _upload_digests(
         return None
 
 
+def _refuse_rejected_values(
+    parent: AgentVersion,
+    secret_values: Mapping[str, str],
+    remove_names: Iterable[str],
+) -> None:
+    if not secret_values:
+        return
+    removed = {str(name).upper() for name in remove_names}
+    values = {
+        name: value
+        for name, value in stored_version_values(parent.id).items()
+        if name.upper() not in removed
+    }
+    values.update(secret_values)
+    rejected = rejected_value_names(values, among=secret_values.keys())
+    if rejected:
+        raise HostedHarnessError(
+            "credentials_rejected",
+            "The provider rejected " + ", ".join(rejected),
+            status_code=422,
+            details={"invalid": rejected},
+        )
+
+
 def credentials_version(
     definition: AgentDefinition,
     *,
     secret_values: Mapping[str, str],
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     user: Any = None,
 ) -> AgentVersion:
     """The agent's values with these set and these removed, as its next version. A
@@ -749,11 +780,13 @@ def credentials_version(
         )
     parent = _parent(definition)
     values_made_by_environment(secret_values, generated_value_names(parent.id))
+    _refuse_rejected_values(parent, secret_values, remove_names)
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
         secret_values=dict(secret_values),
+        secret_files=list(secret_files),
         remove_names=list(remove_names),
         trigger=Trigger.CREDENTIALS,
         user=user,
@@ -1115,6 +1148,7 @@ def change_version(
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
     remove_names: Iterable[str] = (),
+    secret_files: Iterable[Any] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
     provider: str | None = None,
@@ -1139,6 +1173,7 @@ def change_version(
             definition,
             secret_values=secret_values or {},
             remove_names=remove_names,
+            secret_files=secret_files,
             user=user,
         )
     elif kind == KIND_MANUAL:
@@ -1240,9 +1275,11 @@ def set_production(version: AgentVersion) -> list[Any]:
         Status.PASSED,
         Status.LEGACY,
     ):
+        from simulate.services.harness_agent_versions import version_not_ready_message
+
         raise HostedHarnessError(
             "version_not_ready",
-            "This version has not passed its check yet",
+            version_not_ready_message(runtime),
             status_code=409,
             details={"preflight_status": runtime.preflight_status},
         )
@@ -1365,7 +1402,9 @@ def build_preflight(
     from simulate.services.harness_agent_versions import (
         LEGACY_VERSION_REFUSAL,
         VERSION_UNOWNED,
+        credential_file_names,
         names_without_values,
+        stored_rejections,
         values_to_warn_of,
         version_build_refusal,
         version_credential_names,
@@ -1409,11 +1448,23 @@ def build_preflight(
         )
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        check(
-            "version",
-            ready,
-            f"{label} is ready" if ready else f"{label} is {runtime.preflight_status}",
-        )
+        if ready:
+            version_message = f"{label} is ready"
+        elif runtime.preflight_status == Status.PENDING:
+            version_message = f"{label} is still checking. Wait for the check to pass before building."
+        elif runtime.preflight_status == Status.FAILED:
+            from simulate.services.agent_version_steps import check_failure
+
+            failure = check_failure(runtime)
+            detail = str((failure or {}).get("message") or "").strip()
+            version_message = (
+                f"{label} check failed: {detail}"
+                if detail
+                else f"{label} check failed. Fix the issue and retry the check."
+            )
+        else:
+            version_message = f"{label} was {runtime.preflight_status}"
+        check("version", ready, version_message)
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = CodeArchive.no_workspace_objects.filter(
@@ -1422,13 +1473,16 @@ def build_preflight(
             repository=str(source.get("repository") or "").lower(),
             commit_sha=str(source.get("commit_sha") or "").lower(),
         ).exists()
+        pinned = bool(source.get("commit_sha"))
         check(
             "code",
-            stored or bool(source.get("commit_sha")),
+            stored or pinned,
             (
                 "the commit's code is stored"
                 if stored
                 else "the commit is pinned; its code is fetched on the first build"
+                if pinned
+                else "no commit is pinned; sync the agent to pin one"
             ),
         )
     elif runtime is not None and runtime.source_kind == SourceKind.ARCHIVE:
@@ -1455,6 +1509,19 @@ def build_preflight(
             else f"{len(names)} credential names come from the version"
         ),
     )
+    rejected = stored_rejections(runtime)
+    if rejected:
+        check(
+            "keys",
+            False,
+            "The provider rejected "
+            + ", ".join(rejected)
+            + (
+                ". Change it in the environment that manages this agent"
+                if environment_owned(definition.id)
+                else ". Paste new values to save a new version, then build from it"
+            ),
+        )
     missing = values_to_warn_of(runtime)
     if missing:
         checks.append(
@@ -1476,8 +1543,12 @@ def build_preflight(
             False,
             "check what we found about this agent first",
         )
+    files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
         "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
+        "invalid": rejected,
+        "missing": missing,
+        "credential_files": [name for name in missing if name in files],
     }

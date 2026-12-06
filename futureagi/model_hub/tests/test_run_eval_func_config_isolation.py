@@ -292,3 +292,68 @@ def test_run_eval_func_records_its_own_fields_over_caller_keys(
     assert saved["custom_setting"] == "kept"
 
     assert caller == before
+
+
+def test_a_run_refused_for_two_models_is_refused_before_anything_is_logged(
+    template, organization, workspace, monkeypatch
+):
+    """The caller names a Jev model, the template and the run setting an
+    ordinary one: the engine refuses the build, before the usage check, the
+    row and any usage event."""
+    from unittest.mock import patch
+
+    from ee.decisions.errors import DecisionMappingError
+
+    template.config = {**template.config, "model": "gpt-4o"}
+    template.save(update_fields=["config"])
+    with (
+        patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
+        patch.object(evals_module, "log_and_deduct_cost_for_api_request") as logged,
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        with pytest.raises(DecisionMappingError) as refused:
+            evals_module.run_eval_func(
+                config={"run_config": {"model": "gpt-4o"}},
+                mappings={"input": "hello"},
+                template=template,
+                org=organization,
+                model="jev-latest",
+                workspace=workspace,
+            )
+    assert refused.value.code == "DECISION_MODEL_CONFLICT"
+    logged.assert_not_called()
+    emit.assert_not_called()
+
+
+def test_a_run_is_logged_by_the_model_it_is_configured_with(
+    template, organization, workspace, fake_evaluator, monkeypatch
+):
+    """The caller names a Jev model and the run setting an ordinary one, on a
+    code evaluator, which is handed no model: the run is logged under the
+    ordinary label."""
+    template.config = {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(**kwargs):\n    return True\n",
+        "output": "Pass/Fail",
+    }
+    template.save(update_fields=["config"])
+    monkeypatch.setattr(evals_module, "CustomCodeEval", fake_evaluator, raising=False)
+    seen = []
+    logged = evals_module.log_and_deduct_cost_for_api_request
+
+    def _record(organization, api_call_type, config=None, **kwargs):
+        seen.append(api_call_type)
+        return logged(organization, api_call_type, config=config, **kwargs)
+
+    monkeypatch.setattr(evals_module, "log_and_deduct_cost_for_api_request", _record)
+
+    evals_module.run_eval_func(
+        config={"run_config": {"model": "gpt-4o"}},
+        mappings={"input": "hello"},
+        template=template,
+        org=organization,
+        model="jev-latest",
+        workspace=workspace,
+    )
+
+    assert seen == ["turing_large_evaluator"]
