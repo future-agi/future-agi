@@ -351,7 +351,8 @@ def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
             ) from None
         logger.warning("pii_scrub_value_masked", reason=reason)
         return f"<UNSCANNABLE:{sign(text)}>"
-    # Replaced from the end, so the earlier findings' offsets still hold.
+    # Overlapping hits are one finding, signed over their joined text. Replaced
+    # from the end, so the earlier findings' offsets still hold.
     for finding in reversed(_without_overlaps(text, hits)):
         name = finding.replacement.strip("<>")
         token = f"<{name}:{sign(finding.value)}>"
@@ -364,8 +365,8 @@ def scrub_pii_in_id(text: str, sign: Callable[[str], str]) -> str:
 _FINDABLE_ENTITIES = (*_ENTITY_OPERATORS, "PERSON", "LOCATION")
 
 # What find_pii_basic recognises when Presidio is not installed: values with a
-# fixed shape, earlier patterns winning an overlap. Names and addresses have no
-# fixed shape, so it cannot find them.
+# fixed shape, overlapping matches merged and named for the earlier pattern.
+# Names and addresses have no fixed shape, so it cannot find them.
 _BASIC_PATTERNS = (
     ("EMAIL_ADDRESS", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     (
@@ -403,10 +404,11 @@ class PiiFinding:
 
 def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
     """The personal data Presidio finds in each of *texts*, in order and
-    without overlaps (the likelier reading of a span wins), analysed in one
-    batch. ``None`` when nothing could look: the engines are missing or the
-    analysis failed. Unlike the scrubbers, this does not fail open, so a caller
-    can tell "nothing found" from "not looked at"."""
+    without overlaps (overlapping hits merge into one finding named for the
+    likelier reading), analysed in one batch. ``None`` when nothing could look:
+    the engines are missing or the analysis failed. Unlike the scrubbers, this
+    does not fail open, so a caller can tell "nothing found" from "not looked
+    at"."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -488,22 +490,32 @@ def _luhn(number: str) -> bool:
 
 
 def _without_overlaps(text: str, hits) -> list[PiiFinding]:
-    """``(entity, start, end, score)`` hits as findings, the higher score
-    winning where two overlap."""
-    kept: list[PiiFinding] = []
-    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
-        if any(start < f.end and f.start < end for f in kept):
-            continue
-        kept.append(
-            PiiFinding(
-                entity=entity,
-                start=start,
-                end=end,
-                value=text[start:end],
-                replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
-            )
+    """``(entity, start, end, score)`` hits as findings, in order. Hits that
+    overlap, directly or through a chain of others, become one finding covering
+    all of them, so no part of any hit is left as it was; it takes the entity of
+    the highest-scoring hit, the earliest one on a tie. Hits that only touch stay
+    apart."""
+    # [start, end, rank of the best hit so far, its entity]; a lower rank is better.
+    groups: list[list] = []
+    for entity, start, end, score in sorted(hits, key=lambda h: (h[1], h[2])):
+        rank = (-score, start, end)
+        if groups and start < groups[-1][1]:
+            group = groups[-1]
+            group[1] = max(group[1], end)
+            if rank < group[2]:
+                group[2], group[3] = rank, entity
+        else:
+            groups.append([start, end, rank, entity])
+    return [
+        PiiFinding(
+            entity=entity,
+            start=start,
+            end=end,
+            value=text[start:end],
+            replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
         )
-    return sorted(kept, key=lambda f: f.start)
+        for start, end, _, entity in groups
+    ]
 
 
 # Media sent inline: a base64 data URI of image, audio or video media or of

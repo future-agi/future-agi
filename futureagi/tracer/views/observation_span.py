@@ -1863,12 +1863,27 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             logger.warning("span_field_value_rejected", error_type=type(e).__name__)
             return self._gm.bad_request(str(e))
         except IntegrityError as e:
-            # Nothing was stored: a span id already in use, or another conflict.
-            # The database's message quotes the value, so only the class is logged.
-            logger.warning("bulk_span_conflict_rejected", error_type=type(e).__name__)
+            # Nothing was stored. The database's message and detail quote values,
+            # so only the class, the error code and the constraint's name are
+            # logged, never the message.
+            cause = e.__cause__
+            code = getattr(cause, "sqlstate", None)
+            sqlstate = code or getattr(cause, "pgcode", None)
+            constraint = getattr(getattr(cause, "diag", None), "constraint_name", None)
+            logger.warning(
+                "bulk_span_conflict_rejected",
+                error_type=type(e).__name__,
+                sqlstate=sqlstate,
+                constraint=constraint,
+            )
+            primary_key = f"{ObservationSpan._meta.db_table}_pkey"
+            if sqlstate == "23505" and constraint == primary_key:
+                return self._gm.bad_request(
+                    "Error creating bulk observation spans: a span conflicts with "
+                    "one already stored."
+                )
             return self._gm.bad_request(
-                "Error creating bulk observation spans: a span conflicts with one "
-                "already stored."
+                "Error creating bulk observation spans: a span could not be stored."
             )
         except Exception as e:
             logger.exception(f"Error in creating observation spans in bulk: {str(e)}")

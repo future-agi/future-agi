@@ -269,6 +269,9 @@ _SPAN_ROW_ID_FIELDS = ("id", "pk", "parent_span_id", "eval_id")
 # the key derived from SECRET_KEY, so a value gets different tokens in different
 # projects.
 _ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
+# The name of the one keyed token that replaces a whole id whose tokens would make
+# it longer than its column. No entity has this name.
+_LONG_ID_TOKEN_NAME = "LONG_ID"
 # Fields scrubbed whole. Any key not named above is scrubbed the same way; this
 # list documents the known ones.
 _SPAN_ROW_CONTENT_FIELDS = (
@@ -331,6 +334,12 @@ def _scrub_whole(field: str, value: object) -> object:
     return scrubbed if limit is None else scrubbed[:limit]
 
 
+# Rotating SECRET_KEY changes the key behind every token: after it, a value gets
+# a new token that differs from the one it got before. Links across the rotation
+# stop matching for ids that hold a token (a child sent after it does not name a
+# parent stored before it, and a span sent again is stored beside its old copy
+# rather than refused). No data becomes unreadable: stored rows keep their old
+# tokens, and a token was never meant to be turned back into its value.
 def _id_signer(project_pk: object) -> Callable[[str], str]:
     """The digest of a value redacted from an id of *project_pk*'s spans: an HMAC
     keyed from SECRET_KEY, ``_ID_TOKEN_PURPOSE`` and the project, cut to 12 hex
@@ -347,15 +356,21 @@ def _id_signer(project_pk: object) -> Callable[[str], str]:
 def _scrub_id(field: str, value: object, sign: Callable[[str], str]) -> object:
     """*value* of an id field with each detected value swapped for a keyed token
     (``scrub_pii_in_id``). An integer id is scrubbed as its text; a value of any
-    other type is scrubbed whole. Text that scrubbing changed is cut to the
-    column's length."""
+    other type is scrubbed whole.
+
+    An id that scrubbing changed and made longer than its column is never cut:
+    two ids that differ only past the cut would be stored as one. The whole id
+    becomes one keyed token, ``<LONG_ID:digest>``, signed over the full text as
+    sent, which is short and differs for different ids."""
     if isinstance(value, int) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
         return _scrub_whole(field, value)
     scrubbed = scrub_pii_in_id(value, sign)
     limit = _column_length(field)
-    return scrubbed if limit is None or scrubbed == value else scrubbed[:limit]
+    if limit is None or scrubbed == value or len(scrubbed) <= limit:
+        return scrubbed
+    return f"<{_LONG_ID_TOKEN_NAME}:{sign(value)}>"
 
 
 def _sent_ids(row: dict) -> dict:
@@ -478,6 +493,8 @@ def scrub_pii_in_span_rows(rows: list[dict]) -> None:
     * the ids (``_SPAN_ROW_ID_FIELDS``) with keyed tokens: each detected value
       becomes ``<ENTITY:digest>``, an HMAC keyed by the project, so the same id
       gets the same token across requests and different ids different tokens;
+      an id those tokens would make longer than its column becomes one keyed
+      token over the whole id instead of being cut;
     * every other field whole, as the Langfuse upsert scrubs input, output and
       metadata, including the model and provider names and a field this module
       does not name. Text that scrubbing changed is cut to its column's length.

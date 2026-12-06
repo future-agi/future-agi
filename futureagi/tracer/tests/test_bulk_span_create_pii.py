@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 from django.core.cache import cache
-from django.db import models
+from django.db import IntegrityError, models
 from django.utils.crypto import salted_hmac
 from structlog.testing import capture_logs
 
@@ -48,6 +48,8 @@ PLANTED = {
 }
 # The key behind the keyed id tokens is derived with this purpose and the project.
 ID_TOKEN_PURPOSE = "tracer.span-row.id-token.v1"
+# The key behind the model name's digest on the cost path, with the organization.
+MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
 # A value the stand-in analyzer fails on, as a broken engine would.
 FAIL_MARKER = "zq7-scrub-fails"
 # An inline image: a whole base64 data URI keeps its payload as sent.
@@ -876,6 +878,7 @@ def test_an_id_already_stored_is_refused_without_its_value(
 
     assert response.status_code == 400
     body = json.dumps(response.json())
+    assert "already stored" in body
     assert EMAIL not in body
     assert taken not in body
     assert not ObservationSpan.all_objects.filter(id="bulk-pii-beside").exists()
@@ -883,10 +886,174 @@ def test_an_id_already_stored_is_refused_without_its_value(
     conflicts = [e for e in logs if e["event"] == "bulk_span_conflict_rejected"]
     assert len(conflicts) == 1
     assert conflicts[0]["error_type"] == "IntegrityError"
+    assert conflicts[0]["sqlstate"] == "23505"
+    assert conflicts[0]["constraint"] == "tracer_observation_span_pkey"
     assert not any(entry.get("exc_info") for entry in logs)
     text = json.dumps(logs, default=str)
     assert EMAIL not in text
     assert taken not in text
+
+
+def _integrity_error(sqlstate: str, constraint: str | None) -> IntegrityError:
+    """An IntegrityError as Django raises it: wrapping the driver's error, which
+    carries the error code and the constraint's name. Its message quotes a value,
+    as the database's does."""
+
+    class DriverError(Exception):
+        pass
+
+    message = f"Key (contact)=({EMAIL}) fails a constraint"
+    cause = DriverError(message)
+    cause.sqlstate = cause.pgcode = sqlstate
+    cause.diag = SimpleNamespace(constraint_name=constraint)
+    error = IntegrityError(message)
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "constraint"),
+    [
+        ("23514", "tracer_observation_span_cost_check"),
+        ("23502", None),
+        ("23505", "tracer_observation_span_other_key"),
+    ],
+)
+def test_other_integrity_failures_get_a_generic_answer_and_log_only_their_code(
+    auth_client, project, trace, sqlstate, constraint
+):
+    """Only a duplicate primary key is answered as a span already stored; any
+    other integrity failure gets a generic answer. The log names the error code
+    and the constraint, never the database's message."""
+    _redaction(project, True)
+    error = _integrity_error(sqlstate, constraint)
+
+    with (
+        mock.patch.object(ObservationSpan.objects, "bulk_create", side_effect=error),
+        capture_logs() as logs,
+    ):
+        response = _post(auth_client, [_span(project, trace, "bulk-pii-integrity")])
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert "could not be stored" in body
+    assert "already stored" not in body
+    assert EMAIL not in body
+    conflicts = [e for e in logs if e["event"] == "bulk_span_conflict_rejected"]
+    assert len(conflicts) == 1
+    assert conflicts[0]["error_type"] == "IntegrityError"
+    assert conflicts[0]["sqlstate"] == sqlstate
+    assert conflicts[0]["constraint"] == constraint
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@pytest.mark.parametrize(
+    ("field", "prefix"), [("parent_span_id", "parent-"), ("eval_id", "eval-")]
+)
+def test_a_tokenised_parent_or_eval_id_equal_to_a_literal_id_is_refused(
+    auth_client, project, trace, field, prefix
+):
+    """One span's parent_span_id or eval_id holds a value that becomes a keyed
+    token; another span is sent with exactly that tokenised text as its id. The
+    collision check compares the stored values of every id field of the request,
+    so the request is refused before anything is written."""
+    _redaction(project, True)
+    literal = f"{prefix}{_id_token(project, 'EMAIL_ADDRESS', EMAIL)}"
+    spans = [
+        {**_span(project, trace, "bulk-pii-cross"), field: f"{prefix}{EMAIL}"},
+        _span(project, trace, literal),
+    ]
+
+    with capture_logs() as logs:
+        response = _post(auth_client, spans)
+
+    assert response.status_code == 400
+    body = json.dumps(response.json())
+    assert EMAIL not in body
+    assert literal not in body
+    written = ObservationSpan.all_objects.filter(id__in=["bulk-pii-cross", literal])
+    assert not written.exists()
+    rejected = [e for e in logs if e["event"] == "span_field_value_rejected"]
+    assert len(rejected) == 1
+    assert rejected[0]["error_type"] == "SpanIdCollisionError"
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+def test_overlapping_values_in_an_id_become_one_token_and_nothing_of_either_remains():
+    """Two found values that partly overlap are replaced as one: the token is
+    signed over the text both cover, so no tail of the lower-scoring one is kept
+    as sent."""
+    span_id = "span-qqqq-wwww-rrrr"
+    first, second = span_id.index("qqqq"), span_id.index("wwww")
+
+    def find(*, text, **_kwargs):
+        if text != span_id:
+            return []
+        return [
+            SimpleNamespace(
+                entity_type="EMAIL_ADDRESS", start=first, end=second + 4, score=0.9
+            ),
+            SimpleNamespace(
+                entity_type="PHONE_NUMBER", start=second, end=len(text), score=0.5
+            ),
+        ]
+
+    pii_scrubber._analyzer.analyze.side_effect = find
+
+    stored = _stored_id("project-a", span_id)
+
+    project = SimpleNamespace(pk="project-a")
+    joined = span_id[first:]
+    assert stored == f"span-{_id_token(project, 'EMAIL_ADDRESS', joined)}"
+    for part in ("qqqq", "wwww", "rrrr"):
+        assert part not in stored
+
+
+def test_a_chain_of_overlapping_hits_is_one_finding_named_for_the_best_hit():
+    text = "aaaa-bbbb-cccc-dddd"
+    chain = [
+        ("PHONE_NUMBER", 0, 9, 0.4),
+        ("EMAIL_ADDRESS", 5, 14, 0.8),
+        ("CREDIT_CARD", 10, 19, 0.6),
+    ]
+
+    (finding,) = pii_scrubber._without_overlaps(text, chain)
+
+    assert (finding.entity, finding.start, finding.end) == ("EMAIL_ADDRESS", 0, 19)
+    assert finding.value == text
+    assert finding.replacement == EMAIL_TOKEN
+    touching = [("PHONE_NUMBER", 0, 4, 0.4), ("EMAIL_ADDRESS", 4, 9, 0.8)]
+    found = pii_scrubber._without_overlaps(text, touching)
+    assert [(f.entity, f.start, f.end) for f in found] == [
+        ("PHONE_NUMBER", 0, 4),
+        ("EMAIL_ADDRESS", 4, 9),
+    ]
+
+
+def test_ids_that_differ_only_past_the_column_length_stay_distinct(
+    auth_client, project, trace
+):
+    """Scrubbed, these ids are still longer than the column, and cut they would
+    be one. Each becomes one keyed token over its full text as sent, and a child
+    naming one of them as its parent names the same token."""
+    _redaction(project, True)
+    stem = f"span-{EMAIL}-" + "x" * 300
+    long_1, long_2 = f"{stem}1", f"{stem}2"
+    child = {**_span(project, trace, "bulk-pii-long-child"), "parent_span_id": long_1}
+    spans = [_span(project, trace, long_1), _span(project, trace, long_2), child]
+
+    response = _post(auth_client, spans)
+
+    assert response.status_code == 200, response.content
+    stored_1 = _id_token(project, "LONG_ID", long_1)
+    stored_2 = _id_token(project, "LONG_ID", long_2)
+    assert stored_1 != stored_2
+    assert len(stored_1) <= 255
+    assert _stored(stored_1).id == stored_1
+    assert _stored(stored_2).id == stored_2
+    assert _stored("bulk-pii-long-child").parent_span_id == stored_1
+    assert EMAIL not in json.dumps(response.json())
 
 
 def test_parents_and_children_sent_in_separate_requests_stay_linked(
@@ -939,9 +1106,12 @@ def test_redaction_off_keeps_ids_free_text_and_choice_values_as_sent(
     assert _scanned_texts() == []
 
 
-def test_the_cost_path_logs_and_caches_only_a_hash_of_the_model(
+def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     auth_client, project, trace
 ):
+    """The digest is an HMAC keyed by the purpose label and the organization, so
+    a guessed model name cannot be checked against it without the key; the
+    unkeyed sha256 of the name is never logged or used as a cache key."""
     _redaction(project, True)
     # Unique, so no earlier test's cached price can skip the lookup.
     model = f"model-{uuid.uuid4().hex} for {EMAIL}"
@@ -960,11 +1130,17 @@ def test_the_cost_path_logs_and_caches_only_a_hash_of_the_model(
     assert EMAIL not in text
     misses = [e for e in logs if e["event"] == "custom_model_pricing_not_found"]
     assert len(misses) == 1
-    model_hash = hashlib.sha256(model.encode()).hexdigest()[:16]
-    assert misses[0]["model_hash"] == model_hash
     organization_id = misses[0]["organization_id"]
-    cached = cache.get(f"custom_model_pricing:v2:{organization_id}:{model_hash}")
+    salt = f"{MODEL_HASH_PURPOSE}:{organization_id}"
+    digest = salted_hmac(salt, model.encode(), algorithm="sha256").hexdigest()
+    model_hash = digest[:16]
+    assert misses[0]["model_hash"] == model_hash
+    unkeyed = hashlib.sha256(model.encode()).hexdigest()[:16]
+    assert unkeyed != model_hash
+    assert unkeyed not in text
+    cached = cache.get(f"custom_model_pricing:v3:{organization_id}:{model_hash}")
     assert cached == {"not_found": True}
+    assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None
 
 

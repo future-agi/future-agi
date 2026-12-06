@@ -1,4 +1,3 @@
-import hashlib
 import json
 import re
 import uuid
@@ -11,6 +10,7 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
@@ -1809,10 +1809,19 @@ def calculate_cost(
     return value
 
 
-def _model_name_hash(model: Any) -> str:
-    """A short sha256 of *model*'s text, to name it without storing it."""
+# The purpose label of the key behind a model name's digest in the custom pricing
+# cache key and log. With the organization id it scopes the key derived from
+# SECRET_KEY, so a guessed name cannot be checked against a digest without it.
+_MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
+
+
+def _model_name_hash(model: Any, organization_id: Any) -> str:
+    """A keyed digest of *model*'s text in *organization_id*, to name it without
+    storing it: an HMAC keyed from SECRET_KEY, ``_MODEL_HASH_PURPOSE`` and the
+    organization, cut to 16 hex digits."""
     text = str(model).encode("utf-8", "surrogatepass")
-    return hashlib.sha256(text).hexdigest()[:16]
+    salt = f"{_MODEL_HASH_PURPOSE}:{organization_id}"
+    return salted_hmac(salt, text, algorithm="sha256").hexdigest()[:16]
 
 
 def calculate_cost_from_tokens(
@@ -1843,9 +1852,10 @@ def calculate_cost_from_tokens(
         else:
             if organization_id is not None:
                 # The model name is text the sender chose and can hold personal
-                # data: only its hash reaches the cache key and the log.
-                model_hash = _model_name_hash(model)
-                cache_key = f"custom_model_pricing:v2:{organization_id}:{model_hash}"
+                # data: only its keyed digest reaches the cache key and the log.
+                # v3: keys of the earlier unkeyed digest are never read.
+                model_hash = _model_name_hash(model, organization_id)
+                cache_key = f"custom_model_pricing:v3:{organization_id}:{model_hash}"
                 custom_pricing = cache.get(cache_key)
                 if custom_pricing is None:
                     try:
