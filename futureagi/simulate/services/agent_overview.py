@@ -300,9 +300,10 @@ def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
 
 
 def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
-    """What the versions list needs beside each row: its side row and how many
-    environments have it as their default."""
+    """What the versions list needs beside each row: its side row, how many
+    environments have it as their default, and its attached library skills."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.agent_skills import resolve_version_skills
 
     ids = [version.id for version in versions]
     runtimes = {
@@ -324,6 +325,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     return {
         "runtimes": runtimes,
         "environments_count": {row["agent_version_id"]: row["total"] for row in counts},
+        "library_skills": resolve_version_skills(versions),
     }
 
 

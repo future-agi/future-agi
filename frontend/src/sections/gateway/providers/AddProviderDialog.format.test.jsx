@@ -41,6 +41,21 @@ const pickProvider = async (label) => {
   );
 };
 
+// Types a key, waits for its listing to open Save, then saves.
+const enterKeyAndSave = async (key) => {
+  fireEvent.change(screen.getByLabelText(/^API Key/), {
+    target: { value: key },
+  });
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }),
+      ).toBeEnabled(),
+    { timeout: 3000 },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+};
+
 beforeEach(() => {
   updateMutate.mockReset();
   fetchMutate.mockReset();
@@ -171,8 +186,18 @@ describe("provider format transitions", () => {
     await userEvent.click(
       screen.getByRole("option", { name: "anthropic", exact: true }),
     );
+    // A new format takes the key typed again; the stored one is not reused.
     await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    expect(updateMutate.mock.calls[0][0].config.api_format).toBe("anthropic");
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(
+      screen.getAllByText(/Re-enter the API key/).length,
+    ).toBeGreaterThan(0);
+
+    await enterKeyAndSave("synthetic-provider-key");
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_format: "anthropic",
+      api_key: "synthetic-provider-key",
+    });
   });
 
   it("edits native Azure deployments without listing catalogue models", async () => {
@@ -221,13 +246,14 @@ describe("provider format transitions", () => {
         screen.getByRole("option", { name: "google", exact: true }),
       );
       expect(formatField()).toHaveTextContent("google");
-      await userEvent.click(
-        screen.getByRole("button", { name: "Save Changes" }),
-      );
+      await enterKeyAndSave("synthetic-provider-key");
       expect(updateMutate).toHaveBeenCalledWith(
         expect.objectContaining({
           name,
-          config: expect.objectContaining({ api_format: "google" }),
+          config: expect.objectContaining({
+            api_format: "google",
+            api_key: "synthetic-provider-key",
+          }),
         }),
         expect.any(Object),
       );

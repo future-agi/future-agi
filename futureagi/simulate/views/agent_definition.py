@@ -9,7 +9,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError as PydanticValidationError
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -30,6 +30,7 @@ from simulate.serializers.requests.agent_definition import (
     FetchAssistantRequestSerializer,
     configured_connector,
     connect_prompt,
+    validate_agent_edit_changes,
 )
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionBulkDeleteResponseSerializer,
@@ -164,10 +165,11 @@ def _text(value) -> str:
 
 def _connected_kind(validated) -> str | None:
     provider = _text(validated.get("provider"))
+    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
     if reads_at_connect(
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
-        return provider
+        return "retell_chat" if provider == "retell" and not voice else provider
     return configured_connector(validated)
 
 
@@ -568,6 +570,15 @@ class CreateAgentDefinitionView(APIView):
                 else None
             )
             if found is not None:
+                # Re-verify submitted credentials before reporting an existing agent so a
+                # rejected key is never silently accepted as 200 OK.
+                if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
+                    connect_document(
+                        provider or "",
+                        assistant_id=assistant_id or "",
+                        api_key=api_key or "",
+                        agent_type=validated["agent_type"],
+                    )
                 if project_selection.has_any:
                     with transaction.atomic():
                         apply_production_project_selection(
@@ -1057,10 +1068,23 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 Retell = load_extra("retell", "voice").Retell
                 client = Retell(api_key=api_key)
 
-                assistant_raw = client.agent.retrieve(
-                    agent_id=assistant_id
-                ).model_dump_json()
-                assistant_json = json.loads(assistant_raw)
+                assistant_json = None
+                try:
+                    assistant_raw = client.agent.retrieve(
+                        agent_id=assistant_id
+                    ).model_dump_json()
+                    assistant_json = json.loads(assistant_raw)
+                except Exception:
+                    # Retell Chat agents live on /get-chat-agent/{id}, not /get-agent/{id}.
+                    chat_resp = requests.get(
+                        f"https://api.retellai.com/get-chat-agent/{assistant_id}",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
+                    )
+                    if chat_resp.ok:
+                        assistant_json = chat_resp.json()
+                    else:
+                        raise
                 name = assistant_json.get("agent_name")
                 response_engine = assistant_json.get("response_engine") or {}
                 engine_type = response_engine.get("type")
@@ -1169,6 +1193,7 @@ class EditAgentDefinitionView(APIView):
                     if project_selection.project_id is not None:
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                validate_agent_edit_changes(agent, validated)
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1267,6 +1292,8 @@ class EditAgentDefinitionView(APIView):
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:

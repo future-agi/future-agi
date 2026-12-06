@@ -586,6 +586,7 @@ def _run(
             trials=1,
             idempotency_key=f"issue-epoch:{locked.id}:baseline",
             for_agent_fix=True,
+            apply_policy=True,
         )
         if launch.max_minutes is None:
             constraints = read_epoch_constraints(agent_for_environment(environment))
