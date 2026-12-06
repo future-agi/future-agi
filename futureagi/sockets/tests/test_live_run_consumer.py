@@ -8,6 +8,7 @@ import types
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -379,8 +380,6 @@ async def _connect_live_socket(
         else await sync_to_async(lambda: issue_tokens(user)["access"])()
     )
     query_parts = []
-    if resolved_token:
-        query_parts.append(f"token={resolved_token}")
     if organization_id is not None:
         query_parts.append(f"organization_id={organization_id}")
     if workspace_id is not None:
@@ -389,7 +388,12 @@ async def _connect_live_socket(
     path = f"/ws/simulate/runs/{execution_id}/"
     if query:
         path = f"{path}?{query}"
-    socket = WebsocketCommunicator(APPLICATION, path)
+    subprotocols = (
+        ["fi.auth.v1", f"bearer.{quote(resolved_token, safe='')}"]
+        if resolved_token
+        else []
+    )
+    socket = WebsocketCommunicator(APPLICATION, path, subprotocols=subprotocols)
     connected, close_code = await socket.connect(timeout=10)
     return socket, connected, close_code
 

@@ -175,5 +175,25 @@
     "issue": "TH-10410",
     "owner": "simulate",
     "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "simulate/tests/test_live_view_alk_contract.py": 4
+    },
+    "reason": "^Skipped: ALK_REPO_PATH is not set; skipping real ALK live-run contract tests$",
+    "why": "Opt-in by design: verifies the real agent-learning-kit v1.4 live-run contract against a local ALK checkout (ALK_REPO_PATH) that no backend CI job provides. 4 tests.",
+    "issue": "TH-12546",
+    "owner": "simulate",
+    "expires": "2027-01-06"
+  },
+  {
+    "files": {
+      "simulate/tests/test_live_view_live_providers.py": 2
+    },
+    "reason": "^Skipped: Opt-in live provider E2E lane disabled; set LIVE_VIEW_LIVE=1 to enable\\.$",
+    "why": "Opt-in by design: exercises real Vapi and Retell live provider voice runs when LIVE_VIEW_LIVE=1 is set in the nightly/on-demand lane, not in PR backend CI. 2 tests.",
+    "issue": "TH-12546",
+    "owner": "simulate",
+    "expires": "2027-01-06"
   }
 ]

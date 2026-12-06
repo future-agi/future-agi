@@ -30,7 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import jwt
 import pytest
@@ -858,11 +858,14 @@ async def _connect_live_run_socket(
     access_token: str = await _run_sync_db(lambda: str(issue_tokens(user)["access"]))
     path = (
         f"/ws/simulate/runs/{test_execution_id}/"
-        f"?token={access_token}"
-        f"&organization_id={organization.id}"
+        f"?organization_id={organization.id}"
         f"&workspace_id={workspace.id}"
     )
-    socket = WebsocketCommunicator(_LIVE_RUN_WS_APPLICATION, path)
+    socket = WebsocketCommunicator(
+        _LIVE_RUN_WS_APPLICATION,
+        path,
+        subprotocols=["fi.auth.v1", f"bearer.{quote(access_token, safe='')}"],
+    )
     connected, close_code = await socket.connect(timeout=10)
     assert connected is True, f"LiveRunConsumer refused connection: {close_code}"
     return socket

@@ -145,10 +145,7 @@ async def test_live_run_route_maps_missing_or_invalid_jwt_to_browser_visible_440
     assert closed["code"] == LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
     await socket.wait()
     inner.assert_not_awaited()
-    if query:
-        validate.assert_awaited_once_with("invalid")
-    else:
-        validate.assert_not_awaited()
+    validate.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -160,8 +157,8 @@ async def test_live_run_route_keeps_auth_unavailable_unaccepted_1011():
         "type": "websocket",
         "path": "/ws/simulate/runs/11111111-1111-4111-8111-111111111111/",
         "root_path": "",
-        "query_string": b"token=valid-looking",
-        "subprotocols": [],
+        "query_string": b"",
+        "subprotocols": ["fi.auth.v1", "bearer.valid-looking"],
     }
 
     await middleware(scope, AsyncMock(), send)

@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 from unittest.mock import patch
+from urllib.parse import quote
 
 from asgiref.sync import sync_to_async
 from channels.routing import URLRouter
@@ -831,11 +832,12 @@ async def _connect_live_ws(
     workspace_id: uuid.UUID,
 ) -> WebsocketCommunicator:
     access_token = await sync_to_async(lambda: issue_tokens(user)["access"])()
-    path = (
-        f"/ws/simulate/runs/{execution_id}/"
-        f"?token={access_token}&workspace_id={workspace_id}"
+    path = f"/ws/simulate/runs/{execution_id}/?workspace_id={workspace_id}"
+    communicator = WebsocketCommunicator(
+        _ws_application(),
+        path,
+        subprotocols=["fi.auth.v1", f"bearer.{quote(access_token, safe='')}"],
     )
-    communicator = WebsocketCommunicator(_ws_application(), path)
     connected, close_code = await communicator.connect(timeout=10)
     assert connected is True, (
         f"LiveRunConsumer refused connection: close_code={close_code}"

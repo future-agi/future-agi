@@ -31,4 +31,12 @@ class Migration(migrations.Migration):
                 name="idx_hevent_attempt_scen_lseq",
             ),
         ),
+        AddIndexConcurrently(
+            model_name="hostedharnessevent",
+            index=models.Index(
+                fields=["created_at", "event_id"],
+                condition=models.Q(event_type__in=("heartbeat", "scenario_turn")),
+                name="idx_hevent_prunable_created",
+            ),
+        ),
     ]

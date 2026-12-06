@@ -12,9 +12,19 @@ from django.utils import timezone
 
 from simulate.constants.live_view import AlkV14EventType
 from simulate.models import (
+    AgentDefinition,
+    CallExecution,
     HostedHarnessAttempt,
     HostedHarnessEvent,
+    HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessReceipt,
+    HostedHarnessScenario,
+    RunTest,
+    Scenarios,
+)
+from simulate.models import (
+    TestExecution as SimulationTestExecution,
 )
 from simulate.services.hosted_harness_ingestion import canonical_digest
 from simulate.services.live_view_retention import prune_old_live_view_events_rows
@@ -29,6 +39,7 @@ def _create_job_with_attempt(
     state: str,
     terminal_at=None,
     updated_at=None,
+    attempt_number: int = 1,
 ) -> tuple[HostedHarnessJob, HostedHarnessAttempt]:
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
@@ -39,7 +50,7 @@ def _create_job_with_attempt(
         schema_version="futureagi.harness-job.v1",
         payload={"schema_version": "futureagi.harness-job.v1"},
         state=state,
-        current_attempt_number=1,
+        current_attempt_number=attempt_number,
         seed=1,
         scenario_count=1,
         artifact_level="full",
@@ -52,15 +63,82 @@ def _create_job_with_attempt(
             updated_at=updated_at
         )
         job.refresh_from_db()
-    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+    attempt = _add_attempt(job, attempt_number=attempt_number)
+    return job, attempt
+
+
+def _add_attempt(
+    job: HostedHarnessJob,
+    *,
+    attempt_number: int,
+) -> HostedHarnessAttempt:
+    return HostedHarnessAttempt.no_workspace_objects.create(
         job=job,
-        attempt_number=1,
+        attempt_number=attempt_number,
         state=HostedHarnessAttempt.State.COMPLETED,
         token_hash=uuid.uuid4().hex * 2,
         fence_hash=uuid.uuid4().hex * 2,
         expires_at=timezone.now() + timedelta(hours=1),
     )
-    return job, attempt
+
+
+def _create_receipt(
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    *,
+    scenario_key: str,
+    execution_key: str | None = None,
+    trial_index: int = 1,
+) -> HostedHarnessReceipt:
+    scenario, _ = HostedHarnessScenario.no_workspace_objects.get_or_create(
+        job=job,
+        scenario_key=scenario_key,
+    )
+    harness_execution: HostedHarnessExecution | None = None
+    if execution_key is not None:
+        agent_definition = AgentDefinition.objects.create(
+            agent_name=f"ret-agent-{uuid.uuid4().hex[:8]}",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=job.organization,
+            workspace=job.workspace,
+        )
+        run_test = RunTest.no_workspace_objects.create(
+            name=f"ret-run-{uuid.uuid4().hex[:8]}",
+            organization=job.organization,
+            workspace=job.workspace,
+            agent_definition=agent_definition,
+        )
+        test_execution = SimulationTestExecution.no_workspace_objects.create(
+            run_test=run_test,
+        )
+        sim_scenario = Scenarios.no_workspace_objects.create(
+            organization=job.organization,
+            workspace=job.workspace,
+            name=f"Retention scenario {scenario_key}",
+            source="synthetic",
+        )
+        call_execution = CallExecution.no_workspace_objects.create(
+            test_execution=test_execution,
+            scenario=sim_scenario,
+        )
+        harness_execution = HostedHarnessExecution.no_workspace_objects.create(
+            job=job,
+            source_scenario=scenario,
+            execution_key=execution_key,
+            trial_index=trial_index,
+            call_execution=call_execution,
+        )
+    return HostedHarnessReceipt.no_workspace_objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=scenario,
+        execution=harness_execution,
+        attempt_number=attempt.attempt_number,
+        digest=f"sha256:{uuid.uuid4().hex * 2}",
+        status="completed",
+        body={"call": {"turns": 2}},
+    )
 
 
 def _create_event(
@@ -69,11 +147,12 @@ def _create_event(
     sequence: int,
     event_type: str,
     live_seq: int | None = None,
+    scenario_key: str = "s1",
 ) -> HostedHarnessEvent:
     payload = (
         {"active": [], "queued": 0}
         if event_type == AlkV14EventType.HEARTBEAT
-        else {"scenario_key": "s1"}
+        else {"scenario_key": scenario_key}
     )
     return HostedHarnessEvent.no_workspace_objects.create(
         event_id=f"evt-{uuid.uuid4().hex}",
@@ -89,17 +168,36 @@ def _create_event(
     )
 
 
-def test_prune_old_live_view_events_deletes_only_aged_terminal_heartbeat_and_turn_rows(
+def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heartbeats_and_receipted_turns(
     organization, workspace
 ):
     now = timezone.now()
     aged_cutoff = now - timedelta(days=20)
     recent_time = now - timedelta(days=3)
 
-    _, aged_terminal_attempt = _create_job_with_attempt(
+    aged_completed_job, aged_terminal_attempt = _create_job_with_attempt(
         organization,
         workspace,
         state=HostedHarnessJob.State.COMPLETED,
+        terminal_at=aged_cutoff,
+    )
+    _create_receipt(
+        aged_completed_job,
+        aged_terminal_attempt,
+        scenario_key="s-legacy-receipted",
+    )
+    _create_receipt(
+        aged_completed_job,
+        aged_terminal_attempt,
+        scenario_key="s-multi",
+        execution_key="s-multi#trial-1",
+        trial_index=1,
+    )
+
+    _, aged_canceled_attempt = _create_job_with_attempt(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.CANCELED,
         terminal_at=aged_cutoff,
     )
     _, aged_failed_null_terminal_attempt = _create_job_with_attempt(
@@ -109,12 +207,29 @@ def test_prune_old_live_view_events_deletes_only_aged_terminal_heartbeat_and_tur
         terminal_at=None,
         updated_at=aged_cutoff,
     )
-    _, recent_terminal_attempt = _create_job_with_attempt(
+    resumed_job, resumed_attempt_1 = _create_job_with_attempt(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.CANCELED,
+        terminal_at=aged_cutoff,
+        attempt_number=1,
+    )
+    _create_receipt(
+        resumed_job,
+        resumed_attempt_1,
+        scenario_key="s-resumed",
+    )
+    resumed_job.current_attempt_number = 2
+    resumed_job.save(update_fields=["current_attempt_number"])
+    resumed_attempt_2 = _add_attempt(resumed_job, attempt_number=2)
+
+    recent_job, recent_terminal_attempt = _create_job_with_attempt(
         organization,
         workspace,
         state=HostedHarnessJob.State.COMPLETED,
         terminal_at=recent_time,
     )
+    _create_receipt(recent_job, recent_terminal_attempt, scenario_key="s-recent")
     _, active_running_attempt = _create_job_with_attempt(
         organization,
         workspace,
@@ -123,39 +238,91 @@ def test_prune_old_live_view_events_deletes_only_aged_terminal_heartbeat_and_tur
         updated_at=aged_cutoff,
     )
 
-    # Aged terminal job: heartbeat + scenario_turn MUST be pruned; stage_changed + terminal MUST remain.
+    # Aged completed job: heartbeat + receipt-backed scenario_turns MUST be pruned;
+    # unreceipted trial 2 turn + stage_changed + terminal MUST remain.
     aged_hb = _create_event(
         aged_terminal_attempt,
         sequence=1,
         event_type=AlkV14EventType.HEARTBEAT.value,
         live_seq=1,
     )
-    aged_turn = _create_event(
+    aged_legacy_receipted_turn = _create_event(
         aged_terminal_attempt,
         sequence=2,
         event_type=AlkV14EventType.SCENARIO_TURN.value,
         live_seq=2,
+        scenario_key="s-legacy-receipted",
+    )
+    aged_exec_receipted_turn = _create_event(
+        aged_terminal_attempt,
+        sequence=3,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=3,
+        scenario_key="s-multi#trial-1",
+    )
+    aged_exec_unreceipted_turn = _create_event(
+        aged_terminal_attempt,
+        sequence=4,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=4,
+        scenario_key="s-multi#trial-2",
     )
     aged_stage = _create_event(
         aged_terminal_attempt,
-        sequence=3,
+        sequence=5,
         event_type="stage_changed",
-        live_seq=3,
+        live_seq=5,
     )
     aged_term = _create_event(
         aged_terminal_attempt,
-        sequence=4,
+        sequence=6,
         event_type="terminal",
-        live_seq=4,
+        live_seq=6,
     )
-    # Aged failed job with terminal_at=None falls back to updated_at.
+    # Aged canceled job without receipt: heartbeat pruned, turn preserved.
+    canceled_hb = _create_event(
+        aged_canceled_attempt,
+        sequence=1,
+        event_type=AlkV14EventType.HEARTBEAT.value,
+        live_seq=1,
+    )
+    canceled_unreceipted_turn = _create_event(
+        aged_canceled_attempt,
+        sequence=2,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=2,
+        scenario_key="s-canceled",
+    )
+    # Aged failed job with terminal_at=None falls back to updated_at: heartbeat pruned, turn preserved.
     aged_null_hb = _create_event(
         aged_failed_null_terminal_attempt,
         sequence=1,
         event_type=AlkV14EventType.HEARTBEAT.value,
         live_seq=1,
     )
-    # Recent terminal job: must be retained.
+    failed_unreceipted_turn = _create_event(
+        aged_failed_null_terminal_attempt,
+        sequence=2,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=2,
+        scenario_key="s-failed",
+    )
+    # Resumed job: attempt 1 receipted turn pruned, attempt 2 unreceipted turn preserved.
+    resumed_a1_turn = _create_event(
+        resumed_attempt_1,
+        sequence=1,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=1,
+        scenario_key="s-resumed",
+    )
+    resumed_a2_unreceipted_turn = _create_event(
+        resumed_attempt_2,
+        sequence=1,
+        event_type=AlkV14EventType.SCENARIO_TURN.value,
+        live_seq=2,
+        scenario_key="s-resumed",
+    )
+    # Recent terminal job: must be retained even with receipt.
     recent_hb = _create_event(
         recent_terminal_attempt,
         sequence=1,
@@ -167,6 +334,7 @@ def test_prune_old_live_view_events_deletes_only_aged_terminal_heartbeat_and_tur
         sequence=2,
         event_type=AlkV14EventType.SCENARIO_TURN.value,
         live_seq=2,
+        scenario_key="s-recent",
     )
     # Active running job: must be retained even if old.
     active_hb = _create_event(
@@ -179,20 +347,89 @@ def test_prune_old_live_view_events_deletes_only_aged_terminal_heartbeat_and_tur
     with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
         summary = prune_old_live_view_events_rows(batch_size=2, now=now)
 
-    assert summary == {"deleted": 3, "batches": 2, "retention_days": 14}
+    assert summary == {"deleted": 6, "batches": 3, "retention_days": 14}
     remaining_ids = set(
         HostedHarnessEvent.no_workspace_objects.values_list("event_id", flat=True)
     )
-    assert aged_hb.event_id not in remaining_ids
-    assert aged_turn.event_id not in remaining_ids
-    assert aged_null_hb.event_id not in remaining_ids
+    for deleted_event in (
+        aged_hb,
+        aged_legacy_receipted_turn,
+        aged_exec_receipted_turn,
+        canceled_hb,
+        aged_null_hb,
+        resumed_a1_turn,
+    ):
+        assert deleted_event.event_id not in remaining_ids
+
     assert {
+        aged_exec_unreceipted_turn.event_id,
         aged_stage.event_id,
         aged_term.event_id,
+        canceled_unreceipted_turn.event_id,
+        failed_unreceipted_turn.event_id,
+        resumed_a2_unreceipted_turn.event_id,
         recent_hb.event_id,
         recent_turn.event_id,
         active_hb.event_id,
     } <= remaining_ids
+
+
+def test_prune_old_live_view_events_exceeds_twenty_batches_and_respects_time_budget(
+    organization, workspace
+):
+    now = timezone.now()
+    aged_cutoff = now - timedelta(days=20)
+    _, aged_attempt = _create_job_with_attempt(
+        organization,
+        workspace,
+        state=HostedHarnessJob.State.COMPLETED,
+        terminal_at=aged_cutoff,
+    )
+
+    unbounded_events = [
+        _create_event(
+            aged_attempt,
+            sequence=seq,
+            event_type=AlkV14EventType.HEARTBEAT.value,
+            live_seq=seq,
+        )
+        for seq in range(1, 26)
+    ]
+
+    with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
+        summary = prune_old_live_view_events_rows(batch_size=1, now=now)
+
+    assert summary == {"deleted": 25, "batches": 25, "retention_days": 14}
+    assert not HostedHarnessEvent.no_workspace_objects.filter(
+        event_id__in=[event.event_id for event in unbounded_events]
+    ).exists()
+
+    budget_events = [
+        _create_event(
+            aged_attempt,
+            sequence=100 + seq,
+            event_type=AlkV14EventType.HEARTBEAT.value,
+            live_seq=100 + seq,
+        )
+        for seq in range(1, 11)
+    ]
+    clock_samples = iter([0.0, 4.0, 10.5, 10.5])
+
+    with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
+        budget_summary = prune_old_live_view_events_rows(
+            batch_size=2,
+            max_seconds=10.0,
+            now=now,
+            monotonic=lambda: next(clock_samples),
+        )
+
+    assert budget_summary == {"deleted": 4, "batches": 2, "retention_days": 14}
+    assert (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            event_id__in=[event.event_id for event in budget_events]
+        ).count()
+        == 6
+    )
 
 
 def test_live_view_event_retention_task_is_registered_in_temporal_schedules_and_worker():

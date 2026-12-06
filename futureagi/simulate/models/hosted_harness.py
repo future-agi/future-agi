@@ -558,6 +558,11 @@ class HostedHarnessEvent(BaseModel):
                 condition=models.Q(live_seq__isnull=False),
                 name="idx_hevent_attempt_scen_lseq",
             ),
+            models.Index(
+                fields=["created_at", "event_id"],
+                condition=models.Q(event_type__in=("heartbeat", "scenario_turn")),
+                name="idx_hevent_prunable_created",
+            ),
         ]
 
 

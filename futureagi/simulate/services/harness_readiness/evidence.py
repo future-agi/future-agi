@@ -996,11 +996,45 @@ def _continuity(runs: list[Any]) -> Reading:
     )
 
 
+def _is_voice_pairing(pairing: Pairing) -> bool:
+    contract_modality = str(contract_of(pairing).get("modality") or "").strip().lower()
+    if contract_modality:
+        return contract_modality == "voice"
+
+    from simulate.services.harness_environment import _VOICE_CONNECTORS
+
+    runtime_payload = (
+        pairing.runtime.agent_payload
+        if pairing.runtime is not None
+        and isinstance(pairing.runtime.agent_payload, Mapping)
+        else {}
+    )
+    environment_agent = (
+        (pairing.environment.payload or {}).get("agent")
+        if isinstance(pairing.environment.payload, Mapping)
+        else None
+    )
+    connector = (
+        str(
+            runtime_payload.get("connector")
+            or (
+                environment_agent.get("connector")
+                if isinstance(environment_agent, Mapping)
+                else ""
+            )
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+    return connector in _VOICE_CONNECTORS
+
+
 def _streaming(pairing: Pairing) -> Reading:
     contract = contract_of(pairing)
     interface = (contract.get("runtime") or {}).get("interface") or {}
     kind = str(interface.get("kind") or "") if isinstance(interface, Mapping) else ""
-    if str(contract.get("modality") or "").lower() == "voice":
+    if _is_voice_pairing(pairing):
         return Reading(
             "not_applicable",
             "voice_call",
@@ -1028,7 +1062,7 @@ def _streaming(pairing: Pairing) -> Reading:
 
 
 def _audio(pairing: Pairing, runs: list[Any]) -> Reading:
-    if str(contract_of(pairing).get("modality") or "").lower() != "voice":
+    if not _is_voice_pairing(pairing):
         return Reading(
             "not_applicable", "not_voice", "A chat connection carries no audio"
         )

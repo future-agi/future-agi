@@ -62,9 +62,8 @@ class JWTAuthMiddleware:
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
         reply = send
-        uses_subprotocol_auth = path in AUTH_PATHS or path.startswith(
-            LIVE_RUN_WS_PATH_PREFIX
-        )
+        is_live_run_path = path.startswith(LIVE_RUN_WS_PATH_PREFIX)
+        uses_subprotocol_auth = path in AUTH_PATHS or is_live_run_path
         if uses_subprotocol_auth and AUTH_PROTOCOL in protocols:
             # Browsers require a selected protocol even to receive a 4003/4401 close.
             async def select_protocol(message):
@@ -80,6 +79,9 @@ class JWTAuthMiddleware:
                 and protocols[1].startswith("bearer.")
             ):
                 token = unquote(protocols[1].removeprefix("bearer."))
+        elif is_live_run_path:
+            # Live-run sockets accept only fi.auth.v1 subprotocol credentials.
+            token = None
         else:
             # Older clients and routes not yet migrated use the original handshake.
             # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
@@ -90,7 +92,7 @@ class JWTAuthMiddleware:
 
         invalid_token_close_code = (
             LIVE_RUN_INVALID_TOKEN_CLOSE_CODE
-            if path.startswith(LIVE_RUN_WS_PATH_PREFIX)
+            if is_live_run_path
             else INVALID_TOKEN_CLOSE_CODE
         )
         if token:
