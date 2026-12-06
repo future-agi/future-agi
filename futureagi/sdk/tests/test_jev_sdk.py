@@ -251,3 +251,184 @@ def test_jev_has_its_own_legacy_call_type(model, expected, warns):
         for call in logger.warning.call_args_list
     )
     assert warned is warns
+
+
+ORDINARY_RUN_SETTING = {"params": {"run_config": {"model": "gpt-4o"}}}
+
+
+def _code_template(template):
+    """The saved template turned into a code evaluator, which is handed no
+    model; its own model columns are left as they were saved."""
+    template.config = {
+        "eval_type_id": "CustomCodeEval",
+        "code": "def evaluate(**kwargs):\n    return True\n",
+    }
+    template.save(update_fields=["config"])
+    return template
+
+
+def _standalone(user, workspace, template, model, eval_config=None, result=None):
+    """One standalone run. With no result the run stops once its row is
+    written; with one, the engine is stood in for by that result. Returns the
+    error raised (or None), the usage events and the run's row."""
+    from ee.usage.models.usage import APICallLog
+    from sdk.utils.evaluations import _run_eval
+
+    engine = (
+        patch("evaluations.engine.run_eval", return_value=result)
+        if result is not None
+        else patch("evaluations.engine.run_eval", side_effect=RuntimeError("stop"))
+    )
+    error = None
+    with (
+        patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
+        patch("tfc.capabilities.service.check_or_raise"),
+        patch("ee.usage.services.emitter.emit") as emit,
+        engine,
+    ):
+        try:
+            _run_eval(
+                template,
+                {"input": "Agent: I issued a full refund."},
+                model,
+                user,
+                workspace,
+                eval_config=eval_config,
+            )
+        except Exception as exc:
+            error = exc
+    log = APICallLog.objects.get(source="standalone_v2", source_id=template.id)
+    return error, [call.args[0] for call in emit.call_args_list], log
+
+
+def _finished_code_run():
+    """What the engine hands back for a finished code evaluator run: an
+    evaluator that is not Jev, and no model of its own."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        data={},
+        failure=False,
+        reason="ok",
+        runtime=1,
+        model_used=None,
+        metrics=None,
+        metadata=None,
+        output_type="Pass/Fail",
+        value="Passed",
+        cost={"total_cost": 0},
+        token_usage={},
+        evaluator=SimpleNamespace(),
+    )
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "model,template_model",
+    [
+        # The caller names a Jev model; the run setting names an ordinary one.
+        ("jev-latest", "jev-latest"),
+        # The caller names none; the template's model is a Jev one.
+        (None, "jev-1.13.0"),
+    ],
+)
+def test_a_standalone_run_is_logged_by_the_model_it_is_configured_with(
+    user, workspace, jev_template, model, template_model
+):
+    template = _code_template(jev_template)
+    template.model = template_model
+    template.save(update_fields=["model"])
+    error, events, log = _standalone(
+        user, workspace, template, model, eval_config=ORDINARY_RUN_SETTING
+    )
+    assert "stop" in str(error)
+    assert log.api_call_type.name == "turing_large_evaluator"
+    assert float(log.deducted_cost) == 0
+    assert events == []
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+def test_a_standalone_code_run_is_billed_by_the_model_it_is_configured_with(
+    user, workspace, jev_template
+):
+    template = _code_template(jev_template)
+    error, events, log = _standalone(
+        user,
+        workspace,
+        template,
+        "jev-latest",
+        eval_config=ORDINARY_RUN_SETTING,
+        result=_finished_code_run(),
+    )
+    assert error is None
+    [event] = events
+    assert event.event_type == log.api_call_type.name == "turing_large_evaluator"
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "model,eval_config,expected",
+    [
+        # The reverse shape keeps today's label.
+        (
+            "turing_large",
+            {"params": {"run_config": {"model": "jev-latest"}}},
+            "turing_large_evaluator",
+        ),
+        # A Jev binding keeps the Jev label: the caller's model alone, and the
+        # caller's model with a Jev run setting.
+        ("jev-latest", None, "jev_evaluator"),
+        (
+            "jev-latest",
+            {"params": {"run_config": {"model": "jev-1.13.0"}}},
+            "jev_evaluator",
+        ),
+    ],
+)
+def test_a_standalone_run_keeps_its_label_when_its_settings_agree(
+    user, workspace, jev_template, model, eval_config, expected
+):
+    template = _code_template(jev_template)
+    _, _, log = _standalone(user, workspace, template, model, eval_config=eval_config)
+    assert log.api_call_type.name == expected
+
+
+# The eval path closes DB connections, so these need real transactions.
+@pytest.mark.django_db(transaction=True)
+def test_a_standalone_run_refused_for_two_models_emits_no_usage_event(
+    user, workspace, jev_template
+):
+    """The caller names a Jev model, the template and the run setting an
+    ordinary one, and the evaluator picks a model: the engine refuses it."""
+    from ee.decisions.errors import DecisionMappingError
+    from ee.usage.models.usage import APICallLog, APICallStatusChoices
+    from sdk.utils.evaluations import StandaloneEvaluationError, _run_eval
+
+    jev_template.config = {**jev_template.config, "model": "gpt-4o"}
+    jev_template.save(update_fields=["config"])
+    with (
+        patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False),
+        patch("tfc.capabilities.service.check_or_raise"),
+        patch("httpx.post") as post,
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        with pytest.raises(StandaloneEvaluationError) as raised:
+            _run_eval(
+                jev_template,
+                {"input": "Agent: I issued a full refund."},
+                "jev-latest",
+                user,
+                workspace,
+                eval_config=ORDINARY_RUN_SETTING,
+            )
+    refusal = raised.value.args[0]
+    assert isinstance(refusal, DecisionMappingError)
+    assert refusal.code == "DECISION_MODEL_CONFLICT"
+    post.assert_not_called()
+    emit.assert_not_called()
+    log = APICallLog.objects.get(source="standalone_v2", source_id=jev_template.id)
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert float(log.deducted_cost) == 0

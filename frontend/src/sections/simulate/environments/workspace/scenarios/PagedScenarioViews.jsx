@@ -13,7 +13,45 @@ import {
 import Iconify from "src/components/iconify";
 import ScenarioTable from "./ScenarioTable";
 import GroupedScenarioList from "./GroupedScenarioList";
-import { SCENARIOS_COPY } from "./scenarios.constants";
+import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import ScenarioBatchContainer from "./ScenarioBatchContainer";
+import { useScenarioColumnWidths } from "./scenarioColumnWidths";
+import {
+  SCENARIO_BATCH_SOURCE,
+  groupScenariosByBatch,
+} from "./scenarioBatchUtils";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
+import {
+  SCENARIOS_COPY,
+  isArchived,
+  scenarioBatch,
+} from "./scenarios.constants";
+
+import { LIFECYCLE_STATE, isRunnable } from "./lifecycleView";
+
+const VERSION_ORIGIN_TO_BATCH_SOURCE = Object.freeze({
+  authoring: SCENARIO_BATCH_SOURCE.DERIVED,
+  extend: SCENARIO_BATCH_SOURCE.EXTEND,
+  chat: SCENARIO_BATCH_SOURCE.CHAT,
+  manual: SCENARIO_BATCH_SOURCE.MANUAL,
+  nudge: SCENARIO_BATCH_SOURCE.REBUILD,
+});
+
+function buildYieldSummary(targetRows, onFilterNotProved) {
+  const lifecycleRows = targetRows.filter(
+    (row) => row.lifecycle && !isArchived(row),
+  );
+  if (lifecycleRows.length === 0) return null;
+  return {
+    runnableCount: lifecycleRows.filter((row) => isRunnable(row.lifecycle))
+      .length,
+    totalCount: lifecycleRows.length,
+    notProvedCount: lifecycleRows.filter(
+      (row) => row.lifecycle?.state === LIFECYCLE_STATE.DRAFT,
+    ).length,
+    onNotProvedClick: onFilterNotProved,
+  };
+}
 
 /**
  * The Scenarios list body — table or list, one page at a time.
@@ -34,6 +72,11 @@ export default function PagedScenarioViews({
   onHideGroup,
   onEdit,
   onRemove,
+  onToggleMustPass,
+  onValidateRow,
+  onArchiveRow,
+  onFilterNotProved,
+  mustPassDisabled,
   page,
   onPageChange,
   query,
@@ -49,12 +92,48 @@ export default function PagedScenarioViews({
   onOpen,
 }) {
   const [inspect, setInspect] = useState(false);
+  const columnWidths = useScenarioColumnWidths();
+  const [collapsedBatchIds, setCollapsedBatchIds] = useState(() => new Set());
+  const toggleBatchOpen = (batchId) => {
+    setCollapsedBatchIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(batchId)) next.delete(batchId);
+      else next.add(batchId);
+      return next;
+    });
+  };
+  const versions = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(env?.versioning?.enabled),
+  });
+  const batch = scenarioBatch(versions.data?.suite);
   const { rows, total, pageCount, limit, pageGroups, pageIds, loading } =
     pageData;
 
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
   const isEmpty = shownGroups.length === 0;
+  const hasPerScenarioBatches = rows.some((row) => Boolean(row.batch));
+  const batchedGroups = hasPerScenarioBatches
+    ? groupScenariosByBatch(
+        shownGroups.flatMap((section) => section.rows || []),
+      )
+    : [];
+
+  const versionLevelBatch =
+    !hasPerScenarioBatches && batch?.version
+      ? {
+          id: String(batch.version.id),
+          label: batch.version.summary ?? "",
+          source:
+            VERSION_ORIGIN_TO_BATCH_SOURCE[batch.version.origin] ??
+            SCENARIO_BATCH_SOURCE.DERIVED,
+          version_label: batch.version.label,
+          added_by: batch.version.createdBy
+            ? { id: null, name: batch.version.createdBy, email: null }
+            : null,
+          added_at: batch.version.createdAt,
+        }
+      : null;
 
   // The rows live in a scroll box that fills the card, with the pager BELOW it.
   // Its size comes from the card, not the rows, so it — and the pager under
@@ -130,23 +209,185 @@ export default function PagedScenarioViews({
               {allHidden ? SCENARIOS_COPY.allHidden : SCENARIOS_COPY.noMatch}
             </Typography>
           </Box>
+        ) : view === "table" && hasPerScenarioBatches ? (
+          <Stack spacing={0} sx={{ p: 0 }}>
+            <Box
+              sx={{
+                position: "sticky",
+                top: 0,
+                zIndex: 4,
+                bgcolor: "background.paper",
+              }}
+            >
+              <ScenarioTable
+                headerOnly
+                rows={rows}
+                selection={selection}
+                pageIds={pageIds}
+                onTogglePage={onTogglePage}
+                locked={locked}
+                columnWidths={columnWidths}
+              />
+            </Box>
+            {batchedGroups.map((batchGroup, index) => {
+              const batchRowIds = new Set(batchGroup.rows.map((row) => row.id));
+              const innerGroups = shownGroups
+                .map((section) => ({
+                  ...section,
+                  totalInGroup: undefined,
+                  rows: (section.rows || []).filter((row) =>
+                    batchRowIds.has(row.id),
+                  ),
+                }))
+                .filter((section) => section.rows.length > 0);
+              const isServerBatchGrouped = groupBy === "batch";
+              const serverBatchCount = isServerBatchGrouped
+                ? pageData.groupCountsByKey?.[batchGroup.batch.id]
+                : undefined;
+              const hasFullBatchSlice =
+                pageCount === 1 ||
+                (typeof serverBatchCount === "number" &&
+                  batchGroup.rows.length === serverBatchCount);
+              const batchScenarioCount =
+                typeof serverBatchCount === "number"
+                  ? serverBatchCount
+                  : batchGroup.rows.length;
+              const showLatest =
+                (isServerBatchGrouped || pageCount === 1) &&
+                page === 0 &&
+                index === 0;
+              const yieldSummary = hasFullBatchSlice
+                ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
+                : null;
+              const batchOpen = !collapsedBatchIds.has(batchGroup.batch.id);
+              return (
+                <ScenarioBatchContainer
+                  key={batchGroup.batch.id}
+                  batch={batchGroup.batch}
+                  scenarioCount={batchScenarioCount}
+                  countIsPartial={
+                    !hasFullBatchSlice && typeof serverBatchCount !== "number"
+                  }
+                  latest={showLatest}
+                  yieldSummary={yieldSummary}
+                  open={batchOpen}
+                  onToggle={() => toggleBatchOpen(batchGroup.batch.id)}
+                >
+                  <ScenarioTable
+                    rows={batchGroup.rows}
+                    groups={innerGroups}
+                    onEdit={onEdit}
+                    onRemove={onRemove}
+                    onOpen={onOpen}
+                    onHideGroup={onHideGroup}
+                    onToggleMustPass={onToggleMustPass}
+                    onValidateRow={onValidateRow}
+                    onArchiveRow={onArchiveRow}
+                    mustPassDisabled={mustPassDisabled}
+                    selection={selection}
+                    pageIds={pageIds}
+                    onTogglePage={onTogglePage}
+                    locked={locked}
+                    editLocked={editLocked}
+                    lockTooltip={lockTooltip}
+                    rowHeight={rowHeight}
+                    envId={env?.id}
+                    batch={null}
+                    total={batchScenarioCount}
+                    isValidating={isValidating}
+                    showHeader={false}
+                    stickyTop={TABLE_HEADER_HEIGHT.default}
+                    columnWidths={columnWidths}
+                  />
+                </ScenarioBatchContainer>
+              );
+            })}
+          </Stack>
         ) : view === "table" ? (
-          <ScenarioTable
-            rows={rows}
-            groups={shownGroups}
-            onEdit={onEdit}
-            onRemove={onRemove}
-            onOpen={onOpen}
-            onHideGroup={onHideGroup}
-            selection={selection}
-            pageIds={pageIds}
-            onTogglePage={onTogglePage}
-            locked={locked}
-            editLocked={editLocked}
-            lockTooltip={lockTooltip}
-            rowHeight={rowHeight}
-            isValidating={isValidating}
-          />
+          versionLevelBatch ? (
+            <Stack spacing={0} sx={{ p: 0 }}>
+              <Box
+                sx={{
+                  position: "sticky",
+                  top: 0,
+                  zIndex: 4,
+                  bgcolor: "background.paper",
+                }}
+              >
+                <ScenarioTable
+                  headerOnly
+                  rows={rows}
+                  selection={selection}
+                  pageIds={pageIds}
+                  onTogglePage={onTogglePage}
+                  locked={locked}
+                  columnWidths={columnWidths}
+                />
+              </Box>
+              <ScenarioBatchContainer
+              batch={versionLevelBatch}
+              scenarioCount={total}
+              latest={Boolean(batch?.latest)}
+              yieldSummary={
+                pageCount === 1
+                  ? buildYieldSummary(rows, onFilterNotProved)
+                  : null
+              }
+            >
+              <ScenarioTable
+                rows={rows}
+                groups={shownGroups}
+                onEdit={onEdit}
+                onRemove={onRemove}
+                onOpen={onOpen}
+                onHideGroup={onHideGroup}
+                onToggleMustPass={onToggleMustPass}
+                onValidateRow={onValidateRow}
+                onArchiveRow={onArchiveRow}
+                mustPassDisabled={mustPassDisabled}
+                selection={selection}
+                pageIds={pageIds}
+                onTogglePage={onTogglePage}
+                locked={locked}
+                editLocked={editLocked}
+                lockTooltip={lockTooltip}
+                rowHeight={rowHeight}
+                envId={env?.id}
+                batch={batch}
+                hideBatchRow
+                showHeader={false}
+                stickyTop={TABLE_HEADER_HEIGHT.default}
+                columnWidths={columnWidths}
+                total={total}
+                isValidating={isValidating}
+              />
+              </ScenarioBatchContainer>
+            </Stack>
+          ) : (
+            <ScenarioTable
+              rows={rows}
+              groups={shownGroups}
+              onEdit={onEdit}
+              onRemove={onRemove}
+              onOpen={onOpen}
+              onHideGroup={onHideGroup}
+              onToggleMustPass={onToggleMustPass}
+              onValidateRow={onValidateRow}
+              onArchiveRow={onArchiveRow}
+              mustPassDisabled={mustPassDisabled}
+              selection={selection}
+              pageIds={pageIds}
+              onTogglePage={onTogglePage}
+              locked={locked}
+              editLocked={editLocked}
+              lockTooltip={lockTooltip}
+              rowHeight={rowHeight}
+              envId={env?.id}
+              batch={batch}
+              total={total}
+              isValidating={isValidating}
+            />
+          )
         ) : (
           <GroupedScenarioList
             groups={shownGroups}
@@ -296,6 +537,11 @@ PagedScenarioViews.propTypes = {
   onHideGroup: PropTypes.func.isRequired,
   onEdit: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
+  onToggleMustPass: PropTypes.func,
+  onValidateRow: PropTypes.func,
+  onArchiveRow: PropTypes.func,
+  onFilterNotProved: PropTypes.func,
+  mustPassDisabled: PropTypes.bool,
   page: PropTypes.number.isRequired,
   onPageChange: PropTypes.func.isRequired,
   query: PropTypes.string,
@@ -335,15 +581,15 @@ function FilterReadout({ shown, total, hiddenCount = 0, onShowAll, onClear }) {
           fontVariantNumeric: "tabular-nums",
         }}
       >
-        {`${shown} of ${total}${hiddenSuffix}`}
+        {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
       </Typography>
       {hiddenCount > 0 && (
-        <Button size="small" variant="text" color="inherit" onClick={onShowAll}>
+        <Button size="small" variant="outlined" color="inherit" onClick={onShowAll}>
           {SCENARIOS_COPY.showAll}
         </Button>
       )}
       {onClear && (
-        <Button size="small" variant="text" color="inherit" onClick={onClear}>
+        <Button size="small" variant="outlined" color="inherit" onClick={onClear}>
           {SCENARIOS_COPY.clearLabel}
         </Button>
       )}

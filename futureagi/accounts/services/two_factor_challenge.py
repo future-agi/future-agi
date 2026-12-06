@@ -11,9 +11,48 @@ logger = structlog.get_logger(__name__)
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
 
-# Per-email rate limit across all challenges: 15 attempts per 15 minutes.
-PER_EMAIL_MAX_ATTEMPTS = 15
-PER_EMAIL_WINDOW = 900  # 15 minutes in seconds
+# Per account, across all of its challenges: (attempts, window in seconds).
+ACCOUNT_LIMITS = (
+    (15, 15 * 60),
+    (50, 24 * 60 * 60),
+)
+
+
+def _attempts_key(challenge_id):
+    return f"2fa_challenge_attempts:{challenge_id}"
+
+
+def _account_key(user_id, window):
+    return f"2fa_rate:{user_id}:{window}"
+
+
+def _invalid_before_key(user_id):
+    return f"2fa_challenges_invalid_before:{user_id}"
+
+
+def _issued_before_invalidation(data) -> bool:
+    """Whether the challenge was created before its account's challenges were
+    last invalidated, e.g. by a password reset."""
+    cutoff: float | None = cache.get(_invalid_before_key(data.get("user_id")))
+    if cutoff is None:
+        return False
+    created_at: float = float(data.get("created_at") or 0)
+    return created_at <= cutoff
+
+
+def _count(key, timeout):
+    """Add one to the counter at ``key`` and return the new count.
+
+    The add and the increment are each a single cache operation, so requests
+    made at the same time each get their own count.
+    """
+    cache.add(key, 0, timeout=timeout)
+    try:
+        return cache.incr(key)
+    except ValueError:
+        # The counter expired between the two calls: start a new window.
+        cache.add(key, 0, timeout=timeout)
+        return cache.incr(key)
 
 
 def create_challenge(user, available_methods):
@@ -25,6 +64,9 @@ def create_challenge(user, available_methods):
         "user_id": str(user.id),
         "email": getattr(user, "email", ""),
         "methods": available_methods,
+        # No longer read here. Kept for one release: the previous version reads
+        # it, so a pod still running that version during a rollout or a revert
+        # can verify a challenge this version created.
         "attempts": 0,
         "created_at": time.time(),
     }
@@ -39,8 +81,9 @@ def create_challenge(user, available_methods):
 def validate_challenge(challenge_id, count_attempt=True):
     """Retrieve and validate a challenge token from Redis.
     Returns the challenge data dict if valid, None if expired/missing/exhausted.
-    If count_attempt is True, increments attempt count without resetting the TTL.
-    If count_attempt is False, only checks validity without incrementing (read-only).
+    If count_attempt is True, counts one attempt against the challenge and
+    against its account's limits. If count_attempt is False, only checks
+    validity without counting (read-only).
     """
     cache_key = f"2fa_challenge:{challenge_id}"
     raw = cache.get(cache_key)
@@ -49,46 +92,46 @@ def validate_challenge(challenge_id, count_attempt=True):
 
     data = json.loads(raw)
 
-    # Check per-challenge attempts (always check, even for read-only)
-    if data["attempts"] >= MAX_ATTEMPTS:
+    if _issued_before_invalidation(data):
+        cache.delete(cache_key)
+        return None
+
+    if not count_attempt:
+        if cache.get(_attempts_key(challenge_id), 0) >= MAX_ATTEMPTS:
+            cache.delete(cache_key)
+            return None
+        return data
+
+    # The attempt is counted before it is checked, so concurrent attempts
+    # cannot all pass on the same earlier count.
+    if _count(_attempts_key(challenge_id), CHALLENGE_TTL) > MAX_ATTEMPTS:
         cache.delete(cache_key)
         logger.warning("2fa_challenge_rate_limited", challenge_id=challenge_id)
         return None
 
-    if not count_attempt:
-        return data
-
-    # Per-email rate limit across all challenges (atomic increment)
-    email = data.get("email")
-    if email:
-        email_rate_key = f"2fa_rate:{email}"
-        current = cache.get(email_rate_key, 0)
-        if current >= PER_EMAIL_MAX_ATTEMPTS:
-            logger.warning("2fa_per_email_rate_limited", email=email)
+    user_id = data.get("user_id")
+    for limit, window in ACCOUNT_LIMITS:
+        if _count(_account_key(user_id, window), window) > limit:
+            logger.warning(
+                "2fa_account_rate_limited", user_id=user_id, window_seconds=window
+            )
             return None
-        try:
-            cache.incr(email_rate_key)
-        except ValueError:
-            # Key doesn't exist yet; initialize and set TTL
-            cache.set(email_rate_key, 1, timeout=PER_EMAIL_WINDOW)
-
-    # Increment attempts
-    data["attempts"] += 1
-
-    # Preserve the original TTL instead of resetting it.
-    # Use cache.ttl() if available (django-redis), otherwise compute from created_at.
-    remaining_ttl = None
-    if hasattr(cache, "ttl"):
-        remaining_ttl = cache.ttl(cache_key)
-
-    if remaining_ttl and remaining_ttl > 0:
-        cache.set(cache_key, json.dumps(data), timeout=remaining_ttl)
-    else:
-        elapsed = time.time() - data["created_at"]
-        ttl_left = max(int(CHALLENGE_TTL - elapsed), 1)
-        cache.set(cache_key, json.dumps(data), timeout=ttl_left)
 
     return data
+
+
+def clear_account_limits(user):
+    """Forget an account's counted attempts, after its password was reset."""
+    cache.delete_many([_account_key(user.id, window) for _, window in ACCOUNT_LIMITS])
+
+
+def invalidate_challenges(user):
+    """End every challenge the account has open, after its password was reset.
+
+    Challenges are not indexed by account, so this records the moment instead:
+    a challenge created at or before it is refused. Any such challenge expires
+    within ``CHALLENGE_TTL``, so the marker need not outlive that."""
+    cache.set(_invalid_before_key(user.id), time.time(), timeout=CHALLENGE_TTL)
 
 
 def consume_challenge(challenge_id):
