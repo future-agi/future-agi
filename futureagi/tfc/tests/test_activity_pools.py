@@ -449,9 +449,7 @@ def test_every_pool_is_reported_and_a_long_full_one_warned_about():
     occupancy = [r for r in records if r["event"] == "activity_pool_occupancy"]
     assert [r["pool"] for r in occupancy] == ["eval_run", "default"]
     saturated = [r for r in records if r["event"] == "activity_pool_saturated"]
-    assert [(r["pool"], r["log_level"]) for r in saturated] == [
-        ("eval_run", "warning")
-    ]
+    assert [(r["pool"], r["log_level"]) for r in saturated] == [("eval_run", "warning")]
     assert saturated[0]["threads"] == 1
     assert saturated[0]["queued"] == 1
 
