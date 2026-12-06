@@ -63,12 +63,53 @@ def test_empty_validation_retries_same_judge_and_parses_verdict(agent_transport)
     assert first.kwargs["messages"] == retry.kwargs["messages"]
 
 
-def test_all_empty_replies_exhaust_same_judge(agent_transport):
+def test_empty_planning_reply_fails_without_later_stages(agent_transport):
     agent, transport = agent_transport
     transport.return_value = SimpleNamespace(choices=[])
     with pytest.raises(EmptyCompletionError, match="^Empty response from model$"):
         agent.evaluate(PAYLOAD)
 
-    # Planning, analysis and its retry, then validation and its retry.
+    # Planning raises on its first empty reply; no stage sees empty text.
     models = [call.kwargs["model"] for call in transport.call_args_list]
-    assert models == [agent.llm.model_name] * 5
+    assert models == [agent.llm.model_name]
+
+
+def test_empty_analysis_reply_fails_before_validation(agent_transport):
+    agent, transport = agent_transport
+    call_llm = agent._call_llm
+    stages = []
+
+    def call_stage(*, stage, **kwargs):
+        stages.append(stage)
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        return call_llm(stage=stage, **kwargs)
+
+    transport.return_value = SimpleNamespace(choices=[])
+    with patch.object(agent, "_call_llm", side_effect=call_stage):
+        with pytest.raises(EmptyCompletionError):
+            agent.evaluate(PAYLOAD)
+
+    assert stages == ["planning", "analysis"]
+    assert transport.call_count == 1
+
+
+def test_validation_empty_on_every_retry_fails(agent_transport):
+    agent, transport = agent_transport
+    call_llm = agent._call_llm
+
+    def call_stage(*, stage, **kwargs):
+        if stage == "planning":
+            return "Check for an affirmative answer."
+        if stage == "analysis":
+            return "Category: yes"
+        return call_llm(stage=stage, **kwargs)
+
+    transport.return_value = SimpleNamespace(choices=[])
+    with patch.object(agent, "_call_llm", side_effect=call_stage):
+        with pytest.raises(EmptyCompletionError):
+            agent.evaluate(PAYLOAD)
+
+    # The first validation call plus each retry, all on the same judge.
+    models = [call.kwargs["model"] for call in transport.call_args_list]
+    assert models == [agent.llm.model_name] * (1 + agent.EMPTY_RESPONSE_RETRIES)

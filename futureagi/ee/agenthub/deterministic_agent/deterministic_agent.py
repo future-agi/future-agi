@@ -221,6 +221,7 @@ class DeterministicAgent:
         response_format: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None,
         stage: str = "runtime",
+        retry_empty: bool = False,
     ) -> str:
         # Log request/response metadata for each internal stage.
         logger.debug(
@@ -290,7 +291,9 @@ class DeterministicAgent:
                 model=model,
             )
         except EmptyCompletionError:
-            # Let the stage retry with the same judge.
+            if not retry_empty:
+                raise
+            # Only validation retries an empty reply with the same judge.
             return ""
         except Exception as e:
             self._raise_user_facing_error(
@@ -333,6 +336,7 @@ class DeterministicAgent:
                 messages=validation_messages,
                 model=model,
                 stage=f"{stage}_retry_{attempt + 1}",
+                retry_empty=True,
             )
             retry_response = (
                 raw_response
@@ -842,6 +846,7 @@ Return ONLY the fixed JSON, nothing else.""",
             messages=validation_messages,
             model=(primary_llm.model_name if primary_llm else None),
             stage="validation",
+            retry_empty=True,
         )
 
         if not response or not response.strip():
