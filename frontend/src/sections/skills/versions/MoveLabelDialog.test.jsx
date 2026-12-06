@@ -392,7 +392,7 @@ describe("UXF-11: the evidence is one summary line", () => {
 });
 
 describe("UXF-09: the release rule at the point of action", () => {
-  const PROTECTED_RULE = "Production is a protected label: only workspace admins can move it, and automation can't.";
+  const PROTECTED_RULE = "Production is a protected label: only workspace or organization admins can move it, and automation can't.";
   // "protected" may appear only as the defined term "protected label(s)".
   const bareProtected = () => document.body.textContent.replace(/protected labels?/gi, "").match(/protected/i);
 
@@ -431,7 +431,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     mocks.skillPatch = { protectedLabelNames: ["release-gate"] };
     mocks.labels.mockReturnValue({ data: [{ name: "release-gate", version: 1, canMove: true }], refetch: mocks.refetch });
     render(<MoveLabelDialog open onClose={vi.fn()} skill={skill} label="release-gate" />);
-    expect(await screen.findByText("Release-gate is a protected label: only workspace admins can move it, and automation can't.")).toBeInTheDocument();
+    expect(await screen.findByText("Release-gate is a protected label: only workspace or organization admins can move it, and automation can't.")).toBeInTheDocument();
     expect(screen.queryByText(/^Production is a protected label/)).not.toBeInTheDocument();
   });
 
@@ -440,7 +440,7 @@ describe("UXF-09: the release rule at the point of action", () => {
     mocks.skillPatch = { permissions: member.permissions };
     mocks.labels.mockReturnValue({ data: [{ name: "production", version: 1, canMove: false, isProtected: true }], refetch: mocks.refetch });
     render(<MoveLabelDialog open onClose={vi.fn()} skill={member} label="production" />);
-    expect(await screen.findByText("Only workspace admins can move Production. You can still publish new versions.")).toBeInTheDocument();
+    expect(await screen.findByText("Only workspace or organization admins can move Production. You can still publish new versions.")).toBeInTheDocument();
     expect(screen.getByText(PROTECTED_RULE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Move production from v1 to v3$/ })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Change rules" })).not.toBeInTheDocument();
