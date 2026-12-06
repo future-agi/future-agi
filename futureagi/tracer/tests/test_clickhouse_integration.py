@@ -912,13 +912,15 @@ class TestEvalScoreMaterialization:
         time_series_passes = sum(row[1] for row in _run(sql, params))
 
         label_expr = builder._resolve_all_breakdowns({})[0]["expr"]
-        # The breakdown joins eval rows through a subquery that marks each one
-        # matched (eval_matched = 1); read the rows the same way here.
+        # The breakdown joins eval rows through a subquery that names its
+        # columns (the score columns are materialized, so SELECT * omits them)
+        # and marks each row matched (eval_matched = 1); read them the same way.
         breakdown_passes = {
             label
             for label, verdict in _run(
                 f"SELECT reference_id, {label_expr} FROM "
-                "(SELECT *, toUInt8(1) AS eval_matched FROM usage_apicalllog) "
+                "(SELECT reference_id, source_id, eval_score, eval_output_str, "
+                "toUInt8(1) AS eval_matched FROM usage_apicalllog) "
                 f"AS ev0 WHERE source_id = '{source_id}'"
             )
             if verdict == "Passed"
