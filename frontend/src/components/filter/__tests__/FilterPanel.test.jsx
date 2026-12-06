@@ -9,6 +9,19 @@ vi.mock("src/hooks/use-ai-filter", () => ({
   useAIFilter: () => ({ parseQuery: vi.fn(), loading: false, error: null }),
 }));
 
+const filterValuesSpy = vi.hoisted(() => vi.fn());
+
+vi.mock("src/hooks/useDashboards", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useDashboardFilterValues: (args) => {
+      filterValuesSpy(args);
+      return actual.useDashboardFilterValues(args);
+    },
+  };
+});
+
 const fields = [
   {
     id: "status",
@@ -190,6 +203,89 @@ describe("FilterPanel", () => {
       ]),
     );
     document.body.removeChild(anchorEl);
+  });
+});
+
+describe("FilterPanel values for schema fields", () => {
+  const errorFeedFields = [
+    { id: "project", label: "Project", type: "enum", options: [] },
+    {
+      id: "severity",
+      label: "Severity",
+      type: "enum",
+      options: ["critical", "high"],
+    },
+  ];
+
+  const renderErrorFeedPanel = () => {
+    const anchorEl = document.createElement("button");
+    document.body.appendChild(anchorEl);
+    const utils = render(
+      wrap(
+        <FilterPanel
+          anchorEl={anchorEl}
+          open
+          onClose={vi.fn()}
+          fields={errorFeedFields}
+          value={[]}
+          onChange={vi.fn()}
+        />,
+      ),
+    );
+    return { anchorEl, ...utils };
+  };
+
+  const pickQueryOption = async (typed, nextPlaceholder) => {
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(input).toHaveAttribute("placeholder", nextPlaceholder),
+    );
+    return input;
+  };
+
+  it("never asks filter_values for source 'filter' and keeps static choices", async () => {
+    filterValuesSpy.mockClear();
+    const first = renderErrorFeedPanel();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    await pickQueryOption("Project", "pick operator...");
+
+    const projectCalls = filterValuesSpy.mock.calls.filter(
+      ([request]) => request.metricName === "project",
+    );
+    expect(projectCalls.length).toBeGreaterThan(0);
+    expect(
+      filterValuesSpy.mock.calls.some(
+        ([request]) => request.source === "filter" && request.enabled === true,
+      ),
+    ).toBe(false);
+    first.unmount();
+    document.body.removeChild(first.anchorEl);
+
+    const second = renderErrorFeedPanel();
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    const input = await pickQueryOption("Severity", "pick operator...");
+    fireEvent.change(input, { target: { value: "is" } });
+    fireEvent.click(await screen.findByRole("option", { name: /^is$/i }));
+    await waitFor(() =>
+      expect(input).toHaveAttribute("placeholder", "pick value..."),
+    );
+    fireEvent.focus(input);
+
+    expect(
+      await screen.findByRole("option", { name: "critical" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "high" })).toBeInTheDocument();
+    expect(
+      filterValuesSpy.mock.calls.some(
+        ([request]) => request.source === "filter" && request.enabled === true,
+      ),
+    ).toBe(false);
+    document.body.removeChild(second.anchorEl);
   });
 });
 

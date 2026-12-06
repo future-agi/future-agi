@@ -233,7 +233,7 @@ describe("Skill detail route", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skill actions" }));
     const copy = screen.getByRole("menuitem", { name: "Copy install command" });
     expect(copy).toHaveAttribute("aria-disabled", "true");
-    expect(copy).toHaveAccessibleDescription(/Assign production, or open Use skill/);
+    expect(copy).toHaveAccessibleDescription(/Assign production, or open Install/);
     fireEvent.click(copy);
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
