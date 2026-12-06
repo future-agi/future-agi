@@ -937,7 +937,7 @@ TASK_SPEAKER = "task"
 
 def _hosted_chat_turns(messages: list[ChatMessageModel]) -> list[dict[str, Any]]:
     """A hosted chat in turns with times; the row's role names the speaker, an item only marks the exceptions."""
-    speakers = {
+    speakers: dict[str, str] = {
         ChatMessageModel.RoleChoices.USER: "customer",
         ChatMessageModel.RoleChoices.ASSISTANT: "agent",
     }

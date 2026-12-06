@@ -413,3 +413,25 @@ def test_the_same_keys_as_plain_json_never_read_as_hosted(custom_eval):
 
     assert type(stored) is dict
     assert not hosted_text
+
+
+TEMPLATE_ON = {"data_injection": {"call_context": True}}
+
+
+@pytest.mark.parametrize(
+    ("binding", "expected"),
+    [
+        ({}, {"call_context": True}),
+        ({"run_config": {"data_injection": None}}, {"call_context": True}),
+        (
+            {"run_config": {"data_injection": {"variables_only": True}}},
+            {"variables_only": True},
+        ),
+        ({"run_config": {"data_injection": True}}, {}),
+        ({"run_config": {"data_injection": ["call_context"]}}, {}),
+    ],
+)
+def test_the_binding_s_data_injection_wins_when_set_and_a_non_mapping_sets_no_flag(
+    binding, expected
+):
+    assert effective_data_injection(TEMPLATE_ON, binding) == expected

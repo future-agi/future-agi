@@ -681,7 +681,7 @@ def with_hosted_call_context(
     return _with_call_context(config, template.config)
 
 
-def _bound_model(template: EvalTemplate) -> str:
+def _bound_model(template: EvalTemplate) -> str | None:
     return template.model or getattr(
         settings, "HARNESS_EVAL_MODEL", FALLBACK_EVAL_MODEL
     )

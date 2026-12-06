@@ -62,8 +62,12 @@ def effective_data_injection(
     """The `data_injection` an eval runs with, resolved as `create_eval_instance` does: the binding's
     `run_config.data_injection` when it sets one, else the template's own."""
     run_config = (binding_config or {}).get("run_config")
-    if isinstance(run_config, Mapping) and run_config.get("data_injection") is not None:
-        return run_config["data_injection"]
+    chosen = (
+        run_config.get("data_injection") if isinstance(run_config, Mapping) else None
+    )
+    if chosen is not None:
+        # A value that is not a mapping sets no flag, as `normalize` reads it.
+        return chosen if isinstance(chosen, Mapping) else {}
     return (template_config or {}).get("data_injection") or {}
 
 
