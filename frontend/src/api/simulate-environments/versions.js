@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -48,6 +49,11 @@ const versionDiffPath = (envId, piece, versionId) =>
 const suiteMembersPath = (envId, versionId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/",
+    { id: envId, version_id: versionId },
+  );
+const suiteMembersPagePath = (envId, versionId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/page/",
     { id: envId, version_id: versionId },
   );
 
@@ -236,14 +242,62 @@ export const changeCredentials = async (envId, environmentValues, files) =>
 export const createAgentVersion = async (envId, body) =>
   (await axios.post(agentVersionsPath(envId), body)).data;
 
-// No scenarioKeys means every scenario, or every scenario of the split.
-export const getRunPlan = async (envId, picks, scenarioKeys, split = null) =>
+// The run plan's scenario list reads this many at a time.
+export const SUITE_MEMBERS_PAGE = 50;
+
+// One page of a suite version's scenarios matching `search`, only the split's when given: {items, next, total}.
+// A split resolves against the picked environment and agent versions; the server refuses picks without a split.
+export const getSuiteMembersPage = async (
+  envId,
+  versionId,
+  { search = "", split = null, cursor = 0, picks = {} } = {},
+) =>
+  (
+    await axios.get(suiteMembersPagePath(envId, versionId), {
+      params: {
+        limit: SUITE_MEMBERS_PAGE,
+        ...(search ? { search } : {}),
+        ...(split
+          ? {
+              split,
+              ...versionPickFields({
+                agent: picks?.agent,
+                environment: picks?.environment,
+              }),
+            }
+          : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    })
+  ).data;
+
+/**
+ * No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
+export const getRunPlan = async (
+  envId,
+  picks,
+  scenarioKeys,
+  split = null,
+  excludeKeys = null,
+  trials = null,
+) =>
   (
     await axios.get(runPlanPath(envId), {
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
+        ...(!scenarioKeys && excludeKeys?.length
+          ? { exclude_scenario_keys: excludeKeys.join(",") }
+          : {}),
         ...(split ? { split } : {}),
+        ...(trials != null && trials > 1 ? { trials } : {}),
       },
     })
   ).data;
@@ -461,17 +515,29 @@ export const draftsKey = (envId) => [
 export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
+/**
+ * @param {string} envId
+ * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string[] | null} [scenarioKeys]
+ * @param {string | null} [split]
+ * @param {string[] | null} [excludeKeys]
+ * @param {number | null} [trials]
+ */
 export const runPlanKey = (
   envId,
   picks = {},
   scenarioKeys = null,
   split = null,
+  excludeKeys = null,
+  trials = null,
 ) => [
   ...environmentVersionsKey(envId),
   "run-plan",
   ...VERSION_PIECES.map((piece) => picks?.[piece] || null),
   scenarioKeys,
   split,
+  ...(excludeKeys?.length ? [excludeKeys] : []),
+  ...(trials != null && trials > 1 ? [trials] : []),
 ];
 
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
@@ -720,14 +786,64 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
   });
 }
 
+// The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
+// server; `total` counts every match.
+export function useSuiteMembersPage(
+  envId,
+  versionId,
+  { search = "", split = null, picks = {}, enabled = true } = {},
+) {
+  return useInfiniteQuery({
+    queryKey: [
+      ...suiteMembersKey(envId, versionId),
+      "page",
+      search,
+      split,
+      picks?.agent ?? null,
+      picks?.environment ?? null,
+    ],
+    queryFn: ({ pageParam }) =>
+      getSuiteMembersPage(envId, versionId, {
+        search,
+        split,
+        picks,
+        cursor: pageParam,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last?.next ?? undefined,
+    // A new search keeps the last answer on screen until its own lands.
+    placeholderData: keepPreviousData,
+    enabled: Boolean(envId && versionId) && enabled,
+    retry: retryUnlessNotFound,
+    meta: { errorHandled: true },
+  });
+}
+
 export function useRunPlan(
   envId,
   picks,
-  { enabled = true, scenarioKeys = null, split = null } = {},
+  {
+    enabled = true,
+    scenarioKeys = null,
+    excludeKeys = null,
+    split = null,
+    trials = null,
+    keepPrevious = false,
+  } = {},
 ) {
   return useQuery({
-    queryKey: runPlanKey(envId, picks, scenarioKeys, split),
-    queryFn: () => getRunPlan(envId, picks, scenarioKeys, split),
+    queryKey: runPlanKey(
+      envId,
+      picks,
+      scenarioKeys,
+      split,
+      excludeKeys,
+      trials,
+    ),
+    // As useReadiness: the last plan stays while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    queryFn: () =>
+      getRunPlan(envId, picks, scenarioKeys, split, excludeKeys, trials),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },

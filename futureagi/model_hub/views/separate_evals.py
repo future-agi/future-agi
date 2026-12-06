@@ -3247,6 +3247,7 @@ class EvalTemplateCreateV2View(APIView):
                         user=request.user,
                         organization=organization,
                         workspace=workspace,
+                        make_default=True,
                     )
                 except Exception as ver_err:
                     logger.warning(f"Failed to create V1 for eval: {ver_err}")
@@ -3784,6 +3785,7 @@ class EvalTemplateUpdateView(APIView):
                             user=request.user,
                             organization=template.organization,
                             workspace=getattr(template, "workspace", None),
+                            make_default=True,
                         )
                     except Exception as ver_err:
                         logger.warning(f"Failed to create V1 on publish: {ver_err}")
@@ -3982,19 +3984,10 @@ class EvalTemplateVersionCreateView(APIView):
                 user=request.user,
                 organization=organization,
                 workspace=getattr(template, "workspace", None),
+                make_default=True,
             )
 
-            # Only set as default if this is the first version (no existing default)
-            has_default = (
-                EvalTemplateVersion.objects.filter(
-                    eval_template=template, is_default=True
-                )
-                .exclude(id=version.id)
-                .exists()
-            )
-            if not has_default:
-                version.is_default = True
-                version.save(update_fields=["is_default"])
+            # Save always makes the new version the template's default (make_default=True above).
 
             response = CreateVersionResponse(
                 id=str(version.id),
@@ -4048,6 +4041,13 @@ class SetDefaultVersionView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
+
+            # A composite grades with its child rows and aggregation columns,
+            # which a version cannot put back, so it keeps its newest version.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Set default is not available for a composite evaluator."
+                )
 
             try:
                 version = EvalTemplateVersion.objects.get(
@@ -4123,6 +4123,12 @@ class RestoreVersionView(APIView):
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found or not editable.")
 
+            # Same reason as SetDefaultVersionView: refused before any write.
+            if template.template_type == "composite":
+                return self._gm.bad_request(
+                    "Restore is not available for a composite evaluator."
+                )
+
             try:
                 source_version = EvalTemplateVersion.objects.get(
                     id=version_id, eval_template=template
@@ -4152,6 +4158,7 @@ class RestoreVersionView(APIView):
                     ),
                     choices=copy.deepcopy(source_version.choices),
                     multi_choice=source_version.multi_choice,
+                    make_default=True,
                 )
 
                 EvalTemplateVersion.objects.filter(
@@ -4587,6 +4594,7 @@ class CompositeEvalCreateView(APIView):
                     user=request.user,
                     organization=organization,
                     workspace=workspace,
+                    make_default=True,
                 )
             except Exception as ver_err:
                 logger.warning(f"Failed to create V1 for composite: {ver_err}")
@@ -4976,6 +4984,7 @@ class CompositeEvalDetailView(APIView):
                 user=request.user,
                 organization=organization,
                 workspace=workspace,
+                make_default=True,
             )
             child_items = [
                 CompositeChildItem(
