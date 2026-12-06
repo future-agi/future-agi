@@ -166,6 +166,7 @@ export default function RunAgentPanel({
             <NodeOutputDetail
               executionId={resolvedExecutionId}
               nodeExecutionId={selectedNodeExecutionId}
+              runStatus={executionData?.status}
             />
           </PanelErrorBoundary>
         }

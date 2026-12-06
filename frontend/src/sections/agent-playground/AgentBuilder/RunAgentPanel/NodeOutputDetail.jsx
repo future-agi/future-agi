@@ -9,7 +9,14 @@ import {
   Skeleton,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo, useState, useCallback, useRef } from "react";
+import React, {
+  useMemo,
+  useState,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
@@ -213,23 +220,63 @@ const NODE_OUTPUT_THEME_PARAMS = {
   headerColumnBorder: { width: 0 },
 };
 
-export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
+// Only these statuses count as "still in progress", for the run and the step.
+// Anything else (terminal, unknown or missing) is treated as settled.
+const IN_PROGRESS_STATUSES = ["pending", "running"];
+const STEP_POLL_INTERVAL_MS = 2000;
+
+const isInProgress = (status) =>
+  IN_PROGRESS_STATUSES.includes(
+    typeof status === "string" ? status.toLowerCase() : status,
+  );
+
+// Query data is the raw axios response (before `select`)
+const pollWhileStepInProgress = (query) =>
+  isInProgress(query?.state?.data?.data?.result?.status)
+    ? STEP_POLL_INTERVAL_MS
+    : false;
+
+export default function NodeOutputDetail({
+  executionId,
+  nodeExecutionId,
+  runStatus,
+}) {
   const agTheme = useAgThemeWith(NODE_OUTPUT_THEME_PARAMS);
   const gridApiRef = useRef(null);
   const [showInputs, setShowInputs] = useState(false);
+
+  // Poll the selected step only while the run itself is live; a finished run
+  // never polls, even if its step row was left pending/running.
+  const isRunLive = isInProgress(runStatus);
 
   const {
     data: nodeDetail,
     isLoading,
     isError,
-  } = useGetNodeExecutionDetail(executionId, nodeExecutionId);
+  } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
+    refetchInterval: isRunLive ? pollWhileStepInProgress : false,
+  });
+
+  // When the run finishes, mark every cached step detail stale (sub-agent
+  // steps included) and refetch the shown one, so no step keeps a mid-run
+  // snapshot after the run is over.
+  const queryClient = useQueryClient();
+  const wasRunLiveRef = useRef(isRunLive);
+  useEffect(() => {
+    const runJustFinished = wasRunLiveRef.current && !isRunLive;
+    wasRunLiveRef.current = isRunLive;
+    if (!runJustFinished) return;
+    queryClient.invalidateQueries({
+      queryKey: ["agent-playground", "node-execution-detail"],
+    });
+  }, [isRunLive, queryClient]);
 
   const handleToggleInputs = useCallback((event) => {
     setShowInputs(event.target.checked);
   }, []);
 
   const nodeStatus = nodeDetail?.status?.toLowerCase();
-  const isNodeRunning = nodeStatus === "running" || nodeStatus === "pending";
+  const isNodeRunning = isRunLive && isInProgress(nodeStatus);
   const nodeExecutionIdentifier =
     nodeDetail?.nodeExecutionId ||
     nodeDetail?.node_execution_id ||
@@ -585,4 +632,5 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
 NodeOutputDetail.propTypes = {
   executionId: PropTypes.string,
   nodeExecutionId: PropTypes.string,
+  runStatus: PropTypes.string,
 };

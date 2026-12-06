@@ -193,6 +193,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
           <NodeOutputDetail
             executionId={resolvedExecutionId}
             nodeExecutionId={selectedNodeExecutionId}
+            runStatus={executionData?.status}
           />
         )
       }
