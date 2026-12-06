@@ -63,14 +63,14 @@ function guardTokenNavigations(ph, initialUrl) {
             record = JSON.stringify({ url: destination.href, state: window.history.state });
           } catch {
             // History supports values such as cycles that JSON cannot represent.
+            // Keep the URL so a different landing can still release the marker.
+            record = JSON.stringify({ url: destination.href });
           }
           try {
             storage.setItem(exitReloadKey, "1");
             if (storage.getItem(exitReloadKey) !== "1") throw new Error("Exit marker not saved");
-            if (record !== undefined) {
-              storage.setItem(exitHistoryStateKey, record);
-              if (storage.getItem(exitHistoryStateKey) !== record) throw new Error("Router state not saved");
-            }
+            storage.setItem(exitHistoryStateKey, record);
+            if (storage.getItem(exitHistoryStateKey) !== record) throw new Error("Exit record not saved");
             window.location.replace(destination.href);
           } catch {
             // Keep this document in memory mode, but allow a fresh landing to exit.
@@ -131,8 +131,8 @@ export const initPostHog = () => {
     if (record !== null) {
       window.sessionStorage.removeItem(exitHistoryStateKey);
       const saved = JSON.parse(record);
-      if (saved?.url === window.location.href && Object.hasOwn(saved, "state")) {
-        window.history.replaceState(saved.state, "", saved.url);
+      if (saved?.url === window.location.href) {
+        if (Object.hasOwn(saved, "state")) window.history.replaceState(saved.state, "", saved.url);
       } else {
         // That exit never landed here, so it must not block a later exit in this tab.
         window.sessionStorage.removeItem(exitReloadKey);

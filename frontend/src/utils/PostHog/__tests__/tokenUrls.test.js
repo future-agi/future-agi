@@ -188,6 +188,17 @@ describe("redact one-time tokens in analytics URLs", () => {
     checkWrites();
   });
 
+  it("re-encodes a percent-encoded campaign link only when redaction changes it", () => {
+    const tokenLink = encodeURIComponent(`/shared/${mark}?view=grid`);
+    const plainLink = encodeURIComponent("/dashboard?view=grid");
+    const text = "50%25 off";
+    expect(redactEventUrls({ utm_source: tokenLink, utm_medium: plainLink, utm_term: text }, true)).toEqual({
+      utm_source: encodeURIComponent("/shared/:token?view=grid"),
+      utm_medium: plainLink,
+      utm_term: text,
+    });
+  });
+
   it("redacts tracked $set URLs before capture caches them for flags", async () => {
     const checkWrites = watchPersistence();
     const { send } = await start("/dashboard");
@@ -338,7 +349,28 @@ describe("redact one-time tokens in analytics URLs", () => {
     state.self = state;
     window.history.pushState(state, "", "/dashboard");
     expect(replace.mock.calls).toEqual([[`${location.origin}/dashboard`]]);
+    expect(JSON.parse(sessionStorage.getItem(exitHistoryStateKey))).toEqual({
+      url: `${location.origin}/dashboard`,
+    });
+  });
+
+  it("lets a different landing exit once after an exit whose state could not be serialized", async () => {
+    await start(`/shared/${mark}`);
+    const first = watchReload();
+    const state = {};
+    state.self = state;
+    window.history.pushState(state, "", "/dashboard");
+    expect(first).toHaveBeenCalledTimes(1);
+
+    discardPage();
+    vi.resetModules();
+    await start(`/auth/jwt/login?token=${mark}`);
+    expect(sessionStorage.getItem(exitReloadKey)).toBeNull();
     expect(sessionStorage.getItem(exitHistoryStateKey)).toBeNull();
+    const second = watchReload();
+    window.history.pushState(null, "", "/settings");
+    window.history.pushState(null, "", "/profile");
+    expect(second.mock.calls).toEqual([[`${location.origin}/settings`]]);
   });
 
   it("recovers once on a fragment exit even with an inherited token referrer", async () => {
@@ -567,6 +599,21 @@ describe("redact one-time tokens in analytics URLs", () => {
     vi.advanceTimersByTime(1500);
     expect(started).not.toHaveBeenCalled();
     expect(stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies the protected config before stopping a recorder that flushes on stop", async () => {
+    const { ph, send } = await start("/dashboard");
+    const setConfig = vi.spyOn(ph, "set_config");
+    const stop = vi.spyOn(ph, "stopSessionRecording").mockImplementation(() => {
+      // Stopping can flush snapshots the recorder buffered for the new URL.
+      ph.capture("$snapshot", { $snapshot_data: [{ href: location.href }] });
+    });
+    window.history.pushState(null, "", `/shared/${mark}`);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(setConfig).toHaveBeenCalled();
+    expect(setConfig.mock.invocationCallOrder[0]).toBeLessThan(stop.mock.invocationCallOrder[0]);
+    expect(send.mock.calls.some(([req]) => req.data?.event === "$snapshot")).toBe(false);
+    expect(JSON.stringify(send.mock.calls.map(([req]) => req.data))).not.toContain(mark);
   });
 
   it.each(["pushState", "replaceState", "popstate"])("protects %s before the first capture", async (method) => {
