@@ -67,6 +67,7 @@ export function apiErrorEventProperties(properties) {
     duration_ms,
     page,
     sample_rate,
+    dropped_count,
   } = properties ?? {};
   return {
     route: templateValue(route, apiRouteTemplate),
@@ -77,5 +78,6 @@ export function apiErrorEventProperties(properties) {
     ...(inRange(duration_ms, Number.MAX_SAFE_INTEGER) && { duration_ms }),
     page: templateValue(page, currentApiErrorPageTemplate),
     ...((sample_rate === 0.25 || sample_rate === 1) && { sample_rate }),
+    ...(inRange(dropped_count, Number.MAX_SAFE_INTEGER) && { dropped_count }),
   };
 }

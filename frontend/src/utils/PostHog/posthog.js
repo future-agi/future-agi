@@ -204,7 +204,7 @@ export const resetPostHogUser = () => {
  * Track custom event (for the few events you do want to track explicitly)
  */
 export const trackPostHogEvent = (eventName, properties = {}) => {
-  if (!initialized) return;
+  if (!initialized || !POSTHOG_KEY) return false;
   try {
     // The SDK consumes person and identity properties before before_send.
     // Give it only application fields; attribution comes from the SDK itself.
@@ -214,8 +214,10 @@ export const trackPostHogEvent = (eventName, properties = {}) => {
         ? apiErrorEventProperties(properties)
         : properties,
     );
+    return true;
   } catch (error) {
     logger.error("PostHog track error:", error);
+    return false;
   }
 };
 

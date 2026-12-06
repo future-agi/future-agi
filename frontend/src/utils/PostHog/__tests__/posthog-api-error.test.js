@@ -64,6 +64,7 @@ const API_ERROR = {
   duration_ms: 42,
   page: "/shared/{id}",
   sample_rate: 1,
+  dropped_count: 12,
 };
 
 // Events as the SDK hands them to the transport, after before_send.
@@ -109,7 +110,7 @@ describe("api_error in the PostHog SDK payload", () => {
           $process_person_profile: control.$process_person_profile,
         }),
         $lib: "web",
-        $lib_version: "1.360.2",
+        $lib_version: control.$lib_version,
         $insert_id: expect.any(String),
         $time: expect.any(Number),
         $device_id: expect.any(String),
@@ -150,7 +151,15 @@ describe("api_error in the PostHog SDK payload", () => {
     });
   });
 
-  it("validates all eight application fields in the SDK send hook", () => {
+  it("preserves the SDK version supplied to the send hook", () => {
+    const event = filterApiErrorPayload({
+      event: "api_error",
+      properties: { $lib_version: "0.0.0-test" },
+    });
+    expect(event.properties.$lib_version).toBe("0.0.0-test");
+  });
+
+  it("validates all nine application fields in the SDK send hook", () => {
     posthog.capture("api_error", {
       route: `/tracer/shared/${mark}/`,
       method: "TRACE",
@@ -160,6 +169,7 @@ describe("api_error in the PostHog SDK payload", () => {
       duration_ms: -1,
       page: `/shared/${mark}`,
       sample_rate: 0.5,
+      dropped_count: Number.MAX_SAFE_INTEGER + 1,
     });
     const { properties } = lastSent("api_error");
     expect(properties).toMatchObject({
@@ -169,7 +179,7 @@ describe("api_error in the PostHog SDK payload", () => {
       error_code: "other",
       page: "unmatched",
     });
-    for (const key of ["status_code", "duration_ms", "sample_rate"]) {
+    for (const key of ["status_code", "duration_ms", "sample_rate", "dropped_count"]) {
       expect(properties).not.toHaveProperty(key);
     }
     expect(JSON.stringify(properties)).not.toContain(mark);

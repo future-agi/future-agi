@@ -13,7 +13,7 @@ export {
   setApiErrorPageRoutes,
 } from "./apiErrorTemplates";
 
-// One api_error event for an API request that finally fails, after any token
+// At most one api_error event for an API request that finally fails, after any token
 // refresh or retry. The event describes the request by templates only:
 // - route: the path template of the matching entry in the generated API
 //   catalogue, each parameter as {id}. Every segment must match a literal at
@@ -32,6 +32,38 @@ const DEFAULT_COLLECTOR = "https://us.i.posthog.com";
 const METHODS = new Set(["get", "post", "put", "patch", "delete"]);
 const TRANSPORT_CODES = new Set(["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"]);
 const CLIENT_ERROR_SAMPLE_RATE = 0.25;
+const WINDOW_MS = 60_000;
+const PER_KEY_LIMIT = 5;
+const GLOBAL_LIMIT = 30;
+const MAX_KEYS = 200;
+
+const sentByKey = new Map();
+let currentWindow;
+let sentInWindow = 0;
+let droppedCount = 0;
+
+function canSendApiError(key, now) {
+  const windowNumber = Math.floor(now / WINDOW_MS);
+  if (windowNumber !== currentWindow) {
+    // All keys expire together; unreported drops survive the window.
+    sentByKey.clear();
+    currentWindow = windowNumber;
+    sentInWindow = 0;
+  }
+  return (
+    sentInWindow < GLOBAL_LIMIT && (sentByKey.get(key) ?? 0) < PER_KEY_LIMIT
+  );
+}
+
+function recordApiErrorSent(key) {
+  const sent = sentByKey.get(key) ?? 0;
+  if (!sent && sentByKey.size >= MAX_KEYS) {
+    sentByKey.delete(sentByKey.keys().next().value);
+  }
+  sentByKey.set(key, sent + 1);
+  sentInWindow += 1;
+  droppedCount = 0;
+}
 
 // Set on the request config by the request interceptor (a plain key, so axios
 // copies it onto the config of a retried request).
@@ -130,9 +162,11 @@ function backendErrorCode(response) {
 
 /**
  * Sends api_error for an axios error that is the request's final outcome.
- * Every 5xx, network and timeout failure is sent; a 4xx is sent with
- * probability 0.25. Cancelled requests, requests to the analytics collector
- * and failures without a status or transport code send nothing.
+ * Samples 5xx and transport failures at 1 and 4xx at 0.25. Cancelled requests,
+ * collector requests and failures without a status or transport code send nothing.
+ * In each fixed minute, captures up to 5 events per route/method/status/transport
+ * and 30 overall. The next successful capture reports drops since the last send;
+ * there is no timer, so drops are not reported if no later event is sent.
  */
 export function trackApiError(error) {
   const code = error?.code;
@@ -157,26 +191,36 @@ export function trackApiError(error) {
 
   const apiPath = url ? pathBelow(url, api) : null;
   const route = apiPath === null ? UNMATCHED : apiRouteTemplate(apiPath);
+  const requestMethod =
+    typeof config?.method === "string" ? config.method.toLowerCase() : "";
+  const method = METHODS.has(requestMethod) ? requestMethod : "other";
+  const now = performance.now();
+  const key = `${route}|${method}|${status}|${transport}`;
+  if (!canSendApiError(key, now)) {
+    droppedCount = Math.min(droppedCount + 1, Number.MAX_SAFE_INTEGER);
+    return;
+  }
+
   const errorCode =
     apiPath !== null &&
     !apiPath.startsWith(PASS_THROUGH_PATH_PREFIX) &&
     responseFromApi(error, api)
       ? backendErrorCode(response)
       : "none";
-  const method =
-    typeof config?.method === "string" ? config.method.toLowerCase() : "";
   const startedAt = config?.[API_ERROR_STARTED_AT];
 
-  trackEvent(Events.apiError, {
+  const captured = trackEvent(Events.apiError, {
     route,
-    method: METHODS.has(method) ? method : "other",
+    method,
     status_code: status,
     transport_code: transport,
     error_code: errorCode,
     duration_ms: Number.isFinite(startedAt)
-      ? Math.max(0, Math.round(performance.now() - startedAt))
+      ? Math.max(0, Math.round(now - startedAt))
       : 0,
     page: currentApiErrorPageTemplate(window.location.pathname),
     sample_rate: sampleRate,
+    dropped_count: droppedCount,
   });
+  if (captured) recordApiErrorSent(key);
 }

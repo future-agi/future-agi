@@ -111,9 +111,10 @@ export const trackEvent = (eventName, properties) => {
   try {
     const eventProperties =
       EVENT_PROPERTIES.get(eventName) ?? scrubAnalyticsProperties;
-    trackPostHogEvent(eventName, eventProperties(properties));
+    return trackPostHogEvent(eventName, eventProperties(properties));
   } catch (error) {
     logger.error("Failed to track event:", error);
+    return false;
   }
 };
 

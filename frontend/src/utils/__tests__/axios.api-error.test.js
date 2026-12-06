@@ -53,6 +53,7 @@ const API = "https://api.example.test/service";
 const UUID = "7b0d3c2e-5f1a-4c8e-9d2b-3a4f5e6d7c8b";
 const HEX = "a3f9c27e41b08d5f6e2a9c4b7d1e0f38";
 const KEYS = [
+  "dropped_count",
   "duration_ms",
   "error_code",
   "method",
@@ -132,8 +133,12 @@ const settle = (promise) => promise.then(
 );
 
 let withdrawRoutes;
+let windowStart = 0;
 beforeEach(() => {
-  mocks.capture.mockReset();
+  // Give each test fresh limiter windows without resetting the app modules.
+  windowStart += 120_000;
+  vi.spyOn(performance, "now").mockReturnValue(windowStart);
+  mocks.capture.mockReset().mockReturnValue(true);
   mocks.refreshTokenRequest.mockReset();
   succeed.mockClear();
   mocks.queue.length = 0;
@@ -155,13 +160,12 @@ afterEach(() => {
 });
 
 describe("api_error properties", () => {
-  it("sends exactly the eight properties, with templates and elapsed time", async () => {
+  it("sends exactly the nine properties, with templates and elapsed time", async () => {
     setPage(`/dashboard/observe/${UUID}/sessions?filter=private#row-${HEX}`);
-    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
     const config = await onRequest(
       request(`/tracer/project/${UUID}/`, { method: "PATCH" }),
     );
-    now.mockReturnValue(1250.6);
+    performance.now.mockReturnValue(windowStart + 250.6);
 
     await expect(
       onError(
@@ -182,6 +186,7 @@ describe("api_error properties", () => {
         duration_ms: 251,
         page: "/dashboard/observe/{id}/sessions",
         sample_rate: 1,
+        dropped_count: 0,
       },
     ]);
     expect(Object.keys(events()[0]).sort()).toEqual(KEYS);
@@ -191,11 +196,10 @@ describe("api_error properties", () => {
   });
 
   it("keeps the first attempt's start when a request is retried", async () => {
-    const now = vi.spyOn(performance, "now").mockReturnValue(10);
     const first = await onRequest(request("/tracer/project/42/"));
-    now.mockReturnValue(500);
+    performance.now.mockReturnValue(windowStart + 490);
     const retried = await onRequest({ ...first });
-    now.mockReturnValue(900);
+    performance.now.mockReturnValue(windowStart + 890);
     await settle(onError(httpError(retried, 500)));
     expect(events()).toEqual([expect.objectContaining({ duration_ms: 890 })]);
   });
@@ -238,6 +242,7 @@ describe("api_error emission and sampling", () => {
         duration_ms: 0,
         page: "/",
         sample_rate: 1,
+        dropped_count: 0,
       },
     ]);
   });
@@ -308,6 +313,14 @@ describe("api_error emission and sampling", () => {
       },
     ],
     [
+      "while reading the rate limiter clock",
+      503,
+      () => {
+        performance.now.mockImplementationOnce(throwAnalyticsFailure);
+        return { config: request("/tracer/project/42/"), thrower: performance.now };
+      },
+    ],
+    [
       "while sampling a final 4xx",
       404,
       () => {
@@ -351,6 +364,99 @@ describe("api_error emission and sampling", () => {
     expect(Math.random).toHaveBeenCalled();
     expect(outcome).toBe(refusal);
     expect(events()).toEqual([]);
+  });
+});
+
+describe("api_error rate limits", () => {
+  it("sends five of 1000 identical 503s and reports the 995 drops once", () => {
+    const failure = httpError(request("/tracer/project/42/"), 503);
+    for (let i = 0; i < 5; i += 1) trackApiError(failure);
+    performance.now.mockReturnValue(windowStart + 59_999);
+    for (let i = 5; i < 1000; i += 1) trackApiError(failure);
+    expect(events()).toHaveLength(5);
+
+    performance.now.mockReturnValue(windowStart + 60_000);
+    trackApiError(failure);
+    expect(events()).toHaveLength(6);
+    expect(events().at(-1).dropped_count).toBe(995);
+    trackApiError(failure);
+    expect(events().at(-1).dropped_count).toBe(0);
+  });
+
+  it("sends 30 of 40 distinct keys and reports the ten global drops", () => {
+    const config = request("/tracer/project/42/");
+    for (let status = 500; status < 540; status += 1) {
+      trackApiError(httpError(config, status));
+    }
+    expect(events()).toHaveLength(30);
+
+    performance.now.mockReturnValue(windowStart + 60_000);
+    trackApiError(httpError(config, 539));
+    expect(events()).toHaveLength(31);
+    expect(events().at(-1).dropped_count).toBe(10);
+  });
+
+  it("leaves global slots for other keys and counts a drop at both limits once", () => {
+    const config = request("/tracer/project/42/");
+    const failure = httpError(config, 500);
+    for (let i = 0; i < 6; i += 1) trackApiError(failure);
+    expect(events()).toHaveLength(5);
+
+    for (let status = 501; status <= 525; status += 1) {
+      trackApiError(httpError(config, status));
+      expect(events().at(-1)).toMatchObject({
+        status_code: status,
+        dropped_count: status === 501 ? 1 : 0,
+      });
+    }
+    trackApiError(failure);
+    expect(events()).toHaveLength(30);
+
+    performance.now.mockReturnValue(windowStart + 60_000);
+    trackApiError(failure);
+    expect(events()).toHaveLength(31);
+    expect(events().at(-1).dropped_count).toBe(1);
+  });
+
+  it("preserves pending drops and both budgets when capture fails", () => {
+    const config = request("/tracer/project/42/");
+    for (let status = 510; status < 530; status += 1) {
+      trackApiError(httpError(config, status));
+    }
+    for (let i = 0; i < 6; i += 1) trackApiError(httpError(config, 500));
+    expect(events()).toHaveLength(25);
+
+    const failure = httpError(config, 503);
+    mocks.capture.mockReturnValueOnce(false);
+    trackApiError(failure);
+    expect(mocks.capture).toHaveLastReturnedWith(false);
+    mocks.capture.mockClear();
+
+    // All five remaining global slots can still be used by this key.
+    for (let i = 0; i < 5; i += 1) trackApiError(failure);
+    expect(events().map(({ dropped_count }) => dropped_count)).toEqual([1, 0, 0, 0, 0]);
+  });
+
+  it("shares a budget across IDs on one template but not across methods", () => {
+    for (let id = 0; id < 6; id += 1) {
+      trackApiError(httpError(request(`/tracer/project/${id}/`), 503));
+    }
+    const post = httpError(request("/tracer/project/42/", { method: "post" }), 503);
+    for (let i = 0; i < 5; i += 1) trackApiError(post);
+    expect(events()).toHaveLength(10);
+    expect(events()[5]).toMatchObject({ method: "post", dropped_count: 1 });
+    expect(events().at(-1)).toMatchObject({ method: "post", dropped_count: 0 });
+  });
+
+  it("does not spend budget or count drops for sampled-out 4xx failures", () => {
+    const failure = httpError(request("/tracer/project/42/"), 404);
+    Math.random.mockReturnValue(0.25);
+    for (let i = 0; i < 40; i += 1) trackApiError(failure);
+    expect(events()).toHaveLength(0);
+
+    Math.random.mockReturnValue(0);
+    for (let i = 0; i < 5; i += 1) trackApiError(failure);
+    expect(events().map(({ dropped_count }) => dropped_count)).toEqual([0, 0, 0, 0, 0]);
   });
 });
 
@@ -497,6 +603,7 @@ describe("api_error and 401 handling", () => {
           duration_ms: 0,
           page: "/",
           sample_rate: 0.25,
+          dropped_count: 0,
         },
       ]);
     },
@@ -856,6 +963,7 @@ describe("api_error reads", () => {
       duration_ms: -5,
       page: "/dashboard/users/someone@example.test",
       sample_rate: 0.5,
+      dropped_count: -1,
       extra_field: "must not pass",
     });
     expect(events()).toStrictEqual([
