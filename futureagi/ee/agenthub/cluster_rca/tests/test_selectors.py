@@ -52,6 +52,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationJob,
     TraceInvestigationReport,
 )
+from tracer.models.trace_session import TraceSession
 from tracer.services.clickhouse.span_attribute_lookups import TraceAttribute
 
 
@@ -659,16 +660,51 @@ class TestClusterEvalReadsScope:
             assert own.eval_explanation.startswith("first")
 
     def test_count_counts_only_the_projects_rows(self, shared):
-        first, _, _, scope = shared
+        first, second, _, scope = shared
 
         assert selectors.count_cluster_eval_metrics(scope(first)) == [
             {"key": "First Project eval", "count": 2}
+        ]
+        assert selectors.count_cluster_eval_metrics(scope(second)) == [
+            {"key": "Second Project eval", "count": 2}
         ]
 
     @pytest.mark.parametrize("missing", [None, "", "  "])
     def test_missing_project_raises(self, missing):
         with pytest.raises(ValueError, match="project_id is required"):
             selectors.eval_rows_for_project_q(missing, [str(uuid.uuid4())])
+
+
+@pytest.mark.django_db
+class TestSessionLegWithPgSession:
+    """The session leg of eval_rows_for_project_q when a PG TraceSession row
+    exists: its project decides, through TraceSession.project_id."""
+
+    @staticmethod
+    def _ids(project, session_ids):
+        scope = selectors.eval_rows_for_project_q(str(project.id), [], session_ids)
+        page, _ = selectors.list_cluster_eval_results(scope, 0, 50)
+        return {e.id for e in page}
+
+    def test_pg_session_owner_decides(self, two_projects):
+        first, second = two_projects
+        session = TraceSession.objects.create(project=first, name="first session")
+        first_config, second_config = _eval_config(first), _eval_config(second)
+        own = _session_eval_row(session.id, first_config, "first explanation")
+        no_config = _session_eval_row(session.id, None, "first unconfigured")
+        # The second project's config on the first project's PG session id.
+        _session_eval_row(session.id, second_config, "second explanation")
+        # No config and no PG TraceSession row: no project evidence at all.
+        orphan_session = uuid.uuid4()
+        _session_eval_row(orphan_session, None, "orphan explanation")
+
+        sessions = [str(session.id), str(orphan_session)]
+        assert self._ids(first, sessions) == {own.id, no_config.id}
+        assert self._ids(second, sessions) == set()
+
+        scope = selectors.eval_rows_for_project_q(str(second.id), [], sessions)
+        assert selectors.get_eval_result_for_read(scope, own.id) is None
+        assert selectors.count_cluster_eval_metrics(scope) == []
 
 
 @pytest.mark.django_db

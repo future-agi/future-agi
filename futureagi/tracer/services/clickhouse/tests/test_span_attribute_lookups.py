@@ -206,6 +206,7 @@ class TestTraceKeyedReadsArePinnedToAProject:
 
         query, params = mock_ch.execute_read.call_args[0][:2]
         assert "project_id = %(pid)s" in query
+        assert "is_deleted = 0" in query
         assert params == {"pid": "proj-2", "trace_ids": ["t1"]}
 
     @pytest.mark.parametrize("missing", [None, "", "  "])

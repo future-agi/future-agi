@@ -119,9 +119,18 @@ class TestEvalMetricDenominator:
         ]
         agent._cluster_session_uuids = lambda _c: []  # no session fan-out here
 
-        with patch(
-            "ee.agenthub.cluster_rca.agent.selectors.count_cluster_eval_metrics",
-            return_value=rows,
+        # The eval scope is stubbed: this test is about the denominator, and
+        # the real scope builds project-bound subqueries that need a UUID
+        # project id (pinned against the DB in test_selectors.py).
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.selectors.eval_rows_for_project_q",
+                return_value=Q(pk=1),
+            ),
+            patch(
+                "ee.agenthub.cluster_rca.agent.selectors.count_cluster_eval_metrics",
+                return_value=rows,
+            ),
         ):
             buckets, total = agent._agg_trace_count(
                 trace_uuids, agent.cluster_uuid, "eval_metric"

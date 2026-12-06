@@ -523,6 +523,7 @@ def trace_ids_with_simulator_call_execution_id(
         SELECT DISTINCT toString(trace_id)
         FROM spans
         WHERE project_id = %(pid)s
+          AND is_deleted = 0
           AND trace_id IN %(trace_ids)s
           AND (
                 mapContains(attrs_string,  'fi.simulator.call_execution_id')
