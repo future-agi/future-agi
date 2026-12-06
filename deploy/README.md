@@ -166,8 +166,10 @@ or overwrites a row, and only reports a built-in persona that differs from its
 template, is not in the template, or is duplicated. A built-in persona that was
 soft-deleted is added again, and the output names the deleted row. It fails the
 step if any of the 18 could not be added or is still missing afterwards. In
-between, `seed_ready_environments` downloads the ready environments from GitHub
-and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
+between, `seed_ready_environments --lock` downloads the ready environments from GitHub,
+registers them, and publishes verified locks using their sealed Train/Test assignments.
+Legacy packages are backfilled deterministically; publication failures remain unlocked
+and are reported. Without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of

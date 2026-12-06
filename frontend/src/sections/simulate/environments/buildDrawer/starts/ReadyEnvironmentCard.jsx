@@ -7,16 +7,17 @@ import { QuietTag } from "./startBits";
 const clampSx = {
   ...T12,
   color: "text.secondary",
-  mt: 0.5,
+  mt: 0.75,
+  minHeight: "1.4em",
   display: "-webkit-box",
-  WebkitLineClamp: 2,
+  WebkitLineClamp: 1,
   WebkitBoxOrient: "vertical",
   overflow: "hidden",
 };
 
 /*
-  A ready environment as the design's card shows it: what it tests, its scenarios and
-  tools, and the two ways in, Use with my agent and Customize. The card itself opens
+  A ready environment as the design's card shows it: what it tests, its published
+  split and lock status, and the two ways in, Use with my agent and Customize. The card itself opens
   the environment on its World tab.
 */
 export default function ReadyEnvironmentCard({ world, onOpen }) {
@@ -53,29 +54,57 @@ export default function ReadyEnvironmentCard({ world, onOpen }) {
           >
             {world.name}
           </Typography>
-          <QuietTag>{world.typeLabel}</QuietTag>
+          <Typography
+            component="span"
+            sx={{
+              ...T12,
+              color: "text.secondary",
+              bgcolor: "action.hover",
+              px: 0.75,
+              py: 0.25,
+              borderRadius: 0.75,
+            }}
+          >
+            {world.typeLabel}
+          </Typography>
           {world.system === false && <QuietTag>Private</QuietTag>}
         </Stack>
-        <Typography sx={clampSx}>{world.tagline}</Typography>
+        <Typography sx={clampSx}>
+          {world.cardTagline || world.tagline}
+        </Typography>
+      </ButtonBase>
+      <Box
+        sx={{
+          mx: 1.5,
+          pt: 1.25,
+          pb: 1,
+          borderTop: "1px solid",
+          borderColor: "divider",
+        }}
+      >
         <Typography
-          noWrap
           sx={{
             ...T12,
             color: "text.secondary",
-            mt: 1,
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {`${world.scenarioCount} scenarios · ${world.tools} tools`}
+          {world.lock
+            ? `${world.scenarioCount} tasks · Train ${world.lock.train} · Test ${world.lock.test} · Locked`
+            : `${world.scenarioCount} tasks · ${world.copyOf ? "Unlocked copy" : "Not locked"}`}
         </Typography>
-      </ButtonBase>
-      <Stack direction="row" spacing={1} sx={{ px: 1.5, pb: 1.5, pt: 0.25 }}>
+      </Box>
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
+      >
         <Button
           size="small"
-          variant="contained"
-          color="primary"
+          variant="outlined"
+          color="inherit"
           onClick={() => onOpen(world, "start")}
-          sx={{ ...BTN_SX, flex: 1, whiteSpace: "nowrap" }}
+          sx={{ ...BTN_SX, borderColor: "divider", whiteSpace: "nowrap" }}
         >
           Use with my agent
         </Button>

@@ -177,6 +177,11 @@ export default function WorldFitReport({
           </>
         )}
       </Stack>
+      {!counting && fit.split_coverage && (
+        <Typography sx={T13}>
+          {`${fit.split_coverage.train.runnable}/${fit.split_coverage.train.total} Train · ${fit.split_coverage.test.runnable}/${fit.split_coverage.test.total} Test scenarios runnable. Direct runs include both splits.`}
+        </Typography>
+      )}
       <Typography sx={{ ...T12, color: "text.secondary", mt: -0.5 }}>
         A case can only be graded if your agent has the tool it needs. Pair each
         world tool with yours.
