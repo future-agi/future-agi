@@ -23,7 +23,7 @@ from ee.evals.llm.agent_evaluator.tests.prompt_capture import (
     prompt_sent,
 )
 from model_hub.views import separate_evals as playground
-from simulate.models import SimulateEvalConfig
+from simulate.models import CallExecution, SimulateEvalConfig
 from simulate.tests.test_eval_resolver_behavior import (  # noqa: F401  (fixtures)
     agent_definition,
     agent_version,
@@ -112,7 +112,7 @@ def _single_evaluation(runner, eval_config, call, transcript):
             TestExecutor()._run_single_simulate_evaluation(
                 eval_config, call, transcript
             )
-    return run_eval.call_args.kwargs["call_context"]
+    return run_eval.call_args.kwargs
 
 
 @pytest.mark.django_db
@@ -136,7 +136,9 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
         config=ON,
     )
 
-    context = _single_evaluation(runner, eval_config, call_execution, transcript_data)
+    context = _single_evaluation(runner, eval_config, call_execution, transcript_data)[
+        "call_context"
+    ]
     loaded = {}
     prompt = _prompt(context, loaded)
 
@@ -144,3 +146,100 @@ def test_a_hosted_call_s_runner_context_reaches_the_judge_as_hosted(
     assert loaded["call"] is context
     assert HARNESS_CALL_PATH in prompt["system_prompt"]
     assert not _read(context, "harness.sub_goals[0:1]").is_error
+
+
+UNTICKED = {"data_injection": {"call_context": False}}
+
+
+def _unticked_judge_prompt(runner, run, call, transcript, template):
+    eval_config = SimulateEvalConfig.objects.create(
+        name=f"unticked {runner} {uuid4().hex[:6]}",
+        eval_template=template,
+        run_test=run,
+        mapping={"t": "call.transcript"},
+        config=UNTICKED,
+    )
+    kwargs = _single_evaluation(runner, eval_config, call, transcript)
+    # run_eval_func hands the eval its mapped inputs, plus call_context only when it is not None.
+    handed = dict(kwargs["mappings"])
+    if kwargs["call_context"] is not None:
+        handed["call_context"] = kwargs["call_context"]
+    prompt = prompt_sent(
+        {"rule_prompt": "Judge {{t}}", **UNTICKED},
+        {**handed, "required_keys": ["t"]},
+    )
+    return kwargs["call_context"], prompt
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("runner", ["xl", "test_executor"])
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_an_unticked_eval_on_a_hosted_call_is_judged_exactly_as_on_a_native_call(
+    runner,
+    run_test,  # noqa: F811
+    call_execution,  # noqa: F811
+    transcript_data,  # noqa: F811
+    eval_template,  # noqa: F811
+):
+    native_context, native = _unticked_judge_prompt(
+        runner, run_test, call_execution, transcript_data, eval_template
+    )
+    call_execution.call_metadata = {**(call_execution.call_metadata or {}), **_hosted()}
+    call_execution.save(update_fields=["call_metadata"])
+    hosted_context, hosted = _unticked_judge_prompt(
+        runner, run_test, call_execution, transcript_data, eval_template
+    )
+
+    assert native_context is None
+    assert hosted_context is None
+    assert hosted == native
+    assert HARNESS_CALL_PATH not in hosted["system_prompt"]
+
+
+@pytest.mark.django_db
+def test_an_unticked_eval_in_the_playground_gets_the_call_as_on_dev(
+    auth_client, monkeypatch, user, workspace, storage, settings
+):
+    from simulate.tests.test_harness_versioning_picks import _create, _environment
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    run = _create(_environment(user, workspace, "playground-untick", storage), key="u")
+    call = CallExecution.objects.filter(test_execution_id=run.test_execution_id).first()
+    monkeypatch.setattr(
+        playground,
+        "_get_accessible_eval_template",
+        lambda *a, **k: SimpleNamespace(config={}, model=None),
+    )
+    monkeypatch.setattr("tfc.ee_gates.turing_oss_gate_for_template", lambda *_: None)
+
+    def sent(config):
+        run_eval = Mock(
+            return_value={**OK, "model": "", "metadata": {}, "log_id": None}
+        )
+        monkeypatch.setattr(playground, "run_eval_func", run_eval)
+        response = auth_client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(uuid4()),
+                "call_id": str(call.id),
+                "run_test_id": str(call.test_execution.run_test_id),
+                "model": "",
+                "config": config,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        return run_eval.call_args.kwargs["call_context"]
+
+    native = sent(UNTICKED)
+    call.call_metadata = {**(call.call_metadata or {}), **_hosted()}
+    call.save(update_fields=["call_metadata"])
+    hosted = sent(UNTICKED)
+
+    # The playground's own call block, as on dev: not the hosted context, nothing from the harness.
+    assert type(hosted) is dict
+    assert "harness" not in hosted
+    assert set(hosted) == set(native)
+    assert isinstance(sent(ON), HostedCallContext)
