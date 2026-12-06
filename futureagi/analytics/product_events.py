@@ -132,7 +132,8 @@ class ProductEventTracker:
         return self.posthog.client
 
     def _is_enabled(self) -> bool:
-        return self.client is not None
+        # The tracker's check includes a self-hosted install's off switch.
+        return self.posthog.is_enabled
 
     def reset_profile_cache(self) -> None:
         """Forget which profiles events have written (for tests)."""

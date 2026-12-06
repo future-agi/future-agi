@@ -8,15 +8,12 @@ DB-backed behaviour (claims, persistence, buffering) lives in test_sender.py.
 from __future__ import annotations
 
 import threading
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
 
 from django.apps import AppConfig
 from django.test import override_settings
 
-from tfc.deployment_telemetry.models import DeploymentTelemetryState
-from tfc.deployment_telemetry.transport import TelemetryClient, TelemetryResponse
+from tfc.deployment_telemetry.transport import TelemetryClient
 
 NO_THIRD_PARTY_KEYS = {
     "HUBSPOT_API_TOKEN": "",
@@ -78,74 +75,45 @@ def test_registration_goes_to_the_configured_url(monkeypatch):
     )
 
 
-def test_opted_out_registration_is_the_minimal_ping(monkeypatch):
-    """FUTURE_AGI_TELEMETRY_DISABLED=true sends one registration with no user
-    data, and never builds the email list at all."""
+def test_opted_out_registration_never_claims_or_posts(monkeypatch):
     from tfc.deployment_telemetry import sender
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
-    state = SimpleNamespace(
-        instance_id=uuid4(), telemetry_disabled=True, instance_secret=""
-    )
-
     with (
         patch.object(sender, "is_self_hosted_deployment", return_value=True),
-        patch.object(sender, "_claim_registration", return_value=(state, True, False)),
-        patch.object(sender, "_complete_registration") as complete,
-        patch.object(
-            sender,
-            "build_full_registration_payload",
-            side_effect=AssertionError("user list built while opted out"),
-        ),
-        patch.object(
-            sender.TelemetryClient,
-            "post",
-            return_value=TelemetryResponse(ok=True, data={}),
-        ) as post,
+        patch.object(sender, "_claim_registration") as claim,
+        patch.object(sender, "build_full_registration_payload") as build_full,
+        patch.object(sender.TelemetryClient, "post") as post,
     ):
-        assert sender.ensure_registration() == (False, state.instance_id)
+        assert sender.ensure_registration() == (False, None)
 
-    path, payload = post.call_args.args
-    assert path == "/telemetry/register/"
-    assert payload["telemetry_disabled"] is True
-    assert set(payload) == {
-        "schema_version",
-        "instance_id",
-        "version",
-        "deployment_type",
-        "timestamp",
-        "telemetry_disabled",
-    }
-    assert complete.call_args.args[1] == (
-        DeploymentTelemetryState.RegistrationKind.MINIMAL_DISABLED
-    )
+    claim.assert_not_called()
+    build_full.assert_not_called()
+    post.assert_not_called()
 
 
-def test_opted_out_cycle_collects_and_sends_no_heartbeat(monkeypatch):
-    from tfc.deployment_telemetry import sender
+def test_opted_out_cycle_clears_buffers_without_collecting_or_posting(monkeypatch):
+    from tfc.deployment_telemetry import event_buffer, sender
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
-    instance_id = uuid4()
-
     with (
         patch.object(sender, "is_self_hosted_deployment", return_value=True),
         patch.object(sender, "_log_disclosure"),
-        patch.object(
-            sender,
-            "ensure_registration",
-            return_value=(False, instance_id),
-        ),
         patch.object(sender, "clear_buffer") as clear_buffer,
+        patch.object(event_buffer, "clear_events") as clear_events,
         patch.object(sender, "collect_counts") as collect_counts,
         patch.object(sender, "store_window") as store_window,
         patch.object(sender, "_flush_buffer") as flush,
+        patch.object(sender.TelemetryClient, "post") as post,
     ):
         assert sender.run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
 
-    clear_buffer.assert_called_once_with(instance_id=str(instance_id))
+    clear_buffer.assert_called_once()
+    clear_events.assert_called_once()
     collect_counts.assert_not_called()
     store_window.assert_not_called()
     flush.assert_not_called()
+    post.assert_not_called()
 
 
 def test_nothing_runs_at_app_startup():
