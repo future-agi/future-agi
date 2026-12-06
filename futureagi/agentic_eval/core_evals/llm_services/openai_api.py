@@ -5,9 +5,9 @@ from openai import OpenAI
 from retrying import retry
 
 import structlog
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
 
 logger = structlog.get_logger(__name__)
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost

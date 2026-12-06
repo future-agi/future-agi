@@ -379,7 +379,9 @@ class TestCallLlmEmptyChoices:
             )
 
     @pytest.mark.parametrize("managed", [False, True])
-    def test_gateway_empty_choices_fallback_policy(self, monkeypatch, managed, is_judge):
+    def test_gateway_empty_choices_fallback_policy(
+        self, monkeypatch, managed, is_judge
+    ):
         from agentic_eval.core.llm.llm import LLM
 
         llm = _make_llm(is_judge=is_judge)

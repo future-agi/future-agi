@@ -10,7 +10,8 @@ from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 
 
 @pytest.mark.parametrize(
-    "method", ["chat_completion", "chat_completion_json", "json_completion", "log_probs"]
+    "method",
+    ["chat_completion", "chat_completion_json", "json_completion", "log_probs"],
 )
 @pytest.mark.parametrize("contents", [[], [None, "unused"], [""]])
 def test_legacy_empty_completion_fails_selected_model(method, contents):

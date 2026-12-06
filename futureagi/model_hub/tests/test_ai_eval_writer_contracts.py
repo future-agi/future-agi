@@ -139,7 +139,9 @@ class TestAIEvalWriterGeneration:
         from agentic_eval.core.llm.llm import LLM
         from agentic_eval.core.utils.model_config import ModelConfigs
 
-        choices = [SimpleNamespace(message=SimpleNamespace(content=t)) for t in contents]
+        choices = [
+            SimpleNamespace(message=SimpleNamespace(content=t)) for t in contents
+        ]
         upstream = SimpleNamespace(choices=choices)
         expected_model = "test-bedrock-model"
         with (

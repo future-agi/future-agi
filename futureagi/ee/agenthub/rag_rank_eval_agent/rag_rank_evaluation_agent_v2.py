@@ -3,6 +3,7 @@ import math
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.utils.model_config import ModelConfigs
 import structlog
 
@@ -16,7 +17,6 @@ from ee.agenthub.rag_rank_eval_agent.prompts_v2 import (
     rag_analyze_subqueries_gain_prompt,
     rag_generate_subqueries_prompt,
 )
-from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 
 

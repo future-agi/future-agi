@@ -7,7 +7,6 @@ from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from agentic_eval.core.llm.llm import LLM
 from ee.agenthub.deterministic_agent.deterministic_agent import DeterministicAgent
 
-
 PAYLOAD = {
     "inputs": ["yes"],
     "input_type": ["text"],
