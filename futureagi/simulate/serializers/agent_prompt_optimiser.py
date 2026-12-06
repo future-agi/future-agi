@@ -169,6 +169,15 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "result",
             "configuration",
         ]
+        # The links are fixed at create time and status/result are written by
+        # the optimiser workflow, so edits through this serializer leave them.
+        read_only_fields = [
+            "agent_optimiser",
+            "agent_optimiser_run",
+            "test_execution",
+            "status",
+            "result",
+        ]
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):
